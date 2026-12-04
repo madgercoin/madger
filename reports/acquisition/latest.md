@@ -1,21 +1,21 @@
 # MADGER acquisition snapshot
 
-Generated: 2026-11-20T17:17:43.436Z
+Generated: 2026-12-04T01:29:24.699Z
 Label: `pre-liquidity-pre-proficy-2026-09-09`
 Mint: `BHauMX8akk2umqkQqnJwpYkCRkZmefGnEBFByeFXRKqv`
 Verified pool: `FVRpAmyDsdvKHQT2ds6ytZsJHt7SDDDbScQx3c4fu32h`
 
 | Metric | Value |
 |---|---:|
-| Price (USD) | 0.0007241 |
-| Liquidity (USD) | $6,232.87 |
-| Market cap | $162,944 |
-| FDV | $724,195 |
-| 24h volume | $5.07 |
+| Price (USD) | 0.0006496 |
+| Liquidity (USD) | $5,610.95 |
+| Market cap | $146,182 |
+| FDV | $649,698 |
+| 24h volume | $9.63 |
 | 24h buys | 0 |
-| 24h sells | 1 |
-| Unique positive-balance owners | 30 |
-| Positive token accounts | 30 |
+| 24h sells | 2 |
+| Unique positive-balance owners | 28 |
+| Positive token accounts | 28 |
 
 Market source: DEX Screener API.
 Holder source: Solana finalized RPC.

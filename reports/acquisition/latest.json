@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-20T17:17:43.436Z",
+  "generatedAt": "2026-12-04T01:29:24.699Z",
   "snapshotLabel": "pre-liquidity-pre-proficy-2026-09-09",
   "network": "solana",
   "mint": "BHauMX8akk2umqkQqnJwpYkCRkZmefGnEBFByeFXRKqv",
@@ -19,16 +19,16 @@
       "name": "Wrapped SOL",
       "symbol": "SOL"
     },
-    "priceUsd": 0.0007241,
-    "priceNative": 0.00000982,
-    "liquidityUsd": 6232.87,
-    "liquidityBase": 4303317,
-    "liquidityQuote": 42.2625,
-    "fdv": 724195,
-    "marketCap": 162944,
-    "volume24h": 5.07,
+    "priceUsd": 0.0006496,
+    "priceNative": 0.000009753,
+    "liquidityUsd": 5610.95,
+    "liquidityBase": 4318127,
+    "liquidityQuote": 42.1179,
+    "fdv": 649698,
+    "marketCap": 146182,
+    "volume24h": 9.63,
     "buys24h": 0,
-    "sells24h": 1,
+    "sells24h": 2,
     "pairCreatedAt": 1788193708000,
     "websites": [
       {
@@ -74,8 +74,8 @@
   "holders": {
     "status": "ok",
     "source": "Solana finalized RPC",
-    "uniqueOwnersWithPositiveBalance": 30,
-    "positiveTokenAccounts": 30
+    "uniqueOwnersWithPositiveBalance": 28,
+    "positiveTokenAccounts": 28
   },
   "interpretation": {
     "holderCount": "Unique SPL token-account owners with a positive raw token balance at finalized commitment.",
