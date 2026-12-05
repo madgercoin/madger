@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-04T17:14:35.641Z",
-  "previousGeneratedAt": "2026-12-03T10:30:34.633Z",
+  "generatedAt": "2026-12-05T17:23:13.812Z",
+  "previousGeneratedAt": "2026-12-04T17:14:35.641Z",
   "window": {
-    "start": "2026-11-04T17:14:35.641Z",
-    "end": "2026-12-04T17:14:35.641Z"
+    "start": "2026-11-05T17:23:13.812Z",
+    "end": "2026-12-05T17:23:13.812Z"
   },
   "organization": {
     "id": "6a67aceacff325d8d2d231e9",
@@ -34,14 +34,14 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-04T16:12:28.712Z",
+      "metricsUpdatedAt": "2026-12-05T15:12:38.168Z",
       "metrics": {
-        "postCount": 11,
-        "reactions": 1,
+        "postCount": 10,
+        "reactions": 0,
         "comments": 0,
-        "engagementRate": 20,
-        "impressions": 5,
-        "reach": 3,
+        "engagementRate": 0,
+        "impressions": 2,
+        "reach": 2,
         "shares": 0,
         "clicks": 0
       },
@@ -57,17 +57,17 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-04T07:27:11.683Z",
+      "metricsUpdatedAt": "2026-12-05T06:27:30.937Z",
       "metrics": {
-        "postCount": 11,
-        "reactions": 22,
-        "comments": 4,
-        "engagementRate": 48.15,
-        "views": 111,
+        "postCount": 10,
+        "reactions": 19,
+        "comments": 3,
+        "engagementRate": 44,
+        "views": 103,
         "shares": 0,
         "saves": 0,
         "follows": 0,
-        "reach": 54,
+        "reach": 50,
         "totalTimeWatched": 0,
         "averageTimeWatched": 0
       },
@@ -83,17 +83,17 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-04T05:54:11.246Z",
+      "metricsUpdatedAt": "2026-12-04T19:49:26.863Z",
       "metrics": {
-        "postCount": 11,
+        "postCount": 10,
         "reactions": 1,
         "comments": 0,
-        "engagementRate": 0.07,
-        "views": 1400,
+        "engagementRate": 0.08,
+        "views": 1263,
         "shares": 0,
-        "reach": 1336,
-        "totalTimeWatched": 31.87,
-        "averageTimeWatched": 1.23
+        "reach": 1205,
+        "totalTimeWatched": 28.15,
+        "averageTimeWatched": 1.19
       },
       "requiresCommunityReview": false
     }
