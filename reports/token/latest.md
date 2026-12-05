@@ -1,6 +1,6 @@
 # MADGER on-chain verification
 
-Generated: 2026-12-05T07:51:27.734Z
+Generated: 2026-12-05T20:32:16.051Z
 Commitment: finalized
 Mint: `BHauMX8akk2umqkQqnJwpYkCRkZmefGnEBFByeFXRKqv`
 
@@ -16,4 +16,4 @@ Overall status: **PASS**
 
 Inference: Classic SPL Token mint; Token-2022 transfer-fee extensions do not apply.
 
-RPC slots: supply 477699288; account 477699288.
+RPC slots: supply 477912847; account 477912847.
