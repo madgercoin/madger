@@ -1,0 +1,72 @@
+name: Open Ways SDK lock preparation
+on:
+  pull_request:
+    branches: [fix/madger-android-release-gates-20261107]
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/openways-sdk-refresh.yml'
+permissions:
+  contents: read
+jobs:
+  resolve:
+    if: github.head_ref == 'feat/open-ways-fluid-travel-20261207'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Resolve exact SDK patch dependencies without executing package scripts
+        run: |
+          set -euo pipefail
+          npm install --global npm@10.9.9 --ignore-scripts --no-audit --no-fund
+          cp package-lock.json /tmp/openways-old-lock.json
+          node <<'NODE'
+          const fs=require('fs');
+          const p=JSON.parse(fs.readFileSync('package.json','utf8'));
+          Object.assign(p.dependencies,{'expo':'57.0.34','expo-asset':'57.0.22','expo-constants':'57.0.25','expo-gl':'57.0.5','expo-linking':'57.0.14','expo-router':'57.0.32','expo-splash-screen':'57.0.12'});
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          NODE
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          node <<'NODE'
+          const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8')),l=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          const cli=l.packages['node_modules/expo/node_modules/@expo/cli']||l.packages['node_modules/@expo/cli'];
+          if(!cli||!/^57\.0\.\d+$/.test(cli.version))throw Error('Unexpected Expo CLI resolution');
+          for(const key of Object.keys(p.overrides))if(key.startsWith('@expo/cli@'))delete p.overrides[key];
+          p.overrides['@expo/cli@'+cli.version]={zod:'4.6.7'};
+          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
+          NODE
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          mkdir -p /tmp/openways-sdk-review
+          node <<'NODE'
+          const fs=require('fs'),path=require('path'),crypto=require('crypto'),{createRequire}=require('module');
+          const old=JSON.parse(fs.readFileSync('/tmp/openways-old-lock.json','utf8')),next=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
+          const delta={set:{},remove:[],top:{}};
+          for(const [k,v] of Object.entries(next.packages))if(JSON.stringify(v)!==JSON.stringify(old.packages[k]))delta.set[k]=v;
+          for(const k of Object.keys(old.packages))if(!Object.hasOwn(next.packages,k))delta.remove.push(k);
+          for(const [k,v] of Object.entries(next))if(k!=='packages')delta.top[k]=v;
+          delta.order=Object.keys(next.packages);
+          const dir='/tmp/openways-sdk-review';
+          const publish=(name,s)=>{fs.writeFileSync(path.join(dir,name),s);const digest=crypto.createHash('sha256').update(s).digest('hex');console.log('OPENWAYS_SHA256',name,digest);for(let i=0;i<s.length;i+=2400)console.log('OPENWAYS_EXPORT',name,i/2400,JSON.stringify(s.slice(i,i+2400)));};
+          publish('package.json',fs.readFileSync('package.json','utf8'));
+          publish('lock-delta.json',JSON.stringify(delta));
+          fs.copyFileSync('package-lock.json',path.join(dir,'package-lock.json'));
+          const req=createRequire(require.resolve('expo/package.json')),pkg=req.resolve('@expo/cli/package.json'),cli=JSON.parse(fs.readFileSync(pkg,'utf8'));
+          if(!Object.hasOwn(JSON.parse(fs.readFileSync('package.json','utf8')).overrides,'@expo/cli@'+cli.version))throw Error('CLI override is not aligned');
+          console.log('OPENWAYS_CLI_VERSION',cli.version);
+          for(const name of ['DevToolsPlugin.schema.js','DevToolsPluginCliExtensionResults.js']){
+            const s=fs.readFileSync(path.join(path.dirname(pkg),'build/src/start/server/devtools',name),'utf8');publish(name,s);
+          }
+          NODE
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openways-sdk-review
+          path: /tmp/openways-sdk-review
+          retention-days: 7
