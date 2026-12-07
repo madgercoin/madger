@@ -291,13 +291,34 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          # The prior SwiftShader host vanished during the opening WebView launch.
+          # Test the independent Mesa software driver, retaining full GLES QA.
+          # https://developer.android.com/studio/run/emulator-acceleration
+          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim
           working-directory: mobile
           script: |
             python3 -m venv /tmp/madger-android-qa
             /tmp/madger-android-qa/bin/pip install 'uiautomator2==3.7.0' pillow
             adb shell wm size 480x960
             adb shell wm density 160
+            # Record host resource pressure while the emulator is alive, not only after teardown.
+            mkdir -p android-smoke/host-diagnostics
+            (
+              while true; do
+                date -u +%FT%TZ
+                grep -E '^(MemAvailable|MemFree|SwapFree):' /proc/meminfo || true
+                ps -eo comm,rss,vsz | grep -E '^(qemu-system|emulator)' || true
+                for metric in memory.events memory.current memory.max memory.peak; do
+                  if [ -r "/sys/fs/cgroup/$metric" ]; then
+                    printf '%s\n' "$metric"
+                    cat "/sys/fs/cgroup/$metric" || true
+                  fi
+                done
+                sleep 2
+              done
+            ) > android-smoke/host-diagnostics/live-resource-samples.txt 2>&1 &
+            monitor_pid=$!
+            trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
             MADGER_ANDROID_APK="$PWD/android/app/build/outputs/apk/release/app-release.apk" MADGER_ANDROID_PACKAGE=com.madgercoin.preview MADGER_ANDROID_EVIDENCE_DIR="$PWD/android-smoke" MADGER_ANDROID_RESET=1 /tmp/madger-android-qa/bin/python scripts/android-preview-suite.py
       - name: Preserve host emulator diagnostics without process secrets
         if: always()
