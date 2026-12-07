@@ -31,15 +31,10 @@ jobs:
           const fs=require('fs');
           const p=JSON.parse(fs.readFileSync('package.json','utf8'));
           Object.assign(p.dependencies,{'expo':'57.0.34','expo-asset':'57.0.22','expo-constants':'57.0.25','expo-gl':'57.0.5','expo-linking':'57.0.14','expo-router':'57.0.32','expo-splash-screen':'57.0.12'});
-          fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
-          NODE
-          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-          node <<'NODE'
-          const fs=require('fs'),p=JSON.parse(fs.readFileSync('package.json','utf8')),l=JSON.parse(fs.readFileSync('package-lock.json','utf8'));
-          const cli=l.packages['node_modules/expo/node_modules/@expo/cli']||l.packages['node_modules/@expo/cli'];
-          if(!cli||!/^57\.0\.\d+$/.test(cli.version))throw Error('Unexpected Expo CLI resolution');
-          for(const key of Object.keys(p.overrides))if(key.startsWith('@expo/cli@'))delete p.overrides[key];
-          p.overrides['@expo/cli@'+cli.version]={zod:'4.6.7'};
+          // The prior two-pass resolution selected the old lock's CLI 57.0.33,
+          // then installed 57.0.35 (required by expo 57.0.34). Pin before resolving.
+          for(const key of Object.keys(p.overrides))if(key==='@expo/cli'||key.startsWith('@expo/cli@'))delete p.overrides[key];
+          p.overrides['@expo/cli']={'.':'57.0.35',zod:'4.6.7'};
           fs.writeFileSync('package.json',JSON.stringify(p,null,2)+'\n');
           NODE
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
@@ -59,7 +54,11 @@ jobs:
           publish('lock-delta.json',JSON.stringify(delta));
           fs.copyFileSync('package-lock.json',path.join(dir,'package-lock.json'));
           const req=createRequire(require.resolve('expo/package.json')),pkg=req.resolve('@expo/cli/package.json'),cli=JSON.parse(fs.readFileSync(pkg,'utf8'));
-          if(!Object.hasOwn(JSON.parse(fs.readFileSync('package.json','utf8')).overrides,'@expo/cli@'+cli.version))throw Error('CLI override is not aligned');
+          const override=JSON.parse(fs.readFileSync('package.json','utf8')).overrides['@expo/cli'];
+          const locked=next.packages[path.relative(process.cwd(),path.dirname(pkg)).split(path.sep).join('/')];
+          if(cli.version!=='57.0.35'||override?.['.']!==cli.version||override?.zod!=='4.6.7'||locked?.version!==cli.version||!locked.integrity)throw Error('CLI override, installation and lock are not aligned');
+          console.log('OPENWAYS_CLI_INTEGRITY',locked.integrity);
+          console.log('OPENWAYS_SHA256 package-lock.json',crypto.createHash('sha256').update(fs.readFileSync('package-lock.json')).digest('hex'));
           console.log('OPENWAYS_CLI_VERSION',cli.version);
           for(const name of ['DevToolsPlugin.schema.js','DevToolsPluginCliExtensionResults.js']){
             const s=fs.readFileSync(path.join(path.dirname(pkg),'build/src/start/server/devtools',name),'utf8');publish(name,s);
