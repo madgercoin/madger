@@ -4,6 +4,7 @@
  * No portrait, pose-card crop, billboard or generated substitute is rendered.
  */
 import * as T from './vendor/build/three.module.js';
+import { locomotionPose } from './locomotion.mjs';
 import {mergeGeometries} from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 const BLACK='#101110',TAN='#e8bc84',PALE='#f3d8ad';
 const clamp=(v,a=0,b=1)=>Math.min(b,Math.max(a,v));
@@ -310,21 +311,25 @@ export class MadgerHero {
     const grounded=airHeight<.04;
     const bob=walking&&grounded&&!burrow?.025*Math.sin(stride*2):0;
     this.root.position.set(bx,floor+y-burrow*2.15,0);
-    this.root.rotation.y=lobby?Math.PI+.09*Math.sin(t*.65):clamp((run.vx||0)*-.025,-.16,.16);
+    this.motion=locomotionPose(this.motion,run,t,this.pathX);
+    const turn=this.motion.yaw,lean=this.motion.lean;
+    this.root.rotation.y=lobby?Math.PI+.09*Math.sin(t*.65):turn;
     this.root.rotation.z=0;
     this.body.position.y=.94+bob;
     this.body.rotation.x=burrow*(-.47)+(walking&&!burrow?.045:0);
     this.body.scale.set(1,1-.17*burrow,1+.06*burrow);
     this.head.rotation.x=-.16*burrow+(lobby?.012*Math.sin(t*1.8):-.025);
-    this.head.rotation.y=(!lobby&&run.mode==='chamber'?.13*Math.sin(t):0);
+    this.head.rotation.y=(!lobby&&run.mode==='chamber'?.13*Math.sin(t):walking?turn*.22:0);
+    this.head.rotation.z=walking&&!burrow?lean*.65:0;
     this.tail.rotation.x=-.05+.09*Math.sin(stride)*(walking&&!calm?1:.2)-.18*burrow;
-    this.tail.rotation.y=-.58+clamp(-(run.vx||0)*.035,-.2,.2)+.07*Math.sin(t*2.3);
+    this.tail.rotation.y=-.58-turn*.56+.07*Math.sin(t*2.3);
     this.tail.rotation.z=.32+.05*Math.sin(walking?stride:t*1.9);
     const contacts=[];
     for(let i=0;i<2;i++){
       const gait=sampleFootGait(distance,i*.5),phase=stride+i*Math.PI;
-      const lift=walking&&grounded?gait.lift:airHeight>.04?.17:0;
-      const z=walking&&grounded?gait.z:airHeight>.04?(i===0?-.20:.16):0;
+      const air=smooth(airHeight/.26);
+      const lift=(walking?gait.lift:0)*(1-air)+.17*air;
+      const z=(walking?gait.z:0)*(1-air)+(i===0?-.20:.16)*air;
       // Two-bone IK: each planted paw remains horizontal at the trail surface,
       // rather than orbiting the hip with a rigid pendulum leg.
       const targetY=.125+lift-(this.body.position.y-.33);
@@ -335,7 +340,7 @@ export class MadgerHero {
       this.feet[i].rotation.x=-(hip-2*bend);
       this.arms[i].rotation.x=walking?-.50*Math.sin(phase)*(1-burrow):-.08;
       this.arms[i].rotation.x+=burrow*(-.8+.28*Math.sin(t*17+i*Math.PI));
-      this.arms[i].rotation.z=(i===0?.08:-.08)*burrow;
+      this.arms[i].rotation.z=(i===0?.08:-.08)*burrow+(walking?lean*(1-burrow):0);
       contacts.push(walking&&grounded&&gait.contact&&!burrow);
     }
     const hurt=run.lastHurt!==undefined&&run.time!==undefined
@@ -352,7 +357,7 @@ export class MadgerHero {
       triangleCount:Math.round(this.triangles),meshCount:this.meshCount,
       rearCreamBlaze:true,
       continuousSpineBlaze:true,
-      footContacts:contacts,renderMeshCount:this.renderMeshCount,
+      footContacts:contacts,renderMeshCount:this.renderMeshCount,heading:turn,lean,
       patternedTail:this.root.getObjectByName('3d-chevron-tail-mesh')!==undefined,
       faceTechnique:'modeled-3d',faceProjection:false,likenessStatus:'pending-visual-review',
       eyes:'amber',clawsPerPaw:5};

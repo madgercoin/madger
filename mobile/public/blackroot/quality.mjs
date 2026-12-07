@@ -49,11 +49,20 @@ export function adaptSceneBudget(state,samples){
  }else next.fastFrames=0;
  return next;
 }
-export function sceneBufferSize(width,height,deviceRatio=1,scale=1){
+/** Promote only a sustained fast lobby. Reduce on real pressure, including
+ * during travel; no first-time high-resolution allocation at a route fork. */
+export function updateDetailTier(state,ms,mode,visible,scale,scenery){
+ const next={...state};
+ if(!visible||!Number.isFinite(ms)||ms<=0||ms>=1800)return next;
+ if(ms>40||scale<1||scenery<2){next.fast=0;next.slow=(next.slow||0)+1;if(next.slow>=2||scale<1||scenery<2)next.high=false;}
+ else{next.slow=0;if(mode==='ready'&&ms<19&&scale===1&&scenery===2){next.fast=(next.fast||0)+1;if(next.fast>=180)next.high=true;}else if(!next.high)next.fast=0;}
+ return next;
+}
+export function sceneBufferSize(width,height,deviceRatio=1,scale=1,highDetail=false){
  const w=Math.max(2,Number.isFinite(width)?width:2),h=Math.max(2,Number.isFinite(height)?height:2);
  // High-density phones get more than one physical pixel per CSS pixel, while
  // a hard fill cap prevents 3x/4x screens from silently quadrupling PBR cost.
- const ratio=clamp(Number.isFinite(deviceRatio)?deviceRatio:1,1,1.5);
- const density=Math.min(ratio,Math.sqrt(1050000/(w*h)))*clamp(scale,MIN_SCENE_SCALE,1);
+ const ratio=clamp(Number.isFinite(deviceRatio)?deviceRatio:1,1,highDetail?2:1.5);
+ const density=Math.min(ratio,Math.sqrt((highDetail?1600000:1050000)/(w*h)))*clamp(scale,MIN_SCENE_SCALE,1);
  return {width:Math.max(2,Math.round(w*density)),height:Math.max(2,Math.round(h*density))};
 }

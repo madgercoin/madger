@@ -1,0 +1,83 @@
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { PLACES, WORLD_ROUTES, availableJourneys, destination, type PlaceId, type RouteId, type WorldProgress } from './profile';
+
+const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
+const places=Object.keys(PLACES) as PlaceId[];
+const colors={Road:'#B99359',River:'#69B4D8','Guided forest':'#79BD84',Caravan:'#E2AF77',Sky:'#A9A0E8',Mountain:'#BAC9D4',Descent:'#BA96CB',Boat:'#69B4D8'};
+function Atlas({world}:{world:WorldProgress}){
+ const [width,setWidth]=useState(0),[selected,setSelected]=useState<PlaceId>(world.at);
+ const height=275,scale=Math.min(Math.max(0,width-32)/435,(height-26)/450);
+ const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-27.5)*scale,y:height/2-(p.y-45)*scale};};
+ return <>
+  <View style={styles.atlas} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
+   <LinearGradient colors={['#19392E','#102C29','#10202C']} style={StyleSheet.absoluteFill}/>
+   <Text style={styles.north}>N ↑</Text>
+   {width>0&&WORLD_ROUTES.map(route=>{
+    const a=point(route.from),b=point(route.to);if(!a||!b)return null;
+    const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),done=world.completed.includes(route.id);
+    return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:2,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-1,backgroundColor:done?MINT:colors[route.mode],opacity:route.playable?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
+   })}
+   {width>0&&places.map((id,i)=>{
+    const p=point(id);if(!p)return null;
+    const current=id===world.at,chosen=id===selected,seen=world.visited.includes(id);
+    return <Pressable key={id} accessibilityRole="button" accessibilityLabel={PLACES[id].name+(current?', current location':'')} accessibilityState={{selected:chosen}} onPress={()=>setSelected(id)} hitSlop={3} style={[styles.pin,{left:p.x-11,top:p.y-11,borderColor:current?GOLD:chosen?CREAM:seen?MINT:'#597E78',backgroundColor:current?'#F5C669':chosen?'#3D6259':'#17312D'}]}>
+     <Text style={[styles.pinNumber,current&&{color:'#15241D'}]}>{i+1}</Text>
+    </Pressable>;
+   })}
+  </View>
+  <Text style={styles.small}>Gold: current · mint: travelled · select a numbered location</Text>
+  <Text style={styles.selected}>{places.indexOf(selected)+1}. {PLACES[selected].name}{world.visited.includes(selected)?' · VISITED':''}</Text>
+  <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
+ </>;
+}
+export function WorldMap({world,disabled,onClose,onDepart}:{world:WorldProgress;disabled:boolean;onClose:()=>void;onDepart:(id:RouteId)=>void}){
+ const available=availableJourneys(world.at);
+ return <View style={styles.overlay}>
+  <ScrollView contentContainerStyle={styles.scroll}>
+   <View style={styles.panel}>
+    <Text style={styles.kicker}>MADGER · THE OPEN WAYS</Text>
+    <Text style={styles.title}>Choose your next journey.</Text>
+    <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
+    <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
+    <Atlas world={world}/>
+    <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
+    <Text style={styles.small}>Five road connections are playable prototypes using seeded Expedition challenges, hazards, secret paths and earned allies. Location interiors are not yet playable.</Text>
+    {available.map(route=>{const to=destination(world.at,route)!;const returning=world.at===route.to;
+     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled}} disabled={disabled} onPress={()=>onDepart(route.id)} style={[styles.route,disabled&&{opacity:.5}]}>
+      <View style={styles.routeTop}><MaterialCommunityIcons name="compass-outline" size={23} color={GOLD}/><Text style={styles.routeName}>{PLACES[to].name}</Text><Text style={styles.small}>{route.id}</Text></View>
+      <Text style={styles.body}>{route.km} km · {route.days} {returning?'prototype return days':'planning days'} · {route.mode}</Text>
+      <Text style={styles.small}>{route.brief}</Text><Text style={styles.action}>BEGIN TRAVEL CHALLENGE →</Text>
+     </Pressable>;
+    })}
+    {available.length===0?<Text style={styles.body}>No playable departure from this location yet.</Text>:null}
+    <Text style={styles.section}>Registered connections</Text>
+    {WORLD_ROUTES.map(route=><View key={route.id} style={styles.register}>
+      <Text style={styles.routeName}>{route.id} · {PLACES[route.from].name} → {PLACES[route.to].name}</Text>
+      <Text style={styles.small}>{route.mode} · {route.km} km · {route.days} planning days · {world.completed.includes(route.id)?'Travelled':route.playable?'Prototype':'In development'}</Text>
+    </View>)}
+    <Pressable accessibilityRole="button" onPress={onClose} style={styles.close}><Text style={styles.closeText}>Return to Expedition</Text></Pressable>
+   </View>
+  </ScrollView>
+ </View>;
+}
+const styles=StyleSheet.create({
+ overlay:{...StyleSheet.absoluteFillObject,backgroundColor:'#04110FED',zIndex:20},
+ scroll:{flexGrow:1,justifyContent:'center',alignItems:'center',padding:16,paddingBottom:32},
+ panel:{width:'100%',maxWidth:620,gap:12,padding:16,borderColor:'#5D8B75',borderWidth:1,borderRadius:18,backgroundColor:'#0B241C'},
+ kicker:{fontSize:11,fontWeight:'900',letterSpacing:2,color:GOLD},title:{fontSize:29,fontWeight:'800',color:CREAM},
+ body:{color:CREAM,fontSize:14,lineHeight:20},small:{color:MUTED,fontSize:12,lineHeight:17},
+ metrics:{flexDirection:'row',flexWrap:'wrap',gap:7},metric:{color:MINT,fontSize:10,fontWeight:'800',backgroundColor:'#173C32',padding:7,borderRadius:6},
+ atlas:{height:275,position:'relative',borderWidth:1,borderColor:'#466C59',borderRadius:12,overflow:'hidden'},
+ north:{position:'absolute',right:10,top:8,color:GOLD,fontWeight:'700',fontSize:12},
+ pin:{position:'absolute',width:22,height:22,borderRadius:11,borderWidth:1.5,alignItems:'center',justifyContent:'center'},
+ pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},
+ section:{fontSize:19,color:CREAM,fontWeight:'800',marginTop:6},
+ route:{borderWidth:1,borderColor:'#617E61',borderRadius:12,padding:12,gap:6,backgroundColor:'#16382B'},
+ routeTop:{flexDirection:'row',alignItems:'center',gap:8},routeName:{color:CREAM,fontSize:14,fontWeight:'700',flexShrink:1},
+ action:{color:GOLD,fontWeight:'800',fontSize:12,letterSpacing:.7,marginTop:4},
+ register:{gap:3,borderBottomWidth:1,borderBottomColor:'#29483C',paddingVertical:7},
+ close:{padding:14,alignItems:'center',borderRadius:10,backgroundColor:'#E6BE65'},closeText:{fontWeight:'800',color:'#142C21',fontSize:15},
+});

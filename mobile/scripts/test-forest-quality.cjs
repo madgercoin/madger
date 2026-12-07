@@ -134,3 +134,15 @@ test('severe-pressure recovery requires consecutive real safety-level intervals'
  assert.deepEqual(adaptSceneBudget({scenery:0,scale:1,fastFrames:0},[550,517]),
    {scenery:0,scale:.88,fastFrames:0});
 });
+
+test('high-definition buffer is bounded and earned only by a fast lobby',async()=>{
+ const {sceneBufferSize,updateDetailTier}=await quality;
+ let state={high:false,fast:0,slow:0};
+ for(let i=0;i<240;i++)state=updateDetailTier(state,16,'running',true,1,2);
+ assert.equal(state.high,false);
+ for(let i=0;i<180;i++)state=updateDetailTier(state,16,'ready',true,1,2);
+ assert.equal(state.high,true);
+ const base=sceneBufferSize(430,920,3,1),hi=sceneBufferSize(430,920,3,1,true);
+ assert(hi.width*hi.height>base.width*base.height);assert(hi.width*hi.height<1604000);
+ state=updateDetailTier(state,55,'running',true,1,2);state=updateDetailTier(state,55,'running',true,1,2);assert.equal(state.high,false);
+});

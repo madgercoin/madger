@@ -6,7 +6,7 @@ import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { legacyCharacters } from './characters.mjs?v=chambers-20261019-2';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
-import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure } from './quality.mjs';
+import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure, updateDetailTier } from './quality.mjs';
 import { terrainBiome, terrainProfile, sceneryProfile, atmosphereProfile, foliageSway, visibleRoads, nearestRoad, roadSurfaceHeight } from './terrain.mjs';
 import { MadgerHero } from './madger-hero.mjs';
 import { CavernVault } from './cavern-vault.mjs';
@@ -90,7 +90,7 @@ class ForestRenderer {
     // Mobile viewport retains native-resolution UI and near-native 3D detail.
     // Avoid late shader recompiles from realtime shadow restoration on phones.
     this.maxSceneScale=1;
-    this.frameSamples=[];this.stableFrames=0;this.renderedFrames=0;
+    this.frameSamples=[];this.stableFrames=0;this.renderedFrames=0;this.detailTier={high:false,fast:0,slow:0};this.lookState=null;this.lightState=null;
     // Narrow/mobile screens keep PBR directional, IBL, normal and roughness
     // lighting but never switch on an extra dynamic-shadow shader mid-run.
     // Turning shadows on after a few fast seconds caused 905ms route-entry
@@ -111,13 +111,13 @@ class ForestRenderer {
     const materialSet=async (folder,name,scale)=> {
       const files=['diff','nor_gl','rough'];
       const textures=await Promise.all(files.map(key=>loader.loadAsync(ASSETS+folder+'/'+name+'_'+key+'_1k.jpg')));
-      textures.forEach((t,i)=>{t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=Math.min(this.mobileViewport?6:8,this.gpu.capabilities.getMaxAnisotropy());if(i===0)t.colorSpace=T.SRGBColorSpace;this.textures.push(t);});
+      textures.forEach((t,i)=>{t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=Math.min(this.mobileViewport?6:(i===2?8:16),this.gpu.capabilities.getMaxAnisotropy());if(i===0)t.colorSpace=T.SRGBColorSpace;this.textures.push(t);});
       return {map:textures[0],normalMap:textures[1],roughnessMap:textures[2],normalScale:new T.Vector2(scale,scale)};
     };
     [this.ground,this.stone,this.bark]=await Promise.all([
-      materialSet('forest_ground_04','forest_ground_04',.7),
-      materialSet('aerial_grass_rock','aerial_grass_rock',.8),
-      materialSet('bark_brown_02','bark_brown_02',.65),
+      materialSet('forest_ground_04','forest_ground_04',.87),
+      materialSet('aerial_grass_rock','aerial_grass_rock',.96),
+      materialSet('bark_brown_02','bark_brown_02',.80),
     ]);
     const hdr=await new RGBELoader(manager).loadAsync(ASSETS+'sunrise.hdr');
     const pmrem=new T.PMREMGenerator(this.gpu);this.environment=pmrem.fromEquirectangular(hdr);
@@ -596,12 +596,26 @@ class ForestRenderer {
         this.frameSamples=hasSevereScenePressure(this.frameSamples)?this.frameSamples.slice(-1):[];
       }
     }
+    this.detailTier=updateDetailTier(this.detailTier,elapsed,this.previousFrameMode,visible,this.quality,this.budget.scenery);
     this.previousFrame=now;this.previousFrameMode=this.run?.mode;this.renderedFrames++;
     // UI remains at native resolution; lower only the 3D buffer on slow devices.
-    const buffer=sceneBufferSize(this.gl.canvas.clientWidth||this.gl.drawingBufferWidth,this.gl.canvas.clientHeight||this.gl.drawingBufferHeight,typeof window!=='undefined'?window.devicePixelRatio:1,this.quality);const w=buffer.width,h=buffer.height;
+    const buffer=sceneBufferSize(this.gl.canvas.clientWidth||this.gl.drawingBufferWidth,this.gl.canvas.clientHeight||this.gl.drawingBufferHeight,typeof window!=='undefined'?window.devicePixelRatio:1,this.quality,this.detailTier.high);const w=buffer.width,h=buffer.height;
     if(this.width!==w||this.height!==h){this.width=w;this.height=h;this.gpu.setSize(w,h,false);this.camera.aspect=w/h;this.camera.fov=T.MathUtils.radToDeg(2*Math.atan(Math.max(Math.tan(33*Math.PI/180),Math.tan(17*Math.PI/180)/(w/h))));this.camera.updateProjectionMatrix();}
-    this.travel.value=travel;this.camera.position.fromArray(eye);this.camera.lookAt(new T.Vector3().fromArray(target));
+    this.travel.value=travel;this.camera.position.fromArray(eye);
+    // Look down the physically selected road, with a bounded, damped aim.
+    const run=this.run,active=run&&['running','countdown'].includes(run.mode),dt=Math.min(.08,Math.max(0,elapsed/1000));
+    const desired=[target[0]+(active?T.MathUtils.clamp((road(run,travel+14)-road(run,travel))*.55,-5,5):0),target[1],target[2]];
+    if(!active||!this.lookState||this.lookState.id!==run.id)this.lookState={id:run?.id,value:desired};
+    else{const a=1-Math.exp(-dt*5);this.lookState.value.forEach((v,i)=>this.lookState.value[i]=v+(desired[i]-v)*a);}
+    this.camera.lookAt(new T.Vector3().fromArray(this.lookState.value));
     const sceneryStart=performance.now();this.scans(travel);
+    // Blend light and fog as the terrain changes, without extra render passes.
+    const lights=[this.hemi.intensity,this.sun.intensity,this.fill.intensity,this.scene.environmentIntensity,this.scene.fog.density,this.gpu.toneMappingExposure];
+    if(!active||!this.lightState||this.lightState.id!==run.id)this.lightState={id:run?.id,values:lights,fog:this.scene.fog.color.clone(),fill:this.fill.color.clone()};
+    else{const a=1-Math.exp(-dt*2.8);this.lightState.values.forEach((v,i)=>this.lightState.values[i]=v+(lights[i]-v)*a);this.lightState.fog.lerp(this.scene.fog.color,a);this.lightState.fill.lerp(this.fill.color,a);}
+    [this.hemi.intensity,this.sun.intensity,this.fill.intensity,this.scene.environmentIntensity,this.scene.fog.density,this.gpu.toneMappingExposure]=this.lightState.values;
+    this.scene.fog.color.copy(this.lightState.fog);this.scene.background.copy(this.lightState.fog);this.fill.color.copy(this.lightState.fill);
+    this.stats.highDetail=this.detailTier.high;
     this.stats.scanCpuMs=Math.round((performance.now()-sceneryStart)*10)/10;
     for(const {mesh,count} of this.batches.values()){
       mesh.count=count;

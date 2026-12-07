@@ -3,7 +3,7 @@ import { sanitizeCompanions, type CompanionId } from './companions';
 export const EXPEDITION_KEY = 'madger-expedition-3d-v1';
 export type ExpeditionResult = {id:string; score:number; coins:number; gems:number; secrets:string[]; distance:number; won:boolean; hits:number; date:string};
 export type MetaUpgrade='armor'|'magnet'|'fortune';
-export type ExpeditionProfile = {version:1; best:number; runs:number; gems:number; coins:number; heroShards:Record<CompanionId,number>; heroUnlocks:Record<CompanionId,boolean>; upgrades:Record<MetaUpgrade,number>; discoveries:string[]; history:ExpeditionResult[]; completedIds:string[]; checkpoint:Expedition|null; settings:{sound:boolean;calm:boolean;music:boolean};};
+export type ExpeditionProfile = {version:1; best:number; runs:number; gems:number; coins:number; heroShards:Record<CompanionId,number>; heroUnlocks:Record<CompanionId,boolean>; upgrades:Record<MetaUpgrade,number>; discoveries:string[]; history:ExpeditionResult[]; completedIds:string[]; checkpoint:Expedition|null; settings:{sound:boolean;calm:boolean;music:boolean};world?:WorldProgress;};
 export type StorageAdapter = {getItem:(key:string)=>Promise<string|null>;setItem:(key:string,value:string)=>Promise<void>};
 const int=(value:unknown,max=100000000)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?Math.min(value,max):0;
 const finite=(value:unknown,lo:number,hi:number,fallback=0)=>typeof value==='number'&&Number.isFinite(value)?clamp(value,lo,hi):fallback;
@@ -96,12 +96,14 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
   d.discoveries=discoveries(p.discoveries);
   d.completedIds=[...new Set([...(Array.isArray(p.completedIds)?p.completedIds:[]).filter((v):v is string=>typeof v==='string'&&v.length>0&&v.length<=100),...seen])].slice(-512);
   d.checkpoint=sanitizeExpedition(p.checkpoint);if(d.checkpoint&&d.completedIds.includes(d.checkpoint.id))d.checkpoint=null;
+  if(p.world!==undefined)d.world=normalizeWorld(p.world,d.checkpoint?.id);
   d.settings={sound:p.settings?.sound!==false,calm:p.settings?.calm===true,music:p.settings?.music!==false};return d;
 }
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
   if(!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id))return profile;
   const result:ExpeditionResult={id:run.id,score:run.score,coins:run.coins,gems:run.gems,secrets:[...run.secrets],distance:run.distance,won:run.mode==='won',hits:run.hits,date};
-  return {...profile,best:Math.max(profile.best,run.score),runs:profile.runs+1,gems:profile.gems+run.gems,
+  const world=profile.world?finishJourney(profile.world,run.id,run.mode==='won'):undefined;
+  return {...profile,...(world?{world}:{}),best:Math.max(profile.best,run.score),runs:profile.runs+1,gems:profile.gems+run.gems,
     coins:profile.coins+(run.board==='overgrown'?run.coins:0),
     heroShards:{snow:profile.heroShards.snow+(run.heroShards?.snow??0),gorilla:profile.heroShards.gorilla+(run.heroShards?.gorilla??0),bot:profile.heroShards.bot+(run.heroShards?.bot??0)},
     heroUnlocks:{snow:profile.heroUnlocks.snow||run.heroUnlocked?.snow===true,gorilla:profile.heroUnlocks.gorilla||run.heroUnlocked?.gorilla===true,bot:profile.heroUnlocks.bot||run.heroUnlocked?.bot===true},
@@ -138,6 +140,11 @@ export function createExpeditionStore(storage:StorageAdapter) {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
     checkpoint:(run:Expedition)=>{if(!snapshot.ready||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready')return Promise.resolve();
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;snapshot={...snapshot,profile:{...snapshot.profile,checkpoint:copy}};return persist();},
+    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id))return false;
+      const world=beginJourney(snapshot.profile.world??freshWorld(),routeId,run.id);if(!world)return false;
+      const copy=JSON.parse(JSON.stringify(run)) as Expedition;
+      // The travel intent and run checkpoint must survive or fail together.
+      snapshot={...snapshot,profile:{...snapshot.profile,world,checkpoint:copy}};void persist();return true;},
     finish:(run:Expedition)=>{if(!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
     preferences:(settings:Partial<ExpeditionProfile['settings']>)=>{if(!snapshot.ready)return Promise.resolve();snapshot={...snapshot,profile:{...snapshot.profile,settings:{...snapshot.profile.settings,...settings}}};return persist();},
     buy:(id:MetaUpgrade)=>{if(!snapshot.ready||snapshot.error)return Promise.resolve(false);
@@ -152,3 +159,86 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
 }
 export function isActive(mode:Mode) {return ['running','countdown','paused','fork','chamber','upgrade'].includes(mode);}
+
+/** Open Ways campaign prototype, based on the World Bible 3.4 route register.
+ * Anchors are regional coordinates in km relative to the Sunwell. Connections
+ * are schematic, not surveyed roads; Bellwater is a local site, not a surface
+ * coordinate. Existing 3D boards are reusable prototype travel challenges. */
+export const PLACES={
+ burrow:{name:'The Burrow',x:0,y:0},latchford:{name:'Latchford',x:28,y:-8},
+ reedbank:{name:'Reedbank',x:5,y:-45},millmere:{name:'Millmere',x:54,y:-36},
+ stonewake:{name:'Stonewake',x:-36,y:55},willowmere:{name:'Willowmere',x:40,y:65},
+ crownrest:{name:'Crownrest',x:100,y:135},ossara:{name:'Ossara',x:230,y:25},
+ nacre:{name:'Nacre Quay',x:170,y:-170},aurel:{name:'Aurel Quay',x:235,y:140},
+ hushvale:{name:'Hushvale',x:-60,y:260},cinder:{name:'Cinder Cuts',x:-140,y:-42},
+ kettle:{name:'Kettle Crown',x:-180,y:-40},lumen:{name:'Lumen Tide',x:-42,y:63},
+ bellwater:{name:'Bellwater Narrows',x:null,y:null},
+} as const;
+export type PlaceId=keyof typeof PLACES;
+type TravelMode='Road'|'River'|'Guided forest'|'Caravan'|'Sky'|'Mountain'|'Descent'|'Boat';
+type RouteRecord={id:string;from:PlaceId;to:PlaceId;km:number;days:number;mode:TravelMode;playable:boolean;brief:string};
+export const WORLD_ROUTES=[
+ {id:'WAY-01',from:'burrow',to:'latchford',km:34,days:2,mode:'Road',playable:true,brief:'Leave by the east public gate and cross the lowland approach.'},
+ {id:'WAY-02',from:'latchford',to:'reedbank',km:48,days:3,mode:'Road',playable:true,brief:'Raised causeway, flood marks and hazardous low approaches.'},
+ {id:'WAY-03',from:'reedbank',to:'millmere',km:58,days:2,mode:'River',playable:false,brief:'Current, docking and upstream allowance; reassess return timing.'},
+ {id:'WAY-04',from:'latchford',to:'millmere',km:44,days:3,mode:'Road',playable:true,brief:'Canal service road and overnight staging.'},
+ {id:'WAY-05',from:'burrow',to:'stonewake',km:78,days:5,mode:'Road',playable:true,brief:'Depart the east public gate, then turn northwest outside the basin.'},
+ {id:'WAY-06',from:'latchford',to:'willowmere',km:82,days:5,mode:'Road',playable:true,brief:'Forest-margin road; canopy navigation requires a separate guide.'},
+ {id:'WAY-07',from:'willowmere',to:'crownrest',km:100,days:6,mode:'Guided forest',playable:false,brief:'Dated guide inspection; wet-season detour adds two days.'},
+ {id:'WAY-08',from:'millmere',to:'ossara',km:200,days:12,mode:'Caravan',playable:false,brief:'Water stops, animal rest and storm reserve.'},
+ {id:'WAY-09',from:'ossara',to:'nacre',km:230,days:15,mode:'Caravan',playable:false,brief:'Loaded descent, transfer days and protected cargo.'},
+ {id:'WAY-10',from:'nacre',to:'aurel',km:340,days:6,mode:'Sky',playable:false,brief:'Scheduled service; weather and load transfers, not a surveyed flight corridor.'},
+ {id:'WAY-11',from:'ossara',to:'aurel',km:130,days:4,mode:'Sky',playable:false,brief:'Scheduled passage with weather and transfer allowance.'},
+ {id:'WAY-12',from:'stonewake',to:'hushvale',km:240,days:15,mode:'Mountain',playable:false,brief:'Ridge wayhouses and winter closures.'},
+ {id:'WAY-13',from:'stonewake',to:'cinder',km:150,days:9,mode:'Road',playable:false,brief:'Public and raider-controlled branches have different access conditions.'},
+ {id:'WAY-14',from:'cinder',to:'kettle',km:46,days:3,mode:'Road',playable:false,brief:'Basalt freight terraces and conditional gas detours.'},
+ {id:'WAY-15',from:'stonewake',to:'lumen',km:16,days:2,mode:'Descent',playable:false,brief:'Pressure and air checks; 1,920 m elevation change, not a straight shaft.'},
+ {id:'WAY-16',from:'lumen',to:'bellwater',km:3,days:1,mode:'Boat',playable:false,brief:'Quiet local passage requires safe tide and navigator clearance.'},
+] as const satisfies readonly RouteRecord[];
+export type RouteId=typeof WORLD_ROUTES[number]['id'];
+export type WorldRoute=typeof WORLD_ROUTES[number];
+export type Journey={runId:string;routeId:RouteId;from:PlaceId;to:PlaceId};
+export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null};
+export const WORLD_START:PlaceId='burrow';
+export const freshWorld=():WorldProgress=>({version:1,at:WORLD_START,visited:[WORLD_START],completed:[],gameDays:0,journey:null});
+export const routeById=(id:unknown)=>WORLD_ROUTES.find(route=>route.id===id);
+const isPlace=(v:unknown):v is PlaceId=>typeof v==='string'&&Object.prototype.hasOwnProperty.call(PLACES,v);
+const isRoute=(v:unknown):v is RouteId=>!!routeById(v);
+export function destination(at:PlaceId,route:WorldRoute):PlaceId|null {
+ // Return travel is a prototype convenience; only outward planning days are canon.
+ return at===route.from?route.to:at===route.to?route.from:null;
+}
+export const availableJourneys=(at:PlaceId)=>WORLD_ROUTES.filter(route=>route.playable&&destination(at,route)!==null);
+export function normalizeWorld(input:unknown,checkpointId?:string):WorldProgress {
+ if(!input||typeof input!=='object')return freshWorld();
+ const raw=input as Partial<WorldProgress>;
+ if(raw.version!==1||!isPlace(raw.at))return freshWorld();
+ const at=raw.at;
+ const visited:PlaceId[]=[...new Set([WORLD_START,...(Array.isArray(raw.visited)?raw.visited.filter(isPlace):[]),at])];
+ const completed:RouteId[]=[...new Set(Array.isArray(raw.completed)?raw.completed.filter(isRoute):[])];
+ const gameDays=typeof raw.gameDays==='number'&&Number.isSafeInteger(raw.gameDays)?Math.max(0,Math.min(raw.gameDays,1000000)):0;
+ const j=raw.journey,route=routeById(j?.routeId);
+ const journey:Journey|null=j&&typeof j.runId==='string'&&j.runId===checkpointId&&j.runId.length<=100&&route?.playable&&j.from===at&&j.to===destination(at,route)
+   ?{runId:j.runId,routeId:route.id,from:at,to:j.to}:null;
+ return {version:1,at,visited,completed,gameDays,journey};
+}
+export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string):WorldProgress|null {
+ const route=routeById(routeId);
+ if(!route?.playable||world.journey||!runId||runId.length>100)return null;
+ const to=destination(world.at,route);
+ if(!to)return null;
+ return {...world,journey:{runId,routeId,from:world.at,to}};
+}
+export function finishJourney(world:WorldProgress,runId:string,won:boolean):WorldProgress {
+ const j=world.journey,route=routeById(j?.routeId);
+ if(!j||j.runId!==runId||!route?.playable||j.from!==world.at||destination(world.at,route)!==j.to)return world;
+ if(!won)return {...world,journey:null};
+ return {...world,at:j.to,visited:[...new Set([...world.visited,j.to])],
+   completed:[...new Set([...world.completed,j.routeId])],gameDays:Math.min(1000000,world.gameDays+route.days),journey:null};
+}
+/** Salt the deterministic board generator with the selected journey. */
+export function travelSeed(seed:number,id:RouteId):number {
+ let n=seed>>>0;
+ for(let i=0;i<id.length;i++)n=Math.imul(n^id.charCodeAt(i),16777619)>>>0;
+ return n;
+}

@@ -99,3 +99,44 @@ test('Snow White waits for a drone already being hacked instead of wasting an at
  assert.equal(s.companions.bot.actions,1);assert.equal(s.companions.snow.actions,0);
  assert.equal(s.companions.snow.cooldown,0);assert.equal(events.filter(e=>e.kind==='companion-boost').length,1);
 });
+
+test('Open Ways retains registered connections and corrected planning days',()=>{
+ assert.equal(Object.keys(P.PLACES).length,15);assert.equal(P.WORLD_ROUTES.length,16);
+ assert.equal(new Set(P.WORLD_ROUTES.map(r=>r.id)).size,16);
+ for(const r of P.WORLD_ROUTES){assert(P.PLACES[r.from]&&P.PLACES[r.to]);assert(r.km>0&&r.days>0);}
+ assert.deepEqual(['WAY-09','WAY-10','WAY-11'].map(id=>P.routeById(id).days),[15,6,4]);
+ assert.deepEqual(P.availableJourneys('burrow').map(r=>r.id),['WAY-01','WAY-05']);
+ assert.equal(P.beginJourney(P.freshWorld(),'WAY-15','unreachable'),null);
+});
+test('journeys require matching completed runs; failure cannot change location',()=>{
+ const original=P.freshWorld(),pending=P.beginJourney(original,'WAY-01','journey-1');
+ assert.equal(original.journey,null);assert.equal(pending.at,'burrow');
+ assert.equal(P.finishJourney(pending,'other-run',true),pending);
+ assert.equal(P.finishJourney(pending,'journey-1',false).at,'burrow');
+ const arrived=P.finishJourney(pending,'journey-1',true);
+ assert.equal(arrived.at,'latchford');assert.equal(arrived.gameDays,2);assert.deepEqual(arrived.completed,['WAY-01']);
+ assert.equal(P.finishJourney(arrived,'journey-1',true),arrived);
+ const home=P.beginJourney(arrived,'WAY-01','return-run');assert.equal(home.journey.to,'burrow');
+ assert.equal(P.finishJourney(home,'return-run',true).at,'burrow');
+});
+test('journey checkpoint roundtrip; stale journey is cleared',()=>{
+ const pending=P.beginJourney(P.freshWorld(),'WAY-05','travel-5');
+ assert.deepEqual(P.normalizeWorld(JSON.parse(JSON.stringify(pending)),'travel-5'),pending);
+ assert.equal(P.normalizeWorld(pending,'wrong').journey,null);
+ assert.equal(P.normalizeWorld({version:1,at:'__proto__'}).at,'burrow');
+ assert.notEqual(P.travelSeed(42,'WAY-01'),P.travelSeed(42,'WAY-05'));
+ assert.equal(P.travelSeed(42,'WAY-01'),P.travelSeed(42,'WAY-01'));
+});
+test('world travel and checkpoint persist atomically; a finished run banks arrival once',async()=>{
+ let raw=null;
+ const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;}});
+ await store.init();
+ const s=G.freshOvergrownExpedition(42,'journey-atomic');G.begin(s);
+ assert.equal(store.depart(s,'WAY-01'),true);await store.flush();
+ const saved=JSON.parse(raw);assert.equal(saved.world.journey.runId,saved.checkpoint.id);
+ const restored=P.normalizeProfile(saved);assert.equal(restored.world.journey.runId,s.id);
+ s.mode='won';s.finished=true;await store.finish(s);await store.flush();
+ assert.equal(JSON.parse(raw).world.at,'latchford');
+ await store.finish(s);assert.equal(JSON.parse(raw).world.gameDays,2);
+ store.dispose();
+});
