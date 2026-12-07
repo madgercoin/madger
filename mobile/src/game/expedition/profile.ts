@@ -145,6 +145,17 @@ export function createExpeditionStore(storage:StorageAdapter) {
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;
       // The travel intent and run checkpoint must survive or fail together.
       snapshot={...snapshot,profile:{...snapshot.profile,world,checkpoint:copy}};void persist();return true;},
+    saveHubPosition:(position:HubPosition)=>{
+      const p=snapshot.profile,world=p.world??freshWorld();
+      if(!snapshot.ready||snapshot.error||p.checkpoint||world.at!=='burrow'||world.journey)return Promise.resolve();
+      const hub=normalizeHub({...normalizeHub(world.hub),position});
+      snapshot={...snapshot,profile:{...p,world:{...world,hub}}};return persist();},
+    interactHub:(station:HubStation,position:HubPosition):HubReply=>{
+      const p=snapshot.profile,world=p.world??freshWorld();
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||world.at!=='burrow'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:normalizeHub(world.hub).stage};
+      const result=hubInteraction(p,station,position);
+      if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
+      return result.reply;},
     finish:(run:Expedition)=>{if(!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
     preferences:(settings:Partial<ExpeditionProfile['settings']>)=>{if(!snapshot.ready)return Promise.resolve();snapshot={...snapshot,profile:{...snapshot.profile,settings:{...snapshot.profile.settings,...settings}}};return persist();},
     buy:(id:MetaUpgrade)=>{if(!snapshot.ready||snapshot.error)return Promise.resolve(false);
@@ -198,7 +209,7 @@ export const WORLD_ROUTES=[
 export type RouteId=typeof WORLD_ROUTES[number]['id'];
 export type WorldRoute=typeof WORLD_ROUTES[number];
 export type Journey={runId:string;routeId:RouteId;from:PlaceId;to:PlaceId};
-export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null};
+export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress};
 export const WORLD_START:PlaceId='burrow';
 export const freshWorld=():WorldProgress=>({version:1,at:WORLD_START,visited:[WORLD_START],completed:[],gameDays:0,journey:null});
 export const routeById=(id:unknown)=>WORLD_ROUTES.find(route=>route.id===id);
@@ -220,7 +231,7 @@ export function normalizeWorld(input:unknown,checkpointId?:string):WorldProgress
  const j=raw.journey,route=routeById(j?.routeId);
  const journey:Journey|null=j&&typeof j.runId==='string'&&j.runId===checkpointId&&j.runId.length<=100&&route?.playable&&j.from===at&&j.to===destination(at,route)
    ?{runId:j.runId,routeId:route.id,from:at,to:j.to}:null;
- return {version:1,at,visited,completed,gameDays,journey};
+ return {version:1,at,visited,completed,gameDays,journey,...(raw.hub?{hub:normalizeHub(raw.hub)}:{})};
 }
 export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string):WorldProgress|null {
  const route=routeById(routeId);
@@ -234,11 +245,62 @@ export function finishJourney(world:WorldProgress,runId:string,won:boolean):Worl
  if(!j||j.runId!==runId||!route?.playable||j.from!==world.at||destination(world.at,route)!==j.to)return world;
  if(!won)return {...world,journey:null};
  return {...world,at:j.to,visited:[...new Set([...world.visited,j.to])],
-   completed:[...new Set([...world.completed,j.routeId])],gameDays:Math.min(1000000,world.gameDays+route.days),journey:null};
+   completed:[...new Set([...world.completed,j.routeId])],gameDays:Math.min(1000000,world.gameDays+route.days),journey:null,
+   ...(j.to==='burrow'?{hub:{...normalizeHub(world.hub),position:[288,0,0] as HubPosition}}:{})};
 }
 /** Salt the deterministic board generator with the selected journey. */
 export function travelSeed(seed:number,id:RouteId):number {
  let n=seed>>>0;
  for(let i=0;i<id.length;i++)n=Math.imul(n^id.charCodeAt(i),16777619)>>>0;
  return n;
+}
+
+/** Local hub quest and position share the existing versioned profile and
+ * serialized write queue. These are game-only rewards, not tokens or cash. */
+export type HubPosition=[number,number,number];
+export const HUB_STATIONS=['market','workshop','records','training','care','tables','garden','store','makers','arrival','gate'] as const;
+export type HubStation=typeof HUB_STATIONS[number];
+export type HubProgress={position:HubPosition;stage:0|1|2|3;visited:HubStation[]};
+export type HubReply={message:string;stage:HubProgress['stage'];open?:'map'|'shop'};
+export function normalizeHub(input:unknown):HubProgress {
+ const p=input&&typeof input==='object'?input as Partial<HubProgress>:{};
+ const v=p.position;
+ const position:HubPosition=Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&Math.abs(v[0])<=293&&Math.abs(v[1])<=220&&v[2]>=0&&v[2]<=18
+  ?[v[0],v[1],v[2]]:[0,-9,0];
+ const stage=([0,1,2,3].includes(p.stage??-1)?p.stage:0) as HubProgress['stage'];
+ const visited=[...new Set(Array.isArray(p.visited)?p.visited.filter((s):s is HubStation=>(HUB_STATIONS as readonly unknown[]).includes(s)):[])];
+ return {position,stage,visited};
+}
+// Deliberately explicit proximity checks for local quest interactions. They
+// mirror the fixed, public station anchors in the hub layout.
+const HUB_POINTS:Record<HubStation,HubPosition>={market:[10,0,0],workshop:[-163,18,0],records:[62,28,0],training:[-153,-73,0],care:[-86,-56,0],tables:[-5,-58,0],garden:[0,135,12],store:[130,-40,0],makers:[-66,5,0],arrival:[225,0,0],gate:[288,0,0]};
+export function hubInteraction(profile:ExpeditionProfile,station:HubStation,position:HubPosition):{profile:ExpeditionProfile;reply:HubReply}{
+ const world=profile.world??freshWorld(),hub=normalizeHub(world.hub);
+ const deny=(message:string)=>({profile,reply:{message,stage:hub.stage}});
+ if(world.at!=='burrow'||world.journey||profile.checkpoint||!HUB_STATIONS.includes(station))return deny('Finish the current journey first.');
+ const point=HUB_POINTS[station];
+ if(!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||Math.hypot(position[0]-point[0],position[1]-point[1],2*(position[2]-point[2]))>7.05)return deny('Move closer to interact.');
+ const next=normalizeHub({...hub,position,visited:[...hub.visited,station]});
+ let message='Welcome to the Burrow.',open:HubReply['open'],reward=0;
+ switch(station){
+  case 'market':
+   if(next.stage===0){next.stage=1;message='SUPPLY RUN: Take the repair requisition to the workshop. Follow the gold objective west.';}
+   else if(next.stage===3)message='The repair delivery is logged. Thank you for helping the community.';
+   else message='The supply run is already in progress.';break;
+  case 'workshop':
+   if(next.stage===1){next.stage=2;message='Repair supplies checked. Carry the receipt to Records House.';}
+   else {message='The workshop is open for earned equipment upgrades.';open='shop';}break;
+  case 'records':
+   if(next.stage===2){next.stage=3;reward=18;message='SUPPLY RUN COMPLETE. Earned 18 gameplay coins. The East Gate is your next objective.';}
+   else message='Records House compares physical receipts and local records.';break;
+  case 'training':message='Practice route timing in Expedition. Steer early, leap onto raised trails, and burrow only through open soil.';break;
+  case 'care':message='The Care House serves travelers and neighbors. Rest before a difficult route.';break;
+  case 'tables':message='The Common House shares meals with visitors.';break;
+  case 'garden':message='The north terraces supply the market; stay on marked paths and protect the planted beds.';break;
+  case 'store':message='Supplies and earned coins support travel. Equipment upgrades are available at the workshop.';break;
+  case 'makers':message='The archive preserves discoveries and credited work.';break;
+  case 'arrival':message='The east vestibule is ahead. Only the public gate leads to the regional journeys.';break;
+  case 'gate':message='Choose a registered journey. The closed gate does not create an uncharted path.';open='map';break;
+ }
+ return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,hub:next}},reply:{message,stage:next.stage,...(open?{open}:{})}};
 }

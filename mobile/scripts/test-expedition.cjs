@@ -140,3 +140,17 @@ test('world travel and checkpoint persist atomically; a finished run banks arriv
  await store.finish(s);assert.equal(JSON.parse(raw).world.gameDays,2);
  store.dispose();
 });
+
+test('hub supply quest is ordered, proximity checked, durable and rewarded once',async()=>{
+ let raw=null;const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_k,value)=>{raw=value;}});await store.init();
+ assert.equal(store.interactHub('records',[62,28,0]).stage,0);await store.flush();
+ assert.equal(store.interactHub('market',[0,-50,0]).stage,0);
+ assert.equal(store.interactHub('market',[10,0,0]).stage,1);await store.flush();
+ assert.equal(store.interactHub('records',[62,28,0]).stage,1);await store.flush();
+ assert.equal(store.interactHub('workshop',[-163,18,0]).stage,2);await store.flush();
+ assert.equal(store.interactHub('records',[62,28,0]).stage,3);await store.flush();
+ assert.equal(JSON.parse(raw).coins,18);assert.equal(P.normalizeProfile(JSON.parse(raw)).world.hub.stage,3);
+ store.interactHub('records',[62,28,0]);await store.flush();assert.equal(JSON.parse(raw).coins,18);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ await store.saveHubPosition([0,-9,0]);await store.flush();assert.deepEqual(JSON.parse(raw).world.hub.position,[0,-9,0]);store.dispose();
+});

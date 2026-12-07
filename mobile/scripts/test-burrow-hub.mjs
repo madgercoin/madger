@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,pos} from '../public/blackroot/hub-layout.mjs';
+
+test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
+ assert.equal(CANON.landmarks.length,16);
+ assert.deepEqual(CANON.nodes.gate_inner,[288,0,0]);
+ assert.deepEqual(CANON.nodes.home_entry,[-80,-132,12]);
+ assert.deepEqual(CANON.crossings.map(c=>c.at),[[170,0,0],[0,62,0],[170,-90,0]]);
+ assert.equal(groundAt(294,0,0),null);
+ assert.equal(groundAt(-240,-95,0),null);
+ assert.equal(groundAt(170,-30,0),null);
+ assert.equal(groundAt(170,0,0),0);
+ assert.equal(groundAt(170,-90,0),0);
+ assert.equal(groundAt(0,62,0),0);
+ assert(!bridgeAt(170,-30));
+ assert.deepEqual(pos(spawnAt([999,999,0])),SPAWN);
+ assert.equal(groundAt(-120,-165,6),6);
+});
+test('movement accelerates, changes direction gradually, and stops without a lane snap',()=>{
+ const s=spawnAt(SPAWN);
+ for(let i=0;i<60;i++)stepHub(s,{x:1,n:0},1/120);
+ assert(s.x>0&&s.x<4);assert(s.vx>5);assert(s.heading<-.5);
+ const old=s.x;stepHub(s,{x:0,n:1},1/120);assert(s.x>=old);assert(s.vn<1);
+ for(let i=0;i<180;i++)stepHub(s,{x:0,n:0},1/120);
+ assert(Math.hypot(s.vx,s.vn)<.001);
+ const before=pos(s);stepHub(s,{x:1,n:0,sprint:true},2);assert.deepEqual(pos(s),before);
+});
+test('swept movement never leaves the road, crosses water outside bridges or penetrates the gate',()=>{
+ const s=spawnAt([288,0,0]);
+ for(let i=0;i<240;i++)stepHub(s,{x:1,n:0,sprint:true},1/120);
+ assert(s.x<293&&groundAt(s.x,s.n,s.h)!==null);
+ const bridge=spawnAt([164,0,0]);
+ for(let i=0;i<240;i++)stepHub(bridge,{x:1,n:0,sprint:true},1/120);
+ assert(bridge.x>176);
+ const approach=spawnAt([164,-90,0]);
+ for(let i=0;i<240;i++)stepHub(approach,{x:0,n:1,sprint:true},1/120);
+ assert(approach.n<-87);
+});
+test('stations are public-reachable and only nearby, matching elevations can interact',()=>{
+ for(const st of STATIONS){assert.notEqual(groundAt(...st.at),null,st.id);assert.equal(nearestStation(spawnAt(st.at))?.id,st.id);}
+ assert.equal(nearestStation(spawnAt([132,0,0])),null);
+ assert.deepEqual([0,1,2,3].map(objectiveFor),['market','workshop','records','gate']);
+});
+test('fixed substeps make the same input consistent on different displays',()=>{
+ const a=spawnAt(SPAWN),b=spawnAt(SPAWN);
+ for(let i=0;i<30;i++)stepHub(a,{x:.3,n:.4},1/30);
+ for(let i=0;i<120;i++)stepHub(b,{x:.3,n:.4},1/120);
+ assert(Math.hypot(a.x-b.x,a.n-b.n)<1e-6);
+});

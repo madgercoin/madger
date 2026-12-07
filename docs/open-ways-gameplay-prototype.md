@@ -13,3 +13,7 @@ Run all existing tests, typechecking, native WebView and browser playthrough, ac
 
 ## Next increment
 Recreate the freely navigable Burrow hub against World Bible 2.1 geometry, including the east public gate. Build unique approaches and playable interiors for Latchford and Stonewake, route-specific monsters and wildlife, civilian allies, enemy factions, rescue encounters and optional exploration. Do not invent intermediate canonical roads from schematic connections. Snow White remains a non-speaking dog in story canon; existing offensive gameplay role, Gorilla White defensive role and Madger Bot electronic support are retained. Implement remaining modes against route constraints and measured habitat blueprints.
+
+
+## Burrow surface simulation
+The public-circulation hub uses the Bible source coordinates and BP-00/BP-17–20 crossing and threshold constraints. All 16 landmarks remain fixed; three crossings only. Private relay, spring inspection and reserved doors are not public walkways. A local supply quest is a game prototype, not a newly dated episode: the player accepts the requisition at the market, carries it to the workshop and files the receipt at Records House. Reward and visited stations are serialized with the existing game profile. Continuous movement and collision tests are included. Building interiors, underground districts and full story scenes require later authored assets.

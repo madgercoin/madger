@@ -1,0 +1,867 @@
+/** Geometry transcribed from MADGER World Bible v1.0.0 and the Burrow
+ * Blueprint Atlas BP-00, BP-17–20. The closed west emergency door, southeast
+ * service threshold, spring inspection and private relay paths are excluded
+ * from playable public circulation. Coordinates are metres east/north/up.
+ * This is an exterior/public-circulation prototype, not a new canon floor plan.
+ */
+export const CANON={
+ "nodes": {
+  "sunwell": [
+   0,
+   0,
+   0
+  ],
+  "market_e": [
+   45,
+   0,
+   0
+  ],
+  "lane_e": [
+   132,
+   0,
+   0
+  ],
+  "bridge_w": [
+   164,
+   0,
+   0
+  ],
+  "bridge_e": [
+   176,
+   0,
+   0
+  ],
+  "arrival": [
+   225,
+   0,
+   0
+  ],
+  "gate_mouth": [
+   270,
+   0,
+   0
+  ],
+  "gate_inner": [
+   288,
+   0,
+   0
+  ],
+  "relay_walk": [
+   270,
+   -26,
+   0
+  ],
+  "relay_cabinet": [
+   282,
+   -6,
+   0
+  ],
+  "south_w": [
+   140,
+   -90,
+   0
+  ],
+  "south_cross_w": [
+   164,
+   -90,
+   0
+  ],
+  "south_cross_e": [
+   176,
+   -90,
+   0
+  ],
+  "south_e": [
+   202,
+   -90,
+   0
+  ],
+  "tables": [
+   -5,
+   -58,
+   0
+  ],
+  "care": [
+   -86,
+   -56,
+   0
+  ],
+  "home_low": [
+   -30,
+   -100,
+   0
+  ],
+  "home_ramp_a": [
+   -120,
+   -90,
+   0
+  ],
+  "home_ramp_b": [
+   -120,
+   -165,
+   6
+  ],
+  "home_ramp_c": [
+   -30,
+   -165,
+   12
+  ],
+  "home_entry": [
+   -80,
+   -132,
+   12
+  ],
+  "home_upper": [
+   -120,
+   -177,
+   18
+  ],
+  "workshop": [
+   -163,
+   18,
+   0
+  ],
+  "works_junction": [
+   -120,
+   0,
+   0
+  ],
+  "waterhouse": [
+   -185,
+   50,
+   0
+  ],
+  "training": [
+   -153,
+   -73,
+   0
+  ],
+  "makers": [
+   -66,
+   5,
+   0
+  ],
+  "records": [
+   62,
+   28,
+   0
+  ],
+  "store": [
+   130,
+   -40,
+   0
+  ],
+  "garden_lower": [
+   0,
+   55,
+   0
+  ],
+  "garden_cross": [
+   0,
+   62,
+   0
+  ],
+  "garden_base": [
+   0,
+   80,
+   0
+  ],
+  "garden_entry": [
+   0,
+   105,
+   6
+  ],
+  "garden_mid": [
+   0,
+   135,
+   12
+  ],
+  "garden_upper": [
+   0,
+   165,
+   18
+  ],
+  "garden_ramp_a": [
+   -90,
+   70,
+   0
+  ],
+  "garden_ramp_b": [
+   -200,
+   80,
+   6
+  ],
+  "garden_ramp_c": [
+   -100,
+   110,
+   12
+  ],
+  "spring": [
+   -160,
+   138,
+   18
+  ],
+  "garden_ramp_d": [
+   -200,
+   130,
+   18
+  ],
+  "service_culvert": [
+   210,
+   -145,
+   -3
+  ],
+  "emergency_door": [
+   -240,
+   -95,
+   0
+  ]
+ },
+ "landmarks": [
+  {
+   "id": "BRW-01",
+   "name": "Sunwell Market",
+   "at": [
+    0,
+    0,
+    0
+   ],
+   "size": [
+    84,
+    64
+   ]
+  },
+  {
+   "id": "BRW-02",
+   "name": "Common House & Tables",
+   "at": [
+    -5,
+    -58,
+    0
+   ],
+   "size": [
+    50,
+    28
+   ]
+  },
+  {
+   "id": "BRW-03",
+   "name": "Hearth Terraces",
+   "at": [
+    -30,
+    -132,
+    12
+   ],
+   "size": [
+    140,
+    52
+   ]
+  },
+  {
+   "id": "BRW-04",
+   "name": "Garden Terraces",
+   "at": [
+    0,
+    135,
+    12
+   ],
+   "size": [
+    160,
+    62
+   ]
+  },
+  {
+   "id": "BRW-05",
+   "name": "Spring House",
+   "at": [
+    -160,
+    150,
+    18
+   ],
+   "size": [
+    32,
+    24
+   ]
+  },
+  {
+   "id": "BRW-06",
+   "name": "Waterhouse",
+   "at": [
+    -185,
+    65,
+    0
+   ],
+   "size": [
+    40,
+    30
+   ]
+  },
+  {
+   "id": "BRW-07",
+   "name": "Gorilla White's Workshop",
+   "at": [
+    -185,
+    18,
+    0
+   ],
+   "size": [
+    44,
+    30
+   ]
+  },
+  {
+   "id": "BRW-08",
+   "name": "Training Court",
+   "at": [
+    -182,
+    -73,
+    0
+   ],
+   "size": [
+    58,
+    42
+   ]
+  },
+  {
+   "id": "BRW-09",
+   "name": "Records House",
+   "at": [
+    62,
+    42,
+    0
+   ],
+   "size": [
+    38,
+    28
+   ]
+  },
+  {
+   "id": "BRW-10",
+   "name": "Storehouse & Trading Court",
+   "at": [
+    104,
+    -40,
+    0
+   ],
+   "size": [
+    52,
+    38
+   ]
+  },
+  {
+   "id": "BRW-11",
+   "name": "Care House",
+   "at": [
+    -86,
+    -68,
+    0
+   ],
+   "size": [
+    30,
+    24
+   ]
+  },
+  {
+   "id": "BRW-12",
+   "name": "East Bridge",
+   "at": [
+    170,
+    0,
+    0
+   ],
+   "size": [
+    12,
+    4.5
+   ]
+  },
+  {
+   "id": "BRW-13",
+   "name": "Inner Arrival Court",
+   "at": [
+    225,
+    0,
+    0
+   ],
+   "size": [
+    72,
+    52
+   ]
+  },
+  {
+   "id": "BRW-14",
+   "name": "East Gate",
+   "at": [
+    282,
+    0,
+    0
+   ],
+   "size": [
+    24,
+    18
+   ]
+  },
+  {
+   "id": "BRW-15",
+   "name": "Service Walk & Gate Relay",
+   "at": [
+    270,
+    -26,
+    0
+   ],
+   "size": [
+    34,
+    14
+   ]
+  },
+  {
+   "id": "BRW-16",
+   "name": "Makers' Room & Archive",
+   "at": [
+    -66,
+    16,
+    0
+   ],
+   "size": [
+    38,
+    22
+   ]
+  }
+ ],
+ "routes": [
+  {
+   "a": "sunwell",
+   "b": "market_e",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "market_e",
+   "b": "lane_e",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "lane_e",
+   "b": "bridge_w",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "bridge_w",
+   "b": "bridge_e",
+   "width": 4.5,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "bridge_e",
+   "b": "arrival",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "arrival",
+   "b": "gate_mouth",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "gate_mouth",
+   "b": "gate_inner",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "lane_e",
+   "b": "south_w",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "south_w",
+   "b": "south_cross_w",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "south_cross_w",
+   "b": "south_cross_e",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "south_cross_e",
+   "b": "south_e",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "south_e",
+   "b": "arrival",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "sunwell",
+   "b": "tables",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "tables",
+   "b": "care",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "tables",
+   "b": "home_low",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "home_low",
+   "b": "home_ramp_a",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "home_ramp_a",
+   "b": "home_ramp_b",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "home_ramp_b",
+   "b": "home_ramp_c",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "home_ramp_c",
+   "b": "home_entry",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "sunwell",
+   "b": "works_junction",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "works_junction",
+   "b": "workshop",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "workshop",
+   "b": "waterhouse",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "works_junction",
+   "b": "training",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "training",
+   "b": "care",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "training",
+   "b": "home_ramp_a",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "sunwell",
+   "b": "makers",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "market_e",
+   "b": "records",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "lane_e",
+   "b": "store",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "store",
+   "b": "tables",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "sunwell",
+   "b": "garden_lower",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_lower",
+   "b": "garden_cross",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_cross",
+   "b": "garden_base",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_base",
+   "b": "garden_ramp_a",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_ramp_a",
+   "b": "garden_ramp_b",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_ramp_b",
+   "b": "garden_ramp_c",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_ramp_c",
+   "b": "garden_mid",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_ramp_c",
+   "b": "garden_ramp_d",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "home_ramp_c",
+   "b": "home_upper",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_ramp_d",
+   "b": "garden_upper",
+   "width": 4,
+   "mode": "walk_cart"
+  },
+  {
+   "a": "garden_mid",
+   "b": "garden_upper",
+   "width": 3,
+   "mode": "stairs"
+  },
+  {
+   "a": "garden_base",
+   "b": "garden_entry",
+   "width": 3,
+   "mode": "stairs"
+  },
+  {
+   "a": "garden_entry",
+   "b": "garden_mid",
+   "width": 3,
+   "mode": "stairs"
+  },
+  {
+   "a": "home_low",
+   "b": "home_entry",
+   "width": 3,
+   "mode": "stairs"
+  }
+ ],
+ "water": [
+  [
+   -161,
+   65,
+   -1
+  ],
+  [
+   -160,
+   30,
+   -1.2
+  ],
+  [
+   -95,
+   40,
+   -1.4
+  ],
+  [
+   0,
+   62,
+   -1.6
+  ],
+  [
+   100,
+   62,
+   -1.8
+  ],
+  [
+   170,
+   45,
+   -2
+  ],
+  [
+   170,
+   0,
+   -2.2
+  ],
+  [
+   170,
+   -90,
+   -2.5
+  ],
+  [
+   160,
+   -125,
+   -2.8
+  ],
+  [
+   210,
+   -145,
+   -3
+  ]
+ ],
+ "crossings": [
+  {
+   "id": "BRW-C01",
+   "at": [
+    170,
+    0,
+    0
+   ],
+   "span": 12,
+   "width": 4.5
+  },
+  {
+   "id": "BRW-C02",
+   "at": [
+    0,
+    62,
+    0
+   ],
+   "span": 12,
+   "width": 4
+  },
+  {
+   "id": "BRW-C03",
+   "at": [
+    170,
+    -90,
+    0
+   ],
+   "span": 12,
+   "width": 4
+  }
+ ]
+};
+export const STATIONS=[
+ {id:'market',name:'Sunwell Market',role:'Market steward',at:[10,0,0]},
+ {id:'workshop',name:'Gorilla White’s Workshop',role:'Workshop artisan',at:CANON.nodes.workshop},
+ {id:'records',name:'Records House',role:'Records clerk',at:CANON.nodes.records},
+ {id:'training',name:'Training Court',role:'Training guide',at:CANON.nodes.training},
+ {id:'care',name:'Care House',role:'Care attendant',at:CANON.nodes.care},
+ {id:'tables',name:'Common House & Tables',role:'Kitchen keeper',at:CANON.nodes.tables},
+ {id:'garden',name:'Garden Terraces',role:'Gardener',at:CANON.nodes.garden_mid},
+ {id:'store',name:'Trading Court',role:'Storekeeper',at:CANON.nodes.store},
+ {id:'makers',name:'Makers’ Room',role:'Archive keeper',at:CANON.nodes.makers},
+ {id:'arrival',name:'Inner Arrival Court',role:'Travel steward',at:CANON.nodes.arrival},
+ {id:'gate',name:'East Gate',role:'Gate keeper',at:CANON.nodes.gate_inner},
+];
+export const PUBLIC_COURTS=[
+ {id:'BRW-01',x:0,n:0,h:0,w:84,d:64},
+ {id:'BRW-13',x:225,n:0,h:0,w:72,d:52},
+];
+// Prototype movable market stalls use identical visible and collision bounds.
+export const STALLS=[[-29,20,7,4],[-17,25,7,4],[-5,25,7,4],[7,25,7,4],[19,25,7,4],[31,20,7,4],[-30,-20,7,4],[28,-20,7,4]];
+export const SPAWN=[0,-9,0];
+export const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const EPS=1e-8;
+export const dist2=(x,n,a)=>Math.hypot(x-a[0],n-a[1]);
+function project(x,n,a,b){
+ const dx=b[0]-a[0],dn=b[1]-a[1],t=clamp(((x-a[0])*dx+(n-a[1])*dn)/(dx*dx+dn*dn||1),0,1);
+ return {d:Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t),h:a[2]+(b[2]-a[2])*t,t};
+}
+export function waterAt(x,n){
+ let nearest={d:Infinity,h:-3};
+ for(let i=1;i<CANON.water.length;i++){const p=project(x,n,CANON.water[i-1],CANON.water[i]);if(p.d<nearest.d)nearest=p;}
+ return nearest;
+}
+export function bridgeAt(x,n,margin=0){
+ return CANON.crossings.some(c=>{
+  const [cx,cn]=c.at,ns=c.id==='BRW-C02';
+  return Math.abs(x-cx)<=(ns?c.width/2-margin:c.span/2+.1)&&Math.abs(n-cn)<=(ns?c.span/2+.1:c.width/2-margin);
+ });
+}
+/** Never accept a fourth crossing, wall shortcut, private gate relay or
+ * external threshold. Elevation comes from the closest reachable road surface. */
+export function groundAt(x,n,previousHeight=0,margin=.37){
+ if(![x,n,previousHeight].every(Number.isFinite)||x>292.7||x*x/90000+n*n/48400>1)return null;
+ if(waterAt(x,n).d<3+margin&&!bridgeAt(x,n,margin))return null;
+ if(Math.hypot(x,n)<4+margin)return null;
+ if(STALLS.some(([sx,sn,w,d])=>Math.abs(x-sx)<w/2+margin&&Math.abs(n-sn)<d/2+margin))return null;
+ let best=null,cost=Infinity;
+ const offer=(h,d)=>{const c=Math.abs(h-previousHeight)*4+d*.04;if(c<cost){best=h;cost=c;}};
+ for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin)offer(c.h,0);
+ for(const e of CANON.routes){
+  const p=project(x,n,CANON.nodes[e.a],CANON.nodes[e.b]);
+  if(p.d<=e.width/2-margin)offer(p.h,p.d);
+ }
+ // An overlapping upper path is not a teleport elevator.
+ return best!==null&&Math.abs(best-previousHeight)<1.1?best:null;
+}
+export function spawnAt(position){
+ const p=Array.isArray(position)&&position.length===3&&position.every(Number.isFinite)?position:SPAWN;
+ const h=groundAt(p[0],p[1],p[2]);
+ const v=h===null?SPAWN:[p[0],p[1],h];
+ return {x:v[0],n:v[1],h:v[2],vx:0,vn:0,heading:0,distance:0,clock:0};
+}
+export const pos=s=>[s.x,s.n,s.h];
+const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+/** Continuous 360° locomotion on the public surface, no lane snaps. Swept
+ * substeps and wall sliding prevent fast devices crossing closed geometry. */
+export function stepHub(s,input,seconds){
+ if(!Number.isFinite(seconds)||seconds<=0||seconds>.25)return s;
+ const x=Number.isFinite(input?.x)?input.x:0,n=Number.isFinite(input?.n)?input.n:0;
+ const strength=Math.min(1,Math.hypot(x,n)),norm=Math.max(1,Math.hypot(x,n));
+ const speed=input?.sprint?14:7.2;
+ let left=seconds;
+ while(left>EPS){
+  const dt=Math.min(1/120,left);left-=dt;s.clock+=dt;
+  const alpha=1-Math.exp(-dt*(strength?7:13));
+  s.vx+=(x/norm*speed-s.vx)*alpha;s.vn+=(n/norm*speed-s.vn)*alpha;
+  const oldX=s.x,oldN=s.n,tx=s.x+s.vx*dt,tn=s.n+s.vn*dt;
+  const full=groundAt(tx,tn,s.h);
+  if(full!==null){s.x=tx;s.n=tn;s.h=full;}
+  else{
+   const hx=groundAt(tx,s.n,s.h);if(hx!==null){s.x=tx;s.h=hx;}else s.vx=0;
+   const hn=groundAt(s.x,tn,s.h);if(hn!==null){s.n=tn;s.h=hn;}else s.vn=0;
+  }
+  const dx=s.x-oldX,dn=s.n-oldN,walked=Math.hypot(dx,dn);s.distance+=walked;
+  if(walked>.0001){const target=-Math.atan2(dx,dn);s.heading=wrap(s.heading+wrap(target-s.heading)*(1-Math.exp(-dt*11)));}
+ }
+ return s;
+}
+export function nearestStation(s,radius=7){
+ let chosen=null,best=radius;
+ for(const a of STATIONS){const d=Math.hypot(s.x-a.at[0],s.n-a.at[1],(s.h-a.at[2])*2);if(d<=best){best=d;chosen=a;}}
+ return chosen;
+}
+export const objectiveFor=stage=>['market','workshop','records'][stage]??'gate';
