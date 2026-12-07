@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-06T17:22:05.135Z",
-  "previousGeneratedAt": "2026-12-05T17:23:13.812Z",
+  "generatedAt": "2026-12-07T22:01:28.608Z",
+  "previousGeneratedAt": "2026-12-06T17:22:05.135Z",
   "window": {
-    "start": "2026-11-06T17:22:05.135Z",
-    "end": "2026-12-06T17:22:05.135Z"
+    "start": "2026-11-07T22:01:28.608Z",
+    "end": "2026-12-07T22:01:28.608Z"
   },
   "organization": {
     "id": "6a67aceacff325d8d2d231e9",
@@ -34,9 +34,9 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-06T14:12:46.448Z",
+      "metricsUpdatedAt": "2026-12-07T13:12:56.751Z",
       "metrics": {
-        "postCount": 10,
+        "postCount": 9,
         "reactions": 0,
         "comments": 0,
         "engagementRate": 0,
@@ -57,17 +57,17 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-06T05:27:51.751Z",
+      "metricsUpdatedAt": "2026-12-07T18:46:13.781Z",
       "metrics": {
-        "postCount": 10,
-        "reactions": 19,
+        "postCount": 9,
+        "reactions": 16,
         "comments": 3,
-        "engagementRate": 44,
-        "views": 103,
+        "engagementRate": 43.18,
+        "views": 91,
         "shares": 0,
         "saves": 0,
         "follows": 0,
-        "reach": 50,
+        "reach": 44,
         "totalTimeWatched": 0,
         "averageTimeWatched": 0
       },
@@ -83,9 +83,9 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-05T18:50:14.548Z",
+      "metricsUpdatedAt": "2026-12-07T16:52:36.891Z",
       "metrics": {
-        "postCount": 10,
+        "postCount": 9,
         "reactions": 1,
         "comments": 0,
         "engagementRate": 0.08,
@@ -93,7 +93,7 @@
         "shares": 0,
         "reach": 1205,
         "totalTimeWatched": 28.15,
-        "averageTimeWatched": 1.19
+        "averageTimeWatched": 1.32
       },
       "requiresCommunityReview": false
     }
