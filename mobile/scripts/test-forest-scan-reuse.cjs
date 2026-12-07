@@ -86,11 +86,11 @@ function scanFixture(){return fixturePromise??=(async()=>{
  const T=await import(pathToFileURL(path.join(root,'vendor/build/three.module.js')).href);
  const {mergeGeometries}=await import(pathToFileURL(path.join(root,'vendor/examples/jsm/utils/BufferGeometryUtils.js')).href);
  const clusterBody=source.slice(source.indexOf('function clusterScan('),source.indexOf('\nlet bridge;'));
- const clusterScan=new Function('T',clusterBody+'\nreturn clusterScan;')(T);
+ const {clusterScan,compactSolidScan}=new Function('T',clusterBody+'\nreturn {clusterScan,compactSolidScan};')(T);
  const assetBegin=source.indexOf('    for(const {id,model} of models) {'),assetEnd=source.indexOf('    // Project unchanged',assetBegin);
  assert(assetBegin>=0&&assetEnd>assetBegin);
- const assetLoop=new Function('T','models','clusterScan','mergeGeometries',source.slice(assetBegin,assetEnd));
- const execute=models=>{const renderer={scene:new T.Scene(),scanBatches:[]};assetLoop.call(renderer,T,models,clusterScan,mergeGeometries);return renderer.scanBatches;};
+ const assetLoop=new Function('T','models','clusterScan','mergeGeometries','compactSolidScan',source.slice(assetBegin,assetEnd));
+ const execute=models=>{const renderer={scene:new T.Scene(),scanBatches:[]};assetLoop.call(renderer,T,models,clusterScan,mergeGeometries,compactSolidScan);return renderer.scanBatches;};
  // The pre-batching pipeline is intentionally independent from assetLoop.
  function unmerged(models){
   const result=[];
@@ -447,5 +447,38 @@ test('frozen authored routes are pixel-identical to the pinned renderer', {
   if(browser)await browser.close();
   if(server?.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   fs.rmSync(temporary,{recursive:true,force:true});
+ }
+});
+
+test('minimum scenery budget retains scanned roots while culling only offscreen instances',async()=>{
+ const T=await import(pathToFileURL(path.join(__dirname,'../public/blackroot/vendor/build/three.module.js')).href);
+ const method=source.slice(source.indexOf('  cullOffscreenScans(){'),source.indexOf('  dispose(){if(this.dead)return;'));
+ assert(method.startsWith('  cullOffscreenScans(){'));
+ const cull=new Function('return ({'+method+'}).cullOffscreenScans')();
+ const camera=new T.PerspectiveCamera(60,1,.1,100);camera.lookAt(0,0,-1);
+ const geometry=new T.BoxGeometry(1,1,1);geometry.computeBoundingSphere();
+ const mesh=new T.InstancedMesh(geometry,new T.MeshBasicMaterial(),4);
+ function restore(){mesh.count=4;for(const [i,x,z] of [[0,0,-5],[1,20,-5],[2,0,-8],[3,0,5]])mesh.setMatrixAt(i,new T.Matrix4().makeTranslation(x,0,z));}
+ const renderer={budget:{scenery:0},camera,scanViewProjection:new T.Matrix4(),scanFrustum:new T.Frustum(),scanWorldSphere:new T.Sphere(),scanInstanceMatrix:new T.Matrix4(),sun:{castShadow:false},scanBatches:[{mesh,fullGeometry:geometry}],stats:{}};
+ restore();cull.call(renderer);assert.equal(mesh.count,2);assert.equal(renderer.stats.culledScanInstances,2);
+ assert.equal(renderer.stats.culledScanTriangles,24);assert.equal(mesh.instanceMatrix.array[30],-8);assert.equal(geometry.attributes.position.count,24);
+ restore();renderer.budget.scenery=1;cull.call(renderer);assert.equal(mesh.count,4);assert.equal(renderer.stats.culledScanTriangles,0);
+ restore();renderer.budget.scenery=0;renderer.sun.castShadow=true;mesh.castShadow=true;cull.call(renderer);assert.equal(mesh.count,4);
+ restore();renderer.sun.castShadow=false;camera.lookAt(20,0,-5);cull.call(renderer);assert.equal(mesh.count,1);assert.equal(mesh.instanceMatrix.array[12],20);
+});
+test('minimum scenery budget retains scanned roots with effective shipped opaque LODs',async()=>{
+ const {execute,models}=await scanFixture(),batches=execute(models);
+ const roots=batches.filter(b=>b.id==='root_cluster_01'),trees=batches.filter(b=>b.id==='island_tree_02');
+ assert.equal(roots.length,1);assert.equal(triangleCount(roots[0].fullGeometry),12359);
+ assert(roots[0].compactGeometry,'Root LOD must actually meet reduction threshold');
+ assert(trees.some(b=>b.compactGeometry),'At least one opaque tree primitive must have effective LOD');
+ for(const batch of batches){
+  assert.equal(batch.mesh.geometry,batch.fullGeometry);
+  if(batch.mesh.material.alphaTest>0)assert.equal(batch.compactGeometry,null,'Never simplify cutout foliage');
+  if(batch.compactGeometry){
+   const full=triangleCount(batch.fullGeometry),compact=triangleCount(batch.compactGeometry);
+   assert(compact>=full*.15&&compact<=full*.8);
+   console.log(JSON.stringify({id:batch.id,full,compact,originalRetained:true}));
+  }
  }
 });

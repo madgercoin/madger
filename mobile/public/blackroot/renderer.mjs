@@ -56,9 +56,9 @@ function clusterScan(source,cell,preserveSeams=false) {
     // Adaptive solid-scan LOD must not weld opposing surfaces or UV islands.
     if(preserveSeams)key+=':'+[
       normals.getX(i),normals.getY(i),normals.getZ(i)
-    ].map(v=>Math.round(v*3)).join(',')+':'+[
+    ].map(v=>Math.round(v*2)).join(',')+':'+[
       uvs?.getX(i)||0,uvs?.getY(i)||0
-    ].map(v=>Math.round(v*12)).join(',');
+    ].map(v=>Math.round(v*6)).join(',');
     if(!cells.has(key)){cells.set(key,p.length/3);p.push(positions.getX(i),positions.getY(i),positions.getZ(i));n.push(normals.getX(i),normals.getY(i),normals.getZ(i));uv.push(uvs?.getX(i)||0,uvs?.getY(i)||0);}
     remap[i]=cells.get(key);
   }
@@ -70,7 +70,7 @@ function clusterScan(source,cell,preserveSeams=false) {
 // solids are eligible; foliage cards, character rigs and authored landmarks
 // retain their exact geometry. Build both buffers before the player can run.
 function compactSolidScan(id,geometry,material){
-  if(!['root_cluster_01','rock_face_02','rock_moss_set_01','dead_tree_trunk'].includes(id)
+  if(!['root_cluster_01','rock_face_02','rock_moss_set_01','dead_tree_trunk','island_tree_02'].includes(id)
     ||Array.isArray(material)||material.transparent||material.alphaTest>0
     ||geometry.groups.length||geometry.drawRange.start!==0||geometry.drawRange.count!==Infinity
     ||Object.keys(geometry.attributes).some(key=>!['position','normal','uv'].includes(key))
@@ -79,7 +79,7 @@ function compactSolidScan(id,geometry,material){
   const triangleCount=g=>(g.index?.count??g.attributes.position.count)/3;
   const original=triangleCount(geometry);
   if(original<6000)return null;
-  const compact=clusterScan(geometry.clone(),id==='root_cluster_01'?.065:.085,true);
+  const compact=clusterScan(geometry.clone(),id==='root_cluster_01'?.065:id==='island_tree_02'?.12:.085,true);
   const reduced=triangleCount(compact);
   if(reduced<original*.15||reduced>original*.8){compact.dispose();return null;}
   return compact;
@@ -109,6 +109,8 @@ class ForestRenderer {
     this.scene.add(this.sun,this.sun.target);
     this.fill=new T.PointLight('#ffb257',13,15,2);this.fill.position.set(0,3,1);this.scene.add(this.fill);
     this.batches=new Map();this.geometries=new Map();this.materials=new Map();this.scanBatches=[];
+    this.scanFrustum=new T.Frustum();this.scanViewProjection=new T.Matrix4();
+    this.scanInstanceMatrix=new T.Matrix4();this.scanWorldSphere=new T.Sphere();
     this.travel={value:0};this.temp=new T.Matrix4();this.tint=new T.Color();this.stats={};
     this.run=null;this.dead=false;this.textures=[];this.quality=1;this.budget={scenery:this.mobileViewport?1:2,scale:1,fastFrames:0};this.sceneryQuality=this.mobileViewport?.7:1;
     // Mobile viewport retains native-resolution UI and near-native 3D detail.
@@ -197,6 +199,7 @@ class ForestRenderer {
         for(const geometry of combined){
           const mesh=new T.InstancedMesh(geometry,material,['fern_02','grass_medium_02'].includes(id)?96:32);mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
           mesh.castShadow=id==='island_tree_02'&&!foliageCutout;mesh.receiveShadow=true;mesh.frustumCulled=false;mesh.count=0;
+          geometry.computeBoundingSphere();
           this.scene.add(mesh);this.scanBatches.push({id,mesh,fullGeometry:geometry,
             compactGeometry:compactSolidScan(id,geometry,material),
             sourceMeshCount:combined.length===1?geometries.length:1});
@@ -656,7 +659,7 @@ class ForestRenderer {
       if(geometry===batch.compactGeometry)compactScans++;
     }
     this.stats.compactScanBatches=compactScans;
-    const sceneryStart=performance.now();this.scans(travel);
+    const sceneryStart=performance.now();this.scans(travel);this.cullOffscreenScans();
     // Blend light and fog as the terrain changes, without extra render passes.
     const lights=[this.hemi.intensity,this.sun.intensity,this.fill.intensity,this.scene.environmentIntensity,this.scene.fog.density,this.gpu.toneMappingExposure];
     if(!active||!this.lightState||this.lightState.id!==run.id)this.lightState={id:run?.id,values:lights,fog:this.scene.fog.color.clone(),fill:this.fill.color.clone()};
@@ -692,8 +695,38 @@ class ForestRenderer {
     this.stats.backgroundLandforms=this.backdrop.stats.landforms;
     this.stats.animatedSky=this.backdrop.stats.skyAnimated;
     this.stats.skyVisible=this.backdrop.stats.skyVisible;
-    if(typeof window!=='undefined')window.madgerForestDiagnostics={photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.quality,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.terrainBiome,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
+    if(typeof window!=='undefined')window.madgerForestDiagnostics={compactScanBatches:this.stats.compactScanBatches,culledScanInstances:this.stats.culledScanInstances,culledScanTriangles:this.stats.culledScanTriangles,photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.quality,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.terrainBiome,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
     if(!this.logged){this.logged=true;console.info('MADGER_FOREST_RENDER',JSON.stringify(this.stats));}
+  }
+  cullOffscreenScans(){
+    // The scan batches are instanced and intentionally disable whole-mesh
+    // frustum culling. At minimum quality, omit individually invisible
+    // instances instead. Full-resolution geometry bounds cover both LODs;
+    // leave a small world-space margin and preserve all shadow casters.
+    let culled=0,triangles=0;
+    if(this.budget.scenery===0){
+      this.camera.updateMatrixWorld();
+      this.scanViewProjection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
+      this.scanFrustum.setFromProjectionMatrix(this.scanViewProjection);
+      for(const {mesh,fullGeometry} of this.scanBatches){
+        if((this.sun.castShadow&&mesh.castShadow)||!mesh.count||!fullGeometry.boundingSphere)continue;
+        const previous=mesh.count;let kept=0;
+        for(let i=0;i<previous;i++){
+          mesh.getMatrixAt(i,this.scanInstanceMatrix);
+          this.scanWorldSphere.copy(fullGeometry.boundingSphere).applyMatrix4(this.scanInstanceMatrix);
+          this.scanWorldSphere.radius+=.35;
+          if(!this.scanFrustum.intersectsSphere(this.scanWorldSphere))continue;
+          if(kept!==i)mesh.setMatrixAt(kept,this.scanInstanceMatrix);
+          kept++;
+        }
+        if(kept===previous)continue;
+        const removed=previous-kept;culled+=removed;
+        triangles+=removed*(mesh.geometry.index?.count??mesh.geometry.attributes.position.count)/3;
+        mesh.count=kept;mesh.instanceMatrix.clearUpdateRanges();
+        if(kept){mesh.instanceMatrix.addUpdateRange(0,kept*16);mesh.instanceMatrix.needsUpdate=true;}
+      }
+    }
+    this.stats.culledScanInstances=culled;this.stats.culledScanTriangles=triangles;
   }
   dispose(){if(this.dead)return;this.dead=true;this.cavernVault?.dispose();this.ruins?.dispose();this.backdrop?.dispose();for(const b of this.batches.values())b.mesh.dispose();for(const {mesh,fullGeometry,compactGeometry} of this.scanBatches){fullGeometry.dispose();compactGeometry?.dispose();for(const value of Object.values(mesh.material))if(value?.isTexture)value.dispose();mesh.material.dispose();mesh.dispose();}for(const object of [this.terrain,this.trees,this.shafts]){object?.geometry.dispose();object?.material.dispose();}for(const g of this.geometries.values())g.dispose();for(const m of this.materials.values())m.dispose();for(const t of this.textures)t.dispose();for(const url of this.assetUrls?.values()||[])URL.revokeObjectURL(url);this.environment?.dispose();this.gpu.dispose();}
 }
