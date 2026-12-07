@@ -65,7 +65,7 @@ export function WorldMap({world,disabled,onClose,onDepart}:{world:WorldProgress;
  </View>;
 }
 const styles=StyleSheet.create({
- overlay:{...StyleSheet.absoluteFillObject,backgroundColor:'#04110FED',zIndex:20},
+ overlay:{position:'absolute',top:0,bottom:0,left:0,right:0,backgroundColor:'#04110FED',zIndex:20},
  scroll:{flexGrow:1,justifyContent:'center',alignItems:'center',padding:16,paddingBottom:32},
  panel:{width:'100%',maxWidth:620,gap:12,padding:16,borderColor:'#5D8B75',borderWidth:1,borderRadius:18,backgroundColor:'#0B241C'},
  kicker:{fontSize:11,fontWeight:'900',letterSpacing:2,color:GOLD},title:{fontSize:29,fontWeight:'800',color:CREAM},
