@@ -482,3 +482,34 @@ test('minimum scenery budget retains scanned roots with effective shipped opaque
   }
  }
 });
+
+test('mobile rescue reduces costly distant forest canopy without changing near trees or ruin landmarks',()=>{
+  let baseTotal=0,rescueTotal=0;
+  for(let travel=0;travel<144;travel+=.5){
+    const base=scene(.44,0),rescue=scene(.44,0);
+    rescue.budget.pressureScale=.72;
+    run(optimized,base,travel,false,false,10);
+    run(optimized,rescue,travel,false,false,10);
+    const getTrees=target=>{
+      const {mesh}=target.scanBatches.find(v=>v.id==='island_tree_02');
+      return Array.from({length:mesh.count},(_,i)=>Array.from(mesh.instanceMatrix.array.slice(i*16,i*16+16)));
+    };
+    const a=getTrees(base),b=getTrees(rescue);
+    assert(b.length<=a.length);
+    assert(b.length>0,'rescue removed all canopy at '+travel);
+    const near=rows=>rows.filter(v=>v[2]>=-24);
+    assert.deepEqual(near(b),near(a),'near canopy changed at '+travel);
+    for(const v of b)assert(a.some(w=>w[2]===v[2]&&w[0]===v[0]),'relocated tree');
+    baseTotal+=a.length;rescueTotal+=b.length;
+    for(const [i,batch] of rescue.scanBatches.entries()){
+      if(batch.id==='island_tree_02')continue;
+      const orig=base.scanBatches[i].mesh;
+      assert.equal(batch.mesh.count,orig.count);
+      assert.deepEqual(batch.mesh.instanceMatrix.array,orig.instanceMatrix.array);
+    }
+    run(optimized,base,travel,true,false,10);run(optimized,rescue,travel,true,false,10);
+    assert.deepEqual(getTrees(rescue),getTrees(base),'ruin tree landmark changed');
+  }
+  assert(rescueTotal<baseTotal*.85,'insufficient canopy instance reduction');
+  console.log(JSON.stringify({baseTotal,rescueTotal}));
+});

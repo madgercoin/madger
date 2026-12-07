@@ -510,7 +510,14 @@ class ForestRenderer {
           const forestTree=!ruins&&!underground&&side===chosenSide
             &&(n%2===0||n%5===0)&&(this.sceneryQuality>=.58||ahead<=48);
           if(underground||(!nearRuin&&!forestTree))continue;
-          const envelope=canopyFade(ahead);
+          // The shipped scanned canopy has 68k triangles per tree before
+          // compaction. Native QA still stalled at the raster rescue floor.
+          // Fade only distant decorative forest trees under mobile pressure;
+          // leave the near canopy, ruin landmarks and background hills intact.
+          const pressure=this.budget.pressureScale??1;
+          const far=pressure<1?36+12*(pressure-.72)/.28:96;
+          const relief=pressure<1?Math.max(0,Math.min(1,(far-ahead)/12)):1;
+          const envelope=canopyFade(ahead)*relief*relief*(3-2*relief);
           if(!ruins&&envelope<.03)continue;
           const spread=6.6+r*1.9,scale=(6.5+r*2.2)*scenery.treeScale
             *(ruins?1:envelope);
