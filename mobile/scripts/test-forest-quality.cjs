@@ -146,3 +146,34 @@ test('high-definition buffer is bounded and earned only by a fast lobby',async()
  assert(hi.width*hi.height>base.width*base.height);assert(hi.width*hi.height<1604000);
  state=updateDetailTier(state,55,'running',true,1,2);state=updateDetailTier(state,55,'running',true,1,2);assert.equal(state.high,false);
 });
+
+test('mobile raster rescue requires sustained pressure after the ordinary floor',async()=>{
+ const {adaptMobileSceneBudget,MIN_MOBILE_PRESSURE_SCALE,sceneBufferSize}=await quality;
+ let s={scenery:1,scale:1,fastFrames:0};
+ // Exact successive quality changes recorded by the native Android runner.
+ for(const group of [[687,175,27],[196,102,172],[237,154,129],[111,164,114]])s=adaptMobileSceneBudget(s,group);
+ assert.equal(s.scenery,0);assert.equal(s.scale,.72);assert.equal(s.pressureScale,1);
+ s=adaptMobileSceneBudget(s,[110,164,114]);assert.equal(s.pressureScale,1);
+ s=adaptMobileSceneBudget(s,[16,450,17]);assert.equal(s.pressureScale,1);
+ s=adaptMobileSceneBudget(s,[111,164,114]);assert.equal(s.pressureScale,1);
+ s=adaptMobileSceneBudget(s,[111,164,114]);assert.equal(s.pressureScale,.84);
+ for(let i=0;i<12;i++)s=adaptMobileSceneBudget(s,[111,164,114]);
+ assert.equal(s.pressureScale,MIN_MOBILE_PRESSURE_SCALE);assert.equal(s.scale,.72);
+ const normal=sceneBufferSize(430,920,3,.72),rescue=sceneBufferSize(430,920,3,.72,false,s.pressureScale);
+ assert(rescue.width*rescue.height<normal.width*normal.height*.54);
+ assert(Math.abs(rescue.width/rescue.height-430/920)<.01);
+ assert.deepEqual(sceneBufferSize(430,920,3,.72,false,NaN),normal);
+});
+
+test('rescue pixel scale recovers slowly before ordinary scenery or pixel promotion',async()=>{
+ const {adaptMobileSceneBudget}=await quality;
+ let s={scenery:0,scale:.72,fastFrames:0,pressureScale:.72,pressureFast:0,pressureGroups:0};
+ for(let i=0;i<49;i++)s=adaptMobileSceneBudget(s,[16,17,18]);
+ assert.equal(s.pressureScale,.72);
+ s=adaptMobileSceneBudget(s,[16,17,18]);assert.equal(s.pressureScale,.76);
+ assert.equal(s.scale,.72);assert.equal(s.scenery,0);
+ for(let i=0;i<300;i++)s=adaptMobileSceneBudget(s,[16,17,18]);
+ assert.equal(s.pressureScale,1);assert.equal(s.scale,.72);
+ for(let i=0;i<50;i++)s=adaptMobileSceneBudget(s,[16,17,18]);
+ assert.equal(s.scale,.76);assert.equal(s.scenery,0);
+});

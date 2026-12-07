@@ -6,7 +6,7 @@ import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { legacyCharacters } from './characters.mjs?v=chambers-20261019-2';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
-import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure, updateDetailTier } from './quality.mjs';
+import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure, updateDetailTier, adaptMobileSceneBudget } from './quality.mjs';
 import { terrainBiome, terrainProfile, sceneryProfile, atmosphereProfile, foliageSway, visibleRoads, nearestRoad, roadSurfaceHeight } from './terrain.mjs';
 import { MadgerHero } from './madger-hero.mjs';
 import { CavernVault } from './cavern-vault.mjs';
@@ -622,14 +622,14 @@ class ForestRenderer {
       this.frameSamples.push(elapsed);
       if(this.frameSamples.length>=3||hasSevereScenePressure(this.frameSamples)){
         const previous=this.budget;
-        this.budget=adaptSceneBudget(previous,this.frameSamples);
+        this.budget=this.mobileViewport?adaptMobileSceneBudget(previous,this.frameSamples):adaptSceneBudget(previous,this.frameSamples);
         this.quality=this.budget.scale;
         this.sceneryQuality=[.44,.70,1][this.budget.scenery];
-        if(previous.scale!==this.quality||previous.scenery!==this.budget.scenery){
+        if(previous.scale!==this.quality||previous.scenery!==this.budget.scenery||(previous.pressureScale??1)!==(this.budget.pressureScale??1)){
           // Shadow shader defines remain fixed after loading. Distant scene
           // density is the first lever; resolution is only the last lever.
           console.info('MADGER_FOREST_QUALITY',JSON.stringify({
-            resolutionScale:this.quality,sceneryBudget:this.budget.scenery,
+            resolutionScale:this.quality*(this.budget.pressureScale??1),baseResolutionScale:this.quality,pressureScale:this.budget.pressureScale??1,sceneryBudget:this.budget.scenery,
             recentFrameMs:this.frameSamples.map(v=>Math.round(v))
           }));
         }
@@ -639,7 +639,7 @@ class ForestRenderer {
     this.detailTier=updateDetailTier(this.detailTier,elapsed,this.previousFrameMode,visible,this.quality,this.budget.scenery);
     this.previousFrame=now;this.previousFrameMode=this.run?.mode;this.renderedFrames++;
     // UI remains at native resolution; lower only the 3D buffer on slow devices.
-    const buffer=sceneBufferSize(this.gl.canvas.clientWidth||this.gl.drawingBufferWidth,this.gl.canvas.clientHeight||this.gl.drawingBufferHeight,typeof window!=='undefined'?window.devicePixelRatio:1,this.quality,this.detailTier.high);const w=buffer.width,h=buffer.height;
+    const buffer=sceneBufferSize(this.gl.canvas.clientWidth||this.gl.drawingBufferWidth,this.gl.canvas.clientHeight||this.gl.drawingBufferHeight,typeof window!=='undefined'?window.devicePixelRatio:1,this.quality,this.detailTier.high,this.budget.pressureScale??1);const w=buffer.width,h=buffer.height;
     if(this.width!==w||this.height!==h){this.width=w;this.height=h;this.gpu.setSize(w,h,false);this.camera.aspect=w/h;this.camera.fov=T.MathUtils.radToDeg(2*Math.atan(Math.max(Math.tan(33*Math.PI/180),Math.tan(17*Math.PI/180)/(w/h))));this.camera.updateProjectionMatrix();}
     this.travel.value=travel;this.camera.position.fromArray(eye);
     // Look down the physically selected road, with a bounded, damped aim.
@@ -676,7 +676,7 @@ class ForestRenderer {
     }
     const submitStart=performance.now();this.gpu.render(this.scene,this.camera);
     this.stats.webglSubmitMs=Math.round((performance.now()-submitStart)*10)/10;
-    this.stats.resolutionScale=this.quality;this.stats.dynamicShadows=this.sun.castShadow;this.stats.drawCalls=this.gpu.info.render.calls;this.stats.triangles=this.gpu.info.render.triangles;
+    this.stats.resolutionScale=this.quality*(this.budget.pressureScale??1);this.stats.baseResolutionScale=this.quality;this.stats.pressureScale=this.budget.pressureScale??1;this.stats.dynamicShadows=this.sun.castShadow;this.stats.drawCalls=this.gpu.info.render.calls;this.stats.triangles=this.gpu.info.render.triangles;
     const instancesFor=id=>Math.max(0,...this.scanBatches.filter(b=>b.id===id).map(b=>b.mesh.count));
     this.stats.photoscannedTrees=instancesFor('island_tree_02');
     this.stats.photoscannedRoots=instancesFor('root_cluster_01');
@@ -695,7 +695,7 @@ class ForestRenderer {
     this.stats.backgroundLandforms=this.backdrop.stats.landforms;
     this.stats.animatedSky=this.backdrop.stats.skyAnimated;
     this.stats.skyVisible=this.backdrop.stats.skyVisible;
-    if(typeof window!=='undefined')window.madgerForestDiagnostics={compactScanBatches:this.stats.compactScanBatches,culledScanInstances:this.stats.culledScanInstances,culledScanTriangles:this.stats.culledScanTriangles,photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.quality,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.terrainBiome,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
+    if(typeof window!=='undefined')window.madgerForestDiagnostics={compactScanBatches:this.stats.compactScanBatches,culledScanInstances:this.stats.culledScanInstances,culledScanTriangles:this.stats.culledScanTriangles,photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.stats.resolutionScale,baseResolutionScale:this.quality,pressureScale:this.stats.pressureScale,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.terrainBiome,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
     if(!this.logged){this.logged=true;console.info('MADGER_FOREST_RENDER',JSON.stringify(this.stats));}
   }
   cullOffscreenScans(){
