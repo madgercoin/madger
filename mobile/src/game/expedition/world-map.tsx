@@ -31,6 +31,7 @@ function Atlas({world}:{world:WorldProgress}){
   <Text style={styles.small}>Gold: current · mint: travelled · select a numbered location</Text>
   <Text style={styles.selected}>{places.indexOf(selected)+1}. {PLACES[selected].name}{world.visited.includes(selected)?' · VISITED':''}</Text>
   <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
+  <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
 export function WorldMap({world,disabled,onClose,onDepart}:{world:WorldProgress;disabled:boolean;onClose:()=>void;onDepart:(id:RouteId)=>void}){
@@ -38,7 +39,7 @@ export function WorldMap({world,disabled,onClose,onDepart}:{world:WorldProgress;
  return <View style={styles.overlay}>
   <ScrollView contentContainerStyle={styles.scroll}>
    <View style={styles.panel}>
-    <Text style={styles.kicker}>MADGER · THE OPEN WAYS</Text>
+    <View style={styles.routeTop}><Text style={[styles.kicker,{flex:1}]}>MADGER · THE OPEN WAYS</Text><Pressable accessibilityRole="button" accessibilityLabel="Close world map" hitSlop={6} onPress={onClose} style={styles.topClose}><MaterialCommunityIcons name="close" size={24} color={CREAM}/></Pressable></View>
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
     <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
@@ -74,6 +75,7 @@ const styles=StyleSheet.create({
  north:{position:'absolute',right:10,top:8,color:GOLD,fontWeight:'700',fontSize:12},
  pin:{position:'absolute',width:22,height:22,borderRadius:11,borderWidth:1.5,alignItems:'center',justifyContent:'center'},
  pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},
+ topClose:{width:40,height:40,borderRadius:20,alignItems:'center',justifyContent:'center',backgroundColor:'#254B3C'},legend:{flexDirection:'row',flexWrap:'wrap',gap:6},legendChip:{paddingVertical:7,paddingHorizontal:9,borderWidth:1,borderColor:'#416858',borderRadius:8},legendSelected:{borderColor:GOLD,backgroundColor:'#3A4933'},legendText:{color:CREAM,fontSize:11},
  section:{fontSize:19,color:CREAM,fontWeight:'800',marginTop:6},
  route:{borderWidth:1,borderColor:'#617E61',borderRadius:12,padding:12,gap:6,backgroundColor:'#16382B'},
  routeTop:{flexDirection:'row',alignItems:'center',gap:8},routeName:{color:CREAM,fontSize:14,fontWeight:'700',flexShrink:1},

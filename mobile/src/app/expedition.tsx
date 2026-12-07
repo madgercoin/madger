@@ -11,14 +11,13 @@ import * as Haptics from 'expo-haptics';
 import { Asset } from 'expo-asset';
 import { nativeTextureSource } from '@/game/expedition/native-asset';
 import { activateHero, advance, availableForks, begin, buildCourse, buildOvergrownCourse, burst, chooseFork, chooseUpgrade, environmentZone, resolveChamber, CHAMBERS, createClock, MAJOR_FORKS, SUB_FORKS, freshOvergrownExpedition, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, jump, nearbyHint, pause, resume, burrow, steer, TRACK_LENGTH, ZONES, type Expedition, type GameEvent, type Route, type Upgrade } from '@/game/expedition/core';
-import { createExpeditionStore, upgradeCost, type ExpeditionProfile, type MetaUpgrade } from '@/game/expedition/profile';
+import { createExpeditionStore, upgradeCost, freshWorld, PLACES, travelSeed, type ExpeditionProfile, type MetaUpgrade, type RouteId } from '@/game/expedition/profile';
 import { ExpeditionScene } from '@/game/expedition/scene';
 import { createWebExpeditionScene } from '@/game/expedition/web-renderer';
 import type { GL } from '@/game/expedition/gl';
 import { createExpeditionAudio, type ExpeditionAudio } from '@/game/expedition/audio';
 import { COMPANION_IDS, COMPANIONS } from '@/game/expedition/companions';
 import { WorldMap } from '@/game/expedition/world-map';
-import { freshWorld, PLACES, travelSeed, type RouteId } from '@/game/expedition/profile';
 const WEB_GL_PROPS=Platform.OS==='web'?{webglContextAttributes:{alpha:false,antialias:false,depth:true,stencil:false,preserveDrawingBuffer:false,powerPreference:'high-performance' as const}}:{};
 const THEME={gold:'#FFD078',cream:'#F9EED6',ink:'#071813',muted:'#B8CEC1',mint:'#8AE5C7',red:'#FFAC92'};
 type Icon=React.ComponentProps<typeof MaterialCommunityIcons>['name'];
@@ -115,25 +114,24 @@ export default function ExpeditionScreen(){
  const commandRef=useRef(command);useEffect(()=>{commandRef.current=command;},[command]);
  // Horizontal drags steer as the finger moves; the fixed-step simulation still
  // owns lateral acceleration and collision. Release never duplicates a move.
- const [pan]=useState(()=>{let steps=0,axis:''|'x'|'y'='';
+ const [pan]=useState(()=>{let steps=0,steered=false,axis:''|'x'|'y'='';
   return PanResponder.create({
    onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>12||Math.abs(g.dy)>12,
-   onPanResponderGrant:()=>{steps=0;axis='';},
+   onPanResponderGrant:()=>{steps=0;steered=false;axis='';},
    onPanResponderMove:(_,g)=>{
     if(!axis&&Math.max(Math.abs(g.dx),Math.abs(g.dy))>18)axis=Math.abs(g.dx)>Math.abs(g.dy)?'x':'y';
     if(axis!=='x')return;
     const target=Math.max(-2,Math.min(2,Math.trunc(g.dx/36)));
-    while(steps!==target){const dir=target>steps?1:-1;commandRef.current(dir>0?'right':'left');steps+=dir;}
+    while(steps!==target){const dir=target>steps?1:-1;commandRef.current(dir>0?'right':'left');steps+=dir;steered=true;}
    },
    onPanResponderRelease:(_,g)=>{
     if(Math.max(Math.abs(g.dx),Math.abs(g.dy))>=24){
      if(axis==='y'||(!axis&&Math.abs(g.dy)>Math.abs(g.dx)))commandRef.current(g.dy<0?'jump':'burrow');
-     else if(steps===0&&axis!=='x')commandRef.current(g.dx<0?'left':'right');
-     else if(axis==='x'&&Math.abs(g.dx)<36&&Math.abs(g.dx)>=24)commandRef.current(g.dx<0?'left':'right');
+     else if(!steered)commandRef.current(g.dx<0?'left':'right');
     }
-    steps=0;axis='';
+    steps=0;steered=false;axis='';
    },
-   onPanResponderTerminate:()=>{steps=0;axis='';},
+   onPanResponderTerminate:()=>{steps=0;steered=false;axis='';},
   });
  });
 
