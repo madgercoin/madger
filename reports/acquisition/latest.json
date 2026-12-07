@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-04T01:29:24.699Z",
+  "generatedAt": "2026-12-07T08:58:00.972Z",
   "snapshotLabel": "pre-liquidity-pre-proficy-2026-09-09",
   "network": "solana",
   "mint": "BHauMX8akk2umqkQqnJwpYkCRkZmefGnEBFByeFXRKqv",
@@ -19,16 +19,16 @@
       "name": "Wrapped SOL",
       "symbol": "SOL"
     },
-    "priceUsd": 0.0006496,
-    "priceNative": 0.000009753,
-    "liquidityUsd": 5610.95,
-    "liquidityBase": 4318127,
-    "liquidityQuote": 42.1179,
-    "fdv": 649698,
-    "marketCap": 146182,
-    "volume24h": 9.63,
-    "buys24h": 0,
-    "sells24h": 2,
+    "priceUsd": 0.0006064,
+    "priceNative": 0.00000978,
+    "liquidityUsd": 5230.68,
+    "liquidityBase": 4312189,
+    "liquidityQuote": 42.1761,
+    "fdv": 606499,
+    "marketCap": 136462,
+    "volume24h": 3.6,
+    "buys24h": 2,
+    "sells24h": 0,
     "pairCreatedAt": 1788193708000,
     "websites": [
       {
