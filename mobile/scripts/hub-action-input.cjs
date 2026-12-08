@@ -25,9 +25,20 @@ async function verifyHubActionInput(page){
    document.addEventListener('contextmenu',listener);document.addEventListener('click',listener);
   });
   const beforeMenus=await pressed(),menuLabels=evidence.initial.slice(1).map(button=>button.text);
-  // These checks expect no navigation. Verify the actual cancelled input
-  // directly instead of awaiting Playwright's post-input processing.
-  for(const button of [run,leave]){await button.click({button:'right',noWaitAfter:true,...bounded});await page.keyboard.press('Escape');}
+  // CI #226 delivered trusted press/release and a cancelled contextmenu,
+  // yet locator.click exceeded its deadline waiting on Playwright machinery.
+  // Send a single real browser mouse press/release at a verified hit target;
+  // retain the same five-second deadline and independent trusted-event checks.
+  for(const button of [run,leave]){
+   const result=await boundedDiagnostic('right mouse input',async()=>{
+    const point=await center(button);
+    assert(await button.evaluate((e,p)=>!e.disabled&&e.contains(document.elementFromPoint(p.x,p.y)),point,bounded),'Right mouse target must be visible and enabled');
+    await session.send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'right',buttons:2,clickCount:1});
+    await session.send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'right',buttons:0,clickCount:1});
+   });
+   assert(result.ok,result.error);
+   await page.keyboard.press('Escape');
+  }
   await page.waitForFunction(labels=>labels.every(label=>window.__madgerHubActionProbe?.events.some(event=>event.type==='contextmenu'&&event.label===label&&event.trusted&&event.prevented)),menuLabels,bounded);
   evidence.contextMenus=await page.evaluate(()=>window.__madgerHubActionProbe.events.filter(e=>e.type==='contextmenu'));
   assert(evidence.contextMenus.length>=2&&evidence.contextMenus.every(e=>e.trusted&&e.prevented),'Hub action context menus must be cancelled on trusted input');

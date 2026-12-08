@@ -1,10 +1,10 @@
 {
-    "githubRunId": 47993585882,
-    "githubArtifactId": 16138664670,
-    "sha256": "1c7453183973d01691b719c20706d7a79d339b6d2e4a1d36003c52ddae145f8f",
+    "githubRunId": 48019671910,
+    "githubArtifactId": 16150680973,
+    "sha256": "cd93f1d86691091878bf9f53b3c05fc5e44d553928ebf0bf365b9d0fc3d11f68",
     "package": "com.madgercoin.preview",
     "version": "1.5.1",
     "buildNumber": 36,
-    "sourceRevision": "69a5e98c7923f1bdc9d6ed13df00dadac2680cff",
-    "sourceHeadRevision": "881d5a3d7167f578fadfa99280f50e36d67a9b76"
+    "sourceRevision": "105902febbd157ef7d8f88a552362966c51cfe5a",
+    "sourceHeadRevision": "dccaa1bdae43f9282014ac471cd46201112527f7"
 }
