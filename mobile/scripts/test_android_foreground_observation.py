@@ -278,55 +278,87 @@ class ExpeditionActionEntranceTests(unittest.TestCase):
         cls.harness = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.harness)
 
-    def smoke(self, frames):
+    def smoke(self, frames, record_clicks=True):
         smoke = self.harness.Smoke()
         smoke.clicks = []
-        smoke.tap = smoke.clicks.append
+        smoke.waits = []
+        def tap(label):
+            smoke.clicks.append(label)
+            if record_clicks:
+                smoke.report["automation_calls"].append({"name": "click:" + label, "duration_ms": 600})
+        smoke.tap = tap
         observations = iter(frames)
         def wait(predicate, description, timeout=8):
-            state, mode, run_id = next(observations)
-            smoke.last_observation = {"hud": state, "phase": mode, "run_id": run_id}
-            if not predicate(state):
-                raise AssertionError("Missing observed " + description)
-            return state
+            smoke.waits.append(timeout)
+            for observation in observations:
+                smoke.last_observation = observation
+                if predicate(observation["hud"]):
+                    return observation["hud"]
+            raise AssertionError("Missing observed " + description)
         smoke.wait_hud = wait
         return smoke
 
-    def frame(self, d, lane=1, action="running", route="main", mode="running", run_id="one"):
-        return ({"distance_m": d, "lane": lane, "action": action, "route": route, "score": 350}, mode, run_id)
+    def frame(self, d, lane=1, action="running", route="main", mode="running", run_id="one", at=None):
+        return {"hud": {"distance_m": d, "lane": lane, "action": action, "route": route, "score": 350},
+                "phase": mode, "run_id": run_id, "age_upper_ms": 100,
+                "proof": {"rendered": {"at": d * 100 if at is None else at}}}
+
+    def approach(self):
+        return [self.frame(120, 0), self.frame(125), self.frame(130)]
 
     def test_low_route_needs_observed_burrow_before_route_change(self):
-        smoke = self.smoke([self.frame(120, 0), self.frame(135),
-                            self.frame(136, action="burrowing"), self.frame(141, route="deep")])
+        smoke = self.smoke(self.approach() + [self.frame(137, action="burrowing"), self.frame(141, route="deep")])
         selected = smoke.enter_deep_route()
         self.assertEqual(selected["route"], "deep")
         self.assertEqual(smoke.clicks, ["RIGHT", "BURROW"])
+        self.assertEqual(smoke.waits, [60, 15, 2, 5])
+        timing = smoke.report["tunnel_input_timing"]
+        self.assertEqual(timing["observed_speed_mps"], 10)
+        self.assertEqual(timing["projected_completion_m"], 137)
+        self.assertEqual(timing["after"]["hud"]["action"], "burrowing")
 
     def test_steering_without_burrowing_cannot_pass(self):
-        smoke = self.smoke([self.frame(120), self.frame(135), self.frame(136)])
+        smoke = self.smoke(self.approach() + [self.frame(137), self.frame(141, route="deep")])
         with self.assertRaisesRegex(AssertionError, "deliberate burrow"):
             smoke.enter_deep_route()
 
     def test_missed_input_window_is_not_retried_or_accepted(self):
         for late_distance in (137, 138, 140):
-            smoke = self.smoke([self.frame(120), self.frame(late_distance)])
-            with self.assertRaisesRegex(AssertionError, "entrance within reach"):
+            smoke = self.smoke([self.frame(120), self.frame(125), self.frame(late_distance)])
+            with self.assertRaisesRegex(AssertionError, "latency-adjusted right-lane burrow approach"):
+                smoke.enter_deep_route()
+            self.assertEqual(smoke.clicks, ["RIGHT"])
+
+    def test_missing_click_receipt_or_speed_cannot_dispatch(self):
+        cases = [self.smoke(self.approach(), record_clicks=False),
+                 self.smoke([self.frame(120), self.frame(130), self.frame(130)])]
+        for smoke in cases:
+            with self.assertRaisesRegex(AssertionError, "latency-adjusted right-lane burrow approach"):
                 smoke.enter_deep_route()
             self.assertEqual(smoke.clicks, ["RIGHT"])
 
     def test_pause_or_changed_run_does_not_get_resumed(self):
         for mode, run_id in [("paused", "one"), ("running", "other")]:
-            smoke = self.smoke([self.frame(120), self.frame(135, mode=mode, run_id=run_id)])
+            smoke = self.smoke([self.frame(120), self.frame(125), self.frame(130, mode=mode, run_id=run_id)])
             with self.assertRaises(AssertionError):
                 smoke.enter_deep_route()
             self.assertEqual(smoke.clicks, ["RIGHT"])
 
     def test_wrong_route_cannot_be_called_success(self):
-        smoke = self.smoke([self.frame(120), self.frame(135),
-                            self.frame(136, action="burrowing"), self.frame(141, route="rootway")])
+        smoke = self.smoke(self.approach() + [self.frame(137, action="burrowing"), self.frame(141, route="rootway")])
         with self.assertRaisesRegex(AssertionError, "Deep reached"):
             smoke.enter_deep_route()
 
+    def test_late_or_foreign_burrow_cannot_be_called_success(self):
+        for frame in [self.frame(140, action="burrowing"), self.frame(137, action="burrowing", run_id="other")]:
+            smoke = self.smoke(self.approach() + [frame, self.frame(141, route="deep")])
+            with self.assertRaisesRegex(AssertionError, "deliberate burrow"):
+                smoke.enter_deep_route()
+
+    def test_deep_from_different_run_cannot_be_called_success(self):
+        smoke = self.smoke(self.approach() + [self.frame(137, action="burrowing"), self.frame(141, route="deep", run_id="other")])
+        with self.assertRaisesRegex(AssertionError, "Run changed instead of reaching Deep"):
+            smoke.enter_deep_route()
 
 
 class NativeHubObservationTests(unittest.TestCase):
