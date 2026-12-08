@@ -67,6 +67,7 @@ export default function ExpeditionScreen(){
  if(courseRef.current===null)courseRef.current=buildOvergrownCourse(4242);
  if(clockRef.current===null)clockRef.current=createClock();
  const sceneRef=useRef<ExpeditionScene|null>(null),audioRef=useRef<ExpeditionAudio|null>(null);
+ const contextGeneration=useRef(0);
  const booted=useRef(false),mounted=useRef(true),foreground=useRef(AppState.currentState==='active'),focused=useRef(true);
  const preferences=useRef({sound:true,calm:false,music:true});
  const visualTime=useRef(0),lastFrame=useRef<number|null>(null),raf=useRef<number|null>(null),lastSnapshot=useRef(0),lastSave=useRef(0),lastFinish=useRef(-10000),finishedBanked=useRef('');
@@ -99,7 +100,7 @@ export default function ExpeditionScreen(){
   if(action==='left')steer(s,-1);if(action==='right')steer(s,1);if(action==='jump')jump(s,events);if(action==='burrow')burrow(s,events);if(action==='burst')burst(s,events);
   onEvents(events);publish();
  },[onEvents,publish,stopAndSave]);
- useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;if(raf.current!==null)cancelAnimationFrame(raf.current);if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store]);
+ useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;contextGeneration.current++;if(raf.current!==null)cancelAnimationFrame(raf.current);if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store]);
  useEffect(()=>{
   preferences.current={sound:saved.profile.settings.sound,calm:saved.profile.settings.calm,music:saved.profile.settings.music};
   audioRef.current?.settings(preferences.current.sound,preferences.current.music);
@@ -182,11 +183,46 @@ export default function ExpeditionScreen(){
   }
   raf.current=requestAnimationFrame(tick);
  },[checkpoint,onEvents,publish,stopAndSave,store]);
- const contextLost=useCallback(()=>{stopAndSave();setReady3d(false);setRenderError('The graphics context was interrupted. Your run is paused.');},[stopAndSave]);
+ const contextLost=useCallback(()=>{contextGeneration.current++;if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;stopAndSave();setReady3d(false);setRenderError('The graphics context was interrupted. Your run is paused.');},[stopAndSave]);
+ // A retired canvas can finish loading after Retry, context loss or hub
+ // travel. Only the latest live request owns the scene and animation loop.
  const context=useCallback(async (gl:ExpoWebGLRenderingContext)=>{
-  if(!mounted.current)return;try{if(raf.current!==null)cancelAnimationFrame(raf.current);sceneRef.current?.dispose();const scene=Platform.OS==='web'?await createWebExpeditionScene(gl as unknown as GL):new ExpeditionScene(gl as unknown as GL);if(Platform.OS!=='web'){const portrait=await nativeTextureSource(Asset.fromModule(require('../../assets/images/madger-mascot-native.png')));scene.renderer.setMadgerPortrait(portrait);const atlas=await nativeTextureSource(Asset.fromModule(require('../../assets/expedition-world/forest-atlas.png')));const surfaces=await Promise.all([
-    require('../../assets/expedition-world/forest_ground_04.jpg'),require('../../assets/expedition-world/bark_brown_02.jpg'),require('../../assets/expedition-world/aerial_grass_rock.jpg'),
-   ].map(module=>nativeTextureSource(Asset.fromModule(module))));scene.renderer.setWorldAssets(require('../../assets/expedition-world/meshes.json'),atlas,surfaces);}if(!mounted.current){scene.dispose();return;}scene.setCourse(courseRef.current);sceneRef.current=scene;scene.draw(runRef.current,visualTime.current,preferences.current.calm);if(nativeGameHost()&&(window.madgerActiveRenderer!=='pbr'||(scene.stats as Record<string,unknown>).madgerRig!=='authored-3d'))throw new Error('The authored 3D world is unavailable. No simplified scene will be substituted.');setRenderError(null);setReady3d(true);lastFrame.current=null;raf.current=requestAnimationFrame(frame);}catch(error){console.error('MADGER_RENDER_START_ERROR',error);setRenderError(error instanceof Error?error.message:'3D graphics could not start.');setReady3d(false);}
+  if(!mounted.current)return;
+  const generation=++contextGeneration.current;
+  const current=()=>mounted.current&&contextGeneration.current===generation;
+  let scene:ExpeditionScene|null=null;
+  try{
+   if(raf.current!==null)cancelAnimationFrame(raf.current);
+   raf.current=null;setReady3d(false);
+   const previous=sceneRef.current;sceneRef.current=null;previous?.dispose();
+   scene=Platform.OS==='web'?await createWebExpeditionScene(gl as unknown as GL):new ExpeditionScene(gl as unknown as GL);
+   if(!current())return;
+   if(Platform.OS!=='web'){
+    const portrait=await nativeTextureSource(Asset.fromModule(require('../../assets/images/madger-mascot-native.png')));
+    if(!current())return;
+    scene.renderer.setMadgerPortrait(portrait);
+    const atlas=await nativeTextureSource(Asset.fromModule(require('../../assets/expedition-world/forest-atlas.png')));
+    const surfaces=await Promise.all([
+     require('../../assets/expedition-world/forest_ground_04.jpg'),require('../../assets/expedition-world/bark_brown_02.jpg'),require('../../assets/expedition-world/aerial_grass_rock.jpg'),
+    ].map(module=>nativeTextureSource(Asset.fromModule(module))));
+    if(!current())return;
+    scene.renderer.setWorldAssets(require('../../assets/expedition-world/meshes.json'),atlas,surfaces);
+   }
+   if(!current())return;
+   scene.setCourse(courseRef.current);
+   scene.draw(runRef.current,visualTime.current,preferences.current.calm);
+   if(nativeGameHost()&&(window.madgerActiveRenderer!=='pbr'||(scene.stats as Record<string,unknown>).madgerRig!=='authored-3d'))throw new Error('The authored 3D world is unavailable. No simplified scene will be substituted.');
+   // Clear evidence belonging to the retired renderer before publishing a new frame.
+   renderedSnapshot.current=null;rendererEvidence.current='';lastObservedAction.current='';lastObservation.current=0;
+   needsDraw.current=true;lastFrame.current=null;
+   sceneRef.current=scene;scene=null;
+   setRenderError(null);setReady3d(true);raf.current=requestAnimationFrame(frame);
+  }catch(error){
+   if(current()){console.error('MADGER_RENDER_START_ERROR',error);setRenderError(error instanceof Error?error.message:'3D graphics could not start.');setReady3d(false);}
+  }finally{
+   // Failed or superseded loads never retain a second WebGL scene.
+   scene?.dispose();
+  }
  },[frame]);
  useEffect(()=>{if(hubOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen]);
  // Only one heavy 3D scene is alive. Android uses this bundled web
@@ -196,7 +232,7 @@ export default function ExpeditionScreen(){
   const snapshot=store.getSnapshot(),s=runRef.current,at=snapshot.profile.world?.at??'burrow';
   if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||at!=='burrow'||(s.mode!=='ready'&&!s.finished))return;
   if(raf.current!==null)cancelAnimationFrame(raf.current);
-  raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
+  contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(true);
  },[ready3d,store,closeWorldMap]);
  const leaveHub=useCallback((mode:'close'|'map'|'shop'='close')=>{
@@ -232,7 +268,7 @@ export default function ExpeditionScreen(){
  const phase=ui.mode,active=['running','countdown'].includes(phase),finished=ui.finished,readyToPlay=saved.ready&&!saved.error&&!saved.saving&&ready3d;
  const hint=active?uiHint:'';
  const compactHud=phase==='running'||phase==='countdown';
- const retryRender=()=>{stopAndSave();if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
+ const retryRender=()=>{contextGeneration.current++;stopAndSave();if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
  if(hubOpen)return <BurrowHub progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveHubPosition(p);}} onInteract={store.interactHub} onExit={leaveHub}/>;
  return <View style={styles.root}>
   <GLView key={contextKey} style={StyleSheet.absoluteFill} onContextCreate={context} onLayout={()=>{needsDraw.current=true;}} msaaSamples={0} {...WEB_GL_PROPS} {...(Platform.OS==='web'?{onContextLost:contextLost}:{})}/>

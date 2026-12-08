@@ -40,3 +40,62 @@ test('HUD rerenders construct the lobby once and preserve mutable recovery refs'
  assert.equal(second.runRef.current.id,'lobby');
  assert.deepEqual(independent.calls,{run:[[4242,'lobby']],course:[4242],clock:1});
 });
+
+/** Run the actual async canvas initialization with deferred factories. */
+const contextDeclaration=screen.body.statements.find(node=>declares(node,'context'));
+assert(contextDeclaration,'Expected canvas initialization callback');
+const contextCode=ts.transpileModule(contextDeclaration.getText(parsed)+'\nexports.context=context;',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+function contextHarness(){
+ const ref=current=>({current}),loads=[],frames=[],cancelled=[],errors=[],ready=[];
+ const env={exports:{},mounted:ref(true),contextGeneration:ref(0),raf:ref(null),sceneRef:ref(null),
+  courseRef:ref([]),runRef:ref({}),visualTime:ref(0),preferences:ref({calm:false}),renderedSnapshot:ref({old:true}),
+  rendererEvidence:ref('old'),lastObservedAction:ref('old'),lastObservation:ref(123),needsDraw:ref(false),lastFrame:ref(50),
+  Platform:{OS:'web'},window:{madgerActiveRenderer:'pbr'},nativeGameHost:()=>({}),frame:()=>{},
+  useCallback:fn=>fn,requestAnimationFrame:fn=>{frames.push(fn);return frames.length;},cancelAnimationFrame:id=>cancelled.push(id),
+  setRenderError:e=>errors.push(e),setReady3d:v=>ready.push(v),console:{error(){}},Error,
+  createWebExpeditionScene:()=>new Promise((resolve,reject)=>loads.push({resolve,reject})),
+ };
+ vm.runInNewContext(contextCode,env);
+ function scene({drawError=false,authored=true}={}){return {disposals:0,draws:0,stats:{madgerRig:authored?'authored-3d':'fallback'},
+  setCourse(){},draw(){this.draws++;if(drawError)throw Error('draw failed');},dispose(){this.disposals++;}};}
+ return {env,context:env.exports.context,loads,frames,cancelled,errors,ready,scene};
+}
+test('out-of-order canvas completions cannot replace the current scene or start another frame loop',async()=>{
+ const h=contextHarness(),old=h.scene(),fresh=h.scene();
+ const first=h.context({}),second=h.context({});
+ h.loads[1].resolve(fresh);await second;
+ h.loads[0].resolve(old);await first;
+ assert.equal(h.env.sceneRef.current,fresh);assert.equal(fresh.disposals,0);assert.equal(old.disposals,1);
+ assert.equal(old.draws,0);assert.equal(fresh.draws,1);assert.equal(h.frames.length,1);
+ assert.equal(h.env.renderedSnapshot.current,null);assert.equal(h.env.rendererEvidence.current,'');
+ assert.equal(h.errors.at(-1),null);assert.equal(h.ready.at(-1),true);
+});
+test('a superseded rejection cannot overwrite the successful scene',async()=>{
+ const h=contextHarness(),fresh=h.scene(),first=h.context({}),second=h.context({});
+ h.loads[1].resolve(fresh);await second;h.loads[0].reject(Error('stale failure'));await first;
+ assert.deepEqual(h.errors,[null]);assert.equal(h.env.sceneRef.current,fresh);assert.equal(h.frames.length,1);
+});
+test('failed first draw or missing authored PBR proof disposes the uninstalled renderer',async()=>{
+ for(const options of [{drawError:true},{authored:false}]){
+  const h=contextHarness(),scene=h.scene(options),load=h.context({});
+  h.loads[0].resolve(scene);await load;
+  assert.equal(scene.disposals,1);assert.equal(h.env.sceneRef.current,null);
+  assert.equal(h.frames.length,0);assert.equal(h.ready.at(-1),false);assert.match(h.errors.at(-1),/draw failed|No simplified scene/);
+ }
+});
+test('retirement during loading disposes the stale scene without publishing state or frames',async()=>{
+ for(const retire of [h=>{h.env.mounted.current=false;},h=>{h.env.contextGeneration.current++;}]){
+  const h=contextHarness(),scene=h.scene(),load=h.context({});retire(h);h.loads[0].resolve(scene);await load;
+  assert.equal(scene.disposals,1);assert.equal(scene.draws,0);assert.equal(h.env.sceneRef.current,null);
+  assert.equal(h.frames.length,0);assert.deepEqual(h.errors,[]);assert.deepEqual(h.ready,[false]);
+ }
+});
+test('replacement cancels the previous frame and retires the previous installed scene once',async()=>{
+ const h=contextHarness(),old=h.scene(),fresh=h.scene(),first=h.context({});
+ h.loads[0].resolve(old);await first;
+ const second=h.context({});assert.equal(old.disposals,1);assert.deepEqual(h.cancelled,[1]);assert.equal(h.env.sceneRef.current,null);
+ h.loads[1].resolve(fresh);await second;assert.equal(h.env.sceneRef.current,fresh);assert.equal(fresh.disposals,0);
+ assert.equal(h.frames.length,2);assert.equal(h.env.raf.current,2);
+});
