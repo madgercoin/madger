@@ -1,7 +1,8 @@
-/** Open Ways settlement acceptance: physical pointer inputs only; diagnostics are read-only. */
+/** Open Ways settlement acceptance: physical user inputs only; diagnostics are read-only. */
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
+const {verifyHubActionInput}=require('./hub-action-input.cjs');
 const dist=path.resolve(__dirname,'../dist'),out=path.resolve(process.env.MADGER_HUB_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/openways-hub'));
 const software=process.env.MADGER_SOFTWARE_GL==='1',probe=process.env.MADGER_HUB_CONTROLLER_PROBE==='1';
 const cpuRate=Number(process.env.MADGER_HUB_CPU_THROTTLE||1);
@@ -66,6 +67,8 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   const initial=await enter();assert.equal(initial.stage,0);assert(Math.hypot(initial.position[0],initial.position[1]+9)<.5);
   report.graphics=await page.getByLabel('3D Burrow settlement',{exact:true}).evaluate(canvas=>{const gl=canvas.getContext('webgl2')||canvas.getContext('webgl'),ext=gl?.getExtension('WEBGL_debug_renderer_info');return {renderer:gl?.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:gl.RENDERER),vendor:gl?.getParameter(ext?ext.UNMASKED_VENDOR_WEBGL:gl.VENDOR)};});
   if(software)assert.match(report.graphics.renderer,/SwiftShader/i,'Requested software renderer was not active');
+  report.actionControls=await verifyHubActionInput(page);
+  report.checks.push('Hub buttons reject trusted context menus and retain touch, keyboard and disabled behavior');
   await shot('01-settlement');
   await walkAll([[10,-9],[10,0]]);
   assert((await diag()).distance>8,'Input did not produce continuous movement');

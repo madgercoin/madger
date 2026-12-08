@@ -12,7 +12,7 @@ const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
 const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssText=style;if(text)e.textContent=text;return e;};
 function button(label,style=''){
- const e=el('button','font:800 13px system-ui;color:'+CREAM+';background:linear-gradient(#345b4a,#142f26);border:1px solid #a39c73;border-bottom:3px solid #071b15;border-radius:12px;min-height:46px;padding:9px 13px;touch-action:none;cursor:pointer;pointer-events:auto;'+style,label);e.type='button';return e;
+ const e=el('button','font:800 13px system-ui;color:'+CREAM+';background:linear-gradient(#345b4a,#142f26);border:1px solid #a39c73;border-bottom:3px solid #071b15;border-radius:12px;min-height:46px;padding:9px 13px;touch-action:none;-webkit-user-select:none;user-select:none;cursor:pointer;pointer-events:auto;'+style,label);e.type='button';return e;
 }
 async function maps(loader,name,resources,aniso){
  const [map,normalMap,roughnessMap]=await Promise.all(['diff','nor_gl','rough'].map(key=>loader.loadAsync(ASSET+name+'/'+name+'_'+key+'_1k.jpg').then(t=>{
@@ -234,6 +234,9 @@ export async function mountBurrowHub(host,options,signal){
  const actions=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:132px;pointer-events:none;');
  const interact=button('INTERACT','min-height:57px;background:linear-gradient(#ffe3a0,#c7953e);color:#16291d;');interact.disabled=true;interact.setAttribute('aria-label','Interact with nearby resident');
  const run=button('SPRINT'),exit=button('LEAVE HUB');run.setAttribute('aria-pressed','false');actions.append(interact,run,exit);root.append(actions);
+ // Delayed Android touches can become text selection or a context menu.
+ // Keep action buttons on their normal click/keyboard path, including disabled state.
+ for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
  root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;','WASD / arrows · E interact · Shift sprint'));
  const doInteract=()=>{const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;msg.textContent=reply.message;quest.textContent=objectives[stage]??objectives[3];play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};

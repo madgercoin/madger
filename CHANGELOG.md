@@ -2,6 +2,8 @@
 
 ## 2026-12-07 - Responsive settlement rendering and reproducible preview checks
 
+- Prevent accidental text selection and context menus specifically on the Burrow's three action buttons, retaining native button semantics, keyboard activation, disabled behavior and ordinary click handlers. CI #221 exposed Android selecting LEAVE HUB text after cold reentry; physical movement, market acceptance and saved reentry had succeeded. The strict exit assertion remains required.
+
 - Reuse the established cutout material treatment for the Burrow's scanned leaves. Preserve tree geometry, textures, placements and collision while eliminating the duplicate transparent draw pass.
 - Cull individually invisible scanned scenery at every graphics quality tier. Four frozen WebGL comparisons retained identical pixels; measured starting-tier triangle submissions fell 13.9-18.0%, with the minimum rescue tier unchanged.
 - Publish fresh, read-only hub input and velocity diagnostics after every rendered frame. The settlement test uses physical joystick pulses, observes release and completed braking, and adapts to measured input latency while preserving its deadlines, approach, stopping, quest and checkpoint requirements.
