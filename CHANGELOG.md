@@ -2,6 +2,8 @@
 
 ## 2026-12-07 - Responsive settlement rendering and reproducible preview checks
 
+- Bound hub right-click verification by its actual trusted, cancelled context-menu receipts and unchanged hub/sprint state. Skip Playwright's post-input waiting only for those two non-navigating checks; preserve five-second action/event limits and ordinary exit/navigation assertions. The actual exported-hub short probe passed in 52.83 seconds with Playwright 1.64.1, SwiftShader and 8x CPU throttling. This changes QA only.
+
 - Select the source-verified 881d5a3 build-36 APK for exact-APK testing. Its complete browser route/quest/transit suite passed. Native evidence no longer shows button text selection, but Lavapipe's final hub exit still failed and SwiftShader lost its emulator during cold reopening. Use one bounded Android shell touchscreen tap only for LEAVE HUB and Classic games in native QA; keep all destination assertions and running-game controls unchanged. This is an input-transport experiment, not native acceptance or a proven explanation of the failed RPC.
 - Prevent accidental text selection and context menus specifically on the Burrow's three action buttons, retaining native button semantics, keyboard activation, disabled behavior and ordinary click handlers. CI #221 exposed Android selecting LEAVE HUB text after cold reentry; physical movement, market acceptance and saved reentry had succeeded. The strict exit assertion remains required.
 

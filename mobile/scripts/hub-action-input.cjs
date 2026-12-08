@@ -23,9 +23,16 @@ async function verifyHubActionInput(page){
    window.__madgerHubActionProbe={events,listener};
    document.addEventListener('contextmenu',listener);document.addEventListener('click',listener);
   });
-  for(const button of [run,leave]){await button.click({button:'right',...bounded});await page.keyboard.press('Escape');}
+  const beforeMenus=await pressed(),menuLabels=evidence.initial.slice(1).map(button=>button.text);
+  // These checks expect no navigation. Verify the actual cancelled input
+  // directly instead of awaiting Playwright's post-input processing.
+  for(const button of [run,leave]){await button.click({button:'right',noWaitAfter:true,...bounded});await page.keyboard.press('Escape');}
+  await page.waitForFunction(labels=>labels.every(label=>window.__madgerHubActionProbe?.events.some(event=>event.type==='contextmenu'&&event.label===label&&event.trusted&&event.prevented)),menuLabels,bounded);
   evidence.contextMenus=await page.evaluate(()=>window.__madgerHubActionProbe.events.filter(e=>e.type==='contextmenu'));
   assert(evidence.contextMenus.length>=2&&evidence.contextMenus.every(e=>e.trusted&&e.prevented),'Hub action context menus must be cancelled on trusted input');
+  evidence.afterContextMenus={buttonCount:await buttons.count(),pressed:await pressed()};
+  assert.equal(evidence.afterContextMenus.buttonCount,3,'Context-menu input must leave the hub open');
+  assert.equal(evidence.afterContextMenus.pressed,beforeMenus,'Context-menu input must not activate sprint');
   const point=await center(run);held=true;
   await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{...point,id:1,radiusX:1,radiusY:1,force:1}]});
   await page.waitForTimeout(900);await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});held=false;
