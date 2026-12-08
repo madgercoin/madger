@@ -132,6 +132,8 @@ test('world travel and checkpoint persist atomically; a finished run banks arriv
  const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;}});
  await store.init();
  const s=G.freshOvergrownExpedition(42,'journey-atomic');G.begin(s);
+ assert.equal(store.depart(s,'WAY-01'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
  assert.equal(store.depart(s,'WAY-01'),true);await store.flush();
  const saved=JSON.parse(raw);assert.equal(saved.world.journey.runId,saved.checkpoint.id);
  const restored=P.normalizeProfile(saved);assert.equal(restored.world.journey.runId,s.id);
@@ -153,4 +155,26 @@ test('hub supply quest is ordered, proximity checked, durable and rewarded once'
  store.interactHub('records',[62,28,0]);await store.flush();assert.equal(JSON.parse(raw).coins,18);
  assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
  await store.saveHubPosition([0,-9,0]);await store.flush();assert.deepEqual(JSON.parse(raw).world.hub.position,[0,-9,0]);store.dispose();
+});
+
+test('Burrow departures require current gate interaction, not just a saved visit or quest',async()=>{
+ let raw=null;const storage={getItem:async()=>raw,setItem:async(_k,value)=>{raw=value;}};
+ let store=P.createExpeditionStore(storage);await store.init();
+ const s=G.freshOvergrownExpedition(42,'gate-test');G.begin(s);
+ assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[10,0,0]).open,undefined);
+ assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ store.cancelGateDeparture();assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ await store.saveHubPosition([225,0,0]);await store.saveHubPosition([288,0,0]);
+ assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).stage,0);await store.flush();
+ assert.equal(store.depart(s,'WAY-05'),true);await store.flush();
+ s.mode='lost';s.finished=true;await store.finish(s);await store.flush();
+ const next=G.freshOvergrownExpedition(43,'gate-retry');G.begin(next);
+ assert.equal(store.depart(next,'WAY-05'),false);store.dispose();
 });

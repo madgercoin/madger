@@ -34,8 +34,8 @@ function Atlas({world}:{world:WorldProgress}){
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
-export function WorldMap({world,disabled,onClose,onDepart}:{world:WorldProgress;disabled:boolean;onClose:()=>void;onDepart:(id:RouteId)=>void}){
- const available=availableJourneys(world.at);
+export function WorldMap({world,disabled,gateRequired,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;onClose:()=>void;onDepart:(id:RouteId)=>void}){
+ const available=availableJourneys(world.at),departureDisabled=disabled||gateRequired;
  return <View style={styles.overlay}>
   <ScrollView contentContainerStyle={styles.scroll}>
    <View style={styles.panel}>
@@ -46,11 +46,12 @@ export function WorldMap({world,disabled,onClose,onDepart}:{world:WorldProgress;
     <Atlas world={world}/>
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
     <Text style={styles.small}>Five road connections are playable prototypes using seeded Expedition challenges, hazards, secret paths and earned allies. Location interiors are not yet playable.</Text>
+    {gateRequired?<Text style={styles.body}>To depart the Burrow, enter the 3D settlement, walk to the East Gate and interact with the gate keeper. The map is available here for planning.</Text>:null}
     {available.map(route=>{const to=destination(world.at,route)!;const returning=world.at===route.to;
-     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled}} disabled={disabled} onPress={()=>onDepart(route.id)} style={[styles.route,disabled&&{opacity:.5}]}>
+     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>onDepart(route.id)} style={[styles.route,departureDisabled&&{opacity:.5}]}>
       <View style={styles.routeTop}><MaterialCommunityIcons name="compass-outline" size={23} color={GOLD}/><Text style={styles.routeName}>{PLACES[to].name}</Text><Text style={styles.small}>{route.id}</Text></View>
       <Text style={styles.body}>{route.km} km · {route.days} {returning?'prototype return days':'planning days'} · {route.mode}</Text>
-      <Text style={styles.small}>{route.brief}</Text><Text style={styles.action}>BEGIN TRAVEL CHALLENGE →</Text>
+      <Text style={styles.small}>{route.brief}</Text><Text style={styles.action}>{gateRequired?'DEPART AT EAST GATE':'BEGIN TRAVEL CHALLENGE →'}</Text>
      </Pressable>;
     })}
     {available.length===0?<Text style={styles.body}>No playable departure from this location yet.</Text>:null}

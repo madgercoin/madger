@@ -114,7 +114,7 @@ export type StoreSnapshot={profile:ExpeditionProfile;ready:boolean;saving:boolea
 /** Serialized writes prevent a delayed checkpoint from resurrecting a finished run. */
 export function createExpeditionStore(storage:StorageAdapter) {
   let snapshot:StoreSnapshot={profile:emptyExpeditionProfile(),ready:false,saving:false,error:null};
-  let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false;
+  let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false,gateDeparture=false;
   const listeners=new Set<()=>void>();
   const emit=()=>{if(!disposed)for(const listener of listeners)listener();};
   const load=()=>{
@@ -140,8 +140,12 @@ export function createExpeditionStore(storage:StorageAdapter) {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
     checkpoint:(run:Expedition)=>{if(!snapshot.ready||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready')return Promise.resolve();
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;snapshot={...snapshot,profile:{...snapshot.profile,checkpoint:copy}};return persist();},
+    cancelGateDeparture:()=>{gateDeparture=false;},
     depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id))return false;
-      const world=beginJourney(snapshot.profile.world??freshWorld(),routeId,run.id);if(!world)return false;
+      const origin=snapshot.profile.world??freshWorld();
+      if(origin.at==='burrow'&&(!gateDeparture||!nearHubStation('gate',normalizeHub(origin.hub).position)))return false;
+      const world=beginJourney(origin,routeId,run.id);if(!world)return false;
+      gateDeparture=false;
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;
       // The travel intent and run checkpoint must survive or fail together.
       snapshot={...snapshot,profile:{...snapshot.profile,world,checkpoint:copy}};void persist();return true;},
@@ -149,11 +153,13 @@ export function createExpeditionStore(storage:StorageAdapter) {
       const p=snapshot.profile,world=p.world??freshWorld();
       if(!snapshot.ready||snapshot.error||p.checkpoint||world.at!=='burrow'||world.journey)return Promise.resolve();
       const hub=normalizeHub({...normalizeHub(world.hub),position});
+      if(!nearHubStation('gate',hub.position))gateDeparture=false;
       snapshot={...snapshot,profile:{...p,world:{...world,hub}}};return persist();},
     interactHub:(station:HubStation,position:HubPosition):HubReply=>{
       const p=snapshot.profile,world=p.world??freshWorld();
       if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||world.at!=='burrow'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:normalizeHub(world.hub).stage};
       const result=hubInteraction(p,station,position);
+      gateDeparture=result.reply.open==='map';
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
     finish:(run:Expedition)=>{if(!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
@@ -274,12 +280,15 @@ export function normalizeHub(input:unknown):HubProgress {
 // Deliberately explicit proximity checks for local quest interactions. They
 // mirror the fixed, public station anchors in the hub layout.
 const HUB_POINTS:Record<HubStation,HubPosition>={market:[10,0,0],workshop:[-163,18,0],records:[62,28,0],training:[-153,-73,0],care:[-86,-56,0],tables:[-5,-58,0],garden:[0,135,12],store:[130,-40,0],makers:[-66,5,0],arrival:[225,0,0],gate:[288,0,0]};
+function nearHubStation(station:HubStation,position:HubPosition):boolean {
+ const point=HUB_POINTS[station];
+ return Array.isArray(position)&&position.length===3&&position.every(Number.isFinite)&&Math.hypot(position[0]-point[0],position[1]-point[1],2*(position[2]-point[2]))<=7.05;
+}
 export function hubInteraction(profile:ExpeditionProfile,station:HubStation,position:HubPosition):{profile:ExpeditionProfile;reply:HubReply}{
  const world=profile.world??freshWorld(),hub=normalizeHub(world.hub);
  const deny=(message:string)=>({profile,reply:{message,stage:hub.stage}});
  if(world.at!=='burrow'||world.journey||profile.checkpoint||!HUB_STATIONS.includes(station))return deny('Finish the current journey first.');
- const point=HUB_POINTS[station];
- if(!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||Math.hypot(position[0]-point[0],position[1]-point[1],2*(position[2]-point[2]))>7.05)return deny('Move closer to interact.');
+ if(!nearHubStation(station,position))return deny('Move closer to interact.');
  const next=normalizeHub({...hub,position,visited:[...hub.visited,station]});
  let message='Welcome to the Burrow.',open:HubReply['open'],reward=0;
  switch(station){

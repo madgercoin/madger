@@ -65,6 +65,11 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
    await page.getByRole('status').filter({hasText:message}).waitFor({timeout:10000});
   };
   await page.goto('http://127.0.0.1:'+server.address().port+'/expedition',{waitUntil:'networkidle',timeout:90000});
+  await click('Explore the world map');
+  await page.getByText('Choose your next journey.',{exact:true}).waitFor({timeout:90000});
+  assert(await page.getByRole('button',{name:'Travel to Latchford',exact:true}).isDisabled());
+  assert(await page.getByRole('button',{name:'Travel to Stonewake',exact:true}).isDisabled());
+  await click('Close world map');report.checks.push('Lobby atlas cannot bypass the East Gate');
   const initial=await enter();assert.equal(initial.stage,0);assert(Math.hypot(initial.position[0],initial.position[1]+9)<.5);
   report.graphics=await page.getByLabel('3D Burrow settlement',{exact:true}).evaluate(canvas=>{const gl=canvas.getContext('webgl2')||canvas.getContext('webgl'),ext=gl?.getExtension('WEBGL_debug_renderer_info');return {renderer:gl?.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:gl.RENDERER),vendor:gl?.getParameter(ext?ext.UNMASKED_VENDOR_WEBGL:gl.VENDOR)};});
   if(software)assert.match(report.graphics.renderer,/SwiftShader/i,'Requested software renderer was not active');
