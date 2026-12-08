@@ -99,3 +99,29 @@ export function sceneBufferSize(width,height,deviceRatio=1,scale=1,highDetail=fa
  const density=Math.min(ratio,Math.sqrt((highDetail?1600000:1050000)/(w*h)))*clamp(scale,MIN_SCENE_SCALE,1)*clamp(Number.isFinite(pressureScale)?pressureScale:1,MIN_MOBILE_PRESSURE_SCALE,1);
  return {width:Math.max(2,Math.round(w*density)),height:Math.max(2,Math.round(h*density))};
 }
+
+ // Device-local rendering preference only: never save run state, identities,
+ // or pressure counters. A cold launch should not discard measured GPU limits.
+const MOBILE_BUDGET_KEY='madger.mobile-scene-budget.v1';
+const MOBILE_BUDGET_TTL=24*60*60*1000;
+function validMobileBudget(v){
+ return v&&Number.isInteger(v.scenery)&&v.scenery>=0&&v.scenery<=2
+   &&Number.isFinite(v.scale)&&v.scale>=MIN_SCENE_SCALE&&v.scale<=1
+   &&Number.isFinite(v.pressureScale)&&v.pressureScale>=MIN_MOBILE_PRESSURE_SCALE&&v.pressureScale<=1
+   &&(v.pressureScale===1||(v.scenery===0&&v.scale===MIN_SCENE_SCALE));
+}
+export function readMobileSceneBudget(storage,now=Date.now()){
+ try{
+   const raw=storage?.getItem(MOBILE_BUDGET_KEY);
+   if(!raw||raw.length>512)return null;
+   const v=JSON.parse(raw);
+   if(!validMobileBudget(v)||!Number.isFinite(v.at)||v.at>now||now-v.at>MOBILE_BUDGET_TTL)return null;
+   return {scenery:v.scenery,scale:v.scale,pressureScale:v.pressureScale,fastFrames:0,pressureFast:0,pressureGroups:0};
+ }catch{return null;}
+}
+export function rememberMobileSceneBudget(storage,budget,now=Date.now()){
+ try{
+   const v={scenery:budget.scenery,scale:budget.scale,pressureScale:budget.pressureScale??1,at:now};
+   if(validMobileBudget(v)&&Number.isFinite(now))storage?.setItem(MOBILE_BUDGET_KEY,JSON.stringify(v));
+ }catch{/* Storage denial or quota must never interrupt gameplay. */}
+}

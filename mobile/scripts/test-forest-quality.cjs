@@ -177,3 +177,29 @@ test('rescue pixel scale recovers slowly before ordinary scenery or pixel promot
  for(let i=0;i<50;i++)s=adaptMobileSceneBudget(s,[16,17,18]);
  assert.equal(s.scale,.76);assert.equal(s.scenery,0);
 });
+
+test('cold renderer restores bounded measured mobile graphics limits, not gameplay or counters',async()=>{
+ const {readMobileSceneBudget,rememberMobileSceneBudget,adaptMobileSceneBudget}=await quality;
+ let raw=null;
+ const store={getItem:()=>raw,setItem:(_,value)=>{raw=value;}};
+ const now=123456789;
+ const measured={scenery:0,scale:.72,pressureScale:.72,fastFrames:91,pressureFast:100,pressureGroups:1,runId:'never persist'};
+ rememberMobileSceneBudget(store,measured,now);
+ let restored=readMobileSceneBudget(store,now+1000);
+ assert.deepEqual(restored,{scenery:0,scale:.72,pressureScale:.72,fastFrames:0,pressureFast:0,pressureGroups:0});
+ assert(!raw.includes('runId'));assert(!raw.includes('pressureFast'));
+ for(let i=0;i<49;i++)restored=adaptMobileSceneBudget(restored,[16,17,18]);
+ assert.equal(restored.pressureScale,.72);
+ restored=adaptMobileSceneBudget(restored,[16,17,18]);assert.equal(restored.pressureScale,.76);
+ assert.equal(readMobileSceneBudget(store,now+86400001),null);
+ assert.equal(readMobileSceneBudget(store,now-1),null);
+});
+test('graphics cache rejects malformed or out-of-range data and storage failures',async()=>{
+ const {readMobileSceneBudget,rememberMobileSceneBudget}=await quality;
+ const now=10000,base={scenery:0,scale:.72,pressureScale:.72,at:now};
+ for(const value of [null,'{',JSON.stringify({...base,scale:.1}),JSON.stringify({...base,scenery:4}),JSON.stringify({...base,pressureScale:1.2}),JSON.stringify({...base,scenery:1}),JSON.stringify({...base,at:'10000'}),'x'.repeat(513)])
+   assert.equal(readMobileSceneBudget({getItem:()=>value},now),null);
+ const denied={getItem(){throw Error('denied');},setItem(){throw Error('denied');}};
+ assert.equal(readMobileSceneBudget(denied,now),null);
+ assert.doesNotThrow(()=>rememberMobileSceneBudget(denied,base,now));
+});

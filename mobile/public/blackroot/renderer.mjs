@@ -6,7 +6,7 @@ import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { legacyCharacters } from './characters.mjs?v=chambers-20261019-2';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
-import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure, updateDetailTier, adaptMobileSceneBudget } from './quality.mjs';
+import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure, updateDetailTier, adaptMobileSceneBudget, readMobileSceneBudget, rememberMobileSceneBudget } from './quality.mjs';
 import { terrainBiome, terrainProfile, sceneryProfile, atmosphereProfile, foliageSway, visibleRoads, nearestRoad, roadSurfaceHeight } from './terrain.mjs';
 import { MadgerHero } from './madger-hero.mjs';
 import { CavernVault } from './cavern-vault.mjs';
@@ -113,6 +113,12 @@ class ForestRenderer {
     this.scanInstanceMatrix=new T.Matrix4();this.scanWorldSphere=new T.Sphere();
     this.travel={value:0};this.temp=new T.Matrix4();this.tint=new T.Color();this.stats={};
     this.run=null;this.dead=false;this.textures=[];this.quality=1;this.budget={scenery:this.mobileViewport?1:2,scale:1,fastFrames:0};this.sceneryQuality=this.mobileViewport?.7:1;
+    if(this.mobileViewport){
+      try{
+        const remembered=readMobileSceneBudget(window.localStorage);
+        if(remembered){this.budget=remembered;this.quality=remembered.scale;this.sceneryQuality=[.44,.70,1][remembered.scenery];}
+      }catch{/* Rendering is independent of storage availability. */}
+    }
     // Mobile viewport retains native-resolution UI and near-native 3D detail.
     // Avoid late shader recompiles from realtime shadow restoration on phones.
     this.maxSceneScale=1;
@@ -635,6 +641,9 @@ class ForestRenderer {
         if(previous.scale!==this.quality||previous.scenery!==this.budget.scenery||(previous.pressureScale??1)!==(this.budget.pressureScale??1)){
           // Shadow shader defines remain fixed after loading. Distant scene
           // density is the first lever; resolution is only the last lever.
+          if(this.mobileViewport&&typeof window!=='undefined'){
+            try{rememberMobileSceneBudget(window.localStorage,this.budget);}catch{/* Storage may be unavailable. */}
+          }
           console.info('MADGER_FOREST_QUALITY',JSON.stringify({
             resolutionScale:this.quality*(this.budget.pressureScale??1),baseResolutionScale:this.quality,pressureScale:this.budget.pressureScale??1,sceneryBudget:this.budget.scenery,
             recentFrameMs:this.frameSamples.map(v=>Math.round(v))
