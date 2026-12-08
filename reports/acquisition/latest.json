@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-07T08:58:00.972Z",
+  "generatedAt": "2026-12-08T02:36:11.279Z",
   "snapshotLabel": "pre-liquidity-pre-proficy-2026-09-09",
   "network": "solana",
   "mint": "BHauMX8akk2umqkQqnJwpYkCRkZmefGnEBFByeFXRKqv",
@@ -26,8 +26,8 @@
     "liquidityQuote": 42.1761,
     "fdv": 606499,
     "marketCap": 136462,
-    "volume24h": 3.6,
-    "buys24h": 2,
+    "volume24h": 3,
+    "buys24h": 1,
     "sells24h": 0,
     "pairCreatedAt": 1788193708000,
     "websites": [

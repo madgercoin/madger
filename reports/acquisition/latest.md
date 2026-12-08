@@ -1,6 +1,6 @@
 # MADGER acquisition snapshot
 
-Generated: 2026-12-07T08:58:00.972Z
+Generated: 2026-12-08T02:36:11.279Z
 Label: `pre-liquidity-pre-proficy-2026-09-09`
 Mint: `BHauMX8akk2umqkQqnJwpYkCRkZmefGnEBFByeFXRKqv`
 Verified pool: `FVRpAmyDsdvKHQT2ds6ytZsJHt7SDDDbScQx3c4fu32h`
@@ -11,8 +11,8 @@ Verified pool: `FVRpAmyDsdvKHQT2ds6ytZsJHt7SDDDbScQx3c4fu32h`
 | Liquidity (USD) | $5,230.68 |
 | Market cap | $136,462 |
 | FDV | $606,499 |
-| 24h volume | $3.6 |
-| 24h buys | 2 |
+| 24h volume | $3 |
+| 24h buys | 1 |
 | 24h sells | 0 |
 | Unique positive-balance owners | 28 |
 | Positive token accounts | 28 |
