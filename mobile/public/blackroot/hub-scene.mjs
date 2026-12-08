@@ -141,6 +141,12 @@ function scannedTrees(scene,asset,placements){
  for(const p of placements){const key=Math.floor(p.p[0]/48)+','+Math.floor(p.p[2]/48);if(!tiles.has(key))tiles.set(key,[]);tiles.get(key).push(p);}
  let count=0;
  asset.traverse(node=>{if(!node.isMesh||node.isSkinnedMesh)return;
+  // The shared island-tree scan stores its leaf masks as double-sided BLEND.
+  // Match the expedition renderer's reviewed cutout treatment: retain every
+  // leaf and its texture while avoiding two blended passes and hidden overdraw.
+  for(const material of Array.isArray(node.material)?node.material:[node.material]){
+   if(material.transparent){material.alphaTest=.16;material.transparent=false;material.depthWrite=true;material.alphaToCoverage=true;material.needsUpdate=true;}
+  }
   for(const group of tiles.values()){
    const mesh=new T.InstancedMesh(node.geometry,node.material,group.length);
    group.forEach((p,i)=>{o.position.set(...p.p);o.rotation.set(0,p.angle,0);o.scale.setScalar(p.height/Math.max(.01,size.y));o.updateMatrix();mesh.setMatrixAt(i,new T.Matrix4().multiplyMatrices(o.matrix,base).multiply(node.matrixWorld));});
@@ -262,7 +268,9 @@ export async function mountBurrowHub(host,options,signal){
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
   renderer.render(scene,camera);rendered++;
-  if(now-uiAt>150){uiAt=now;const st=nearestStation(state),goal=STATIONS.find(s=>s.id===objectiveFor(stage));interact.disabled=!st;interact.style.opacity=st?'1':'.45';interact.textContent=st?'TALK / USE':'INTERACT';interact.setAttribute('aria-label',st?'Interact with '+st.name:'Interact with nearby resident');location.textContent=(st?st.name:'Public walk')+(goal?' · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective':'');drawMap(minimap,state,stage);window.madgerHubDiagnostics={position:pos(state),heading:state.heading,distance:state.distance,stage,station:st?.id??null,renderedFrames:rendered,frameMs:raw,simulationSeconds:dt,input:[ix,yn],pixelRatio:renderer.getPixelRatio(),landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
+  if(now-uiAt>150){uiAt=now;const st=nearestStation(state),goal=STATIONS.find(s=>s.id===objectiveFor(stage));interact.disabled=!st;interact.style.opacity=st?'1':'.45';interact.textContent=st?'TALK / USE':'INTERACT';interact.setAttribute('aria-label',st?'Interact with '+st.name:'Interact with nearby resident');location.textContent=(st?st.name:'Public walk')+(goal?' · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective':'');drawMap(minimap,state,stage);}
+  // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
+  window.madgerHubDiagnostics={position:pos(state),heading:state.heading,velocity:[state.vx,state.vn],distance:state.distance,stage,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameAt:performance.now(),frameMs:raw,simulationSeconds:dt,input:[ix,yn],pixelRatio:renderer.getPixelRatio(),landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
   if(now-saveAt>10000){saveAt=now;save();}
  };
  raf=requestAnimationFrame(tick);return {dispose:()=>{save();dispose();},snapshot:()=>pos(state)};

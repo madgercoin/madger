@@ -706,32 +706,30 @@ class ForestRenderer {
     if(!this.logged){this.logged=true;console.info('MADGER_FOREST_RENDER',JSON.stringify(this.stats));}
   }
   cullOffscreenScans(){
-    // The scan batches are instanced and intentionally disable whole-mesh
-    // frustum culling. At minimum quality, omit individually invisible
-    // instances instead. Full-resolution geometry bounds cover both LODs;
-    // leave a small world-space margin and preserve all shadow casters.
+    // Instanced scans disable whole-mesh frustum culling. Cull each invisible
+    // instance at every quality tier, before an overloaded device has to adapt.
+    // Full-resolution bounds cover both LODs; the world-space margin preserves
+    // edge silhouettes, and shadow casters remain even outside the camera.
     let culled=0,triangles=0;
-    if(this.budget.scenery===0){
-      this.camera.updateMatrixWorld();
-      this.scanViewProjection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
-      this.scanFrustum.setFromProjectionMatrix(this.scanViewProjection);
-      for(const {mesh,fullGeometry} of this.scanBatches){
-        if((this.sun.castShadow&&mesh.castShadow)||!mesh.count||!fullGeometry.boundingSphere)continue;
-        const previous=mesh.count;let kept=0;
-        for(let i=0;i<previous;i++){
-          mesh.getMatrixAt(i,this.scanInstanceMatrix);
-          this.scanWorldSphere.copy(fullGeometry.boundingSphere).applyMatrix4(this.scanInstanceMatrix);
-          this.scanWorldSphere.radius+=.35;
-          if(!this.scanFrustum.intersectsSphere(this.scanWorldSphere))continue;
-          if(kept!==i)mesh.setMatrixAt(kept,this.scanInstanceMatrix);
-          kept++;
-        }
-        if(kept===previous)continue;
-        const removed=previous-kept;culled+=removed;
-        triangles+=removed*(mesh.geometry.index?.count??mesh.geometry.attributes.position.count)/3;
-        mesh.count=kept;mesh.instanceMatrix.clearUpdateRanges();
-        if(kept){mesh.instanceMatrix.addUpdateRange(0,kept*16);mesh.instanceMatrix.needsUpdate=true;}
+    this.camera.updateMatrixWorld();
+    this.scanViewProjection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
+    this.scanFrustum.setFromProjectionMatrix(this.scanViewProjection);
+    for(const {mesh,fullGeometry} of this.scanBatches){
+      if((this.sun.castShadow&&mesh.castShadow)||!mesh.count||!fullGeometry.boundingSphere)continue;
+      const previous=mesh.count;let kept=0;
+      for(let i=0;i<previous;i++){
+        mesh.getMatrixAt(i,this.scanInstanceMatrix);
+        this.scanWorldSphere.copy(fullGeometry.boundingSphere).applyMatrix4(this.scanInstanceMatrix);
+        this.scanWorldSphere.radius+=.35;
+        if(!this.scanFrustum.intersectsSphere(this.scanWorldSphere))continue;
+        if(kept!==i)mesh.setMatrixAt(kept,this.scanInstanceMatrix);
+        kept++;
       }
+      if(kept===previous)continue;
+      const removed=previous-kept;culled+=removed;
+      triangles+=removed*(mesh.geometry.index?.count??mesh.geometry.attributes.position.count)/3;
+      mesh.count=kept;mesh.instanceMatrix.clearUpdateRanges();
+      if(kept){mesh.instanceMatrix.addUpdateRange(0,kept*16);mesh.instanceMatrix.needsUpdate=true;}
     }
     this.stats.culledScanInstances=culled;this.stats.culledScanTriangles=triangles;
   }

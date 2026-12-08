@@ -1,7 +1,8 @@
 /** Open Ways settlement acceptance: physical pointer inputs only; diagnostics are read-only. */
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
-const dist=path.resolve(__dirname,'../dist'),out=path.resolve(__dirname,'../expedition-evidence/openways-hub');
+const dist=path.resolve(__dirname,'../dist'),out=path.resolve(process.env.MADGER_HUB_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/openways-hub'));
+const software=process.env.MADGER_SOFTWARE_GL==='1';
 fs.mkdirSync(out,{recursive:true});
 const types={'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ttf':'font/ttf','.woff2':'font/woff2','.wav':'audio/wav','.mp3':'audio/mpeg','.json':'application/json'};
 const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);let file=path.resolve(dist,'.'+(pathname==='/'?'/index.html':pathname));if(!file.startsWith(dist+path.sep)){res.writeHead(403);return res.end();}if(!path.extname(file))file+='.html';if(!fs.existsSync(file)){res.writeHead(404);return res.end('Not found');}res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);}catch{res.writeHead(400);res.end();}});
@@ -11,7 +12,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
  const report={status:'FAIL',checks:[],waypoints:[],errors:[],badRequests:[]};
  const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
  try{
-  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':undefined)});
+  browser=await chromium.launch({headless:true,args:software?['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']:[],executablePath:process.env.CHROMIUM_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':undefined)});
   const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});
   page=await context.newPage();page.on('pageerror',e=>report.errors.push(String(e)));page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.badRequests.push({url:r.url(),status:r.status()});});
   const shot=name=>page.screenshot({path:path.join(out,name+'.png')});
@@ -19,20 +20,33 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   const diag=()=>page.evaluate(()=>window.madgerHubDiagnostics);
   const enter=async()=>{await click('Enter the 3D Burrow');await page.getByLabel('3D Burrow settlement',{exact:true}).waitFor({timeout:90000});await page.waitForFunction(()=>window.madgerHubDiagnostics?.renderedFrames>=2,null,{timeout:90000});const d=await diag();assert.equal(d.landmarks,16);assert.equal(d.bridges,3);assert(d.scanMeshes>0&&d.triangles>0&&d.drawCalls>0,'Expected real scanned 3D scenery');return d;};
   const walk=async(target)=>{
+   report.activeTarget=target;record();
    const initial=await diag(),distance=Math.hypot(target[0]-initial.position[0],target[1]-initial.position[1]);
    const rect=await page.getByLabel('360 degree movement joystick',{exact:true}).boundingBox();assert(rect,'Missing physical joystick');
    const cx=rect.x+rect.width/2,cy=rect.y+rect.height/2,deadline=Date.now()+Math.max(30000,12000+distance*1000);
-   await page.mouse.move(cx,cy);await page.mouse.down();
-   let reached=false;
+   let reached=false,held=false,observed=initial;
+   const hold=async()=>{await page.mouse.move(cx,cy);await page.mouse.down();held=true;};
+   const remaining=()=>Math.max(1,deadline-Date.now());
+   await hold();
    try{while(Date.now()<deadline){
-    const {position}=await diag(),dx=target[0]-position[0],dn=target[1]-position[1],d=Math.hypot(dx,dn);
-    if(d<.65){reached=true;break;}
-    const strength=Math.min(1,Math.max(.13,d/6));
-    await page.mouse.move(cx+48*strength*dx/d,cy-48*strength*dn/d);
-    await page.waitForTimeout(180);
-   }}finally{await page.mouse.up();}
+    const {position}=observed,dx=target[0]-position[0],dn=target[1]-position[1],d=Math.hypot(dx,dn);
+    if(d<.65){
+     // Release through real pointer input, then observe braking on a newly drawn frame.
+     // Slow software rendering can otherwise leave a stale near-target sample while
+     // the asynchronous release is still in flight. Correct physically within the same deadline.
+     await page.mouse.move(cx,cy);await page.mouse.up();held=false;
+     await page.waitForFunction(frame=>{const s=window.madgerHubDiagnostics;return s?.renderedFrames>frame&&s.input.every(v=>Math.abs(v)<.01)&&Math.hypot(...s.velocity)<.12;},observed.renderedFrames,{timeout:remaining()});
+     observed=await diag();
+     if(Math.hypot(observed.position[0]-target[0],observed.position[1]-target[1])<1.5){reached=true;break;}
+     await hold();continue;
+    }
+    const strength=Math.min(1,Math.max(.13,d/6)),input=[strength*dx/d,strength*dn/d];
+    await page.mouse.move(cx+48*input[0],cy-48*input[1]);
+    await page.waitForFunction(({frame,input})=>{const s=window.madgerHubDiagnostics;return s?.renderedFrames>frame&&s.input.every((v,i)=>Math.abs(v-input[i])<.035);},{frame:observed.renderedFrames,input},{timeout:remaining()});
+    await page.waitForTimeout(180);observed=await diag();
+   }}finally{if(held)await page.mouse.up();}
    await page.waitForTimeout(400);
-   const after=await diag();report.waypoints.push({target,position:after.position,distance:after.distance,frames:after.renderedFrames,triangles:after.triangles});record();
+   const after=await diag();report.waypoints.push({target,position:after.position,distance:after.distance,frames:after.renderedFrames,frameMs:after.frameMs,input:after.input,pixelRatio:after.pixelRatio,triangles:after.triangles});record();
    assert(reached,'Physical joystick could not reach '+JSON.stringify(target)+'; last position '+JSON.stringify(after.position));
    assert(Math.hypot(after.position[0]-target[0],after.position[1]-target[1])<1.5,'Movement did not settle near waypoint');
   };
@@ -78,7 +92,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   await shot('08-restored-transit');
   report.checks.push('Physical East Gate opens map; real travel input starts Latchford transit; journey checkpoint survives reload without claiming arrival');
   assert.deepEqual(report.errors,[]);assert.deepEqual(report.badRequests,[]);
-  report.status='PASS';record();console.log('OPENWAYS_HUB_BROWSER_PASS',JSON.stringify(report));
- }catch(e){report.failure=String(e);record();if(page)await page.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});throw e;}
+  report.activeTarget=null;report.status='PASS';record();console.log('OPENWAYS_HUB_BROWSER_PASS',JSON.stringify(report));
+ }catch(e){report.failure=String(e);if(page)report.failureSnapshot=await page.evaluate(()=>window.madgerHubDiagnostics).catch(()=>null);record();if(page)await page.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});throw e;}
  finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(e=>{console.error(e.stack||e);process.exitCode=1;});

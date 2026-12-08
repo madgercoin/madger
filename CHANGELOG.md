@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-07 - Responsive settlement rendering and reproducible preview checks
+
+- Reuse the established cutout material treatment for the Burrow's scanned leaves. Preserve tree geometry, textures, placements and collision while eliminating the duplicate transparent draw pass.
+- Cull individually invisible scanned scenery at every graphics quality tier. Four frozen WebGL comparisons retained identical pixels; measured starting-tier triangle submissions fell 13.9-18.0%, with the minimum rescue tier unchanged.
+- Publish fresh, read-only hub input and velocity diagnostics after every rendered frame. The physical-input settlement test now observes neutral input and completed braking before accepting a waypoint, preserving its movement, stopping, quest and checkpoint requirements.
+- Keep the seven exact-byte character bridge inputs in LF form on Windows, preserving the existing provenance hashes and security fixtures.
+- Retry only recognized transient Gradle dependency-resolution failures, at most three attempts, and retain each build log. Compiler, signing, test and unrecognized failures still stop immediately.
+- Source validation and web export passed locally. Android compilation/runtime, physical-device acceptance and production release remain separate gates; no new certified APK is claimed by this entry.
+
 ## 2026-11-08 - Reduce Android smoke-test interference
 
 - Observe the prior run's completion through fresh, app-scoped rendered telemetry instead of repeatedly dumping the full accessibility tree during 3D gameplay. Inspect visible XML controls only for actual choices/results.

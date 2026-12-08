@@ -19,3 +19,23 @@ test('hub scans use shared full-resolution assets with independently cullable sp
  const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
  assert.equal(scene.children.filter(mesh=>frustum.intersectsObject(mesh)).reduce((n,mesh)=>n+mesh.count,0),2);
 });
+
+
+test('scanned leaves retain their full geometry and textures with depth-tested cutout rendering',()=>{
+ const asset=new T.Group(),leafTexture=new T.Texture(),barkTexture=new T.Texture();
+ const leaves=new T.MeshStandardMaterial({map:leafTexture,transparent:true,side:T.DoubleSide,depthWrite:false});
+ const bark=new T.MeshStandardMaterial({map:barkTexture,side:T.DoubleSide});
+ const foliage=new T.Mesh(new T.PlaneGeometry(4,8),leaves),trunk=new T.Mesh(new T.BoxGeometry(1,8,1),bark);
+ foliage.position.y=trunk.position.y=4;asset.add(foliage,trunk);
+ const scene=new T.Scene(),placements=[{p:[0,0,-12],angle:.3,height:12},{p:[140,0,15],angle:2.3,height:10}];
+ assert.equal(scannedTrees(scene,asset,placements),4);
+ assert.equal(leaves.alphaTest,.16);assert.equal(leaves.transparent,false);
+ assert.equal(leaves.depthWrite,true);assert.equal(leaves.alphaToCoverage,true);
+ assert.equal(leaves.side,T.DoubleSide);assert.equal(leaves.map,leafTexture);assert.equal(leaves.opacity,1);
+ assert.equal(bark.alphaTest,0);assert.equal(bark.transparent,false);assert.equal(bark.map,barkTexture);
+ for(const original of [foliage,trunk]){
+  const batches=scene.children.filter(mesh=>mesh.geometry===original.geometry);
+  assert.equal(batches.length,2);assert.equal(batches.reduce((count,mesh)=>count+mesh.count,0),placements.length);
+  for(const mesh of batches)assert.equal(mesh.material,original.material);
+ }
+});
