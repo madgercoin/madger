@@ -44,7 +44,7 @@ function Button({label,icon,onPress,disabled=false,secondary=false,small=false}:
  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress} style={({pressed})=>[styles.button,secondary&&styles.secondary,small&&styles.smallButton,disabled&&styles.disabled,pressed&&styles.buttonPressed]}>
   <LinearGradient pointerEvents="none" colors={secondary?['#487E69','#1C513F','#103528']:['#FFF0B1','#FFCD65','#D99630']} start={{x:0,y:0}} end={{x:1,y:1}} style={[StyleSheet.absoluteFill,styles.buttonFace]}/>
   {icon?<RaisedGlyph name={icon} size={small?18:22} color={secondary?'#F8F0D5':THEME.ink} depth={secondary?'#071A13':'#B17A35'}/>:null}
-  <Text style={[styles.buttonText,secondary&&styles.secondaryText,small&&styles.smallButtonText,styles.embossedText]}>{label}</Text>
+  <Text selectable={false} style={[styles.buttonText,secondary&&styles.secondaryText,small&&styles.smallButtonText,styles.embossedText]}>{label}</Text>
  </Pressable>;
 }
 function IconButton({name,label,onPress,selected=false}:{name:Icon;label:string;onPress:()=>void;selected?:boolean}){

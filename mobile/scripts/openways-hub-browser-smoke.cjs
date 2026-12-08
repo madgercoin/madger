@@ -82,6 +82,11 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   await interact('Sunwell Market',1,'SUPPLY RUN: Take the repair requisition');
   await shot('02-market-requisition');report.checks.push('3D settlement, real joystick movement and market quest acceptance');
   await click('LEAVE HUB');await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});
+  // Native CI #230 captured Android selecting Start expedition instead of activating it.
+  // Check the actual exported label, not the wrapper's inherited style or a mock.
+  const startLabel=page.getByRole('button',{name:'Start expedition',exact:true}).getByText('Start expedition',{exact:true});
+  assert.equal(await startLabel.evaluate(node=>getComputedStyle(node).userSelect,undefined,{timeout:5000}),'none','Expedition action text must not be selectable');
+  report.checks.push('Expedition start label is nonselectable after physical hub exit');
   await page.reload({waitUntil:'networkidle',timeout:90000});
   const reentered=await enter();assert.equal(reentered.stage,1,'Quest did not survive reload');assert(Math.hypot(reentered.position[0]-10,reentered.position[1])<1.5,'Hub position did not survive reload');
   await shot('03-restored-quest');report.checks.push('Hub position and quest persist across a real reload');
