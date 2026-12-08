@@ -1128,6 +1128,25 @@ class Smoke:
             time.sleep(.12)
         raise AssertionError("Prior Rootway run did not reach a replayable result within 150 seconds")
 
+    @staticmethod
+    def tunnel_dispatch_projection(observation, speed, input_s):
+        """Choose input timing only; rendered burrow and Deep remain mandatory."""
+        state = observation["hud"]
+        if (observation["phase"] != "running" or state["route"] != "main"
+                or state["lane"] != 1 or state["action"] != "running"
+                or not 110 <= state["distance_m"] < 137):
+            return None
+        frame_age_s = max(0, observation["age_upper_ms"] / 1000)
+        projected_m = state["distance_m"] + speed * (frame_age_s + input_s)
+        # Target a point shortly before the fork, allowing for transport
+        # delay. A late estimate cannot justify a post-entrance input.
+        if not 136 <= projected_m < 139:
+            return None
+        return {"observed_speed_mps": round(speed, 3),
+                "frame_age_s": round(frame_age_s, 3),
+                "input_budget_s": round(input_s, 3),
+                "projected_completion_m": round(projected_m, 3)}
+
     def enter_deep_route(self):
         """Steer toward the low opening, then burrow through it in live play.
 
@@ -1139,16 +1158,38 @@ class Smoke:
         self.require_running_observation(self.last_observation, "Tunnel approach")
         run_id = self.last_observation["run_id"]
         self.tap("RIGHT")
-        self.wait_hud(lambda state: state["route"] == "main" and state["lane"] == 1
-                      and 134 <= state["distance_m"] < 137,
-                      "right-lane burrow entrance within reach", timeout=15)
-        self.require_running_observation(self.last_observation, "Tunnel entry")
-        if self.last_observation["run_id"] != run_id:
-            raise AssertionError("Run changed while approaching the low opening")
+        # The 0.83 s burrow must still be active at 140 m. A fixed 134–137 m
+        # observed window ignores delivery latency: CI #228 saw 135 m in
+        # telemetry, then crossed 140 m during the input round trip.
+        # Estimate a dispatch point from this run's rendered pace and recent
+        # actual native click durations. Neither estimate is acceptance proof.
+        self.road_samples = []
+        timing = {}
+        def ready_to_burrow(state):
+            observation = self.last_observation
+            self.require_running_observation(observation, "Tunnel entry")
+            if observation["run_id"] != run_id:
+                raise AssertionError("Run changed while approaching the low opening")
+            speed = self.observed_road_speed(observation)
+            clicks = [call["duration_ms"] / 1000 for call in self.report["automation_calls"]
+                      if call["name"].startswith("click:")][-3:]
+            if speed is None or not clicks:
+                return False
+            input_s = sorted(clicks)[len(clicks) // 2]
+            prediction = self.tunnel_dispatch_projection(observation, speed, input_s)
+            if prediction is None:
+                return False
+            timing.update(prediction)
+            timing["before"] = observation
+            return True
+        self.wait_hud(ready_to_burrow, "latency-adjusted right-lane burrow approach", timeout=15)
+        self.report["tunnel_input_timing"] = timing
         self.tap("BURROW")
-        self.wait_hud(lambda state: state["route"] == "main" and state["distance_m"] < 140
+        self.wait_hud(lambda state: self.last_observation["run_id"] == run_id
+                      and state["route"] == "main" and state["distance_m"] < 140
                       and state["action"] == "burrowing",
                       "deliberate burrow before the low entrance", timeout=2)
+        timing["after"] = self.last_observation
         selected = self.wait_hud(lambda state: state["route"] == "deep",
                                  "Deep reached with RIGHT and BURROW inputs", timeout=5)
         self.require_running_observation(self.last_observation, "Reached Deep")
@@ -1398,6 +1439,21 @@ def self_test_frame_observer():
                 "hud": {"distance_m": distance, "lane": 0, "action": "running", "route": "deep", "score": 100},
                 "age_upper_ms": 100, "proof": {"rendered": {"at": 100000, "jumpAt": -100},
                                                  "current": {"jumpAt": -100}}}
+    # CI #228's delayed input reached the junction before burrowing. Test
+    # dispatch timing separately from the unchanged real gameplay proof.
+    tunnel = road_observation("BROKEN STONE RISES AHEAD", 129)
+    tunnel["hud"].update(route="main", lane=1)
+    tunnel["age_upper_ms"] = 200
+    assert Smoke.tunnel_dispatch_projection(tunnel, 10, .587) is not None; checks += 1
+    tunnel["hud"]["distance_m"] = 135
+    assert Smoke.tunnel_dispatch_projection(tunnel, 10, .587) is None; checks += 1
+    tunnel["age_upper_ms"] = 30
+    assert Smoke.tunnel_dispatch_projection(tunnel, 10, .1) is not None; checks += 1
+    for field, value in (("lane", 0), ("route", "rootway"), ("action", "jumping"), ("distance_m", 140)):
+        wrong = copy.deepcopy(tunnel); wrong["hud"][field] = value
+        assert Smoke.tunnel_dispatch_projection(wrong, 10, .1) is None; checks += 1
+    wrong = copy.deepcopy(tunnel); wrong["phase"] = "paused"
+    assert Smoke.tunnel_dispatch_projection(wrong, 10, .1) is None; checks += 1
     for control, hint in (("JUMP", "BROKEN TRAIL · JUMP · 6m"),
                           ("BURROW", "LOW ROOT CANOPY · BURROW · 5m")):
         smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 0}
