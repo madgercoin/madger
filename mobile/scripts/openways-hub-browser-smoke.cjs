@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),
 const {chromium}=require('playwright');
 const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
 const {verifyHubActionInput}=require('./hub-action-input.cjs');
+const {boundedDiagnostic,observeHubInput}=require('./hub-input-observation.cjs');
 const dist=path.resolve(__dirname,'../dist'),out=path.resolve(process.env.MADGER_HUB_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/openways-hub'));
 const software=process.env.MADGER_SOFTWARE_GL==='1',probe=process.env.MADGER_HUB_CONTROLLER_PROBE==='1';
 const cpuRate=Number(process.env.MADGER_HUB_CPU_THROTTLE||1);
@@ -67,7 +68,8 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   const initial=await enter();assert.equal(initial.stage,0);assert(Math.hypot(initial.position[0],initial.position[1]+9)<.5);
   report.graphics=await page.getByLabel('3D Burrow settlement',{exact:true}).evaluate(canvas=>{const gl=canvas.getContext('webgl2')||canvas.getContext('webgl'),ext=gl?.getExtension('WEBGL_debug_renderer_info');return {renderer:gl?.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:gl.RENDERER),vendor:gl?.getParameter(ext?ext.UNMASKED_VENDOR_WEBGL:gl.VENDOR)};});
   if(software)assert.match(report.graphics.renderer,/SwiftShader/i,'Requested software renderer was not active');
-  report.actionControls=await verifyHubActionInput(page);
+  report.controlDiagnostic={browserVersion:browser.version(),playwrightVersion:require('playwright/package.json').version};
+  report.actionControls=await observeHubInput(page,report.controlDiagnostic,record,()=>verifyHubActionInput(page));
   report.checks.push('Hub buttons reject trusted context menus and retain touch, keyboard and disabled behavior');
   await shot('01-settlement');
   await walkAll([[10,-9],[10,0]]);
@@ -108,6 +110,19 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   report.checks.push('Physical East Gate opens map; real travel input starts Latchford transit; journey checkpoint survives reload without claiming arrival');
   assert.deepEqual(report.errors,[]);assert.deepEqual(report.badRequests,[]);
   report.activeTarget=null;report.status='PASS';record();console.log('OPENWAYS_HUB_BROWSER_PASS',JSON.stringify(report));
- }catch(e){report.failure=String(e);if(page)report.failureSnapshot=await page.evaluate(()=>window.madgerHubDiagnostics).catch(()=>null);record();if(page)await page.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});throw e;}
+ }catch(e){
+  report.failure=String(e);
+  const saveFailure=()=>{try{record();}catch(error){console.error('HUB_FAILURE_EVIDENCE_WRITE_ERROR',String(error));}};
+  saveFailure();
+  if(page){
+   const {value:failureSnapshot,...snapshot}=await boundedDiagnostic('hub failure snapshot',()=>page.evaluate(()=>window.madgerHubDiagnostics));
+   report.failureSnapshot=snapshot.ok?failureSnapshot:null;report.failureCapture={snapshot};saveFailure();
+   report.failureCapture.screenshot=await boundedDiagnostic('hub failure screenshot',async()=>{
+    await page.screenshot({path:path.join(out,'failure.png'),timeout:5000});return 'failure.png';
+   });
+   saveFailure();
+  }
+  throw e;
+ }
  finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(e=>{console.error(e.stack||e);process.exitCode=1;});

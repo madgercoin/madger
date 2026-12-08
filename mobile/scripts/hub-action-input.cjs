@@ -1,5 +1,6 @@
 /** Verify actual hub controls using trusted browser input and read-only observations. */
 const assert=require('node:assert/strict');
+const {boundedDiagnostic}=require('./hub-input-observation.cjs');
 async function verifyHubActionInput(page){
  const buttons=page.locator('#madger-burrow-hub-host button'),interact=buttons.nth(0),run=buttons.nth(1),leave=buttons.nth(2);
  assert.equal(await buttons.count(),3,'Expected the three semantic hub action buttons');
@@ -13,7 +14,7 @@ async function verifyHubActionInput(page){
   const before=await pressed(),p=await center(run);await page.touchscreen.tap(p.x,p.y);
   await page.waitForFunction(expected=>document.querySelectorAll('#madger-burrow-hub-host button')[1]?.getAttribute('aria-pressed')===expected,before==='true'?'false':'true',{timeout:5000});
  };
- const session=await page.context().newCDPSession(page);let held=false;
+ const session=await page.context().newCDPSession(page);let held=false,actionFailed=false,actionError;
  try{
   await page.evaluate(()=>{
    const events=[],listener=event=>{
@@ -55,15 +56,32 @@ async function verifyHubActionInput(page){
   evidence.disabledInteraction=true;
   evidence.events=await page.evaluate(()=>window.__madgerHubActionProbe.events);
   return evidence;
+ }catch(error){
+  actionFailed=true;actionError=error;throw error;
  }finally{
+  let walkingFailed=false,walkingError;const cleanupErrors=[];
   try{
    if(held)await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
    if(await pressed()==='true')await tapRun();
    evidence.finalPressed=await pressed();assert.equal(evidence.finalPressed,'false','Leave the hub in walking mode');
-  }finally{
-   await page.evaluate(()=>{const p=window.__madgerHubActionProbe;if(p){document.removeEventListener('contextmenu',p.listener);document.removeEventListener('click',p.listener);delete window.__madgerHubActionProbe;}}).catch(()=>{});
-   await session.detach().catch(()=>{});
+  }catch(error){
+   walkingFailed=true;walkingError=error;cleanupErrors.push({operation:'walking/input cleanup',error:String(error)});
   }
+  const removed=await boundedDiagnostic('action observer removal',()=>page.evaluate(()=>{const p=window.__madgerHubActionProbe;if(p){document.removeEventListener('contextmenu',p.listener);document.removeEventListener('click',p.listener);delete window.__madgerHubActionProbe;}}));
+  if(!removed.ok)cleanupErrors.push({operation:'action observer removal',error:removed.error});
+  const detached=await boundedDiagnostic('action CDP detach',()=>session.detach());
+  if(!detached.ok)cleanupErrors.push({operation:'action CDP detach',error:detached.error});
+  if(cleanupErrors.length){
+   evidence.cleanupErrors=cleanupErrors;
+   const primary=actionFailed?actionError:walkingError;
+   if(primary&&(typeof primary==='object'||typeof primary==='function')){
+    try{primary.hubActionCleanupErrors=cleanupErrors;}catch{}
+   }
+   console.error('MADGER_HUB_ACTION_CLEANUP',JSON.stringify(cleanupErrors));
+  }
+  // Walking cleanup still fails an otherwise successful check. If an input
+  // already failed, preserve that exact error and retain cleanup errors beside it.
+  if(!actionFailed&&walkingFailed)throw walkingError;
  }
 }
 module.exports={verifyHubActionInput};

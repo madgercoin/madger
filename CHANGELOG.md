@@ -2,6 +2,8 @@
 
 ## 2026-12-07 - Responsive settlement rendering and reproducible preview checks
 
+- Retain browser input receipts, lifecycle changes and an independent animation-frame observation when a hub action fails. Capture the hub command's Playwright protocol log while preserving its exact failing exit status and all five-second control checks. CI #224 still timed out inside the first right-click; the matching Headless Shell 156 Windows probe passed, so a browser-version explanation is not established.
+
 - Bound hub right-click verification by its actual trusted, cancelled context-menu receipts and unchanged hub/sprint state. Skip Playwright's post-input waiting only for those two non-navigating checks; preserve five-second action/event limits and ordinary exit/navigation assertions. The actual exported-hub short probe passed in 52.83 seconds with Playwright 1.64.1, SwiftShader and 8x CPU throttling. This changes QA only.
 
 - Select the source-verified 881d5a3 build-36 APK for exact-APK testing. Its complete browser route/quest/transit suite passed. Native evidence no longer shows button text selection, but Lavapipe's final hub exit still failed and SwiftShader lost its emulator during cold reopening. Use one bounded Android shell touchscreen tap only for LEAVE HUB and Classic games in native QA; keep all destination assertions and running-game controls unchanged. This is an input-transport experiment, not native acceptance or a proven explanation of the failed RPC.

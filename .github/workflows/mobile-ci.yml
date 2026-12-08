@@ -139,7 +139,13 @@ jobs:
       - name: Validate spatial hub rendering and complete a real-input settlement quest and transit recovery
         run: |
           node --test scripts/test-hub-scan-spatial.mjs scripts/test-hub-joystick-pulse.cjs
-          node scripts/openways-hub-browser-smoke.cjs
+          mkdir -p expedition-evidence/openways-hub
+          DEBUG=pw:protocol node scripts/openways-hub-browser-smoke.cjs \
+            2> expedition-evidence/openways-hub/input-protocol.log || {
+              madger_hub_exit=$?
+              tail -n 60 expedition-evidence/openways-hub/input-protocol.log
+              exit "$madger_hub_exit"
+            }
       - name: Retain all screenshots and route performance diagnostics
         if: always()
         uses: actions/upload-artifact@v4
