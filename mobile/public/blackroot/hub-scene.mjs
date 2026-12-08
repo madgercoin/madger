@@ -6,7 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,clamp,hubFrameSeconds,hubRenderDensity } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -251,17 +251,31 @@ export async function mountBurrowHub(host,options,signal){
  listen(window,'keydown',e=>{const k=e.key.toLowerCase();if(!active||!moveKeys.includes(k))return;e.preventDefault();keys.add(k);if(k==='e'&&!e.repeat)doInteract();wake();});
  listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);
  listen(run,'click',()=>{sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{save();options.onExit('close');});
- const setActive=value=>{active=value;last=0;state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save();audio.ambience?.pause();}};
+ const setActive=value=>{active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save();audio.ambience?.pause();}};
  listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));
  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();save();options.onError('The Burrow graphics context was interrupted. Your checkpoint is preserved.');dispose();});
- const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight);renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h))));renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();};
+ const viewSize=new T.Vector2();
+ const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
+  renderer.getSize(viewSize);
+  // Do not reallocate the canvas when a density change is hidden by the device
+  // cap. setDrawingBufferSize updates size and ratio together, not twice.
+  if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);
+  if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
+ };
  resize=new ResizeObserver(size);resize.observe(host);size();
  const look=new T.Vector3(state.x,state.h+1.45,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,state.h+pitch,-state.n+zoom);
  let lastHeading=state.heading,rendered=0;
  const tick=now=>{
   if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;
   if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
-  if(raw>0&&raw<=1500){timing.push(raw);if(timing.length>=12){const sorted=[...timing].sort((a,b)=>a-b),p75=sorted[Math.floor(sorted.length*.75)],next=hubRenderDensity(density,p75);if(next!==density){density=next;size();}timing=[];}}
+  const pressure=hubRenderPressure(timing,raw);
+  if(pressure!==null){
+   // Start a severe reduction from the actual capped drawing density rather
+   // than spending a cycle reducing an invisible, higher requested density.
+   const base=pressure>100?Math.min(density,renderer.getPixelRatio()):density;
+   const next=hubRenderDensity(base,pressure);
+   if(next!==density){density=next;size();}
+  }
   const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
   if(dt>0)stepHub(state,{x:ix*Math.cos(orbit)-yn*Math.sin(orbit),n:ix*Math.sin(orbit)+yn*Math.cos(orbit),sprint:sprint||keys.has('shift')},dt);
   const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn);

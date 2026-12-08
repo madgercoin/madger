@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,pos,hubFrameSeconds,hubRenderDensity} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure} from '../public/blackroot/hub-layout.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -68,4 +68,26 @@ test('hub density rapidly reduces under severe sustained frame pressure, recover
  assert.equal(hubRenderDensity(d,30),d);
  assert(Math.abs(hubRenderDensity(d,16)-.59)<1e-9);
  assert.equal(hubRenderDensity(1.69,16),1.7);
+});
+
+test('two consecutive severe foreground frames reduce the hub budget without waiting for twelve frames',()=>{
+ const samples=[];
+ assert.equal(hubRenderPressure(samples,1183),null);
+ assert.equal(hubRenderPressure(samples,1528),1183);
+ assert.equal(samples.length,0);
+ assert.equal(hubRenderDensity(1,1183),.72);
+ assert.equal(hubRenderPressure(samples,2100),null);
+ assert.equal(hubRenderPressure(samples,2200),2100);
+ assert.equal(hubRenderDensity(.72,2100),.55);
+});
+test('isolated hitches and lifecycle reset samples do not prematurely lower or promote density',()=>{
+ const samples=[];
+ const eleven=Array(11).fill(16);eleven[2]=800;
+ for(const raw of [0,NaN,-1,...eleven])assert.equal(hubRenderPressure(samples,raw),null);
+ assert.equal(hubRenderPressure(samples,16),16);
+ assert.equal(samples.length,0);
+ assert.equal(hubRenderPressure(samples,1000),null);
+ samples.length=0;
+ assert.equal(hubRenderPressure(samples,1000),null);
+ assert.equal(hubRenderPressure(samples,16),null);
 });

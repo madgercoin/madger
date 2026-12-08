@@ -877,3 +877,19 @@ export function nearestStation(s,radius=7){
  return chosen;
 }
 export const objectiveFor=stage=>['market','workshop','records'][stage]??'gate';
+
+// A sustained very slow renderer must not wait for twelve expensive frames
+// before lowering its raster budget. A lone hitch is not sustained pressure.
+export function hubRenderPressure(samples,rawMs){
+ if(!Number.isFinite(rawMs)||rawMs<=0)return null;
+ const previous=samples[samples.length-1];
+ samples.push(rawMs);
+ if(rawMs>100&&previous>100){
+  samples.length=0;
+  return Math.min(rawMs,previous);
+ }
+ if(samples.length<12)return null;
+ const sorted=[...samples].sort((a,b)=>a-b);
+ samples.length=0;
+ return sorted[Math.floor(sorted.length*.75)];
+}
