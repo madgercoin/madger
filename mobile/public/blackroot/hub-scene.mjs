@@ -134,10 +134,18 @@ function buildTown(scene,m){
 }
 function scannedTrees(scene,asset,placements){
  asset.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(asset),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3()),base=new T.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z),o=new T.Object3D();
+ // A single whole-settlement bounding sphere submitted all scanned trees
+ // whenever any one tree was visible. Spatial batches share the original
+ // geometry/material, but give Three independently cullable world bounds.
+ const tiles=new Map();
+ for(const p of placements){const key=Math.floor(p.p[0]/48)+','+Math.floor(p.p[2]/48);if(!tiles.has(key))tiles.set(key,[]);tiles.get(key).push(p);}
  let count=0;
- asset.traverse(node=>{if(!node.isMesh||node.isSkinnedMesh)return;const mesh=new T.InstancedMesh(node.geometry,node.material,placements.length);
-  placements.forEach((p,i)=>{o.position.set(...p.p);o.rotation.set(0,p.angle,0);o.scale.setScalar(p.height/Math.max(.01,size.y));o.updateMatrix();mesh.setMatrixAt(i,new T.Matrix4().multiplyMatrices(o.matrix,base).multiply(node.matrixWorld));});
-  mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);count++;
+ asset.traverse(node=>{if(!node.isMesh||node.isSkinnedMesh)return;
+  for(const group of tiles.values()){
+   const mesh=new T.InstancedMesh(node.geometry,node.material,group.length);
+   group.forEach((p,i)=>{o.position.set(...p.p);o.rotation.set(0,p.angle,0);o.scale.setScalar(p.height/Math.max(.01,size.y));o.updateMatrix();mesh.setMatrixAt(i,new T.Matrix4().multiplyMatrices(o.matrix,base).multiply(node.matrixWorld));});
+   mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();scene.add(mesh);count++;
+  }
  });return count;
 }
 function resident(scene,station,index,m){
@@ -178,7 +186,7 @@ export async function mountBurrowHub(host,options,signal){
  const dispose=()=>{
   if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});
   hero?.dispose();hero=null;const geos=new Set(),mats=new Set();
-  scene.traverse(o=>{if(o.geometry)geos.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>mats.add(m));});
+  scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geos.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>mats.add(m));});
   for(const m of mats){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geos)g.dispose();for(const t of textures)t.dispose();
   renderer.dispose();renderer.forceContextLoss();root.remove();
  };

@@ -136,6 +136,10 @@ jobs:
           node scripts/overgrown-biome-browser-smoke.cjs
       - name: Exercise each hidden chamber through real input and checkpoint reloads
         run: node scripts/test-chambers-browser.cjs
+      - name: Validate spatial hub rendering and complete a real-input settlement quest and transit recovery
+        run: |
+          node --test scripts/test-hub-scan-spatial.mjs
+          node scripts/openways-hub-browser-smoke.cjs
       - name: Retain all screenshots and route performance diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -147,6 +151,7 @@ jobs:
             mobile/expedition-evidence/overgrown-board/
             mobile/expedition-evidence/biome-browser/
             mobile/expedition-evidence/secret-chambers/
+            mobile/expedition-evidence/openways-hub/
           retention-days: 14
           if-no-files-found: warn
       - name: Retain actual hero model review images
