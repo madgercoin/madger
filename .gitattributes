@@ -1,3 +1,7 @@
 # Packed glTF JSON must retain the repository's exact bytes on Windows.
 # Git CRLF conversion makes the generated forest.pack integrity test fail.
 mobile/public/blackroot/assets/**/*.gltf text eol=lf
+
+# Reviewed upstream CLI security fixtures must retain their exact SHA-256 bytes.
+mobile/scripts/devtools-validation-*-original/*.js.txt -text
+mobile/scripts/devtools-validation-original/*.js.txt -text
