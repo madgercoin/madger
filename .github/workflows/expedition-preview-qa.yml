@@ -35,6 +35,8 @@ jobs:
         run: |
           python3 mobile/scripts/test-android-quickstep-dialog.py -v
           python3 mobile/scripts/test-apk-source-manifest.py -v
+          python3 -m unittest discover -s mobile/scripts -p 'test_android_foreground_observation.py' -v
+          python3 mobile/scripts/android-expedition-smoke.py --self-test-frame-observer
 
       - name: Validate the selected build source
         id: selected
@@ -81,10 +83,11 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          # 37.2.13 fixes GLES host resources retained after guest process exit.
-          # Relevant to repeated lifecycle QA; prior offline failures are not proven OOM.
+          # Official 37.3.10 stable baseline after a 37.2.13 emulator host exit.
+          # This update does not establish the cause or relax runtime assertions.
           # https://developer.android.com/studio/releases/emulator
-          emulator-build: 16740729
+          # https://developer.android.com/studio/emulator_archive
+          emulator-build: 16970787
           arch: x86_64
           profile: pixel_6
           disable-animations: true
@@ -107,6 +110,8 @@ jobs:
         run: |
           out="mobile/expedition-evidence/android-preview/host-diagnostics"
           mkdir -p "$out"
+          printf '%s\n' 'swiftshader' > "$out/graphics-backend.txt"
+          "$ANDROID_HOME/emulator/emulator" -version > "$out/emulator-version.txt" 2>&1 || true
           date -u +%FT%TZ > "$out/collected-at.txt"
           free -m > "$out/memory-summary.txt" || true
           cat /proc/meminfo > "$out/meminfo.txt" || true

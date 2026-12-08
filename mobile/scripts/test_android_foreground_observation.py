@@ -526,6 +526,84 @@ class NativeHubObservationTests(unittest.TestCase):
         smoke.device.touch.down.assert_not_called()
         self.assertNotIn("hub_waypoints", smoke.report)
 
+    def hub_tree_fixture(self, loading=False, controls=True):
+        import xml.etree.ElementTree as ET
+        # Run 47984220986 captured these loading strings in hub-01-entered.png.
+        # Its XML was queried later and already exposed these ready controls;
+        # include both to reproduce a rendered scene still covered by the UI.
+        xml = '<hierarchy>'
+        if loading:
+            xml += ('<node text="Entering the Burrow" bounds="[118,415][362,440]" enabled="true"/>'
+                    '<node text="Preparing the measured settlement, textures and character rig." bounds="[52,457][428,494]" enabled="true"/>'
+                    '<node text="Return to Expedition" bounds="[162,510][318,554]" enabled="true" clickable="true"/>')
+        if controls:
+            xml += ('<node text="360 degree movement joystick" bounds="[16,757][146,887]" enabled="true"/>'
+                    '<node text="LEAVE HUB" bounds="[334,841][466,887]" enabled="true" clickable="true"/>')
+        xml += '</hierarchy>'
+        nodes = list(ET.fromstring(xml).iter("node"))
+        return xml, nodes, [node.get(key, "") for node in nodes for key in ("text", "content-desc")]
+
+    def visible_hub_smoke(self):
+        smoke = self.harness.Smoke()
+        smoke.clock_calibration = {"android_ms": 100000, "host_mid_s": 10, "rtt_ms": 2}
+        smoke.read_hub_frame = Mock(return_value=self.proof()["current"])
+        smoke.capture = Mock(return_value=object())
+        smoke.rendered = Mock()
+        return smoke
+
+    def test_hub_image_waits_for_overlay_dismissal_and_draw_after_ui_query(self):
+        smoke = self.visible_hub_smoke()
+        smoke.tree = Mock(side_effect=[self.hub_tree_fixture(loading=True), self.hub_tree_fixture()])
+        def wait(predicate, description, timeout=20, expected_session=None):
+            self.assertEqual(smoke.tree.call_count, 2)
+            self.assertEqual(expected_session, "hub-abc-123")
+            smoke.capture.assert_not_called()
+            # A fresh newer frame from before the UI query cannot prove that
+            # the loader had left the image. Clock uncertainty is included.
+            proof = self.proof(renderedFrames=3)
+            smoke.last_hub_observation = {"proof": proof}
+            self.assertFalse(predicate(proof["current"]))
+            proof = self.proof(renderedFrames=4)
+            proof["observedAt"] = proof["rendered"]["at"] = 100002
+            smoke.last_hub_observation = {"proof": proof}
+            self.assertTrue(predicate(proof["current"]))
+            return proof["current"]
+        smoke.wait_hub_frame = Mock(side_effect=wait)
+        with patch.object(self.harness.time, "monotonic", return_value=10), \
+                patch.object(self.harness.time, "sleep"):
+            result = smoke.capture_visible_hub("hub-01-entered", "hub-abc-123")
+        self.assertEqual(result["renderedFrames"], 4)
+        self.assertEqual(smoke.tree.call_count, 2)
+        smoke.capture.assert_called_once_with("hub-01-entered")
+        smoke.rendered.assert_called_once()
+        self.assertEqual(smoke.report["hub_visible_frames"]["hub-01-entered"]["not_before_android_ms"], 100001)
+
+    def test_nonblank_loading_overlay_never_reaches_image_acceptance(self):
+        # Actual failing screenshot metrics were stddev49.416/colors184,
+        # comfortably above the generic nonblank thresholds of4/colors18.
+        for fixture in (self.hub_tree_fixture(loading=True), self.hub_tree_fixture(controls=False)):
+            with self.subTest(labels=fixture[2]):
+                smoke = self.visible_hub_smoke()
+                smoke.tree = Mock(return_value=fixture)
+                smoke.wait_hub_frame = Mock()
+                with patch.object(self.harness.time, "monotonic", side_effect=[0, 1, 91]), \
+                        patch.object(self.harness.time, "sleep"):
+                    with self.assertRaisesRegex(AssertionError, "loading overlay"):
+                        smoke.capture_visible_hub("hub-01-entered", "hub-abc-123")
+                smoke.capture.assert_not_called()
+                smoke.rendered.assert_not_called()
+                smoke.wait_hub_frame.assert_not_called()
+
+    def test_hub_image_does_not_retry_or_capture_after_stale_proof(self):
+        smoke = self.visible_hub_smoke()
+        smoke.read_hub_frame.side_effect = AssertionError("Hub frame is stale (>2 seconds)")
+        smoke.tree = Mock(return_value=self.hub_tree_fixture())
+        with self.assertRaisesRegex(AssertionError, "stale"):
+            smoke.capture_visible_hub("hub-01-entered", "hub-abc-123")
+        self.assertEqual(smoke.read_hub_frame.call_count, 1)
+        smoke.capture.assert_not_called()
+        smoke.rendered.assert_not_called()
+
     def prelude(self, same_pid=False, **restored_updates):
         smoke = self.harness.Smoke()
         initial = self.proof()["current"]
@@ -546,6 +624,7 @@ class NativeHubObservationTests(unittest.TestCase):
         smoke.wait_label = Mock()
         smoke.capture = Mock(return_value=object())
         smoke.rendered = Mock()
+        smoke.capture_visible_hub = Mock()
         smoke.tree = Mock(return_value=("", [], ["SUPPLY RUN: Take the repair requisition to the workshop."]))
         smoke.mark = Mock()
         smoke.current_pids = {"123"}
@@ -564,6 +643,8 @@ class NativeHubObservationTests(unittest.TestCase):
                          ["Enter the 3D Burrow", "Interact with Sunwell Market", "LEAVE HUB",
                           "Enter the 3D Burrow", "LEAVE HUB"])
         smoke.launch.assert_called_once_with(cold=True)
+        self.assertEqual([call.args for call in smoke.capture_visible_hub.call_args_list],
+                         [("hub-01-entered", "hub-abc-123"), ("hub-03-cold-restored", "hub-new-456")])
         self.assertEqual(smoke.report["hub_reentry"]["restored"]["stage"], 1)
         self.assertIn("not full delivery", smoke.report["hub_scope"])
 

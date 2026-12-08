@@ -11,7 +11,8 @@
 - Keep the seven exact-byte character bridge inputs in LF form on Windows, preserving the existing provenance hashes and security fixtures.
 - Verify every packaged offline game file against the freshly exported manifest and SHA-256, including required Burrow scenes, models, textures and audio; reject missing, altered, duplicate or unexpected assets.
 - Retry only recognized transient Gradle dependency-resolution failures, at most three attempts, and retain each build log. Compiler, signing, test and unrecognized failures still stop immediately.
-- Source validation and web export passed locally. Android compilation/runtime, physical-device acceptance and production release remain separate gates; no new certified APK is claimed by this entry.
+- Source validation, browser gameplay, all route/chamber checks, the complete settlement quest/transit recovery and Android packaging passed on source `198a98d`. Native market acceptance/cold reentry passed on Lavapipe, but full runtime acceptance remains blocked by a 567 ms Expedition stall and a separate SwiftShader emulator-process exit.
+- Refresh exact-APK selection to the verified build-36 candidate, wait for the hub loading overlay to disappear before taking native visual evidence, and pin emulator 37.3.10 build 16970787 for a controlled maintenance-update test. Application inputs and the 400 ms gate remain unchanged; physical-device and production release acceptance are still outstanding.
 
 ## 2026-11-08 - Reduce Android smoke-test interference
 

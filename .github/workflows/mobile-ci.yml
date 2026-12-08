@@ -303,10 +303,11 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
-          # 37.2.13 fixes GLES host resources retained after guest process exit.
-          # Relevant to repeated lifecycle QA; prior offline failures are not proven OOM.
+          # Official 37.3.10 stable baseline after a 37.2.13 emulator host exit.
+          # This update does not establish the cause or relax runtime assertions.
           # https://developer.android.com/studio/releases/emulator
-          emulator-build: 16740729
+          # https://developer.android.com/studio/emulator_archive
+          emulator-build: 16970787
           arch: x86_64
           profile: pixel_6
           disable-animations: true
@@ -332,6 +333,7 @@ jobs:
           out="mobile/android-smoke/host-diagnostics"
           mkdir -p "$out"
           printf '%s\n' '${{ matrix.gpu }}' > "$out/graphics-backend.txt"
+          "$ANDROID_HOME/emulator/emulator" -version > "$out/emulator-version.txt" 2>&1 || true
           date -u +%FT%TZ > "$out/collected-at.txt"
           free -m > "$out/memory-summary.txt" || true
           cat /proc/meminfo > "$out/meminfo.txt" || true

@@ -468,6 +468,39 @@ class Smoke:
             if held:
                 touch("up", cx, cy)
 
+    def capture_visible_hub(self, name, session, timeout=90):
+        """Require the loading layer to leave before accepting a hub image."""
+        deadline = time.monotonic() + timeout
+        loading_labels = ("Entering the Burrow", "Entering the Burrow.",
+                          "Preparing the measured settlement, textures and character rig.",
+                          "Return to Expedition")
+        while time.monotonic() < deadline:
+            before = self.read_hub_frame(session)
+            _, nodes, labels = self.tree()
+            ready = (not any(label in loading_labels for label in labels)
+                     and self.label_node(nodes, "360 degree movement joystick")
+                     and self.label_node(nodes, "LEAVE HUB", clickable=True))
+            if ready and before is not None:
+                # The captured loading PNG previously had a ready XML taken
+                # afterwards. Inspect UI first, then require a draw produced
+                # after that inspection, with the existing 2s freshness gate.
+                calibration = self.clock_calibration
+                not_before = (calibration["android_ms"]
+                    + (time.monotonic() - calibration["host_mid_s"]) * 1000
+                    + calibration["rtt_ms"] / 2)
+                visible = self.wait_hub_frame(
+                    lambda state: state["renderedFrames"] > before["renderedFrames"]
+                    and self.last_hub_observation["proof"]["rendered"]["at"] > not_before,
+                    "visible hub after loading overlay dismissal",
+                    max(.01, deadline - time.monotonic()), session)
+                self.report.setdefault("hub_visible_frames", {})[name] = {
+                    "not_before_android_ms": not_before,
+                    "proof": self.last_hub_observation["proof"]}
+                self.rendered(name, self.capture(name))
+                return visible
+            time.sleep(.12)
+        raise AssertionError("Hub loading overlay did not dismiss with visible controls")
+
     def hub_prelude(self):
         """Market acceptance/reentry only; full delivery and transit are separate."""
         self.report["hub_scope"] = "Real joystick movement, market quest acceptance, cold reentry; not full delivery quest or world-map transit."
@@ -477,7 +510,7 @@ class Smoke:
         if initial["stage"] != 0 or math.hypot(initial["position"][0], initial["position"][1] + 9) >= .5:
             raise AssertionError("Hub prelude requires the fresh test profile at the canonical spawn")
         session = initial["sessionId"]
-        self.rendered("hub-01-entered", self.capture("hub-01-entered"))
+        self.capture_visible_hub("hub-01-entered", session)
         self.walk_hub([10, -9], session)
         market = self.walk_hub([10, 0], session)
         if market["distance"] - initial["distance"] <= 8:
@@ -502,7 +535,7 @@ class Smoke:
             raise AssertionError("Cold hub reentry reused the old scene session")
         if restored["stage"] != 1 or math.dist(restored["position"], accepted["position"]) > .35:
             raise AssertionError("Hub quest/position changed across cold reentry")
-        self.rendered("hub-03-cold-restored", self.capture("hub-03-cold-restored"))
+        self.capture_visible_hub("hub-03-cold-restored", restored["sessionId"])
         self.report["hub_reentry"] = {"accepted": accepted, "restored": restored,
             "previous_pids": sorted(previous_pids), "current_pids": sorted(self.current_pids)}
         self.tap("LEAVE HUB")
