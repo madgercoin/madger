@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,pos} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,pos,hubFrameSeconds,hubRenderDensity} from '../public/blackroot/hub-layout.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -47,4 +47,25 @@ test('fixed substeps make the same input consistent on different displays',()=>{
  for(let i=0;i<30;i++)stepHub(a,{x:.3,n:.4},1/30);
  for(let i=0;i<120;i++)stepHub(b,{x:.3,n:.4},1/120);
  assert(Math.hypot(a.x-b.x,a.n-b.n)<1e-6);
+});
+
+test('foreground slow frames advance settlement movement using bounded swept steps',()=>{
+ const s=spawnAt(SPAWN),fast=spawnAt(SPAWN);
+ for(let i=0;i<8;i++)stepHub(s,{x:1,n:0},hubFrameSeconds(500));
+ for(let i=0;i<240;i++)stepHub(fast,{x:1,n:0},1/120);
+ assert(s.x>10);
+ assert(Math.hypot(s.x-fast.x,s.n-fast.n)<1e-6);
+ const before=pos(s);
+ stepHub(s,{x:1,n:0,sprint:true},hubFrameSeconds(2000));
+ assert.deepEqual(pos(s),before);
+ assert.equal(hubFrameSeconds(NaN),0);
+ assert.equal(hubFrameSeconds(250),.25);
+});
+test('hub density rapidly reduces under severe sustained frame pressure, recovers conservatively',()=>{
+ let d=1.5;
+ for(let i=0;i<8;i++)d=hubRenderDensity(d,500);
+ assert.equal(d,.55);
+ assert.equal(hubRenderDensity(d,30),d);
+ assert(Math.abs(hubRenderDensity(d,16)-.59)<1e-9);
+ assert.equal(hubRenderDensity(1.69,16),1.7);
 });

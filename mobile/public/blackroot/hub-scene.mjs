@@ -6,7 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,clamp } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,clamp,hubFrameSeconds,hubRenderDensity } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -241,7 +241,7 @@ export async function mountBurrowHub(host,options,signal){
  listen(window,'keydown',e=>{const k=e.key.toLowerCase();if(!active||!moveKeys.includes(k))return;e.preventDefault();keys.add(k);if(k==='e'&&!e.repeat)doInteract();wake();});
  listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);
  listen(run,'click',()=>{sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{save();options.onExit('close');});
- const setActive=value=>{active=value;last=0;keys.clear();clearJoy();endDrag();if(!active){save();audio.ambience?.pause();}};
+ const setActive=value=>{active=value;last=0;state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save();audio.ambience?.pause();}};
  listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));
  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();save();options.onError('The Burrow graphics context was interrupted. Your checkpoint is preserved.');dispose();});
  const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight);renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h))));renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();};
@@ -249,10 +249,11 @@ export async function mountBurrowHub(host,options,signal){
  const look=new T.Vector3(state.x,state.h+1.45,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,state.h+pitch,-state.n+zoom);
  let lastHeading=state.heading,rendered=0;
  const tick=now=>{
-  if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=Math.min(.25,raw/1000);last=now;if(!active)return;
-  if(raw>0&&raw<1500){timing.push(raw);if(timing.length>=40){const sorted=[...timing].sort((a,b)=>a-b),p75=sorted[Math.floor(sorted.length*.75)],next=p75>45?Math.max(.85,density-.12):p75<19?Math.min(1.7,density+.04):density;if(next!==density){density=next;size();}timing=[];}}
+  if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;
+  if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
+  if(raw>0&&raw<=1500){timing.push(raw);if(timing.length>=12){const sorted=[...timing].sort((a,b)=>a-b),p75=sorted[Math.floor(sorted.length*.75)],next=hubRenderDensity(density,p75);if(next!==density){density=next;size();}timing=[];}}
   const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
-  if(raw<250)stepHub(state,{x:ix*Math.cos(orbit)-yn*Math.sin(orbit),n:ix*Math.sin(orbit)+yn*Math.cos(orbit),sprint:sprint||keys.has('shift')},dt);
+  if(dt>0)stepHub(state,{x:ix*Math.cos(orbit)-yn*Math.sin(orbit),n:ix*Math.sin(orbit)+yn*Math.cos(orbit),sprint:sprint||keys.has('shift')},dt);
   const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn);
   hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);
   hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);
@@ -261,7 +262,7 @@ export async function mountBurrowHub(host,options,signal){
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
   renderer.render(scene,camera);rendered++;
-  if(now-uiAt>150){uiAt=now;const st=nearestStation(state),goal=STATIONS.find(s=>s.id===objectiveFor(stage));interact.disabled=!st;interact.style.opacity=st?'1':'.45';interact.textContent=st?'TALK / USE':'INTERACT';interact.setAttribute('aria-label',st?'Interact with '+st.name:'Interact with nearby resident');location.textContent=(st?st.name:'Public walk')+(goal?' · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective':'');drawMap(minimap,state,stage);window.madgerHubDiagnostics={position:pos(state),heading:state.heading,distance:state.distance,stage,station:st?.id??null,renderedFrames:rendered,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
+  if(now-uiAt>150){uiAt=now;const st=nearestStation(state),goal=STATIONS.find(s=>s.id===objectiveFor(stage));interact.disabled=!st;interact.style.opacity=st?'1':'.45';interact.textContent=st?'TALK / USE':'INTERACT';interact.setAttribute('aria-label',st?'Interact with '+st.name:'Interact with nearby resident');location.textContent=(st?st.name:'Public walk')+(goal?' · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective':'');drawMap(minimap,state,stage);window.madgerHubDiagnostics={position:pos(state),heading:state.heading,distance:state.distance,stage,station:st?.id??null,renderedFrames:rendered,frameMs:raw,simulationSeconds:dt,input:[ix,yn],pixelRatio:renderer.getPixelRatio(),landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};}
   if(now-saveAt>10000){saveAt=now;save();}
  };
  raf=requestAnimationFrame(tick);return {dispose:()=>{save();dispose();},snapshot:()=>pos(state)};

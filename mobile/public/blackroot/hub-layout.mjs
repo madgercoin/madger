@@ -859,6 +859,18 @@ export function stepHub(s,input,seconds){
  }
  return s;
 }
+// A slow foreground render must not starve the settlement simulation.
+// Never replay a suspension or integrate more than 250 ms per frame.
+export function hubFrameSeconds(rawMs){
+ return Number.isFinite(rawMs)&&rawMs>0&&rawMs<=1500?Math.min(.25,rawMs/1000):0;
+}
+export function hubRenderDensity(density,p75){
+ if(!Number.isFinite(p75)||p75<=0)return density;
+ if(p75>100)return Math.max(.55,density*.72);
+ if(p75>45)return Math.max(.55,density-.12);
+ if(p75<19)return Math.min(1.7,density+.04);
+ return density;
+}
 export function nearestStation(s,radius=7){
  let chosen=null,best=radius;
  for(const a of STATIONS){const d=Math.hypot(s.x-a.at[0],s.n-a.at[1],(s.h-a.at[2])*2);if(d<=best){best=d;chosen=a;}}
