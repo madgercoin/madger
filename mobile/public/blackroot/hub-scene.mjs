@@ -173,6 +173,27 @@ function drawMap(canvas,state,stage){
  for(const st of STATIONS){g.fillStyle=st.id===objectiveFor(stage)?GOLD:MINT;g.beginPath();g.arc(...p(st.at[0],st.at[1]),st.id===objectiveFor(stage)?4:2,0,Math.PI*2);g.fill();}
  g.fillStyle='#fff3c3';g.strokeStyle='#14291d';g.beginPath();g.arc(...p(state.x,state.n),5,0,Math.PI*2);g.fill();g.stroke();g.fillStyle=CREAM;g.font='bold 15px system-ui';g.fillText('N ↑',5,17);
 }
+function refreshHubHud(view,state,stage,lastMap){
+ const {interact,location,minimap}=view;
+ const st=nearestStation(state),goal=STATIONS.find(s=>s.id===objectiveFor(stage));
+ const disabled=!st,opacity=st?'1':'0.45',label=st?'TALK / USE':'INTERACT';
+ const aria=st?'Interact with '+st.name:'Interact with nearby resident';
+ const place=(st?st.name:'Public walk')+(goal?' · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective':'');
+ if(interact.disabled!==disabled)interact.disabled=disabled;
+ if(interact.style.opacity!==opacity)interact.style.opacity=opacity;
+ if(interact.textContent!==label)interact.textContent=label;
+ if(interact.getAttribute('aria-label')!==aria)interact.setAttribute('aria-label',aria);
+ if(location.textContent!==place)location.textContent=place;
+ // Keep the last *drawn* position, not the last sample: slow movement must
+ // accumulate until it crosses half a backing-store pixel. Quest changes
+ // and canvas resizing always invalidate the map.
+ const w=minimap.width,h=minimap.height,k=Math.min((w-18)/600,(h-12)/440);
+ if(!lastMap||lastMap.stage!==stage||lastMap.w!==w||lastMap.h!==h||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)*k>=.5){
+  drawMap(minimap,state,stage);
+  return {x:state.x,n:state.n,stage,w,h};
+ }
+ return lastMap;
+}
 const objectives=['Meet the market steward','Take the requisition to the workshop','Deliver the receipt to Records House','Reach the East Gate for a journey'];
 export async function mountBurrowHub(host,options,signal){
  if(signal.aborted)throw Error('Hub loading cancelled');
@@ -264,7 +285,8 @@ export async function mountBurrowHub(host,options,signal){
  };
  resize=new ResizeObserver(size);resize.observe(host);size();
  const look=new T.Vector3(state.x,state.h+1.45,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,state.h+pitch,-state.n+zoom);
- let lastHeading=state.heading,rendered=0;
+ let lastHeading=state.heading,rendered=0,lastMap=null;
+ const hud={interact,location,minimap};
  const tick=now=>{
   if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;
   if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
@@ -286,7 +308,7 @@ export async function mountBurrowHub(host,options,signal){
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
   renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
-  if(now-uiAt>150){uiAt=now;const st=nearestStation(state),goal=STATIONS.find(s=>s.id===objectiveFor(stage));interact.disabled=!st;interact.style.opacity=st?'1':'.45';interact.textContent=st?'TALK / USE':'INTERACT';interact.setAttribute('aria-label',st?'Interact with '+st.name:'Interact with nearby resident');location.textContent=(st?st.name:'Public walk')+(goal?' · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective':'');drawMap(minimap,state,stage);}
+  if(now-uiAt>150){uiAt=now;lastMap=refreshHubHud(hud,state,stage,lastMap);}
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
   window.madgerHubDiagnostics={position:pos(state),heading:state.heading,velocity:[state.vx,state.vn],distance:state.distance,stage,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameAt:performance.now(),frameMs:raw,simulationSeconds:dt,input:[ix,yn],pixelRatio:renderer.getPixelRatio(),landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
   // Native QA observes the same completed draw through the existing console
