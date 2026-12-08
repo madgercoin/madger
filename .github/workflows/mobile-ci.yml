@@ -216,6 +216,7 @@ jobs:
       - name: Prepare checksum-pinned official Gradle download
         run: |
           python3 -m unittest discover -s scripts -p 'test_gradle_dependency_retry.py' -v
+          python3 -m unittest discover -s scripts -p 'test_packaged_offline_game.py' -v
           python3 scripts/prepare-gradle-download.py --self-test
           python3 scripts/prepare-gradle-download.py
           # Bootstrap only the fixed distribution, with bounded network retries.

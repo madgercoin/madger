@@ -59,8 +59,14 @@ export default function ExpeditionScreen(){
  const router=useRouter(),insets=useSafeAreaInsets();
  const [store]=useState(()=>createExpeditionStore(expeditionStorage));
  const saved=useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
- const runRef=useRef<Expedition>(freshOvergrownExpedition(4242,'lobby'));
- const courseRef=useRef(buildOvergrownCourse(4242)),clockRef=useRef(createClock()),sceneRef=useRef<ExpeditionScene|null>(null),audioRef=useRef<ExpeditionAudio|null>(null);
+ // Initialize synchronously before any callback can observe these refs;
+ // HUD rerenders must not reconstruct and discard the 614-item lobby course.
+ const runRef=useRef<Expedition>(null!);
+ const courseRef=useRef<ReturnType<typeof buildOvergrownCourse>>(null!),clockRef=useRef<ReturnType<typeof createClock>>(null!);
+ if(runRef.current===null)runRef.current=freshOvergrownExpedition(4242,'lobby');
+ if(courseRef.current===null)courseRef.current=buildOvergrownCourse(4242);
+ if(clockRef.current===null)clockRef.current=createClock();
+ const sceneRef=useRef<ExpeditionScene|null>(null),audioRef=useRef<ExpeditionAudio|null>(null);
  const booted=useRef(false),mounted=useRef(true),foreground=useRef(AppState.currentState==='active'),focused=useRef(true);
  const preferences=useRef({sound:true,calm:false,music:true});
  const visualTime=useRef(0),lastFrame=useRef<number|null>(null),raf=useRef<number|null>(null),lastSnapshot=useRef(0),lastSave=useRef(0),lastFinish=useRef(-10000),finishedBanked=useRef('');

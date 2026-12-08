@@ -1,0 +1,90 @@
+import hashlib
+import importlib.util
+import io
+import json
+from pathlib import Path
+import unittest
+import warnings
+import zipfile
+
+spec = importlib.util.spec_from_file_location(
+    'package_preview', Path(__file__).with_name('package-android-preview.py'))
+preview = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preview)
+
+
+class PackagedOfflineGameTests(unittest.TestCase):
+    def fixture(self, change=None, manifest_change=None, extra=None, duplicate=False):
+        files = {name: name.encode() for name in preview.HUB_FILES}
+        files['_expo/static/js/web/entry-example.js'] = b'game'
+        manifest = {'version': 1, 'sourceFingerprint': 'a' * 64,
+                    'files': [{'path': name, 'bytes': len(data),
+                               'sha256': hashlib.sha256(data).hexdigest()}
+                              for name, data in sorted(files.items())]}
+        if manifest_change:
+            manifest_change(manifest, files)
+        expected = json.dumps(manifest).encode()
+        if change:
+            change(files)
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, 'w') as archive:
+            for name, data in files.items():
+                archive.writestr(preview.OFFLINE_PREFIX + name, data)
+            archive.writestr(preview.OFFLINE_PREFIX + 'offline-manifest.json', expected)
+            if extra:
+                archive.writestr(preview.OFFLINE_PREFIX + extra, b'extra')
+            if duplicate:
+                with warnings.catch_warnings():
+                    warnings.simplefilter('ignore', UserWarning)
+                    archive.writestr(preview.OFFLINE_PREFIX + 'blackroot/hub-scene.mjs', b'duplicate')
+        return stream, expected
+
+    def verify(self, fixture, different_manifest=False):
+        stream, manifest = fixture
+        with zipfile.ZipFile(stream) as archive:
+            return preview.verify_offline_assets(archive, manifest + b' ' if different_manifest else manifest)
+
+    def test_complete_source_matched_archive(self):
+        proof = self.verify(self.fixture())
+        self.assertEqual(proof['status'], 'passed')
+        self.assertEqual(proof['fileCount'], len(preview.HUB_FILES) + 1)
+        self.assertEqual(proof['sourceFingerprint'], 'a' * 64)
+
+    def test_stale_manifest_fails(self):
+        with self.assertRaisesRegex(ValueError, 'manifest differs'):
+            self.verify(self.fixture(), different_manifest=True)
+
+    def test_missing_hub_asset_fails_even_if_manifest_is_consistent(self):
+        def remove(manifest, files):
+            name = 'blackroot/hub-scene.mjs'
+            del files[name]
+            manifest['files'] = [item for item in manifest['files'] if item['path'] != name]
+        with self.assertRaisesRegex(ValueError, 'Missing required 3D settlement'):
+            self.verify(self.fixture(manifest_change=remove))
+
+    def test_same_size_tampering_fails(self):
+        def change(files):
+            name = 'blackroot/hub-scene.mjs'
+            files[name] = b'x' * len(files[name])
+        with self.assertRaisesRegex(ValueError, 'hash mismatch'):
+            self.verify(self.fixture(change=change))
+
+    def test_missing_or_extra_packaged_file_fails(self):
+        with self.assertRaisesRegex(ValueError, 'inventory differs'):
+            self.verify(self.fixture(change=lambda files: files.pop('blackroot/hub-layout.mjs')))
+        with self.assertRaisesRegex(ValueError, 'inventory differs'):
+            self.verify(self.fixture(extra='unexpected.js'))
+
+    def test_duplicate_zip_entry_fails(self):
+        with self.assertRaisesRegex(ValueError, 'Duplicate packaged'):
+            self.verify(self.fixture(duplicate=True))
+
+    def test_traversal_in_manifest_fails(self):
+        def change(manifest, files):
+            manifest['files'][0]['path'] = '../escape'
+        with self.assertRaisesRegex(ValueError, 'Invalid or duplicate'):
+            self.verify(self.fixture(manifest_change=change))
+
+
+if __name__ == '__main__':
+    unittest.main()

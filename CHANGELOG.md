@@ -5,7 +5,9 @@
 - Reuse the established cutout material treatment for the Burrow's scanned leaves. Preserve tree geometry, textures, placements and collision while eliminating the duplicate transparent draw pass.
 - Cull individually invisible scanned scenery at every graphics quality tier. Four frozen WebGL comparisons retained identical pixels; measured starting-tier triangle submissions fell 13.9-18.0%, with the minimum rescue tier unchanged.
 - Publish fresh, read-only hub input and velocity diagnostics after every rendered frame. The physical-input settlement test now observes neutral input and completed braking before accepting a waypoint, preserving its movement, stopping, quest and checkpoint requirements.
+- Initialize the Expedition lobby run, 614-item course and simulation clock once per screen mount, instead of reconstructing discarded values on every HUD refresh. Checkpoint and new-run ref replacements remain intact.
 - Keep the seven exact-byte character bridge inputs in LF form on Windows, preserving the existing provenance hashes and security fixtures.
+- Verify every packaged offline game file against the freshly exported manifest and SHA-256, including required Burrow scenes, models, textures and audio; reject missing, altered, duplicate or unexpected assets.
 - Retry only recognized transient Gradle dependency-resolution failures, at most three attempts, and retain each build log. Compiler, signing, test and unrecognized failures still stop immediately.
 - Source validation and web export passed locally. Android compilation/runtime, physical-device acceptance and production release remain separate gates; no new certified APK is claimed by this entry.
 
