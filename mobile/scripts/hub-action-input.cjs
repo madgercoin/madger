@@ -25,14 +25,20 @@ async function verifyHubActionInput(page){
    document.addEventListener('contextmenu',listener);document.addEventListener('click',listener);
   });
   const beforeMenus=await pressed(),menuLabels=evidence.initial.slice(1).map(button=>button.text);
-  // CI #226 delivered trusted press/release and a cancelled contextmenu,
-  // yet locator.click exceeded its deadline waiting on Playwright machinery.
-  // Send a single real browser mouse press/release at a verified hit target;
-  // retain the same five-second deadline and independent trusted-event checks.
-  for(const button of [run,leave]){
+  // CI #227: both native mouse acknowledgements arrived, but multiple
+  // locator/DOM RPCs consumed the existing five-second budget before dispatch.
+  // Resolve the visible enabled hit target in one read-only renderer call.
+  // Keep the same deadline, single trusted press/release and event assertions.
+  for(const [index,label] of menuLabels.entries()){
    const result=await boundedDiagnostic('right mouse input',async()=>{
-    const point=await center(button);
-    assert(await button.evaluate((e,p)=>!e.disabled&&e.contains(document.elementFromPoint(p.x,p.y)),point,bounded),'Right mouse target must be visible and enabled');
+    const point=await page.evaluate(({index,label})=>{
+     const elements=document.querySelectorAll('#madger-burrow-hub-host button');
+     const e=elements[index+1];
+     if(elements.length!==3||!e||e.textContent!==label||e.disabled)return null;
+     const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
+     return r.width>0&&r.height>0&&e.contains(document.elementFromPoint(x,y))?{x,y}:null;
+    },{index,label});
+    assert(point,'Right mouse target must be visible and enabled');
     await session.send('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'right',buttons:2,clickCount:1});
     await session.send('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'right',buttons:0,clickCount:1});
    });
