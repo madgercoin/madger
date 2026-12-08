@@ -5,3 +5,13 @@ mobile/public/blackroot/assets/**/*.gltf text eol=lf
 # Reviewed upstream CLI security fixtures must retain their exact SHA-256 bytes.
 mobile/scripts/devtools-validation-*-original/*.js.txt -text
 mobile/scripts/devtools-validation-original/*.js.txt -text
+
+
+# Character bridge provenance hashes these exact source bytes on every platform.
+mobile/src/game/expedition/math.ts text eol=lf
+mobile/src/game/expedition/companions.ts text eol=lf
+mobile/src/game/expedition/core.ts text eol=lf
+mobile/src/game/expedition/animation.ts text eol=lf
+mobile/src/game/expedition/companion-models.ts text eol=lf
+mobile/src/game/expedition/scene.ts text eol=lf
+mobile/src/game/expedition/gl.ts text eol=lf
