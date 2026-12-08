@@ -183,6 +183,7 @@ export async function mountBurrowHub(host,options,signal){
  const textures=new Set(),keys=new Set(),listeners=[];let hero=null,dead=false,raf=0,resize=null;
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
+ const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);let nativeHubAt=-Infinity;
  let stage=options.progress?.stage??0,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},joyId=null,dragId=null,dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=pos(state),uiAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
  const audio={step:null,pickup:null,ambience:null};
  if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.26;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.36;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.15;audio.ambience.loop=true;}
@@ -267,10 +268,17 @@ export async function mountBurrowHub(host,options,signal){
   if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}town.awnings.forEach((m,i)=>m.position.y=3.6+.018*Math.sin(state.clock*2.7+i));}
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
-  renderer.render(scene,camera);rendered++;
+  renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   if(now-uiAt>150){uiAt=now;const st=nearestStation(state),goal=STATIONS.find(s=>s.id===objectiveFor(stage));interact.disabled=!st;interact.style.opacity=st?'1':'.45';interact.textContent=st?'TALK / USE':'INTERACT';interact.setAttribute('aria-label',st?'Interact with '+st.name:'Interact with nearby resident');location.textContent=(st?st.name:'Public walk')+(goal?' · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective':'');drawMap(minimap,state,stage);}
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
   window.madgerHubDiagnostics={position:pos(state),heading:state.heading,velocity:[state.vx,state.vn],distance:state.distance,stage,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameAt:performance.now(),frameMs:raw,simulationSeconds:dt,input:[ix,yn],pixelRatio:renderer.getPixelRatio(),landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+  // Native QA observes the same completed draw through the existing console
+  // bridge. It receives snapshots only; no commands or state setters exist.
+  if(window.MadgerNative&&now-nativeHubAt>=(moving||Math.hypot(ix,yn)>.01?120:500)){
+   nativeHubAt=now;
+   const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+   console.info('MADGER_OFFLINE_HUB_FRAME',JSON.stringify({observedAt:Date.now(),rendered:{at:renderedAt,...snapshot},current:snapshot}));
+  }
   if(now-saveAt>10000){saveAt=now;save();}
  };
  raf=requestAnimationFrame(tick);return {dispose:()=>{save();dispose();},snapshot:()=>pos(state)};

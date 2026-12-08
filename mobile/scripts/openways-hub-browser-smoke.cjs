@@ -1,8 +1,11 @@
 /** Open Ways settlement acceptance: physical pointer inputs only; diagnostics are read-only. */
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict');
 const {chromium}=require('playwright');
+const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
 const dist=path.resolve(__dirname,'../dist'),out=path.resolve(process.env.MADGER_HUB_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/openways-hub'));
-const software=process.env.MADGER_SOFTWARE_GL==='1';
+const software=process.env.MADGER_SOFTWARE_GL==='1',probe=process.env.MADGER_HUB_CONTROLLER_PROBE==='1';
+const cpuRate=Number(process.env.MADGER_HUB_CPU_THROTTLE||1);
+assert(Number.isFinite(cpuRate)&&cpuRate>=1&&cpuRate<=20,'CPU throttle must be between 1 and 20');
 fs.mkdirSync(out,{recursive:true});
 const types={'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ttf':'font/ttf','.woff2':'font/woff2','.wav':'audio/wav','.mp3':'audio/mpeg','.json':'application/json'};
 const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);let file=path.resolve(dist,'.'+(pathname==='/'?'/index.html':pathname));if(!file.startsWith(dist+path.sep)){res.writeHead(403);return res.end();}if(!path.extname(file))file+='.html';if(!fs.existsSync(file)){res.writeHead(404);return res.end('Not found');}res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);}catch{res.writeHead(400);res.end();}});
@@ -15,6 +18,8 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   browser=await chromium.launch({headless:true,args:software?['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']:[],executablePath:process.env.CHROMIUM_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':undefined)});
   const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});
   page=await context.newPage();page.on('pageerror',e=>report.errors.push(String(e)));page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.badRequests.push({url:r.url(),status:r.status()});});
+  if(cpuRate>1){const session=await context.newCDPSession(page);await session.send('Emulation.setCPUThrottlingRate',{rate:cpuRate});}
+  report.controller={software,cpuRate,probe};
   const shot=name=>page.screenshot({path:path.join(out,name+'.png')});
   const click=(name,timeout=90000)=>page.getByRole('button',{name,exact:true}).click({timeout});
   const diag=()=>page.evaluate(()=>window.madgerHubDiagnostics);
@@ -24,29 +29,30 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
    const initial=await diag(),distance=Math.hypot(target[0]-initial.position[0],target[1]-initial.position[1]);
    const rect=await page.getByLabel('360 degree movement joystick',{exact:true}).boundingBox();assert(rect,'Missing physical joystick');
    const cx=rect.x+rect.width/2,cy=rect.y+rect.height/2,deadline=Date.now()+Math.max(30000,12000+distance*1000);
-   let reached=false,held=false,observed=initial;
-   const hold=async()=>{await page.mouse.move(cx,cy);await page.mouse.down();held=true;};
-   const remaining=()=>Math.max(1,deadline-Date.now());
-   await hold();
+   const sprint=await page.getByRole('button',{name:'WALK',exact:true}).count()>0;
+   let reached=false,held=false,observed=initial,learnedGain=0;
+   const pulses=[],remaining=()=>Math.max(1,deadline-Date.now());
    try{while(Date.now()<deadline){
     const {position}=observed,dx=target[0]-position[0],dn=target[1]-position[1],d=Math.hypot(dx,dn);
-    if(d<.65){
-     // Release through real pointer input, then observe braking on a newly drawn frame.
-     // Slow software rendering can otherwise leave a stale near-target sample while
-     // the asynchronous release is still in flight. Correct physically within the same deadline.
-     await page.mouse.move(cx,cy);await page.mouse.up();held=false;
-     await page.waitForFunction(frame=>{const s=window.madgerHubDiagnostics;return s?.renderedFrames>frame&&s.input.every(v=>Math.abs(v)<.01)&&Math.hypot(...s.velocity)<.12;},observed.renderedFrames,{timeout:remaining()});
-     observed=await diag();
-     if(Math.hypot(observed.position[0]-target[0],observed.position[1]-target[1])<1.5){reached=true;break;}
-     await hold();continue;
-    }
-    const strength=Math.min(1,Math.max(.13,d/6)),input=[strength*dx/d,strength*dn/d];
+    if(d<.65&&Math.hypot(...observed.velocity)<.12){reached=true;break;}
+    const plan=planPulse(d,observed.frameMs,sprint,learnedGain),input=[plan.strength*dx/d,plan.strength*dn/d],before=observed;
+    // Position before pressing, acknowledge an actual rendered movement frame,
+    // then release. Never chase stale feedback with an indefinitely held stick.
     await page.mouse.move(cx+48*input[0],cy-48*input[1]);
-    await page.waitForFunction(({frame,input})=>{const s=window.madgerHubDiagnostics;return s?.renderedFrames>frame&&s.input.every((v,i)=>Math.abs(v-input[i])<.035);},{frame:observed.renderedFrames,input},{timeout:remaining()});
-    await page.waitForTimeout(180);observed=await diag();
+    const began=Date.now();await page.mouse.down();held=true;
+    await page.waitForFunction(({frame,input})=>{const s=window.madgerHubDiagnostics;return s?.renderedFrames>frame&&s.input.every((v,i)=>Math.abs(v-input[i])<.012);},{frame:before.renderedFrames,input},{timeout:remaining()});
+    const acknowledged=await diag(),holdLeft=plan.holdMs-(Date.now()-began);
+    if(holdLeft>0)await page.waitForTimeout(Math.min(holdLeft,remaining()));
+    await page.mouse.up();held=false;
+    await page.waitForFunction(frame=>{const s=window.madgerHubDiagnostics;return s?.renderedFrames>frame&&s.input.every(v=>Math.abs(v)<.01)&&Math.hypot(...s.velocity)<.12;},acknowledged.renderedFrames,{timeout:remaining()});
+    observed=await diag();learnedGain=observePulse(plan,observed.distance-before.distance);
+    const settled=Math.hypot(observed.position[0]-target[0],observed.position[1]-target[1]);
+    pulses.push({strength:plan.strength,holdMs:plan.holdMs,elapsedMs:Date.now()-began,travel:observed.distance-before.distance,remaining:settled,frameMs:observed.frameMs});
+    report.activePulse={target,...pulses.at(-1),position:observed.position};record();
+    if(Math.min(settled,Math.hypot(acknowledged.position[0]-target[0],acknowledged.position[1]-target[1]))<.65&&settled<1.5){reached=true;break;}
    }}finally{if(held)await page.mouse.up();}
    await page.waitForTimeout(400);
-   const after=await diag();report.waypoints.push({target,position:after.position,distance:after.distance,frames:after.renderedFrames,frameMs:after.frameMs,input:after.input,pixelRatio:after.pixelRatio,triangles:after.triangles});record();
+   const after=await diag();report.waypoints.push({target,position:after.position,distance:after.distance,frames:after.renderedFrames,frameMs:after.frameMs,input:after.input,pixelRatio:after.pixelRatio,triangles:after.triangles,pulses});record();
    assert(reached,'Physical joystick could not reach '+JSON.stringify(target)+'; last position '+JSON.stringify(after.position));
    assert(Math.hypot(after.position[0]-target[0],after.position[1]-target[1])<1.5,'Movement did not settle near waypoint');
   };
@@ -58,6 +64,8 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   };
   await page.goto('http://127.0.0.1:'+server.address().port+'/expedition',{waitUntil:'networkidle',timeout:90000});
   const initial=await enter();assert.equal(initial.stage,0);assert(Math.hypot(initial.position[0],initial.position[1]+9)<.5);
+  report.graphics=await page.getByLabel('3D Burrow settlement',{exact:true}).evaluate(canvas=>{const gl=canvas.getContext('webgl2')||canvas.getContext('webgl'),ext=gl?.getExtension('WEBGL_debug_renderer_info');return {renderer:gl?.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:gl.RENDERER),vendor:gl?.getParameter(ext?ext.UNMASKED_VENDOR_WEBGL:gl.VENDOR)};});
+  if(software)assert.match(report.graphics.renderer,/SwiftShader/i,'Requested software renderer was not active');
   await shot('01-settlement');
   await walkAll([[10,-9],[10,0]]);
   assert((await diag()).distance>8,'Input did not produce continuous movement');
@@ -68,6 +76,10 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   const reentered=await enter();assert.equal(reentered.stage,1,'Quest did not survive reload');assert(Math.hypot(reentered.position[0]-10,reentered.position[1])<1.5,'Hub position did not survive reload');
   await shot('03-restored-quest');report.checks.push('Hub position and quest persist across a real reload');
   await click('SPRINT');
+  if(probe){
+   await walk([10,-9]);assert.deepEqual(report.errors,[]);assert.deepEqual(report.badRequests,[]);
+   report.activeTarget=null;report.status='CONTROLLER_PROBE_PASS';record();console.log('OPENWAYS_CONTROLLER_PROBE_PASS',JSON.stringify(report));return;
+  }
   await walkAll([[10,-9],[-10,-9],[-10,0],[-39,0],[-120,0],[-163,18]]);
   await interact('Gorilla White’s Workshop',2,'Repair supplies checked');
   await shot('04-workshop-receipt');

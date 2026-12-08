@@ -4,7 +4,9 @@
 
 - Reuse the established cutout material treatment for the Burrow's scanned leaves. Preserve tree geometry, textures, placements and collision while eliminating the duplicate transparent draw pass.
 - Cull individually invisible scanned scenery at every graphics quality tier. Four frozen WebGL comparisons retained identical pixels; measured starting-tier triangle submissions fell 13.9-18.0%, with the minimum rescue tier unchanged.
-- Publish fresh, read-only hub input and velocity diagnostics after every rendered frame. The physical-input settlement test now observes neutral input and completed braking before accepting a waypoint, preserving its movement, stopping, quest and checkpoint requirements.
+- Publish fresh, read-only hub input and velocity diagnostics after every rendered frame. The settlement test uses physical joystick pulses, observes release and completed braking, and adapts to measured input latency while preserving its deadlines, approach, stopping, quest and checkpoint requirements.
+- Add native Burrow acceptance before the existing Expedition suite: physically reach the market, accept the requisition, cold-restart, and require a new app process and scene with the same saved quest and position. Full native delivery and world-map travel remain separate acceptance work.
+- Exercise the same Android APK on both Lavapipe and SwiftShader with independent evidence. Both software graphics runs must satisfy the existing runtime gates; the 400 ms protective pause is unchanged.
 - Initialize the Expedition lobby run, 614-item course and simulation clock once per screen mount, instead of reconstructing discarded values on every HUD refresh. Checkpoint and new-run ref replacements remain intact.
 - Keep the seven exact-byte character bridge inputs in LF form on Windows, preserving the existing provenance hashes and security fixtures.
 - Verify every packaged offline game file against the freshly exported manifest and SHA-256, including required Burrow scenes, models, textures and audio; reject missing, altered, duplicate or unexpected assets.

@@ -328,5 +328,257 @@ class ExpeditionActionEntranceTests(unittest.TestCase):
             smoke.enter_deep_route()
 
 
+
+class NativeHubObservationTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            "native_hub_harness", Path(__file__).with_name("android-expedition-smoke.py"))
+        cls.harness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.harness)
+
+    def proof(self, **updates):
+        import copy
+        state = {"sessionId": "hub-abc-123", "mode": "hub", "active": True,
+                 "position": [0, -9, 0], "velocity": [0, 0], "input": [0, 0],
+                 "distance": 0, "stage": 0, "station": None, "renderedFrames": 2, "frameMs": 200,
+                 "landmarks": 16, "bridges": 3, "scanMeshes": 2,
+                 "drawCalls": 20, "triangles": 1000}
+        state.update(updates)
+        return {"observedAt": 100000, "rendered": {"at": 99950, **copy.deepcopy(state)},
+                "current": copy.deepcopy(state)}
+
+    def validate(self, proof, session=None):
+        return self.harness.Smoke.validate_hub_frame(proof, 100100, session)
+
+    def test_valid_hub_requires_fresh_draw_and_authored_geometry(self):
+        proof = self.proof()
+        self.assertEqual(self.validate(proof, "hub-abc-123"), proof["current"])
+
+    def test_hub_rejects_stale_future_and_nonfinite_timestamps(self):
+        for observed, rendered, message in [
+                (98099, 98099, "stale"), (100000, 98099, "stale"),
+                (100101, 100000, "future"), (100000, 100001, "future"),
+                (float("nan"), 99950, "invalid"), (100000, float("inf"), "invalid"),
+                (True, 99950, "invalid")]:
+            with self.subTest(observed=observed, rendered=rendered):
+                proof = self.proof()
+                proof["observedAt"], proof["rendered"]["at"] = observed, rendered
+                with self.assertRaisesRegex(AssertionError, message):
+                    self.validate(proof)
+
+    def test_hub_rejects_other_session_background_and_draw_mismatch(self):
+        with self.assertRaisesRegex(AssertionError, "session changed"):
+            self.validate(self.proof(), "hub-other-456")
+        for update, message in [
+                ({"sessionId": "not-a-hub"}, "identity"),
+                ({"active": False}, "foreground"), ({"mode": "ready"}, "foreground"),
+                ({"position": [0, float("nan"), 0]}, "differs|invalid"),
+                ({"input": [True, 0]}, "invalid"), ({"velocity": [0]}, "invalid"),
+                ({"stage": 1.0}, "integer"), ({"renderedFrames": 0}, "stage/frame"),
+                ({"scanMeshes": 0}, "geometry"), ({"drawCalls": 0}, "geometry"),
+                ({"triangles": 0}, "geometry"), ({"landmarks": 15}, "geometry"),
+                ({"bridges": 4}, "geometry")]:
+            with self.subTest(update=update):
+                with self.assertRaisesRegex(AssertionError, message):
+                    self.validate(self.proof(**update))
+        proof = self.proof()
+        proof["current"]["position"][0] = 1
+        with self.assertRaisesRegex(AssertionError, "differs"):
+            self.validate(proof)
+
+    def line(self, proof, pid="123", complete=True):
+        import json
+        return ("12-08 12:00:00.000 " + pid + " 7 I MadgerOfflineGame: INFO: "
+                + "MADGER_OFFLINE_HUB_FRAME " + json.dumps(proof) + ("\n" if complete else ""))
+
+    def read(self, lines, session=None):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            (path / "logcat.txt").write_text(lines, encoding="utf-8")
+            smoke = self.harness.Smoke()
+            smoke.current_pids = {"123"}
+            smoke.clock_calibration = {"android_ms": 100100, "host_mid_s": 10, "rtt_ms": 0}
+            with patch.object(self.harness, "OUT", path), \
+                    patch.object(self.harness.time, "monotonic", return_value=10):
+                result = smoke.read_hub_frame(session)
+            return result, smoke
+
+    def test_hub_log_requires_current_app_pid_and_completed_record(self):
+        old = self.proof()
+        wrong_pid = self.proof(stage=3, sessionId="hub-other-456")
+        result, smoke = self.read(self.line(old) + self.line(wrong_pid, pid="999")
+                                  + self.line(wrong_pid, complete=False), "hub-abc-123")
+        self.assertEqual(result, old["current"])
+        self.assertEqual(smoke.last_hub_observation["pid"], "123")
+        self.assertIsNone(self.read(self.line(wrong_pid, pid="999"))[0])
+
+    def test_hub_log_never_falls_back_past_rejected_latest_proof(self):
+        good = self.line(self.proof())
+        malformed = "12-08 12:00:00.000 123 7 I MadgerOfflineGame: INFO: MADGER_OFFLINE_HUB_FRAME {bad}\n"
+        with self.assertRaisesRegex(AssertionError, "Malformed latest"):
+            self.read(good + malformed)
+        stale = self.proof()
+        stale["observedAt"] = stale["rendered"]["at"] = 97000
+        with self.assertRaisesRegex(AssertionError, "stale"):
+            self.read(good + self.line(stale))
+        with self.assertRaisesRegex(AssertionError, "session changed"):
+            self.read(good + self.line(self.proof(sessionId="hub-other-456")), "hub-abc-123")
+
+    def test_hub_wait_propagates_invalid_frame_without_retry(self):
+        smoke = self.harness.Smoke()
+        smoke.read_hub_frame = Mock(side_effect=AssertionError("Hub frame is stale"))
+        with self.assertRaisesRegex(AssertionError, "stale"):
+            smoke.wait_hub_frame(lambda _: True, "frame")
+        self.assertEqual(smoke.read_hub_frame.call_count, 1)
+
+    def controller(self, input_positions, stopped_positions):
+        smoke = self.harness.Smoke()
+        smoke.device = Mock()
+        smoke.device.app_current.return_value = {"package": self.harness.PACKAGE}
+        smoke.wait_label = Mock(return_value=((16, 25, 146, 155), None))
+        state = self.proof()["current"]
+        pulse_inputs, pulse_stops = iter(input_positions), iter(stopped_positions)
+        events, pointer = [], {"held": False, "xy": (81, 90)}
+        def down(x, y):
+            self.assertFalse(pointer["held"], "new pulse before physical release")
+            pointer.update(held=True, xy=(x, y))
+            events.append(("down", x, y))
+        def up(x, y):
+            pointer["held"] = False
+            events.append(("up", x, y))
+        smoke.device.touch.down.side_effect = down
+        smoke.device.touch.up.side_effect = up
+        def wait(predicate, description, timeout=20, expected_session=None):
+            nonlocal state
+            self.assertEqual(expected_session, "hub-abc-123")
+            if description == "physical joystick pulse":
+                self.assertTrue(pointer["held"])
+                x, n = next(pulse_inputs)
+                command = [(pointer["xy"][0] - 81) / 48, -(pointer["xy"][1] - 90) / 48]
+                state = {**state, "position": [x, n, 0], "input": command,
+                         "velocity": command, "renderedFrames": state["renderedFrames"] + 1,
+                         "distance": state["distance"] + abs(x - state["position"][0]) + abs(n - state["position"][1])}
+            elif description == "joystick release and braking":
+                self.assertFalse(pointer["held"], "observation began before physical release")
+                x, n = next(pulse_stops)
+                state = {**state, "position": [x, n, 0], "input": [0, 0],
+                         "velocity": [0, 0], "renderedFrames": state["renderedFrames"] + 1,
+                         "distance": state["distance"] + abs(x - state["position"][0]) + abs(n - state["position"][1])}
+            else:
+                self.assertFalse(pointer["held"], "correction used a held stick")
+            self.assertTrue(predicate(state), description)
+            return state
+        smoke.wait_hub_frame = Mock(side_effect=wait)
+        smoke.hub_test_events = events
+        return smoke
+
+    def test_hub_controller_uses_physical_offset_and_new_stop_before_correction(self):
+        # The first pulse approaches then overshoots. A second physical pulse
+        # must point back only after observing the previous pulse at rest.
+        smoke = self.controller([(9.5, -9), (10.6, -9)], [(12, -9), (10.5, -9)])
+        with patch.object(self.harness.time, "sleep"):
+            result = smoke.walk_hub([10, -9], "hub-abc-123")
+        self.assertEqual(result["position"], [10.5, -9, 0])
+        self.assertEqual([event[0] for event in smoke.hub_test_events], ["down", "up", "down", "up"])
+        self.assertGreater(smoke.hub_test_events[0][1], 81)
+        self.assertLess(smoke.hub_test_events[2][1], 81)
+        smoke.device.touch.move.assert_not_called()
+        self.assertEqual(len(smoke.report["hub_pulses"]), 2)
+        for pulse in smoke.report["hub_pulses"]:
+            self.assertGreaterEqual(pulse["planned_hold_ms"], 120)
+            self.assertLessEqual(pulse["planned_hold_ms"], 600)
+            self.assertGreater(pulse["stopped"]["renderedFrames"], pulse["input"]["renderedFrames"])
+            self.assertEqual(pulse["stopped"]["input"], [0, 0])
+        self.assertEqual(len(smoke.report["hub_waypoints"]), 1)
+
+    def test_hub_controller_releases_even_when_down_rpc_or_observation_fails(self):
+        for failure in ("down", "frame"):
+            with self.subTest(failure=failure):
+                smoke = self.controller([], [])
+                if failure == "down":
+                    smoke.device.touch.down.side_effect = RuntimeError("down delivery failed")
+                else:
+                    original = smoke.wait_hub_frame.side_effect
+                    def wait(predicate, description, timeout=20, expected_session=None):
+                        if description == "physical joystick pulse":
+                            raise AssertionError("Hub frame is stale")
+                        return original(predicate, description, timeout, expected_session)
+                    smoke.wait_hub_frame.side_effect = wait
+                with self.assertRaisesRegex((AssertionError, RuntimeError), "failed|stale"):
+                    smoke.walk_hub([10, -9], "hub-abc-123")
+                smoke.device.touch.up.assert_called_once()
+                self.assertNotIn("hub_waypoints", smoke.report)
+
+    def test_hub_controller_rejects_background_before_any_input(self):
+        smoke = self.controller([], [])
+        smoke.device.app_current.return_value = {"package": "com.android.launcher"}
+        with self.assertRaisesRegex(AssertionError, "foreground"):
+            smoke.walk_hub([10, -9], "hub-abc-123")
+        smoke.device.touch.down.assert_not_called()
+        smoke.device.touch.up.assert_not_called()
+
+    def test_hub_controller_cannot_claim_motion_from_a_stationary_target(self):
+        smoke = self.controller([], [])
+        with self.assertRaisesRegex(AssertionError, "physical movement"):
+            smoke.walk_hub([0, -9], "hub-abc-123")
+        smoke.device.touch.down.assert_not_called()
+        self.assertNotIn("hub_waypoints", smoke.report)
+
+    def prelude(self, same_pid=False, **restored_updates):
+        smoke = self.harness.Smoke()
+        initial = self.proof()["current"]
+        market = self.proof(position=[10, 0, 0], distance=19)["current"]
+        accepted = self.proof(position=[10, 0, 0], distance=19, stage=1)["current"]
+        restored = self.proof(position=[10, 0, 0], stage=1, sessionId="hub-new-456")["current"]
+        restored.update(restored_updates)
+        frames = iter([initial, accepted, restored])
+        def wait(predicate, description, timeout=20, expected_session=None):
+            frame = next(frames)
+            self.assertTrue(predicate(frame), description)
+            if expected_session:
+                self.assertEqual(frame["sessionId"], expected_session)
+            return frame
+        smoke.wait_hub_frame = wait
+        smoke.walk_hub = Mock(side_effect=[market, market])
+        smoke.tap = Mock()
+        smoke.wait_label = Mock()
+        smoke.capture = Mock(return_value=object())
+        smoke.rendered = Mock()
+        smoke.tree = Mock(return_value=("", [], ["SUPPLY RUN: Take the repair requisition to the workshop."]))
+        smoke.mark = Mock()
+        smoke.current_pids = {"123"}
+        def launch(cold=False):
+            self.assertTrue(cold)
+            smoke.current_pids = {"123" if same_pid else "456"}
+        smoke.launch = Mock(side_effect=launch)
+        return smoke
+
+    def test_hub_prelude_requires_real_walk_acceptance_and_cold_reentry(self):
+        smoke = self.prelude()
+        smoke.hub_prelude()
+        self.assertEqual(smoke.walk_hub.call_args_list[0].args, ([10, -9], "hub-abc-123"))
+        self.assertEqual(smoke.walk_hub.call_args_list[1].args, ([10, 0], "hub-abc-123"))
+        self.assertEqual([call.args[0] for call in smoke.tap.call_args_list],
+                         ["Enter the 3D Burrow", "Interact with Sunwell Market", "LEAVE HUB",
+                          "Enter the 3D Burrow", "LEAVE HUB"])
+        smoke.launch.assert_called_once_with(cold=True)
+        self.assertEqual(smoke.report["hub_reentry"]["restored"]["stage"], 1)
+        self.assertIn("not full delivery", smoke.report["hub_scope"])
+
+    def test_hub_prelude_rejects_old_pid_session_and_changed_persistence(self):
+        for options, message in [
+                ({"same_pid": True}, "new application PID"),
+                ({"sessionId": "hub-abc-123"}, "old scene session"),
+                ({"stage": 0}, "quest/position"),
+                ({"position": [10.36, 0, 0]}, "quest/position")]:
+            with self.subTest(options=options):
+                smoke = self.prelude(**options)
+                with self.assertRaisesRegex(AssertionError, message):
+                    smoke.hub_prelude()
+                smoke.mark.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

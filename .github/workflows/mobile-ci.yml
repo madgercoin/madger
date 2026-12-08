@@ -138,7 +138,7 @@ jobs:
         run: node scripts/test-chambers-browser.cjs
       - name: Validate spatial hub rendering and complete a real-input settlement quest and transit recovery
         run: |
-          node --test scripts/test-hub-scan-spatial.mjs
+          node --test scripts/test-hub-scan-spatial.mjs scripts/test-hub-joystick-pulse.cjs
           node scripts/openways-hub-browser-smoke.cjs
       - name: Retain all screenshots and route performance diagnostics
         if: always()
@@ -266,10 +266,14 @@ jobs:
           retention-days: 14
 
   android-runtime:
-    name: Android runtime smoke
+    name: Android runtime smoke (${{ matrix.gpu }})
     needs: android-preview
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [lavapipe, swiftshader]
     defaults:
       run:
         working-directory: mobile
@@ -306,10 +310,10 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          # The prior SwiftShader host vanished during the opening WebView launch.
-          # Test the independent Mesa software driver, retaining full GLES QA.
+          # Compare independent supported software drivers against the same APK.
+          # Both retain full GLES QA and must pass the unchanged runtime gates.
           # https://developer.android.com/studio/run/emulator-acceleration
-          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim
           working-directory: mobile
           script: |
             python3 -m venv /tmp/madger-android-qa
@@ -327,6 +331,7 @@ jobs:
         run: |
           out="mobile/android-smoke/host-diagnostics"
           mkdir -p "$out"
+          printf '%s\n' '${{ matrix.gpu }}' > "$out/graphics-backend.txt"
           date -u +%FT%TZ > "$out/collected-at.txt"
           free -m > "$out/memory-summary.txt" || true
           cat /proc/meminfo > "$out/meminfo.txt" || true
@@ -350,7 +355,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: madger-android-smoke
+          name: madger-android-smoke-${{ matrix.gpu }}
           path: mobile/android-smoke
           overwrite: true
           retention-days: 14
@@ -371,8 +376,12 @@ jobs:
           path: mobile
       - uses: actions/download-artifact@v4
         with:
-          name: madger-android-smoke
-          path: preview-qa/android
+          name: madger-android-smoke-lavapipe
+          path: preview-qa/android/lavapipe
+      - uses: actions/download-artifact@v4
+        with:
+          name: madger-android-smoke-swiftshader
+          path: preview-qa/android/swiftshader
       - uses: actions/download-artifact@v4
         with:
           name: madger-browser-smoke
@@ -390,7 +399,7 @@ jobs:
             sha256sum "madger-${preview_version}-preview.apk" > "madger-${preview_version}-preview.apk.sha256"
           )
           zip -q -j "preview-release/madger-${preview_version}-android-install.zip" "preview-release/madger-${preview_version}-preview.apk"
-          zip -q "preview-release/madger-${preview_version}-verification.zip" preview-qa/android/report.json preview-qa/android/*.png mobile/android-permissions.txt preview-qa/browser/browser-qa.json preview-qa/browser/*.png
+          zip -q "preview-release/madger-${preview_version}-verification.zip" preview-qa/android/*/report.json preview-qa/android/*/*.png mobile/android-permissions.txt preview-qa/browser/browser-qa.json preview-qa/browser/*.png
           if gh release view "$preview_tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$preview_tag" preview-release/* --clobber --repo "$GITHUB_REPOSITORY"
           else
