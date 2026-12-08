@@ -661,5 +661,119 @@ class NativeHubObservationTests(unittest.TestCase):
                 smoke.mark.assert_not_called()
 
 
+class NavigationTapTransportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            "navigation_tap_harness", Path(__file__).with_name("android-expedition-smoke.py"))
+        cls.harness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.harness)
+
+    def smoke(self):
+        smoke = self.harness.Smoke()
+        smoke.device = Mock()
+        smoke.adb = Mock(return_value="")
+        smoke.wait_label = Mock(return_value=((334, 841, 466, 887), None))
+        return smoke
+
+    def test_hub_exit_injects_one_bounded_os_tap_at_observed_bounds(self):
+        smoke = self.smoke()
+        smoke.tap("LEAVE HUB")
+        smoke.wait_label.assert_called_once_with("LEAVE HUB", 20, clickable=True)
+        smoke.adb.assert_called_once_with("shell", "input", "touchscreen", "tap", "400", "864", timeout=10)
+        smoke.device.click.assert_not_called()
+        self.assertEqual(smoke.report["navigation_inputs"][0]["point"], [400, 864])
+        self.assertEqual(smoke.report["automation_calls"][0]["name"], "adb-tap:LEAVE HUB")
+
+    def test_hub_exit_injection_failure_propagates_without_retry_or_fallback(self):
+        smoke = self.smoke()
+        smoke.adb.side_effect = AssertionError("input failed")
+        with self.assertRaisesRegex(AssertionError, "input failed"):
+            smoke.tap("LEAVE HUB")
+        self.assertEqual(smoke.adb.call_count, 1)
+        smoke.device.click.assert_not_called()
+
+    def test_hub_exit_requires_observed_bounds_before_any_input(self):
+        smoke = self.smoke()
+        smoke.wait_label.side_effect = AssertionError("visible enabled label missing")
+        with self.assertRaisesRegex(AssertionError, "visible enabled label missing"):
+            smoke.tap("LEAVE HUB")
+        smoke.adb.assert_not_called()
+        smoke.device.click.assert_not_called()
+
+    def test_other_menu_labels_retain_the_existing_transport(self):
+        smoke = self.smoke()
+        smoke.tap("Start expedition")
+        smoke.device.click.assert_called_once_with(400, 864)
+        smoke.adb.assert_not_called()
+
+    def test_running_controls_retain_observation_guard_and_transport(self):
+        for label in ("LEFT", "RIGHT", "JUMP", "BURROW", "Pause expedition"):
+            with self.subTest(label=label):
+                smoke = self.smoke()
+                smoke.hud = Mock()
+                smoke.require_running_observation = Mock()
+                smoke.last_observation = {"run_id": "current-run"}
+                smoke.control_bounds = {label: (10, 20, 30, 40)}
+                smoke.control_run_id = "current-run"
+                smoke.tap(label)
+                smoke.require_running_observation.assert_called_once_with(smoke.last_observation, "Cached-control input")
+                smoke.device.click.assert_called_once_with(20, 30)
+                smoke.adb.assert_not_called()
+                smoke.wait_label.assert_not_called()
+
+    def legacy_function(self, name):
+        # Exercise the real function without starting a device during import.
+        import ast
+        import json
+        import re
+        tree = ast.parse(Path(__file__).with_name("android-preview-smoke.py").read_text())
+        function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == name)
+        node = {"bounds": "[415,63][462,110]"}
+        namespace = {"json": json, "re": re, "print": Mock(), "wait_for": Mock(return_value=node),
+                     "click_node": Mock(), "adb": Mock(), "subprocess": Mock()}
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "android-preview-smoke.py", "exec"), namespace)
+        return namespace
+
+    def test_classic_entry_uses_one_bounded_os_tap_at_observed_bounds(self):
+        ns = self.legacy_function("tap")
+        ns["tap"]("Classic games")
+        ns["wait_for"].assert_called_once_with("Classic games")
+        ns["adb"].assert_called_once_with("shell", "input", "touchscreen", "tap", "438", "86", timeout=10)
+        ns["click_node"].assert_not_called()
+
+    def test_classic_entry_failure_has_no_retry_or_fallback(self):
+        ns = self.legacy_function("tap")
+        ns["adb"].side_effect = AssertionError("input failed")
+        with self.assertRaisesRegex(AssertionError, "input failed"):
+            ns["tap"]("Classic games")
+        self.assertEqual(ns["adb"].call_count, 1)
+        ns["click_node"].assert_not_called()
+
+    def test_classic_entry_rejects_invalid_bounds_before_input(self):
+        for bounds in ("", "[0,0][0,10]", "[-4,10][20,40]"):
+            ns = self.legacy_function("tap")
+            ns["wait_for"].return_value = {"bounds": bounds}
+            with self.subTest(bounds=bounds), self.assertRaisesRegex(AssertionError, "not visible"):
+                ns["tap"]("Classic games")
+            ns["adb"].assert_not_called()
+            ns["click_node"].assert_not_called()
+
+    def test_other_legacy_actions_retain_the_existing_transport(self):
+        ns = self.legacy_function("tap")
+        ns["tap"]("Keep digging")
+        ns["click_node"].assert_called_once_with(ns["wait_for"].return_value)
+        ns["adb"].assert_not_called()
+
+    def test_legacy_adb_preserves_default_and_accepts_bounded_menu_timeout(self):
+        ns = self.legacy_function("adb")
+        ns["adb"]("devices")
+        ns["subprocess"].check_output.assert_called_once_with(["adb", "devices"], timeout=30)
+        ns["subprocess"].reset_mock()
+        ns["adb"]("shell", "input", "touchscreen", "tap", "438", "86", timeout=10)
+        ns["subprocess"].check_output.assert_called_once_with(
+            ["adb", "shell", "input", "touchscreen", "tap", "438", "86"], timeout=10)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -2,6 +2,7 @@
 
 ## 2026-12-07 - Responsive settlement rendering and reproducible preview checks
 
+- Select the source-verified 881d5a3 build-36 APK for exact-APK testing. Its complete browser route/quest/transit suite passed. Native evidence no longer shows button text selection, but Lavapipe's final hub exit still failed and SwiftShader lost its emulator during cold reopening. Use one bounded Android shell touchscreen tap only for LEAVE HUB and Classic games in native QA; keep all destination assertions and running-game controls unchanged. This is an input-transport experiment, not native acceptance or a proven explanation of the failed RPC.
 - Prevent accidental text selection and context menus specifically on the Burrow's three action buttons, retaining native button semantics, keyboard activation, disabled behavior and ordinary click handlers. CI #221 exposed Android selecting LEAVE HUB text after cold reentry; physical movement, market acceptance and saved reentry had succeeded. The strict exit assertion remains required.
 
 - Reuse the established cutout material treatment for the Burrow's scanned leaves. Preserve tree geometry, textures, placements and collision while eliminating the duplicate transparent draw pass.

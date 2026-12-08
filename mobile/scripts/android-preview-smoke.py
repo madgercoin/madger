@@ -22,8 +22,8 @@ device = u2.connect()
 device.jsonrpc.setConfigurator({'waitForIdleTimeout': 0, 'waitForSelectorTimeout': 0})
 
 
-def adb(*args):
-    return subprocess.check_output(['adb', *args], timeout=30)
+def adb(*args, timeout=30):
+    return subprocess.check_output(['adb', *args], timeout=timeout)
 
 
 def hierarchy():
@@ -111,7 +111,18 @@ def home_action(label, max_swipes=5, forbidden_label=None):
 
 
 def tap(label):
-    click_node(wait_for(label))
+    node = wait_for(label)
+    if label == 'Classic games':
+        bounds = list(map(int, re.findall(r'-?\d+', node.get('bounds', ''))))
+        assert len(bounds) == 4 and 0 <= bounds[0] < bounds[2] and 0 <= bounds[1] < bounds[3], 'Classic games bounds are not visible'
+        point = [(bounds[0] + bounds[2]) // 2, (bounds[1] + bounds[3]) // 2]
+        print('MADGER_NATIVE_NAVIGATION_INPUT ' + json.dumps({
+            'label': label, 'transport': 'adb input touchscreen tap',
+            'bounds': bounds, 'point': point, 'attempt': 1}), flush=True)
+        # A single OS input, with the existing Keep digging assertion unchanged.
+        adb('shell', 'input', 'touchscreen', 'tap', str(point[0]), str(point[1]), timeout=10)
+    else:
+        click_node(node)
 
 
 def click_node(node):

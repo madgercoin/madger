@@ -561,7 +561,17 @@ class Smoke:
             return
         bounds, _ = self.wait_label(label, timeout, clickable=True)
         x1, y1, x2, y2 = bounds
-        self.timed("click:" + label, lambda: self.device.click((x1+x2)//2, (y1+y2)//2))
+        if label == "LEAVE HUB":
+            # One OS touchscreen tap at the same observed bounds. Keep the
+            # destination assertion; injection completion is not activation proof.
+            point = [(x1+x2)//2, (y1+y2)//2]
+            self.report.setdefault("navigation_inputs", []).append({
+                "label": label, "transport": "adb input touchscreen tap",
+                "bounds": list(bounds), "point": point, "attempt": 1})
+            self.timed("adb-tap:" + label, lambda: self.adb(
+                "shell", "input", "touchscreen", "tap", str(point[0]), str(point[1]), timeout=10))
+        else:
+            self.timed("click:" + label, lambda: self.device.click((x1+x2)//2, (y1+y2)//2))
 
     def hud(self):
         state = self.read_frame()
