@@ -1,0 +1,412 @@
+{
+  "repository": "madgercoin/madger",
+  "head": "03d2d3c36bd63c54909703ec45b2b863e7550f8a",
+  "runId": 48230757096,
+  "runNumber": 38,
+  "jobId": 148053679753,
+  "conclusion": "success",
+  "node": "22.23.5",
+  "npm": "10.9.9",
+  "installedPackageCount": 844,
+  "artifact": {
+    "artifactId": 16250116416,
+    "runId": 48230757096,
+    "artifactSha256": "7069725b6dcce9cdff07e28dc442f0539b70554ee3e61d69c070a9829be2f2f8",
+    "files": {
+      "DevToolsPluginCliExtensionResults.js": {
+        "bytes": 3310,
+        "sha256": "9f8b8b6ed922a1c4b289d36f2b1447acebe8c2dfd6263e55e610e487f16988eb"
+      },
+      "lock-delta.json": {
+        "bytes": 32587,
+        "sha256": "ef0a72aad267e7612168a30bdf9bbf16a3654c482dc2aaed25ae251d6af1fb3a"
+      },
+      "DevToolsPlugin.schema.js": {
+        "bytes": 4446,
+        "sha256": "58eddd614cfe8cdd0f28367a868f81cf46c0422ae9fc3ca713f135fe18479e86"
+      },
+      "package-lock.json": {
+        "bytes": 448968,
+        "sha256": "47e9b16437298c7ecd73c33730425994f7cc9de9b51d897419dc76e243b589d2"
+      },
+      "package.json": {
+        "bytes": 4595,
+        "sha256": "c9856b1cef64c144812cc233c761790302f749ec91aaa999fb42c0db410465b1"
+      }
+    }
+  },
+  "packageEntryCount": 879,
+  "lockDelta": {
+    "set": 0,
+    "remove": 0,
+    "orderAndTopMatchActualLock": true
+  },
+  "committedLock": {
+    "bytes": 448968,
+    "sha256": "47e9b16437298c7ecd73c33730425994f7cc9de9b51d897419dc76e243b589d2",
+    "byteIdentical": true
+  },
+  "committedPackage": {
+    "sha256": "67d9ad2dd9960c228ed300b9d3b78795ee1d8a7c1de0770d2b640691399f6d2f",
+    "semanticIdentical": true,
+    "onlyByteDifference": "Workflow deletes and reappends the existing @expo/cli override, moving it to the end; keys and values are unchanged.",
+    "exactReorderingReproduced": true
+  },
+  "directDependencyVersions": {
+    "@expo/ui": {
+      "requested": "~57.0.26",
+      "resolved": "57.0.26",
+      "section": "dependencies"
+    },
+    "@expo/vector-icons": {
+      "requested": "^15.0.2",
+      "resolved": "15.1.1",
+      "section": "dependencies"
+    },
+    "@react-native-async-storage/async-storage": {
+      "requested": "2.2.0",
+      "resolved": "2.2.0",
+      "section": "dependencies"
+    },
+    "expo": {
+      "requested": "57.0.34",
+      "resolved": "57.0.34",
+      "section": "dependencies"
+    },
+    "expo-asset": {
+      "requested": "57.0.22",
+      "resolved": "57.0.22",
+      "section": "dependencies"
+    },
+    "expo-audio": {
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-clipboard": {
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "section": "dependencies"
+    },
+    "expo-constants": {
+      "requested": "57.0.25",
+      "resolved": "57.0.25",
+      "section": "dependencies"
+    },
+    "expo-device": {
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "section": "dependencies"
+    },
+    "expo-font": {
+      "requested": "~57.0.1",
+      "resolved": "57.0.4",
+      "section": "dependencies"
+    },
+    "expo-gl": {
+      "requested": "57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-glass-effect": {
+      "requested": "57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-haptics": {
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "section": "dependencies"
+    },
+    "expo-image": {
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-linear-gradient": {
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "section": "dependencies"
+    },
+    "expo-linking": {
+      "requested": "57.0.14",
+      "resolved": "57.0.14",
+      "section": "dependencies"
+    },
+    "expo-router": {
+      "requested": "57.0.32",
+      "resolved": "57.0.32",
+      "section": "dependencies"
+    },
+    "expo-splash-screen": {
+      "requested": "57.0.12",
+      "resolved": "57.0.12",
+      "section": "dependencies"
+    },
+    "expo-status-bar": {
+      "requested": "~57.0.1",
+      "resolved": "57.0.1",
+      "section": "dependencies"
+    },
+    "expo-symbols": {
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "section": "dependencies"
+    },
+    "expo-system-ui": {
+      "requested": "~57.0.4",
+      "resolved": "57.0.4",
+      "section": "dependencies"
+    },
+    "expo-video": {
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-web-browser": {
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "section": "dependencies"
+    },
+    "react": {
+      "requested": "19.2.3",
+      "resolved": "19.2.3",
+      "section": "dependencies"
+    },
+    "react-dom": {
+      "requested": "19.2.3",
+      "resolved": "19.2.3",
+      "section": "dependencies"
+    },
+    "react-native": {
+      "requested": "0.86.3",
+      "resolved": "0.86.3",
+      "section": "dependencies"
+    },
+    "react-native-gesture-handler": {
+      "requested": "~2.32.0",
+      "resolved": "2.32.0",
+      "section": "dependencies"
+    },
+    "react-native-reanimated": {
+      "requested": "4.5.1",
+      "resolved": "4.5.1",
+      "section": "dependencies"
+    },
+    "react-native-safe-area-context": {
+      "requested": "~5.7.0",
+      "resolved": "5.7.0",
+      "section": "dependencies"
+    },
+    "react-native-screens": {
+      "requested": "~4.26.0",
+      "resolved": "4.26.2",
+      "section": "dependencies"
+    },
+    "react-native-web": {
+      "requested": "~0.21.0",
+      "resolved": "0.21.2",
+      "section": "dependencies"
+    },
+    "react-native-worklets": {
+      "requested": "0.10.1",
+      "resolved": "0.10.1",
+      "section": "dependencies"
+    },
+    "@types/react": {
+      "requested": "~19.2.2",
+      "resolved": "19.2.18",
+      "section": "devDependencies"
+    },
+    "eslint": {
+      "requested": "^9.0.0",
+      "resolved": "9.39.5",
+      "section": "devDependencies"
+    },
+    "eslint-config-expo": {
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "section": "devDependencies"
+    },
+    "playwright": {
+      "requested": "1.64.1",
+      "resolved": "1.64.1",
+      "section": "devDependencies"
+    },
+    "typescript": {
+      "requested": "~6.0.3",
+      "resolved": "6.0.3",
+      "section": "devDependencies"
+    }
+  },
+  "lockedSecurityFamilies": {
+    "node_modules/@eslint/config-array/node_modules/minimatch": {
+      "version": "3.1.5",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.1.5.tgz",
+      "integrity": "sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w=="
+    },
+    "node_modules/@eslint/eslintrc/node_modules/minimatch": {
+      "version": "3.1.5",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.1.5.tgz",
+      "integrity": "sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w=="
+    },
+    "node_modules/cross-spawn": {
+      "version": "7.1.2",
+      "resolved": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz",
+      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="
+    },
+    "node_modules/decode-uri-component": {
+      "version": "0.2.2",
+      "resolved": "https://registry.npmjs.org/decode-uri-component/-/decode-uri-component-0.2.2.tgz",
+      "integrity": "sha512-FqUYQ+8o158GyGTrMFJms9qh3CqTKvAqgqsTnkLI8sKu0028orqBhxNMFkFen0zGyg6epACD32pjVk58ngIErQ=="
+    },
+    "node_modules/eslint-plugin-import/node_modules/minimatch": {
+      "version": "3.1.5",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.1.5.tgz",
+      "integrity": "sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w=="
+    },
+    "node_modules/eslint-plugin-react/node_modules/minimatch": {
+      "version": "3.1.5",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.1.5.tgz",
+      "integrity": "sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w=="
+    },
+    "node_modules/eslint/node_modules/minimatch": {
+      "version": "3.1.5",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-3.1.5.tgz",
+      "integrity": "sha512-VgjWUsnnT6n+NUk6eZq77zeFdpW2LWDzP6zFGrCbHXiYNul5Dzqk2HHQ5uFH2DNW5Xbp8+jVzaeNt94ssEEl4w=="
+    },
+    "node_modules/expo/node_modules/@expo/cli": {
+      "version": "57.0.35",
+      "resolved": "https://registry.npmjs.org/@expo/cli/-/cli-57.0.35.tgz",
+      "integrity": "sha512-Vn2HjwHPMq0JSqaRm/67GbPpYzecfTZ/dz/O3ghpmPodpgqmCed7ubq8LWmtKEzVObKqeqOm5e+RbVpBste36w=="
+    },
+    "node_modules/expo/node_modules/ws": {
+      "version": "8.23.1",
+      "resolved": "https://registry.npmjs.org/ws/-/ws-8.23.1.tgz",
+      "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA=="
+    },
+    "node_modules/glob": {
+      "version": "14.0.8",
+      "resolved": "https://registry.npmjs.org/glob/-/glob-14.0.8.tgz",
+      "integrity": "sha512-w68coPgTFGTQL94gtdcEn5pStLRCySYfa4ixIAjvGPBt5mAsLGc4idY61sWUiy8SO3EfZ10UPzAgcnSikzYh7g=="
+    },
+    "node_modules/minimatch": {
+      "version": "11.0.10",
+      "resolved": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.10.tgz",
+      "integrity": "sha512-L3/cjhQ5E6lft0VCp/2mO3Ic74RnutKy3rz7iGwp/6w1hKcO262g2rbfacFyw6eBig5OdI0nu5PpuA0/WQs9Tw=="
+    },
+    "node_modules/terser": {
+      "version": "5.51.3",
+      "resolved": "https://registry.npmjs.org/terser/-/terser-5.51.3.tgz",
+      "integrity": "sha512-j5jPZZ6Sz0Eg2unusKhdRzUhUlHXJ3Bw2AkIXyJ6AqajWwihUlZOdJS+KSnZzmtVk6mFGdm3hHg0+M2sgyEz5Q=="
+    },
+    "node_modules/ws": {
+      "version": "7.5.14",
+      "resolved": "https://registry.npmjs.org/ws/-/ws-7.5.14.tgz",
+      "integrity": "sha512-u9Oi2nQ8SZnTUAf6spLLKF5TyqoG3Nbbrd4ai6Sjo4P24bycDewhQqtNMIg4bFpnpH/TD4qk4IuAVhT0HIIqug=="
+    },
+    "node_modules/zod": {
+      "version": "4.6.7",
+      "resolved": "https://registry.npmjs.org/zod/-/zod-4.6.7.tgz",
+      "integrity": "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="
+    }
+  },
+  "overrides": {
+    "uuid": "11.1.1",
+    "eslint-plugin-react-hooks@7.1.1": {
+      "zod": "4.6.7"
+    },
+    "cross-spawn@^7": "7.1.2",
+    "glob@^14": "14.0.8",
+    "minimatch@>=10 <12": "11.0.10",
+    "terser@^5": "5.51.3",
+    "ws@^7": "7.5.14",
+    "@expo/cli": {
+      ".": "57.0.35",
+      "zod": "4.6.7"
+    }
+  },
+  "guardedPatchChecks": {
+    "installedCli": "57.0.35",
+    "files": {
+      "DevToolsPlugin.schema.js": {
+        "pristineSha256": "58eddd614cfe8cdd0f28367a868f81cf46c0422ae9fc3ca713f135fe18479e86",
+        "bytes": 4446,
+        "repositoryFixtureEqual": true,
+        "uniqueGuardedPatchTargets": 4,
+        "patchedSha256": "6eafd38a8de53f872d1c28749b9f258483edb4320def8f838ac07e91b230fc8b",
+        "installedMatchesExactPatchedBytes": true
+      },
+      "DevToolsPluginCliExtensionResults.js": {
+        "pristineSha256": "9f8b8b6ed922a1c4b289d36f2b1447acebe8c2dfd6263e55e610e487f16988eb",
+        "bytes": 3310,
+        "repositoryFixtureEqual": true,
+        "uniqueGuardedPatchTargets": 3,
+        "patchedSha256": "eb2a6561a4b1dbe45f169f5ccfc5cd55860f8d30b3e31f70bfe41e57749c9850",
+        "installedMatchesExactPatchedBytes": true
+      }
+    },
+    "uri": {
+      "packageVersion": "0.2.2",
+      "reviewedBackport": "0.5.1 CommonJS",
+      "fixtureSha256": "62fb0bb0341a0a76776143ecbb9861bea1e4eacdcec79f2bd471f93d91d15ce7",
+      "installedMatchesExactPatchedBytes": true
+    }
+  },
+  "changesAlreadyCommittedSinceSdk37": [
+    {
+      "path": "node_modules/@expo/config/node_modules/glob",
+      "before": "14.0.4",
+      "after": null,
+      "removed": true
+    },
+    {
+      "path": "node_modules/@expo/config/node_modules/minimatch",
+      "before": "11.0.5",
+      "after": null,
+      "removed": true
+    },
+    {
+      "path": "node_modules/cross-spawn",
+      "before": "7.0.6",
+      "after": "7.1.2",
+      "removed": false
+    },
+    {
+      "path": "node_modules/glob/node_modules/minimatch",
+      "before": "11.0.10",
+      "after": null,
+      "removed": true
+    },
+    {
+      "path": "node_modules/minimatch",
+      "before": "10.2.6",
+      "after": "11.0.10",
+      "removed": false
+    },
+    {
+      "path": "node_modules/terser",
+      "before": "5.51.2",
+      "after": "5.51.3",
+      "removed": false
+    },
+    {
+      "path": "node_modules/ws",
+      "before": "7.5.13",
+      "after": "7.5.14",
+      "removed": false
+    }
+  ],
+  "protectionsUnchanged": [
+    "Exact CLI version and pristine file hash guards; unknown source rejected",
+    "Unique replacement checks and exact recognized patched bytes",
+    "Maximum 2 environments, 64 parameters, 128 commands, 1024 output items",
+    "1 MiB pre-parse UTF-8 and accumulated output cap",
+    "URI 0.2.2 package with exact reviewed 0.5.1 single-pass CommonJS backport source hash"
+  ],
+  "dependencyUpdateRequired": false,
+  "securityPatchUpdateRequired": false,
+  "auditRunPerformed": false,
+  "installOrSourceMutationPerformed": false,
+  "runtimeAcceptanceEstablished": false
+}
