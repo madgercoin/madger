@@ -1,0 +1,355 @@
+{
+  "runId": 48245788116,
+  "head": "7035286f27e66917f4cd411e8553e80ffa490261",
+  "sourceMerge": "a5ad4e93e6dc717f6bc6f3d4dc5a480699f91d82",
+  "apkSha256": "96ee80b9487ccb8d4817ce1ebf9267801293d6f0cf10645efb5010746913f7b4",
+  "status": "Both actual Linux native jobs failed; no acceptance substitution",
+  "backends": {
+    "swiftshader": {
+      "jobId": 148111527604,
+      "jobUrl": "https://github.com/madgercoin/madger/actions/runs/48245788116/job/148111527604",
+      "archive": {
+        "artifactId": 16257567023,
+        "sha256": "7b8edd9e7953f464ad002b9083eb80f263403cafd7ea938579864bda82ba5791",
+        "bytes": 27261,
+        "crc": "passed",
+        "jobLogSha256": "60b80b7f52f3af3b8add17c5134b281f7285d154a90b443ce17b6e363bf3b81a"
+      },
+      "memberCount": 19,
+      "reportSha256": "b55522dd0e9348e91deb705dc2c60a07d176b248b972a93569f34c19771ab948",
+      "suiteReportSha256": "9fd68af5fe32e3ea5bdf9d0cbf873f5644b51d838fad1a604e9979dc1298bc3a",
+      "supervisorSha256": "783da94b1736b6b7a9d51a478d71a8e2413f369b12ae8b455b4918d40d260a21",
+      "applicationPids": [
+        "2407"
+      ],
+      "reportStartedUtc": "20261209T070059Z",
+      "reportCompletedUtc": "2026-12-09T07:01:35.535697+00:00",
+      "reportDurationSeconds": 36.512,
+      "errors": [
+        "AdbError: device offline",
+        "Logcat collector exited before validation completed: 255",
+        "Missing app-scoped MadgerOfflineGame authored-3d PBR render proof",
+        "Missing authored PBR Deep render proof near the reference scene"
+      ],
+      "appCrashLines": [],
+      "completedSteps": [],
+      "suites": [
+        {
+          "name": "expedition",
+          "status": "failed",
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_s": 36.672,
+          "evidence_dir": "/home/runner/work/madger/madger/mobile/android-smoke",
+          "console_log": "/home/runner/work/madger/madger/mobile/android-smoke/expedition-console.log"
+        },
+        {
+          "name": "legacy-burrow",
+          "status": "failed",
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_s": 10.338,
+          "evidence_dir": "/home/runner/work/madger/madger/mobile/android-smoke/legacy-burrow",
+          "console_log": "/home/runner/work/madger/madger/mobile/android-smoke/legacy-burrow/legacy-burrow-console.log"
+        }
+      ],
+      "qemu": {
+        "childPid": 3222,
+        "startedUtc": "2026-12-09T07:00:13.762713+00:00",
+        "qemuObservedUtc": "2026-12-09T07:00:13.876158+00:00",
+        "returnCode": -11,
+        "signal": 11,
+        "completedUtc": "2026-12-09T07:01:35.462745+00:00",
+        "receivedSignals": [],
+        "launcherSha256": "5c48296df39c35bad694a361312e3c9915e47d4061eed475b061c98625599173",
+        "streamDrainComplete": true
+      },
+      "graphicsIdentity": [
+        "INFO         | Android emulator version 37.3.10.0 (build_id 16970787) (CL:N/A)",
+        "INFO         | emuglConfig_init: vulkan_mode_selected:swiftshader gles_mode_selected:swiftshader",
+        "INFO         | Selecting Vulkan device: SwiftShader Device (Subzero), Version: 1.3.0",
+        "INFO         | Graphics Adapter Android Emulator OpenGL ES Translator (Google SwiftShader)",
+        "INFO         | Graphics API Version OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)"
+      ],
+      "cleanup": [
+        {
+          "line": 1783,
+          "text": "2026-12-09T07:01:45.9299329Z [command]/usr/local/lib/android/sdk/platform-tools/adb -s emulator-5554 emu kill"
+        }
+      ],
+      "frameStalls": [],
+      "rawLogcatLines": 541,
+      "retainedHostCrashEvidence": {
+        "kernelEventText": "",
+        "crashDatabaseInventory": "/tmp/android-runner/emu-crash-37.3.10.db/settings.dat 40 bytes 2026-12-09T07:00:13.8245004230\n"
+      },
+      "latestAutomationCalls": [
+        {
+          "name": "hierarchy",
+          "start_s": 5.379,
+          "duration_ms": 1130.94
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 6.631,
+          "duration_ms": 112.87
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 6.866,
+          "duration_ms": 2646.09
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 9.634,
+          "duration_ms": 115.56
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 9.872,
+          "duration_ms": 112.07
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 10.106,
+          "duration_ms": 78.73
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 10.306,
+          "duration_ms": 26156.6
+        },
+        {
+          "name": "screenshot:uiautomator:failure",
+          "start_s": 36.468,
+          "duration_ms": 37.37
+        }
+      ],
+      "finding": "Supervised QEMU SIGSEGV during initial prepare/wait_label(ENTRY); no completed full-suite step, PBR proof or hub proof. Subsequent Classic connection failure follows the dead emulator.",
+      "lastLogcatGuestTime": "12-09 07:01:09.066",
+      "pbrProofCount": 0,
+      "hubProofCount": 0
+    },
+    "lavapipe": {
+      "jobId": 148111527585,
+      "jobUrl": "https://github.com/madgercoin/madger/actions/runs/48245788116/job/148111527585",
+      "archive": {
+        "artifactId": 16258466033,
+        "sha256": "04171674f21d1f85cfe517c9ca3d03d2efef4366730623aa7312d08e7faab6ab",
+        "bytes": 6115405,
+        "crc": "passed",
+        "jobLogSha256": "06b6f2a9c10016aa4146ce585ac2e38a2a59640317860f28ba78b745adca13a8"
+      },
+      "memberCount": 47,
+      "reportSha256": "9b8c35981a3865f8f243cff39175d8c89b5769fbc630a7bdd1f11d02e370ba01",
+      "suiteReportSha256": "c32e54153f44a976f055290c72ec26098e35273508e4200dc142578f20bd5bd4",
+      "supervisorSha256": "1807d37d6770b389c2739937a1ae5de2f219892fbe9aa0f7fae58d6f741fc45d",
+      "applicationPids": [
+        "2353",
+        "2910"
+      ],
+      "reportStartedUtc": "20261209T070059Z",
+      "reportCompletedUtc": "2026-12-09T07:03:22.065531+00:00",
+      "reportDurationSeconds": 142.577,
+      "errors": [
+        "AssertionError: Motion window initial-running end must show a running phase and complete HUD; observed {'phase': 'paused', 'hud': {'distance_m': 58, 'lane': 0, 'action': 'running', 'route': 'main', 'score': 250}, 'run_id': 'expedition-1796799787841-3709563007', 'elapsed_s': 142.318, 'source': 'app-PID scoped native post-draw log telemetry (not accessibility HUD)', 'hint': 'JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS', 'proof': {'observedAt': 1796799801319, 'rendered': {'at': 1796799800078, 'runId': 'expedition-1796799787841-3709563007', 'mode': 'paused', 'distance_m': 58, 'lane': 0, 'action': 'running', 'route': 'main', 'score': 250, 'jumpAt': -100, 'hint': 'JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS'}, 'current': {'runId': 'expedition-1796799787841-3709563007', 'mode': 'paused', 'distance_m': 58, 'lane': 0, 'action': 'running', 'route': 'main', 'score': 250, 'jumpAt': -100, 'hint': 'JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS'}}, 'age_upper_ms': 319.833}",
+        "Missing authored PBR Deep render proof near the reference scene"
+      ],
+      "appCrashLines": [],
+      "completedSteps": [
+        {
+          "name": "Cold launch opens the 3D Expedition lobby directly",
+          "elapsed_s": 20.633
+        },
+        {
+          "name": "Native hub movement, market quest acceptance and cold reentry verified",
+          "elapsed_s": 124.762
+        }
+      ],
+      "suites": [
+        {
+          "name": "expedition",
+          "status": "failed",
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_s": 142.777,
+          "evidence_dir": "/home/runner/work/madger/madger/mobile/android-smoke",
+          "console_log": "/home/runner/work/madger/madger/mobile/android-smoke/expedition-console.log"
+        },
+        {
+          "name": "legacy-burrow",
+          "status": "failed",
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_s": 39.249,
+          "evidence_dir": "/home/runner/work/madger/madger/mobile/android-smoke/legacy-burrow",
+          "console_log": "/home/runner/work/madger/madger/mobile/android-smoke/legacy-burrow/legacy-burrow-console.log"
+        }
+      ],
+      "qemu": {
+        "childPid": 3218,
+        "startedUtc": "2026-12-09T07:00:19.059591+00:00",
+        "qemuObservedUtc": "2026-12-09T07:00:19.175020+00:00",
+        "returnCode": 0,
+        "signal": null,
+        "completedUtc": "2026-12-09T07:04:03.106607+00:00",
+        "receivedSignals": [],
+        "launcherSha256": "5c48296df39c35bad694a361312e3c9915e47d4061eed475b061c98625599173",
+        "streamDrainComplete": true
+      },
+      "graphicsIdentity": [
+        "INFO         | Android emulator version 37.3.10.0 (build_id 16970787) (CL:N/A)",
+        "INFO         | emuglConfig_init: vulkan_mode_selected:lavapipe gles_mode_selected:swangle",
+        "INFO         | Selecting Vulkan device: llvmpipe (LLVM 21.1.8, 256 bits), Version: 1.4.363",
+        "INFO         | Graphics Adapter Android Emulator OpenGL ES Translator (ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver-5.0.0))",
+        "INFO         | Graphics API Version OpenGL ES 3.0 (OpenGL ES 3.1.0 (ANGLE 2.1.17841 git hash: 5fa2e61da947))"
+      ],
+      "cleanup": [
+        {
+          "line": 1730,
+          "text": "2026-12-09T07:04:01.4393036Z [command]/usr/local/lib/android/sdk/platform-tools/adb -s emulator-5554 emu kill"
+        }
+      ],
+      "frameStalls": [
+        {
+          "logcatLine": 4706,
+          "guestTime": "12-09 07:03:08.554",
+          "frameMs": 483,
+          "drawMs": 5,
+          "phase": "countdown",
+          "drawCalls": 46,
+          "triangles": 365344,
+          "scanCpuMs": 0.5,
+          "webglSubmitMs": 2.3,
+          "resolutionScale": 0.5184,
+          "route": "main",
+          "transitBoard": null
+        },
+        {
+          "logcatLine": 4752,
+          "guestTime": "12-09 07:03:09.386",
+          "frameMs": 417,
+          "drawMs": 9,
+          "phase": "countdown",
+          "drawCalls": 46,
+          "triangles": 365344,
+          "scanCpuMs": 0.3,
+          "webglSubmitMs": 8,
+          "resolutionScale": 0.5184,
+          "route": "main",
+          "transitBoard": null
+        },
+        {
+          "logcatLine": 4769,
+          "guestTime": "12-09 07:03:10.655",
+          "frameMs": 483,
+          "drawMs": 7,
+          "phase": "countdown",
+          "drawCalls": 46,
+          "triangles": 365344,
+          "scanCpuMs": 0.5,
+          "webglSubmitMs": 3.9,
+          "resolutionScale": 0.5184,
+          "route": "main",
+          "transitBoard": null
+        },
+        {
+          "logcatLine": 4851,
+          "guestTime": "12-09 07:03:20.161",
+          "frameMs": 533,
+          "drawMs": 13,
+          "phase": "running",
+          "drawCalls": 51,
+          "triangles": 339882,
+          "scanCpuMs": 7.7,
+          "webglSubmitMs": 2.1,
+          "resolutionScale": 0.5184,
+          "route": "main",
+          "transitBoard": null
+        }
+      ],
+      "rawLogcatLines": 4886,
+      "retainedHostCrashEvidence": {
+        "kernelEventText": "",
+        "crashDatabaseInventory": "/tmp/android-runner/emu-crash-37.3.10.db/settings.dat 40 bytes 2026-12-09T07:00:19.1309365370\n"
+      },
+      "latestAutomationCalls": [
+        {
+          "name": "click:Start expedition",
+          "start_s": 127.684,
+          "duration_ms": 714.68
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 133.328,
+          "duration_ms": 4776.98
+        },
+        {
+          "name": "screenshot:adb:03-running-a",
+          "start_s": 138.913,
+          "duration_ms": 834.87
+        },
+        {
+          "name": "screenshot:adb:04-running-b",
+          "start_s": 140.298,
+          "duration_ms": 741.1
+        },
+        {
+          "name": "screenshot:adb:04-sustained-motion-1",
+          "start_s": 141.44,
+          "duration_ms": 301.14
+        },
+        {
+          "name": "screenshot:adb:04-sustained-motion-2",
+          "start_s": 142.141,
+          "duration_ms": 176.04
+        },
+        {
+          "name": "screenshot:uiautomator:failure",
+          "start_s": 142.319,
+          "duration_ms": 75.02
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 142.439,
+          "duration_ms": 76.66
+        }
+      ],
+      "finding": "Original Overgrown opening, not the tagged causeway or Latchford renderer, reached58m and paused on a533ms frame gap; the motion-window gate correctly rejected a paused end. QEMU remained available and exited normally after explicit cleanup.",
+      "classicFailure": {
+        "message": "Foreground observation became stale during snapshot",
+        "actualSnapshotSeconds": 2.4600626949999764,
+        "limitSeconds": 2.0,
+        "observedTimer": "52s",
+        "pauseControlPresent": true,
+        "forceStopReached": false,
+        "observationSha256": "3faaa81e66becc01b46d03a41b7d0d168885af5505b45afbb27fc008bb6aa8bb",
+        "preObservationScreenshot": "legacy-burrow/foreground-reference.png"
+      },
+      "neighboringHwui": [
+        {
+          "logcatLine": 4850,
+          "guestTime": "12-09 07:03:20.048",
+          "durationMs": 831,
+          "issueDrawToSwapMs": 532.331946,
+          "syncQueuedToStartMs": 290.736088,
+          "limit": "HWUI timings are retained correlation; they do not prove one graphics call or QA operation caused the stall."
+        }
+      ],
+      "timingInterpretation": "Countdown stalls483/417/483ms preceded the later4.777s hierarchy query. The533ms running stall coincided with an ADB screenshot interval. No causal isolation was performed; removing screenshots is not established as a fix.",
+      "visualReview": [
+        "failure.png visibly displays the saved paused recovery dialog at58m/score250.",
+        "legacy-burrow/foreground-reference.png visibly shows live Classic at53s with Pause control; this earlier reference does not substitute for the subsequently stale52s observation."
+      ]
+    }
+  },
+  "limits": [
+    "No workflow rerun, dispatch or source/QA/settings changes.",
+    "No Windows/ADB/emulator/GPU calls.",
+    "No world-journey native continuation ran after the failed required full/Classic scopes.",
+    "No host stack/minidump was retained: the supervisor proves signal11 and timing, not an upstream fault location.",
+    "The earliest SwiftShader boundary differs from earlier cold-WebView recreation failures; do not attribute this run specifically to cold reentry.",
+    "No increase to400ms protective pause or2s freshness gates is justified by these failures.",
+    "No Linux/physical-device release acceptance is established."
+  ]
+}
