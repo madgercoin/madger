@@ -13,13 +13,15 @@ preview = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(preview)
 
 WAY02_FILES = ('blackroot/causeway-environment.mjs', 'blackroot/canon/way02-3.4.json')
+REEDBANK_FILES = ('blackroot/reedbank-layout.mjs', 'blackroot/reedbank-scene.mjs',
+                  'blackroot/canon/reedbank-kitchen-3.1.json')
 
 
 class PackagedOfflineGameTests(unittest.TestCase):
     def fixture(self, change=None, manifest_change=None, extra=None, duplicate=False):
         # The new exported files are explicit so the partial-export regressions
         # still fail if either required-resource entry is accidentally removed.
-        files = {name: name.encode() for name in (*preview.HUB_FILES, *WAY02_FILES)}
+        files = {name: name.encode() for name in (*preview.HUB_FILES, *WAY02_FILES, *REEDBANK_FILES)}
         files['_expo/static/js/web/entry-example.js'] = b'game'
         manifest = {'version': 1, 'sourceFingerprint': 'a' * 64,
                     'files': [{'path': name, 'bytes': len(data),
@@ -51,7 +53,7 @@ class PackagedOfflineGameTests(unittest.TestCase):
     def test_complete_source_matched_archive(self):
         proof = self.verify(self.fixture())
         self.assertEqual(proof['status'], 'passed')
-        self.assertEqual(proof['fileCount'], len(preview.HUB_FILES | set(WAY02_FILES)) + 1)
+        self.assertEqual(proof['fileCount'], len(preview.HUB_FILES | set(WAY02_FILES) | set(REEDBANK_FILES)) + 1)
         self.assertEqual(proof['sourceFingerprint'], 'a' * 64)
 
     def test_stale_manifest_fails(self):
@@ -117,6 +119,35 @@ class PackagedOfflineGameTests(unittest.TestCase):
             self.verify(self.fixture(change=lambda files: files.pop('blackroot/hub-layout.mjs')))
         with self.assertRaisesRegex(ValueError, 'inventory differs'):
             self.verify(self.fixture(extra='unexpected.js'))
+
+    def test_partial_reedbank_export_fails_even_with_consistent_manifest(self):
+        for name in REEDBANK_FILES:
+            with self.subTest(resource=name):
+                def remove(manifest, files):
+                    del files[name]
+                    manifest['files'] = [item for item in manifest['files'] if item['path'] != name]
+                with self.assertRaisesRegex(ValueError, 'Missing required 3D settlement') as caught:
+                    self.verify(self.fixture(manifest_change=remove))
+                self.assertIn(name, str(caught.exception))
+
+    def test_empty_reedbank_resource_fails_even_with_matching_hash_and_manifest(self):
+        for name in REEDBANK_FILES:
+            with self.subTest(resource=name):
+                def empty(manifest, files):
+                    files[name] = b''
+                    item = next(item for item in manifest['files'] if item['path'] == name)
+                    item.update(bytes=0, sha256=hashlib.sha256(b'').hexdigest())
+                with self.assertRaisesRegex(ValueError, 'Empty required 3D settlement'):
+                    self.verify(self.fixture(manifest_change=empty))
+
+    def test_same_size_reedbank_tampering_fails_against_source_export(self):
+        for name in REEDBANK_FILES:
+            with self.subTest(resource=name):
+                def change(files):
+                    files[name] = b'x' * len(files[name])
+                with self.assertRaisesRegex(ValueError, 'hash mismatch') as caught:
+                    self.verify(self.fixture(change=change))
+                self.assertIn(name, str(caught.exception))
 
     def test_duplicate_zip_entry_fails(self):
         with self.assertRaisesRegex(ValueError, 'Duplicate packaged'):

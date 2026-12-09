@@ -191,6 +191,18 @@ export function createExpeditionStore(storage:StorageAdapter) {
       const result=latchfordInteraction(p,station,position);
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
+    saveReedbankPosition:(position:HubPosition)=>{
+      const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
+      if(!snapshot.ready||snapshot.error||p.checkpoint||world.at!=='reedbank'||world.journey||!reedbankPositionAllowed(position,local.stage))return Promise.resolve();
+      const room=reedbankRoomAt(position)!;
+      const next=normalizeReedbank({...local,position,visitedRooms:[...local.visitedRooms,room]});
+      snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,reedbank:next}}}};return persist();},
+    interactReedbank:(station:ReedbankStation,position:HubPosition):ReedbankReply=>{
+      const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||world.at!=='reedbank'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
+      const result=reedbankInteraction(p,station,position);
+      if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
+      return result.reply;},
     finish:(run:Expedition)=>{if(!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
     preferences:(settings:Partial<ExpeditionProfile['settings']>)=>{if(!snapshot.ready)return Promise.resolve();snapshot={...snapshot,profile:{...snapshot.profile,settings:{...snapshot.profile.settings,...settings}}};return persist();},
     buy:(id:MetaUpgrade)=>{if(!snapshot.ready||snapshot.error)return Promise.resolve(false);
@@ -244,7 +256,7 @@ export const WORLD_ROUTES=[
 export type RouteId=typeof WORLD_ROUTES[number]['id'];
 export type WorldRoute=typeof WORLD_ROUTES[number];
 export type Journey={runId:string;routeId:RouteId;from:PlaceId;to:PlaceId;transitBoard?:TransitBoard};
-export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress;settlements?:{latchford?:LatchfordProgress}};
+export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress;settlements?:{latchford?:LatchfordProgress;reedbank?:ReedbankProgress}};
 export const WORLD_START:PlaceId='burrow';
 export const freshWorld=():WorldProgress=>({version:1,at:WORLD_START,visited:[WORLD_START],completed:[],gameDays:0,journey:null});
 export const routeById=(id:unknown)=>WORLD_ROUTES.find(route=>route.id===id);
@@ -268,7 +280,8 @@ export function normalizeWorld(input:unknown,checkpointId?:string,checkpointBoar
   const compatible=j?.transitBoard===undefined?checkpointBoard===undefined:Boolean(board&&j&&transitBoardMatchesJourney(board,j)&&sameTransitBoard(board,checkpointBoard));
   const journey:Journey|null=compatible&&j&&typeof j.runId==='string'&&j.runId===checkpointId&&j.runId.length<=100&&route?.playable&&j.from===at&&j.to===destination(at,route)
    ?{runId:j.runId,routeId:route.id,from:at,to:j.to,...(board?{transitBoard:board}:{})}:null;
- return {version:1,at,visited,completed,gameDays,journey,...(raw.hub?{hub:normalizeHub(raw.hub)}:{}),...(raw.settlements?.latchford?{settlements:{latchford:normalizeLatchford(raw.settlements.latchford)}}:{})};
+ const settlements={...(raw.settlements?.latchford?{latchford:normalizeLatchford(raw.settlements.latchford)}:{}),...(raw.settlements?.reedbank?{reedbank:normalizeReedbank(raw.settlements.reedbank)}:{})};
+ return {version:1,at,visited,completed,gameDays,journey,...(raw.hub?{hub:normalizeHub(raw.hub)}:{}),...(Object.keys(settlements).length?{settlements}:{})};
 }
 export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string,board?:TransitBoard):WorldProgress|null {
  const route=routeById(routeId);
@@ -287,7 +300,8 @@ export function finishJourney(world:WorldProgress,runId:string,won:boolean,board
  return {...world,at:j.to,visited:[...new Set([...world.visited,j.to])],
    completed:[...new Set([...world.completed,j.routeId])],gameDays:Math.min(1000000,world.gameDays+route.days),journey:null,
    ...(j.to==='burrow'?{hub:{...normalizeHub(world.hub),position:[288,0,0] as HubPosition}}:{}),
-   ...(j.to==='latchford'?{settlements:{...world.settlements,latchford:normalizeLatchford(world.settlements?.latchford)}}:{})};
+   ...(j.to==='latchford'?{settlements:{...world.settlements,latchford:normalizeLatchford(world.settlements?.latchford)}}:{}),
+   ...(j.to==='reedbank'?{settlements:{...world.settlements,reedbank:normalizeReedbank(world.settlements?.reedbank)}}:{})};
 }
 /** Salt the deterministic board generator with the selected journey. */
 export function travelSeed(seed:number,id:RouteId):number {
@@ -421,4 +435,96 @@ export function latchfordInteraction(profile:ExpeditionProfile,station:Latchford
   else message=next.stage===0?'Register at the arrival desk for an optional arrival round.':'Keep the road briefing with the traveler record. Only registered connections appear on the world map.';
  }else{message='Choose a registered journey from Latchford. Road access and onward route conditions remain separate decisions.';open='map';}
  return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,settlements:{...world.settlements,latchford:next}}},reply:{message,stage:next.stage,...(open?{open}:{})}};
+}
+
+/** EXT-01-B01 ground floor: the +2.4 m datum and measured openings are never
+ * flattened into the outside lanes. Entry is an explicit staged transition.
+ * Blueprint 3.0.0 and Living Places 3.1.0 identities live in the bundled subset.
+ * The optional carry task, access scope and reward are authored gameplay. */
+export const REEDBANK_SPAWN:HubPosition=[-120,-8,2.4];
+export const REEDBANK_ROOMS=['Common room','Kitchen','Passage/stairs'] as const;
+export type ReedbankRoom=typeof REEDBANK_ROOMS[number];
+export const REEDBANK_POINTS={
+ serving:{at:[-129.95,-8.825,2.4] as HubPosition,room:'Common room' as ReedbankRoom,prop:'INT-EXT-01-B01-P01'},
+ basket:{at:[-123.35,-2.95,2.4] as HubPosition,room:'Common room' as ReedbankRoom,prop:'INT-EXT-01-B01-P04'},
+ wash:{at:[-110.05,-3.175,2.4] as HubPosition,room:'Kitchen' as ReedbankRoom,prop:'INT-EXT-01-B01-P08'},
+ token:{at:[-130.65,-2.95,2.4] as HubPosition,room:'Common room' as ReedbankRoom,prop:'INT-EXT-01-B01-P02'},
+ departures:{at:[-120,-8.4,2.4] as HubPosition,room:'Passage/stairs' as ReedbankRoom,prop:null},
+};
+export type ReedbankStation=keyof typeof REEDBANK_POINTS;
+export type ReedbankStage=0|1|2|3|4|5;
+export type ReedbankProgress={version:1;position:HubPosition;space:'kitchen';floor:0;stage:ReedbankStage;carrying:'empty'|'prepared'|null;visited:ReedbankStation[];visitedRooms:ReedbankRoom[]};
+export type ReedbankReply={message:string;stage:ReedbankStage;open?:'map'};
+export const reedbankCarry=(stage:number):ReedbankProgress['carrying']=>stage===2?'empty':stage===3?'prepared':null;
+export const reedbankRadius=(stage:number)=>reedbankCarry(stage)?.52:.37;
+// Generated from the unchanged measured wall and door records. Closed leaves
+// occupy original private/unavailable and exterior openings; they add no door.
+export const REEDBANK_WALL_BOXES:readonly (readonly number[])[]=[[-132,0,0.25,20],[-122,-8.3,0.25,3.4],[-122,-2.5,0.25,5.800000000000001],[-122,4,0.25,4.799999999999999],[-122,8.8,0.25,2.3999999999999986],[-126.6,-10,10.8,0.25],[-113.4,-10,10.8,0.25],[-127,-2,10,0.25],[-113,-2,10,0.25],[-118,-8.3,0.25,3.4],[-118,-2.5,0.25,5.800000000000001],[-118,4,0.25,4.799999999999999],[-118,8.8,0.25,2.3999999999999986],[-108,0,0.25,20],[-126.45,10,11.1,0.25],[-113.55,10,11.1,0.25],[-127,4,10,0.25],[-113,4,10,0.25]];
+export const REEDBANK_CLOSED_DOORS:readonly (readonly number[])[]=[[-122,1,.12,1.2],[-118,1,.12,1.2],[-122,7,.12,1.2],[-118,7,.12,1.2],[-120,-10,2.4,.12],[-120,10,1.8,.12]];
+export const REEDBANK_FURNITURE=Object.freeze([
+ {id:'INT-EXT-01-B01-P01',box:[-129.95,-8.825,3,1.25]},
+ {id:'INT-EXT-01-B01-P02',box:[-130.65,-2.95,1.6,.8]},
+ {id:'INT-EXT-01-B01-P03',box:[-123.125,-9.175,1.15,.55]},
+ {id:'INT-EXT-01-B01-P04',box:[-123.35,-2.95,.56,.4]},
+ {id:'INT-EXT-01-B01-P05',box:[-115.95,-8.825,3,1.25]},
+ {id:'INT-EXT-01-B01-P06',box:[-116.2,-2.9,2.5,.7]},
+ {id:'INT-EXT-01-B01-P07',box:[-109.35,-9.05,1.6,.8]},
+ {id:'INT-EXT-01-B01-P08',box:[-110.05,-3.175,3,1.25]},
+]);
+export function reedbankRoomAt(position:HubPosition):ReedbankRoom|null {
+ const [x,n,h]=position;
+ if(h!==2.4||x< -132||x>= -108||n< -10||n>=10)return null;
+ if(x>= -122&&x< -118)return 'Passage/stairs';
+ return n< -2?(x< -122?'Common room':'Kitchen'):null;
+}
+function reedbankPositionClear(position:unknown,stage:number,radius=reedbankRadius(stage),ignoreProp:string|null=null):position is HubPosition {
+ if(!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||![0,1,2,3,4,5].includes(stage))return false;
+ const [x,n,h]=position;if(h!==2.4||x< -132+radius||x> -108-radius||n< -10+radius||n>10-radius||!reedbankRoomAt(position as HubPosition))return false;
+ const overlap=([cx,cn,w,d]:readonly number[])=>Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<radius-1e-8;
+ return !REEDBANK_WALL_BOXES.some(overlap)&&!REEDBANK_CLOSED_DOORS.some(overlap)&&!REEDBANK_FURNITURE.some(p=>p.id!==ignoreProp&&(p.id!=='INT-EXT-01-B01-P04'||!reedbankCarry(stage))&&overlap(p.box));
+}
+export const reedbankPositionAllowed=(position:unknown,stage=0):position is HubPosition=>reedbankPositionClear(position,stage);
+export function nearReedbankStation(station:ReedbankStation,position:HubPosition,stage:ReedbankStage){
+ if(!Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,station)||!reedbankPositionAllowed(position,stage))return false;
+ const point=REEDBANK_POINTS[station];if(reedbankRoomAt(position)!==point.room)return false;
+ const distance=Math.hypot(position[0]-point.at[0],position[1]-point.at[1]);if(distance>2.2)return false;
+ // Prevent a notice being used through a neighboring solid furnishing. Only
+ // the interacted prop itself is ignored at the final ray endpoint.
+ const steps=Math.max(1,Math.ceil(distance/.1));for(let i=0;i<=steps;i++)if(!reedbankPositionClear([position[0]+(point.at[0]-position[0])*i/steps,position[1]+(point.at[1]-position[1])*i/steps,2.4],stage,.05,point.prop))return false;
+ return true;
+}
+export function normalizeReedbank(input:unknown):ReedbankProgress {
+ const raw=input&&typeof input==='object'?input as Partial<ReedbankProgress>:{};
+ const stage=(raw.version===1&&[0,1,2,3,4,5].includes(raw.stage??-1)?raw.stage:0) as ReedbankStage;
+ const p=reedbankPositionAllowed(raw.position,stage)?raw.position:REEDBANK_SPAWN;
+ const visited=[...new Set(Array.isArray(raw.visited)?raw.visited.filter((id):id is ReedbankStation=>typeof id==='string'&&Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,id)):[])];
+ const visitedRooms=[...new Set(Array.isArray(raw.visitedRooms)?raw.visitedRooms.filter((id):id is ReedbankRoom=>(REEDBANK_ROOMS as readonly unknown[]).includes(id)):[])];
+ return {version:1,position:[...p],space:'kitchen',floor:0,stage,carrying:reedbankCarry(stage),visited,visitedRooms};
+}
+export function reedbankInteraction(profile:ExpeditionProfile,station:ReedbankStation,position:HubPosition):{profile:ExpeditionProfile;reply:ReedbankReply}{
+ const world=profile.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
+ const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
+ if(world.at!=='reedbank'||world.journey||profile.checkpoint||!Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,station))return deny('Finish the current journey before entering Reedbank Kitchen.');
+ if(!nearReedbankStation(station,position,local.stage))return deny('Enter the indicated room and move closer to use this furnishing.');
+ let stage=local.stage,message='',reward=0,open:ReedbankReply['open'];
+ if(station==='serving'){
+  if(stage===0){stage=1;message='OPTIONAL KITCHEN CARRY. Collect the repaired river basket, take it through the Passage to the covered wash bench, then return it. Meals never depend on doing this errand.';}
+  else if(stage===4){stage=5;reward=10;message='KITCHEN CARRY COMPLETE. The prepared basket is back in its place. Earned 10 gameplay coins once. The meal fund remains open independently of this errand.';}
+  else if(stage===5)message='Your kitchen carry is already recorded. Explore the available rooms or return to the map for registered departures.';
+  else message='Follow the gold marker for the next carry step. The basket belongs back in its original place before you report here.';
+ }else if(station==='basket'){
+  if(stage===1){stage=2;message='BASKET COLLECTED. Carry it through the measured Common room doorway and Passage to the covered wash bench in the Kitchen. Leave clearance at the narrow doors.';}
+  else if(stage===3){stage=4;message='BASKET RETURNED. The prepared basket is back at its original Common room place. Report at the long serving table.';}
+  else if(stage===2)message='The empty basket is with you. Take it to the covered wash bench in the Kitchen.';
+  else message=stage===0?'The repaired river basket is ready. Offer a hand at the serving table to begin the optional errand.':'The basket is in its original place. Continue with the current objective.';
+ }else if(station==='wash'){
+  if(stage===2){stage=3;message='BASKET PREPARED. Carry it back through the Passage to its original place in the Common room. Cooking stays in the separate Kitchen.';}
+  else message=stage===3?'The prepared basket is still with you. Return it to the Common room.':'The covered wash bench serves the separate Kitchen. The optional carry errand begins at the long serving table.';
+ }else if(station==='token')message='A red token means a bowl has already been paid for. Nobody receiving it must explain why. Taking part in the optional carry errand is never required.';
+ else{message='Choose a registered departure from Reedbank. This interior visit does not open a river route or change route conditions.';open='map';}
+ // Picking up enlarges the carried clearance; returning restores the visible
+ // basket solid. Neither action may push, snap or trap the player in geometry.
+ if(!reedbankPositionAllowed(position,stage))return deny(station==='basket'&&stage===4?'Step clear of the basket’s original place before returning it.':'Step away from the nearby wall or furnishing to make room for the basket.');
+ const next=normalizeReedbank({...local,position,stage,visited:[...local.visited,station],visitedRooms:[...local.visitedRooms,REEDBANK_POINTS[station].room]});
+ return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,settlements:{...world.settlements,reedbank:next}}},reply:{message,stage:next.stage,...(open?{open}:{})}};
 }

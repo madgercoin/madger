@@ -1,0 +1,1311 @@
+{
+  "schema": 1,
+  "id": "reedbank-kitchen",
+  "canonicalId": "EXT-01-B01",
+  "source": {
+    "blueprint": {
+      "name": "Blueprint_Data.json",
+      "edition": "3.0.0",
+      "drive_file_id": "1f2Q6WXIjO61rf3t2T6MyDF0ovmvgtXiy",
+      "source_url": "https://drive.google.com/file/d/1f2Q6WXIjO61rf3t2T6MyDF0ovmvgtXiy/view?usp=drivesdk",
+      "bytes": 969354,
+      "sha256": "fba915b1c13a56caee9b065779ce8446797eb5b8648a18248e6895c08b4c6df8"
+    },
+    "worldAtlas": {
+      "name": "World_Atlas.json",
+      "edition": "3.0.0",
+      "drive_file_id": "1-AR-dHfsWF3Gsa6nuMiOC4C_XksIIpqQ",
+      "source_url": "https://drive.google.com/file/d/1-AR-dHfsWF3Gsa6nuMiOC4C_XksIIpqQ/view?usp=drivesdk",
+      "bytes": 217709,
+      "sha256": "7350200ca9a5874dca3d77e6608f8ab36cd0233ba888b5cb70ba3f6125950e64"
+    },
+    "livingPlaces": {
+      "name": "Living_Places.json",
+      "edition": "3.1.0",
+      "drive_file_id": "1fSqli41UyYUeIKje68ipIFA3jFU0v7YP",
+      "source_url": "https://drive.google.com/file/d/1fSqli41UyYUeIKje68ipIFA3jFU0v7YP/view?usp=drivesdk",
+      "bytes": 250762,
+      "sha256": "d75c96d682b335211209c231557d8c681ae61551672acd57afb075d0aa13d627"
+    }
+  },
+  "community": {
+    "id": "EXT-01",
+    "name": "Reedbank",
+    "region": "REG-01",
+    "layout": "river",
+    "population": 3600,
+    "appearance": "Raised river houses, terracotta roofs, timber wharves and long flood stairs.",
+    "government": "An elected harbor council; depot owners can petition but do not own the river.",
+    "economy": "Boat repair, reeds, ceramics and fish; grain arrives from the floodplain.",
+    "custom": "At Watermark Night families repaint their flood marks and launch harmless paper boats carrying promises they actually kept.",
+    "safe": "High-bank kitchen and public lofts during flood season.",
+    "danger": "Low wharves close in floodwater; boats follow marked channels.",
+    "history": "Founded 240 years ago around a ferry; survived the Severance on local river trade. The flood seven years ago scattered households and strengthened depot power.",
+    "conflict": "Dara and Hollis remain here. Veyra buys influence while kitchen volunteers investigate unfair allotments.",
+    "buildings": "Reedbank Kitchen|Flood Charter House|Kest Depot",
+    "position_km": [
+      5,
+      -45
+    ],
+    "datum_z_m": 4
+  },
+  "kitchen": {
+    "id": "EXT-01-B01",
+    "name": "Reedbank Kitchen",
+    "settlement": "EXT-01",
+    "module": "MOD-06",
+    "center_m": [
+      -120,
+      0,
+      2.4
+    ],
+    "rotation_deg": 0,
+    "width_m": 24,
+    "depth_m": 20,
+    "levels": 2,
+    "roof": "ochre tile",
+    "materials": "raised timber / limestone",
+    "motif": "flood stair and boat rail",
+    "role": "Reedbank Kitchen",
+    "state": "normal",
+    "rooms": [
+      {
+        "name": "Common room",
+        "x": 0,
+        "y": 0,
+        "w": 10,
+        "d": 8
+      },
+      {
+        "name": "Kitchen",
+        "x": 14,
+        "y": 0,
+        "w": 10,
+        "d": 8
+      },
+      {
+        "name": "Passage/stairs",
+        "x": 10,
+        "y": 0,
+        "w": 4,
+        "d": 20
+      },
+      {
+        "name": "Guest A",
+        "x": 0,
+        "y": 8,
+        "w": 10,
+        "d": 6
+      },
+      {
+        "name": "Guest B",
+        "x": 14,
+        "y": 8,
+        "w": 10,
+        "d": 6
+      },
+      {
+        "name": "Guest C",
+        "x": 0,
+        "y": 14,
+        "w": 10,
+        "d": 6
+      },
+      {
+        "name": "Wash/store",
+        "x": 14,
+        "y": 14,
+        "w": 10,
+        "d": 6
+      }
+    ],
+    "entry": {
+      "side": "S",
+      "offset_m": 0,
+      "width_m": 2.4
+    },
+    "secondary_exit": {
+      "side": "N",
+      "offset_m": 0,
+      "width_m": 1.8
+    },
+    "wall_m": 0.25,
+    "floor_height_m": 3.2,
+    "notes": "Upper floor repeats four guest bays and a lounge, with paired stairs at passage ends. Capacity 24 overnight guests, separate from permanent population.",
+    "special": "Use the room allocations shown; movable furnishings may vary without shifting walls, doors or stairs.",
+    "floors": [
+      {
+        "level": 0,
+        "z_m": 0.0,
+        "rooms": [
+          {
+            "name": "Common room",
+            "x": 0,
+            "y": 0,
+            "w": 10,
+            "d": 8
+          },
+          {
+            "name": "Kitchen",
+            "x": 14,
+            "y": 0,
+            "w": 10,
+            "d": 8
+          },
+          {
+            "name": "Passage/stairs",
+            "x": 10,
+            "y": 0,
+            "w": 4,
+            "d": 20
+          },
+          {
+            "name": "Guest A",
+            "x": 0,
+            "y": 8,
+            "w": 10,
+            "d": 6
+          },
+          {
+            "name": "Guest B",
+            "x": 14,
+            "y": 8,
+            "w": 10,
+            "d": 6
+          },
+          {
+            "name": "Guest C",
+            "x": 0,
+            "y": 14,
+            "w": 10,
+            "d": 6
+          },
+          {
+            "name": "Wash/store",
+            "x": 14,
+            "y": 14,
+            "w": 10,
+            "d": 6
+          }
+        ],
+        "internal_doors": [
+          {
+            "rooms": [
+              "Passage/stairs",
+              "Common room"
+            ],
+            "orientation": "V",
+            "center_m": [
+              10,
+              4.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Passage/stairs",
+              "Kitchen"
+            ],
+            "orientation": "V",
+            "center_m": [
+              14,
+              4.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Guest A",
+              "Passage/stairs"
+            ],
+            "orientation": "V",
+            "center_m": [
+              10,
+              11.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Guest B",
+              "Passage/stairs"
+            ],
+            "orientation": "V",
+            "center_m": [
+              14,
+              11.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Guest C",
+              "Passage/stairs"
+            ],
+            "orientation": "V",
+            "center_m": [
+              10,
+              17.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Wash/store",
+              "Passage/stairs"
+            ],
+            "orientation": "V",
+            "center_m": [
+              14,
+              17.0
+            ],
+            "width_m": 1.2
+          }
+        ],
+        "circulation_connected": true
+      },
+      {
+        "level": 1,
+        "z_m": 3.2,
+        "rooms": [
+          {
+            "name": "Guest D",
+            "x": 0,
+            "y": 0,
+            "w": 10,
+            "d": 8
+          },
+          {
+            "name": "Guest E",
+            "x": 14,
+            "y": 0,
+            "w": 10,
+            "d": 8
+          },
+          {
+            "name": "Passage/stairs",
+            "x": 10,
+            "y": 0,
+            "w": 4,
+            "d": 20
+          },
+          {
+            "name": "Guest F",
+            "x": 0,
+            "y": 8,
+            "w": 10,
+            "d": 6
+          },
+          {
+            "name": "Guest G",
+            "x": 14,
+            "y": 8,
+            "w": 10,
+            "d": 6
+          },
+          {
+            "name": "Guest C",
+            "x": 0,
+            "y": 14,
+            "w": 10,
+            "d": 6
+          },
+          {
+            "name": "Wash/store",
+            "x": 14,
+            "y": 14,
+            "w": 10,
+            "d": 6
+          }
+        ],
+        "internal_doors": [
+          {
+            "rooms": [
+              "Passage/stairs",
+              "Guest D"
+            ],
+            "orientation": "V",
+            "center_m": [
+              10,
+              4.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Passage/stairs",
+              "Guest E"
+            ],
+            "orientation": "V",
+            "center_m": [
+              14,
+              4.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Guest F",
+              "Passage/stairs"
+            ],
+            "orientation": "V",
+            "center_m": [
+              10,
+              11.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Guest G",
+              "Passage/stairs"
+            ],
+            "orientation": "V",
+            "center_m": [
+              14,
+              11.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Guest C",
+              "Passage/stairs"
+            ],
+            "orientation": "V",
+            "center_m": [
+              10,
+              17.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Wash/store",
+              "Passage/stairs"
+            ],
+            "orientation": "V",
+            "center_m": [
+              14,
+              17.0
+            ],
+            "width_m": 1.2
+          }
+        ],
+        "circulation_connected": true
+      }
+    ],
+    "front_elevation": {
+      "wall_height_m": 6.4,
+      "ridge_height_m": 11.995691897859984,
+      "window_bays": 4,
+      "entry_width_m": 2.4
+    }
+  },
+  "doors": [
+    {
+      "id": "EXT-01-B01-entry",
+      "building": "EXT-01-B01",
+      "side": "S",
+      "center_m": [
+        -120,
+        -10.0,
+        2.4
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-01-B01-secondary",
+      "building": "EXT-01-B01",
+      "side": "N",
+      "center_m": [
+        -120,
+        10.0,
+        2.4
+      ],
+      "width_m": 1.8
+    }
+  ],
+  "landmark": {
+    "id": "INT-EXT-01-B01",
+    "building_id": "EXT-01-B01",
+    "name": "Reedbank Kitchen",
+    "community": "Reedbank",
+    "community_id": "EXT-01",
+    "focus_room": "Common room",
+    "cast": [
+      "KIN-01",
+      "KIN-02",
+      "VIL-01"
+    ],
+    "chapter_title": "The line above the door",
+    "history": "The kitchen began as a ferry-workers meal fund, long after Reedbank itself was founded. Households contributed labor as often as money. The building survived several ordinary floods because its raised floor was maintained, not because the river spared deserving people. Seven years before the pilot, its dry rooms became temporary shelter. Afterward, the volunteers copied the flood height onto a removable measuring board: the room itself was not flooded to that height. Some families remember generous depot deliveries; others remember the prices that followed. Both memories are true. Dara keeps the serving rota beside the donations ledger so a wealthy name cannot erase a month of unpaid work.",
+    "daily_life": "Before dawn, kitchen workers arrive through the normal entrance and carry ingredients along the passage. Breakfast is served from a movable cart in the common room; cooking remains in the separate kitchen. Upper guest rooms are occupied by travelers and visiting relatives. At midday, children copy recipes while adults repair river baskets. A red token means a bowl has already been paid for; nobody receiving it must explain why. The dry measuring board is brought out only for Watermark Night.",
+    "conflict": "Veyra offers to replace the worn tables if her depot receives exclusive supply rights. Refusing leaves a real expense; accepting would weaken the kitchen’s independence. Dara favors a slower public subscription. Hollis worries that pride can also become an excuse to let people go hungry. Their disagreement is affectionate, practical and unresolved until the actual bids are compared.",
+    "scene_seed": "At Watermark Night, a child paints a flood line too high. Hollis starts to correct it, then asks whose memory the child followed. The answer belongs to a house on a lower wharf. The kitchen adds the house datum to the board instead of declaring one family wrong. Madger learns that a shared record must preserve where each witness stood.",
+    "signature_props": [
+      "Long serving table",
+      "Red-token bowl",
+      "Removable flood board",
+      "Repaired river basket"
+    ],
+    "material_direction": "Raised timber floor, pale lime plaster, dark beams, ochre ceramics, blue-gray river light and warm task lamps. No water or river channel inside the common room.",
+    "geometry": {
+      "id": "EXT-01-B01",
+      "name": "Reedbank Kitchen",
+      "settlement": "EXT-01",
+      "module": "MOD-06",
+      "center_m": [
+        -120,
+        0,
+        2.4
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 20,
+      "levels": 2,
+      "roof": "ochre tile",
+      "materials": "raised timber / limestone",
+      "motif": "flood stair and boat rail",
+      "role": "Reedbank Kitchen",
+      "state": "normal",
+      "rooms": [
+        {
+          "name": "Common room",
+          "x": 0,
+          "y": 0,
+          "w": 10,
+          "d": 8
+        },
+        {
+          "name": "Kitchen",
+          "x": 14,
+          "y": 0,
+          "w": 10,
+          "d": 8
+        },
+        {
+          "name": "Passage/stairs",
+          "x": 10,
+          "y": 0,
+          "w": 4,
+          "d": 20
+        },
+        {
+          "name": "Guest A",
+          "x": 0,
+          "y": 8,
+          "w": 10,
+          "d": 6
+        },
+        {
+          "name": "Guest B",
+          "x": 14,
+          "y": 8,
+          "w": 10,
+          "d": 6
+        },
+        {
+          "name": "Guest C",
+          "x": 0,
+          "y": 14,
+          "w": 10,
+          "d": 6
+        },
+        {
+          "name": "Wash/store",
+          "x": 14,
+          "y": 14,
+          "w": 10,
+          "d": 6
+        }
+      ],
+      "entry": {
+        "side": "S",
+        "offset_m": 0,
+        "width_m": 2.4
+      },
+      "secondary_exit": {
+        "side": "N",
+        "offset_m": 0,
+        "width_m": 1.8
+      },
+      "wall_m": 0.25,
+      "floor_height_m": 3.2,
+      "notes": "Upper floor repeats four guest bays and a lounge, with paired stairs at passage ends. Capacity 24 overnight guests, separate from permanent population.",
+      "special": "Use the room allocations shown; movable furnishings may vary without shifting walls, doors or stairs.",
+      "floors": [
+        {
+          "level": 0,
+          "z_m": 0.0,
+          "rooms": [
+            {
+              "name": "Common room",
+              "x": 0,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Kitchen",
+              "x": 14,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Passage/stairs",
+              "x": 10,
+              "y": 0,
+              "w": 4,
+              "d": 20
+            },
+            {
+              "name": "Guest A",
+              "x": 0,
+              "y": 8,
+              "w": 10,
+              "d": 6
+            },
+            {
+              "name": "Guest B",
+              "x": 14,
+              "y": 8,
+              "w": 10,
+              "d": 6
+            },
+            {
+              "name": "Guest C",
+              "x": 0,
+              "y": 14,
+              "w": 10,
+              "d": 6
+            },
+            {
+              "name": "Wash/store",
+              "x": 14,
+              "y": 14,
+              "w": 10,
+              "d": 6
+            }
+          ],
+          "internal_doors": [
+            {
+              "rooms": [
+                "Passage/stairs",
+                "Common room"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                4.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Passage/stairs",
+                "Kitchen"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                4.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Guest A",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                11.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Guest B",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                11.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Guest C",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                17.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Wash/store",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                17.0
+              ],
+              "width_m": 1.2
+            }
+          ],
+          "circulation_connected": true
+        },
+        {
+          "level": 1,
+          "z_m": 3.2,
+          "rooms": [
+            {
+              "name": "Guest D",
+              "x": 0,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Guest E",
+              "x": 14,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Passage/stairs",
+              "x": 10,
+              "y": 0,
+              "w": 4,
+              "d": 20
+            },
+            {
+              "name": "Guest F",
+              "x": 0,
+              "y": 8,
+              "w": 10,
+              "d": 6
+            },
+            {
+              "name": "Guest G",
+              "x": 14,
+              "y": 8,
+              "w": 10,
+              "d": 6
+            },
+            {
+              "name": "Guest C",
+              "x": 0,
+              "y": 14,
+              "w": 10,
+              "d": 6
+            },
+            {
+              "name": "Wash/store",
+              "x": 14,
+              "y": 14,
+              "w": 10,
+              "d": 6
+            }
+          ],
+          "internal_doors": [
+            {
+              "rooms": [
+                "Passage/stairs",
+                "Guest D"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                4.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Passage/stairs",
+                "Guest E"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                4.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Guest F",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                11.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Guest G",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                11.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Guest C",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                17.0
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Wash/store",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                17.0
+              ],
+              "width_m": 1.2
+            }
+          ],
+          "circulation_connected": true
+        }
+      ],
+      "front_elevation": {
+        "wall_height_m": 6.4,
+        "ridge_height_m": 11.995691897859984,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    },
+    "authority": "New additive interior dressing and local history. Existing footprint, walls, doors, levels, geography and established character history remain unchanged.",
+    "props": [
+      {
+        "id": "INT-EXT-01-B01-P01",
+        "name": "Long serving table",
+        "room": "Common room",
+        "signature": true,
+        "x_m": 0.55,
+        "y_m": 0.55,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -129.95,
+          -8.825,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P02",
+        "name": "Red-token bowl",
+        "room": "Common room",
+        "signature": true,
+        "x_m": 0.55,
+        "y_m": 6.65,
+        "width_m": 1.6,
+        "depth_m": 0.8,
+        "height_m": 0.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -130.65,
+          -2.95,
+          2.8
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P03",
+        "name": "Removable flood board",
+        "room": "Common room",
+        "signature": true,
+        "x_m": 8.3,
+        "y_m": 0.55,
+        "width_m": 1.15,
+        "depth_m": 0.55,
+        "height_m": 1.65,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -123.125,
+          -9.175,
+          3.225
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P04",
+        "name": "Repaired river basket",
+        "room": "Common room",
+        "signature": true,
+        "x_m": 7.85,
+        "y_m": 6.65,
+        "width_m": 1.6,
+        "depth_m": 0.8,
+        "height_m": 0.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -123.35,
+          -2.95,
+          2.8
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P05",
+        "name": "Preparation counter",
+        "room": "Kitchen",
+        "signature": false,
+        "x_m": 14.55,
+        "y_m": 0.55,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -115.95,
+          -8.825,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P06",
+        "name": "Cold pantry cabinet",
+        "room": "Kitchen",
+        "signature": false,
+        "x_m": 14.55,
+        "y_m": 6.75,
+        "width_m": 2.5,
+        "depth_m": 0.7,
+        "height_m": 1.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -116.2,
+          -2.9,
+          3.3
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P07",
+        "name": "Serving-cart parking",
+        "room": "Kitchen",
+        "signature": false,
+        "x_m": 21.85,
+        "y_m": 0.55,
+        "width_m": 1.6,
+        "depth_m": 0.8,
+        "height_m": 0.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -109.35,
+          -9.05,
+          2.8
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P08",
+        "name": "Covered wash bench",
+        "room": "Kitchen",
+        "signature": false,
+        "x_m": 20.45,
+        "y_m": 6.2,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -110.05,
+          -3.175,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P09",
+        "name": "Paired sleeping cots",
+        "room": "Guest A",
+        "signature": false,
+        "x_m": 0.55,
+        "y_m": 8.55,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -129.95,
+          -0.825,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P10",
+        "name": "Personal storage chest",
+        "room": "Guest A",
+        "signature": false,
+        "x_m": 0.55,
+        "y_m": 12.65,
+        "width_m": 1.6,
+        "depth_m": 0.8,
+        "height_m": 0.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -130.65,
+          3.05,
+          2.8
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P11",
+        "name": "Bedside lamp table",
+        "room": "Guest A",
+        "signature": false,
+        "x_m": 6.45,
+        "y_m": 8.55,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -124.05,
+          -0.825,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P12",
+        "name": "Folded bedding rack",
+        "room": "Guest A",
+        "signature": false,
+        "x_m": 6.95,
+        "y_m": 12.75,
+        "width_m": 2.5,
+        "depth_m": 0.7,
+        "height_m": 1.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -123.8,
+          3.1,
+          3.3
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P13",
+        "name": "Paired sleeping cots",
+        "room": "Guest B",
+        "signature": false,
+        "x_m": 14.55,
+        "y_m": 8.55,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -115.95,
+          -0.825,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P14",
+        "name": "Personal storage chest",
+        "room": "Guest B",
+        "signature": false,
+        "x_m": 14.55,
+        "y_m": 12.65,
+        "width_m": 1.6,
+        "depth_m": 0.8,
+        "height_m": 0.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -116.65,
+          3.05,
+          2.8
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P15",
+        "name": "Bedside lamp table",
+        "room": "Guest B",
+        "signature": false,
+        "x_m": 20.45,
+        "y_m": 8.55,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -110.05,
+          -0.825,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P16",
+        "name": "Folded bedding rack",
+        "room": "Guest B",
+        "signature": false,
+        "x_m": 20.95,
+        "y_m": 12.75,
+        "width_m": 2.5,
+        "depth_m": 0.7,
+        "height_m": 1.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -109.8,
+          3.1,
+          3.3
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P17",
+        "name": "Paired sleeping cots",
+        "room": "Guest C",
+        "signature": false,
+        "x_m": 0.55,
+        "y_m": 14.55,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -129.95,
+          5.175,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P18",
+        "name": "Personal storage chest",
+        "room": "Guest C",
+        "signature": false,
+        "x_m": 0.55,
+        "y_m": 18.65,
+        "width_m": 1.6,
+        "depth_m": 0.8,
+        "height_m": 0.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -130.65,
+          9.05,
+          2.8
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P19",
+        "name": "Bedside lamp table",
+        "room": "Guest C",
+        "signature": false,
+        "x_m": 6.45,
+        "y_m": 14.55,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -124.05,
+          5.175,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P20",
+        "name": "Folded bedding rack",
+        "room": "Guest C",
+        "signature": false,
+        "x_m": 6.95,
+        "y_m": 18.75,
+        "width_m": 2.5,
+        "depth_m": 0.7,
+        "height_m": 1.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -123.8,
+          9.1,
+          3.3
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P21",
+        "name": "Wash basin cabinet",
+        "room": "Wash/store",
+        "signature": false,
+        "x_m": 14.55,
+        "y_m": 14.55,
+        "width_m": 2.5,
+        "depth_m": 0.7,
+        "height_m": 1.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -116.2,
+          4.9,
+          3.3
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P22",
+        "name": "Work desk and chair",
+        "room": "Wash/store",
+        "signature": false,
+        "x_m": 14.55,
+        "y_m": 18.2,
+        "width_m": 3.0,
+        "depth_m": 1.25,
+        "height_m": 0.82,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -115.95,
+          8.825,
+          2.81
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P23",
+        "name": "Supply cabinet",
+        "room": "Wash/store",
+        "signature": false,
+        "x_m": 20.95,
+        "y_m": 14.55,
+        "width_m": 2.5,
+        "depth_m": 0.7,
+        "height_m": 1.8,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -109.8,
+          4.9,
+          3.3
+        ]
+      },
+      {
+        "id": "INT-EXT-01-B01-P24",
+        "name": "Records shelf",
+        "room": "Wash/store",
+        "signature": false,
+        "x_m": 22.3,
+        "y_m": 18.9,
+        "width_m": 1.15,
+        "depth_m": 0.55,
+        "height_m": 1.65,
+        "rotation_deg": 0,
+        "mount": "floor",
+        "footprint_kind": "placement envelope; includes seat where named",
+        "world_center_m": [
+          -109.125,
+          9.175,
+          3.225
+        ]
+      }
+    ],
+    "coordinate_rule": "Metres. Local southwest outside corner at (0,0); x east, y north, z above ground-floor datum. All inherited rotations are 0 degrees. World position = settlement-local building center minus half footprint plus local point. Settlements have separate local origins.",
+    "ground_floor_only": true,
+    "cast_names": [
+      "Dara",
+      "Hollis",
+      "Veyra Kest"
+    ],
+    "furniture_state": "Normal day; portable story kit and occupancy changes are logged per scene. No additional walls, openings, floors or doors.",
+    "cameras": [
+      {
+        "id": "C1",
+        "room": "Common room",
+        "position_m": [
+          5.0,
+          4.0,
+          1.55
+        ],
+        "look_at_prop": "INT-EXT-01-B01-P01",
+        "lens_mm": 35,
+        "note": "Interior dialogue anchor; stage cast on the open room side of the prop. No pan through walls."
+      }
+    ],
+    "art": {
+      "file": "INTERIORS-01-v2.png",
+      "grid": [
+        2,
+        2
+      ],
+      "column": 0,
+      "row": 0,
+      "authority": "Atmosphere reference, not measured geometry. Use this floor plan for walls, apertures, floor heights and prop positions."
+    }
+  },
+  "implementation": {
+    "scope": "Ground-floor Common room, Kitchen and Passage/stairs only; their availability is authored game access, not a blanket source permission. Occupied guest rooms, Wash/store, the upper floor and exterior circulation are unavailable in this slice.",
+    "arrival": "The real WAY-02 win earns Reedbank. Enter Kitchen is an explicit staged interior transition at the measured +2.4 m floor; no exterior stair, landing, or regional-to-door coordinate is inferred.",
+    "normalDay": "The removable flood board stays covered and stored. No Watermark Night scene or dated history is enacted. Meal access is independent of the optional errand.",
+    "carryErrand": "Optional authored serving-table offer, repaired-basket pickup, covered-wash-bench preparation, basket return, serving-table report. The reward is ten gameplay coins once; no route permissions, characters or historical events are added.",
+    "portableBasket": "P04 remains the exact original placement-envelope record. A compact interpreted woven basket is rendered at its source center when home; its carried pose and task state are gameplay staging.",
+    "basketMeshFootprint_m": [
+      0.56,
+      0.4
+    ],
+    "carryingClearanceRadius_m": 0.52,
+    "presentation": "Cutaway walls, task markers, material meshes and camera are visual implementation. Source room/door geometry, prop placement envelopes and existing Madger design remain controlling."
+  }
+}
