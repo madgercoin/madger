@@ -1,0 +1,423 @@
+{
+  "repository": "madgercoin/madger",
+  "head": "ddc2fb73b03b7c67b00e2a39f0e8774ecb0a42c9",
+  "merge": "926f9ef3e7ae254d5795d8c893e0a5b640971b51",
+  "runId": 48254753055,
+  "runNumber": 40,
+  "jobId": 148133588204,
+  "conclusion": "success",
+  "node": "22.23.5",
+  "npm": "10.9.9",
+  "artifact": {
+    "artifactId": 16260407610,
+    "archiveBytes": 110714,
+    "archiveSha256": "2c51fc85b4a7663285b15b842dfebdfa7ee68ee5e2f7a6611e72ba8484059a7e",
+    "members": [
+      {
+        "path": "DevToolsPluginCliExtensionResults.js",
+        "bytes": 3310,
+        "sha256": "9f8b8b6ed922a1c4b289d36f2b1447acebe8c2dfd6263e55e610e487f16988eb"
+      },
+      {
+        "path": "lock-delta.json",
+        "bytes": 32587,
+        "sha256": "ef0a72aad267e7612168a30bdf9bbf16a3654c482dc2aaed25ae251d6af1fb3a"
+      },
+      {
+        "path": "DevToolsPlugin.schema.js",
+        "bytes": 4446,
+        "sha256": "58eddd614cfe8cdd0f28367a868f81cf46c0422ae9fc3ca713f135fe18479e86"
+      },
+      {
+        "path": "package-lock.json",
+        "bytes": 448968,
+        "sha256": "47e9b16437298c7ecd73c33730425994f7cc9de9b51d897419dc76e243b589d2"
+      },
+      {
+        "path": "package.json",
+        "bytes": 4815,
+        "sha256": "4b166cede1dfb2aec2d3cd4f07bd0fcd7f0d168c5cb3da85a72f93616131adc3"
+      }
+    ]
+  },
+  "packageEntryCount": 879,
+  "lockDelta": {
+    "set": 0,
+    "remove": 0,
+    "bytesEqualSdk39": true
+  },
+  "committedLock": {
+    "fullBytesEqual": true,
+    "sha256": "47e9b16437298c7ecd73c33730425994f7cc9de9b51d897419dc76e243b589d2"
+  },
+  "committedPackage": {
+    "semanticEqual": true,
+    "bytesReproducedByUnchangedWorkflowOverrideOrder": true,
+    "sdk39ChangedFields": [
+      "scripts"
+    ],
+    "scriptChanges": {
+      "test:expedition": {
+        "sdk39": "node --test scripts/test-terrain-row-cache.cjs scripts/test-expedition-balance.cjs scripts/test-expedition.cjs scripts/test-expedition-render.cjs scripts/test-expedition-render-memory.cjs scripts/test-expedition-culling.cjs scripts/test-expedition-indices.cjs scripts/test-overgrown.cjs scripts/test-overgrown-asset-pack.cjs scripts/test-forest-quality.cjs scripts/test-forest-environment.cjs scripts/test-world-terrain.mjs scripts/test-madger-hero.mjs scripts/test-cavern-vault.mjs scripts/test-cavern-formations.mjs scripts/test-ruin-landmarks.mjs scripts/test-living-backdrop.mjs scripts/test-native-world.cjs scripts/test-burrow-hub.mjs scripts/test-latchford-settlement.cjs scripts/test-latchford-texture-lifetime.mjs scripts/test-latchford-static-culling.mjs scripts/test-way02-transit.cjs scripts/test-causeway-environment.mjs && node --test --test-name-pattern=\"minimum scenery budget retains scanned roots\" scripts/test-forest-scan-reuse.cjs",
+        "sdk40": "node --test scripts/test-terrain-row-cache.cjs scripts/test-expedition-balance.cjs scripts/test-expedition.cjs scripts/test-expedition-render.cjs scripts/test-expedition-render-memory.cjs scripts/test-expedition-culling.cjs scripts/test-expedition-indices.cjs scripts/test-overgrown.cjs scripts/test-overgrown-asset-pack.cjs scripts/test-forest-quality.cjs scripts/test-forest-environment.cjs scripts/test-world-terrain.mjs scripts/test-madger-hero.mjs scripts/test-cavern-vault.mjs scripts/test-cavern-formations.mjs scripts/test-ruin-landmarks.mjs scripts/test-living-backdrop.mjs scripts/test-native-world.cjs scripts/test-burrow-hub.mjs scripts/test-latchford-settlement.cjs scripts/test-latchford-texture-lifetime.mjs scripts/test-latchford-static-culling.mjs scripts/test-way02-transit.cjs scripts/test-causeway-environment.mjs scripts/test-reedbank-kitchen.cjs scripts/test-reedbank-scene.mjs && node --test --test-name-pattern=\"minimum scenery budget retains scanned roots\" scripts/test-forest-scan-reuse.cjs"
+      }
+    }
+  },
+  "directDependencyVersions": [
+    {
+      "name": "@expo/ui",
+      "kind": "dependencies",
+      "requested": "~57.0.26",
+      "resolved": "57.0.26",
+      "tarball": "https://registry.npmjs.org/@expo/ui/-/ui-57.0.26.tgz",
+      "integrity": "sha512-sEvRjKK08nCq4sXo5PjDckA9OBpxFokCXs5MakWlI1wT1gQNvyliWn/Dwic8XC6YPTN/TbnEp2X/SEduD9+I3Q=="
+    },
+    {
+      "name": "@expo/vector-icons",
+      "kind": "dependencies",
+      "requested": "^15.0.2",
+      "resolved": "15.1.1",
+      "tarball": "https://registry.npmjs.org/@expo/vector-icons/-/vector-icons-15.1.1.tgz",
+      "integrity": "sha512-Iu2VkcoI5vygbtYngm7jb4ifxElNVXQYdDrYkT7UCEIiKLeWnQY0wf2ZhHZ+Wro6Sc5TaumpKUOqDRpLi5rkvw=="
+    },
+    {
+      "name": "@react-native-async-storage/async-storage",
+      "kind": "dependencies",
+      "requested": "2.2.0",
+      "resolved": "2.2.0",
+      "tarball": "https://registry.npmjs.org/@react-native-async-storage/async-storage/-/async-storage-2.2.0.tgz",
+      "integrity": "sha512-gvRvjR5JAaUZF8tv2Kcq/Gbt3JHwbKFYfmb445rhOj6NUMx3qPLixmDx5pZAyb9at1bYvJ4/eTUipU5aki45xw=="
+    },
+    {
+      "name": "expo",
+      "kind": "dependencies",
+      "requested": "57.0.34",
+      "resolved": "57.0.34",
+      "tarball": "https://registry.npmjs.org/expo/-/expo-57.0.34.tgz",
+      "integrity": "sha512-xBSP4O+pbc5FT0yOIgMUaW1iwFZwzvrqZwfNbLk03q8HCWov8xYoccw+KmovehK23J5Jqxze+ySTMu2Ty0loDw=="
+    },
+    {
+      "name": "expo-asset",
+      "kind": "dependencies",
+      "requested": "57.0.22",
+      "resolved": "57.0.22",
+      "tarball": "https://registry.npmjs.org/expo-asset/-/expo-asset-57.0.22.tgz",
+      "integrity": "sha512-cWWqooP21M0nq+KMu9UjKH6MvZ5ZwGGx26PUC6Vqopd9fqSNCBDk2WrFyIVqoJm/Wr35UV2IAiW+9suyCz55Rg=="
+    },
+    {
+      "name": "expo-audio",
+      "kind": "dependencies",
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "tarball": "https://registry.npmjs.org/expo-audio/-/expo-audio-57.0.5.tgz",
+      "integrity": "sha512-39fX5JC5zDvELB4/eDJPj2XAYRN0W9+K2DfDWm5N3aC5WZ7HRrhupWtT6hbH09NlfYpsRSqYOwEZnocFM42ynQ=="
+    },
+    {
+      "name": "expo-clipboard",
+      "kind": "dependencies",
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "tarball": "https://registry.npmjs.org/expo-clipboard/-/expo-clipboard-57.0.2.tgz",
+      "integrity": "sha512-VB4Au8X/RbvJKUtJk+87vdtveWSNEa5RzY3ooeO6VNF7Rd49RbQXZOu3/TfEW9p7mU8TCfyTvjyCiAUwSoSJ4w=="
+    },
+    {
+      "name": "expo-constants",
+      "kind": "dependencies",
+      "requested": "57.0.25",
+      "resolved": "57.0.25",
+      "tarball": "https://registry.npmjs.org/expo-constants/-/expo-constants-57.0.25.tgz",
+      "integrity": "sha512-guFeTSjBaOSQpmuEhveWfC9aAPQp8M8F9gbIoOju/FZbhwULTDymS/l0ZfqxR16KuaDf1y090jJ5TUbOYkNo5w=="
+    },
+    {
+      "name": "expo-device",
+      "kind": "dependencies",
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "tarball": "https://registry.npmjs.org/expo-device/-/expo-device-57.0.2.tgz",
+      "integrity": "sha512-1A0/FICR3CgrH43FeiDQP3l5eHDmiMoh4EjXfhfoHHkMgdBQdyD0kwDWskiGZlQ3E0Nd0LHkCFH6vJ1ofm/jow=="
+    },
+    {
+      "name": "expo-font",
+      "kind": "dependencies",
+      "requested": "~57.0.1",
+      "resolved": "57.0.4",
+      "tarball": "https://registry.npmjs.org/expo-font/-/expo-font-57.0.4.tgz",
+      "integrity": "sha512-7WOMC2oA6xCfOm8bbofqWn2bIqyWFm7YLEnpc/gA1MJH0Ll0TfT/3+CqRkoW2eNRWMS8sxrz5WukUmSvmNquHA=="
+    },
+    {
+      "name": "expo-gl",
+      "kind": "dependencies",
+      "requested": "57.0.5",
+      "resolved": "57.0.5",
+      "tarball": "https://registry.npmjs.org/expo-gl/-/expo-gl-57.0.5.tgz",
+      "integrity": "sha512-7wBu3xzxUwnk0Ca4vJQFefQVOzXzH8N7IFuXwGT4srPnKyRUunqkdUKxZ79YGdayufijKTrHWllVWQieTvzOqw=="
+    },
+    {
+      "name": "expo-glass-effect",
+      "kind": "dependencies",
+      "requested": "57.0.5",
+      "resolved": "57.0.5",
+      "tarball": "https://registry.npmjs.org/expo-glass-effect/-/expo-glass-effect-57.0.5.tgz",
+      "integrity": "sha512-eVKCW0l+RmkyVMoeSd46NR1KWIE9FL/h91tO10Qvd4RLIpK1FgLpH65z3AWPrDLjssDt3mJEBNde31HznJnf0A=="
+    },
+    {
+      "name": "expo-haptics",
+      "kind": "dependencies",
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "tarball": "https://registry.npmjs.org/expo-haptics/-/expo-haptics-57.0.3.tgz",
+      "integrity": "sha512-qucUXtwtJdtECKSQK5D6TQBc/0SxKj7s5wQ4mrfSxhZsHrS9a4rcxINl/gbruMaY9spTXStco32ST4pV0vXmxw=="
+    },
+    {
+      "name": "expo-image",
+      "kind": "dependencies",
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "tarball": "https://registry.npmjs.org/expo-image/-/expo-image-57.0.5.tgz",
+      "integrity": "sha512-jOm5lofaIKXhQ7i0Hz3I5JuNULw/aghmpIPZXddwQcEtw8+wUhlozq3M7LbsOrcsBEapcG4jFs85DsfuFoz1tQ=="
+    },
+    {
+      "name": "expo-linear-gradient",
+      "kind": "dependencies",
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "tarball": "https://registry.npmjs.org/expo-linear-gradient/-/expo-linear-gradient-57.0.2.tgz",
+      "integrity": "sha512-eGNSfcbdXYvw0B/TQ3nmXKQgj0jLUi3EgsXGlvI79rlXg5RR5dQTkY2yqkf7BQDM3PMd3tqBMZdsLhvBqSUaMg=="
+    },
+    {
+      "name": "expo-linking",
+      "kind": "dependencies",
+      "requested": "57.0.14",
+      "resolved": "57.0.14",
+      "tarball": "https://registry.npmjs.org/expo-linking/-/expo-linking-57.0.14.tgz",
+      "integrity": "sha512-LnCwsjVMZAHTUUVgKigAML0MbKl/IQf+W3WAVeFc+K/vXYktEj6CgK1aDry9fqXOj8X/4jtR+0HaPMTp6vpHpA=="
+    },
+    {
+      "name": "expo-router",
+      "kind": "dependencies",
+      "requested": "57.0.32",
+      "resolved": "57.0.32",
+      "tarball": "https://registry.npmjs.org/expo-router/-/expo-router-57.0.32.tgz",
+      "integrity": "sha512-QA389CJXkan2/q+UHInmu0y0eIlop5iv86ami9h/IQrSAmOrxozZm460QVmQvxoHQzEMFo+89KeB742U9ptpvA=="
+    },
+    {
+      "name": "expo-splash-screen",
+      "kind": "dependencies",
+      "requested": "57.0.12",
+      "resolved": "57.0.12",
+      "tarball": "https://registry.npmjs.org/expo-splash-screen/-/expo-splash-screen-57.0.12.tgz",
+      "integrity": "sha512-JUjRRR31vBNyTy5PJxxqR65qvXBBbjHWyAwSJsVg1+cWsL8dtqLMV34EX2GWt+7eoLMVtSkj2W0MDERONjkPZQ=="
+    },
+    {
+      "name": "expo-status-bar",
+      "kind": "dependencies",
+      "requested": "~57.0.1",
+      "resolved": "57.0.1",
+      "tarball": "https://registry.npmjs.org/expo-status-bar/-/expo-status-bar-57.0.1.tgz",
+      "integrity": "sha512-Xwaq1gAoVRWx5dPG5VhT5RSbnI9OilhZnO5qoPBnUaBAa5VzRzfdS8q0/bsPt0jR2DKLtGuP0bQ6efMJ4RIMDg=="
+    },
+    {
+      "name": "expo-symbols",
+      "kind": "dependencies",
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "tarball": "https://registry.npmjs.org/expo-symbols/-/expo-symbols-57.0.3.tgz",
+      "integrity": "sha512-uuK5yHLVR7kExUCrO/ItBvp/kp1maQ9Nkb6KvNy5ZUQnN0NMKwuhJ4GvbfS9N3ACmvCjTT4gKvg4yH5UuKIYNA=="
+    },
+    {
+      "name": "expo-system-ui",
+      "kind": "dependencies",
+      "requested": "~57.0.4",
+      "resolved": "57.0.4",
+      "tarball": "https://registry.npmjs.org/expo-system-ui/-/expo-system-ui-57.0.4.tgz",
+      "integrity": "sha512-z//rxQJzhTNA1PcKrUtWmrd21jAS3nEDu1b0n8B/7LTTR933OcsZYP1HnbaZifuo2ZH/h7nce2Ow61WZ1Ig2bg=="
+    },
+    {
+      "name": "expo-video",
+      "kind": "dependencies",
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "tarball": "https://registry.npmjs.org/expo-video/-/expo-video-57.0.5.tgz",
+      "integrity": "sha512-VK2o+d6rb+tVeL2DI6d0F58pRV8d8bctLpOrMJEHRYtMIK5iwvjjrRx2mciYN8/d04SgWC8TkI+wuZ8Sbp/yuA=="
+    },
+    {
+      "name": "expo-web-browser",
+      "kind": "dependencies",
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "tarball": "https://registry.npmjs.org/expo-web-browser/-/expo-web-browser-57.0.3.tgz",
+      "integrity": "sha512-+ecvhyS/PdWkpv4ai6FF1Trd6Y/4kn/eQ3O86mie2ecU3w+I8bKZh13kppY/jw1uSL7yikt03L5W/iiHojrFwQ=="
+    },
+    {
+      "name": "react",
+      "kind": "dependencies",
+      "requested": "19.2.3",
+      "resolved": "19.2.3",
+      "tarball": "https://registry.npmjs.org/react/-/react-19.2.3.tgz",
+      "integrity": "sha512-Ku/hhYbVjOQnXDZFv2+RibmLFGwFdeeKHFcOTlrt7xplBnya5OGn/hIRDsqDiSUcfORsDC7MPxwork8jBwsIWA=="
+    },
+    {
+      "name": "react-dom",
+      "kind": "dependencies",
+      "requested": "19.2.3",
+      "resolved": "19.2.3",
+      "tarball": "https://registry.npmjs.org/react-dom/-/react-dom-19.2.3.tgz",
+      "integrity": "sha512-yELu4WmLPw5Mr/lmeEpox5rw3RETacE++JgHqQzd2dg+YbJuat3jH4ingc+WPZhxaoFzdv9y33G+F7Nl5O0GBg=="
+    },
+    {
+      "name": "react-native",
+      "kind": "dependencies",
+      "requested": "0.86.3",
+      "resolved": "0.86.3",
+      "tarball": "https://registry.npmjs.org/react-native/-/react-native-0.86.3.tgz",
+      "integrity": "sha512-JR5s3bM9ezud+Mw24GlNXNfthqPIKwrQgPPJcam+L97t2sKjjEavhCzBn+fyqZZRcM5+XlhYxpTxVkK7e1n38Q=="
+    },
+    {
+      "name": "react-native-gesture-handler",
+      "kind": "dependencies",
+      "requested": "~2.32.0",
+      "resolved": "2.32.0",
+      "tarball": "https://registry.npmjs.org/react-native-gesture-handler/-/react-native-gesture-handler-2.32.0.tgz",
+      "integrity": "sha512-uYIMOKlKENORq2SABE+jIjbPU+h5I/sQKcq2v16zRq848nwEp1fWRVwML4QWqijc8UcXJC25o54S8GQd4Mf2OA=="
+    },
+    {
+      "name": "react-native-reanimated",
+      "kind": "dependencies",
+      "requested": "4.5.1",
+      "resolved": "4.5.1",
+      "tarball": "https://registry.npmjs.org/react-native-reanimated/-/react-native-reanimated-4.5.1.tgz",
+      "integrity": "sha512-RnMvtDuR+68ig864gAvZCOdZehqhC5rFmMo0kn+ARfgVSTvFeF6IFLBVgMPUu0KwihaapEyW24WRi6nEyy1kSA=="
+    },
+    {
+      "name": "react-native-safe-area-context",
+      "kind": "dependencies",
+      "requested": "~5.7.0",
+      "resolved": "5.7.0",
+      "tarball": "https://registry.npmjs.org/react-native-safe-area-context/-/react-native-safe-area-context-5.7.0.tgz",
+      "integrity": "sha512-/9/MtQz8ODphjsLdZ+GZAIcC/RtoqW9EeShf7Uvnfgm/pzYrJ75y3PV/J1wuAV1T5Dye5ygq4EAW20RoBq0ABQ=="
+    },
+    {
+      "name": "react-native-screens",
+      "kind": "dependencies",
+      "requested": "~4.26.0",
+      "resolved": "4.26.2",
+      "tarball": "https://registry.npmjs.org/react-native-screens/-/react-native-screens-4.26.2.tgz",
+      "integrity": "sha512-2XnWsZToKj76trGtEZzx5ELD/qOICFEprEeUntImmitQFVUkea27fiWdUSITArI356Y1qynpXZINW+Unbhky/A=="
+    },
+    {
+      "name": "react-native-web",
+      "kind": "dependencies",
+      "requested": "~0.21.0",
+      "resolved": "0.21.2",
+      "tarball": "https://registry.npmjs.org/react-native-web/-/react-native-web-0.21.2.tgz",
+      "integrity": "sha512-SO2t9/17zM4iEnFvlu2DA9jqNbzNhoUP+AItkoCOyFmDMOhUnBBznBDCYN92fGdfAkfQlWzPoez6+zLxFNsZEg=="
+    },
+    {
+      "name": "react-native-worklets",
+      "kind": "dependencies",
+      "requested": "0.10.1",
+      "resolved": "0.10.1",
+      "tarball": "https://registry.npmjs.org/react-native-worklets/-/react-native-worklets-0.10.1.tgz",
+      "integrity": "sha512-62mRM19bDpfpdI8HLkEErcdOsrAPDtE9lA/sw+5lLRpzBHNhxaoj9QyY2KjXqUmirelxkX4zuPGTC3VdA0feJA=="
+    },
+    {
+      "name": "@types/react",
+      "kind": "devDependencies",
+      "requested": "~19.2.2",
+      "resolved": "19.2.18",
+      "tarball": "https://registry.npmjs.org/@types/react/-/react-19.2.18.tgz",
+      "integrity": "sha512-AnzbBERsrLKtk2XSfTbYRLjQPdy116Sty4q+T+Bp3IC4l6jNBvreVPAHmpq9qhXQM7CXZPjLVmGMw9sy+hxQ3w=="
+    },
+    {
+      "name": "eslint",
+      "kind": "devDependencies",
+      "requested": "^9.0.0",
+      "resolved": "9.39.5",
+      "tarball": "https://registry.npmjs.org/eslint/-/eslint-9.39.5.tgz",
+      "integrity": "sha512-DgZS62aPLXKlnxILS/AYCoRvHaZeXceIzlXPkkGGzJWSow1aEk0lbTlxUSlyjC8jcaKxAdOnTDz+o1JFSBsyjw=="
+    },
+    {
+      "name": "eslint-config-expo",
+      "kind": "devDependencies",
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "tarball": "https://registry.npmjs.org/eslint-config-expo/-/eslint-config-expo-57.0.2.tgz",
+      "integrity": "sha512-dOWkx+MWclLVnYpPPBzas4sfnPaAjk+fe/dbvJSzbWtHUR4fGGaTT/lTcOpxqhwRIlTKKBUYGKude0tcTBsZHg=="
+    },
+    {
+      "name": "playwright",
+      "kind": "devDependencies",
+      "requested": "1.64.1",
+      "resolved": "1.64.1",
+      "tarball": "https://registry.npmjs.org/playwright/-/playwright-1.64.1.tgz",
+      "integrity": "sha512-HCrVhHr5QQuwYoswEUGTb7gGp522yflbv/ST8nF4sFWGuLjQCt17Q/EubpGGSNKYn1tsTCPZxqHhHCfVURu7UA=="
+    },
+    {
+      "name": "typescript",
+      "kind": "devDependencies",
+      "requested": "~6.0.3",
+      "resolved": "6.0.3",
+      "tarball": "https://registry.npmjs.org/typescript/-/typescript-6.0.3.tgz",
+      "integrity": "sha512-y2TvuxSZPDyQakkFRPZHKFm+KKVqIisdg9/CZwm9ftvKXLP8NRWj38/ODjNbr43SsoXqNuAisEf1GdCxqWcdBw=="
+    }
+  ],
+  "logReconstruction": {
+    "package.json": {
+      "bytes": 4815,
+      "sha256": "4b166cede1dfb2aec2d3cd4f07bd0fcd7f0d168c5cb3da85a72f93616131adc3",
+      "logChunks": 3,
+      "exact": true
+    },
+    "lock-delta.json": {
+      "bytes": 32587,
+      "sha256": "ef0a72aad267e7612168a30bdf9bbf16a3654c482dc2aaed25ae251d6af1fb3a",
+      "logChunks": 14,
+      "exact": true
+    },
+    "DevToolsPlugin.schema.js": {
+      "bytes": 4446,
+      "sha256": "58eddd614cfe8cdd0f28367a868f81cf46c0422ae9fc3ca713f135fe18479e86",
+      "logChunks": 2,
+      "exact": true
+    },
+    "DevToolsPluginCliExtensionResults.js": {
+      "bytes": 3310,
+      "sha256": "9f8b8b6ed922a1c4b289d36f2b1447acebe8c2dfd6263e55e610e487f16988eb",
+      "logChunks": 2,
+      "exact": true
+    }
+  },
+  "cli": {
+    "version": "57.0.35",
+    "integrity": "sha512-Vn2HjwHPMq0JSqaRm/67GbPpYzecfTZ/dz/O3ghpmPodpgqmCed7ubq8LWmtKEzVObKqeqOm5e+RbVpBste36w=="
+  },
+  "guardedPatch": {
+    "readOnly": true,
+    "installedCli": "57.0.35",
+    "files": {
+      "DevToolsPlugin.schema.js": {
+        "bytes": 4446,
+        "pristineSha256": "58eddd614cfe8cdd0f28367a868f81cf46c0422ae9fc3ca713f135fe18479e86",
+        "repositoryFixtureEqual": true,
+        "uniqueGuardedPatchTargets": 4,
+        "patchedSha256": "6eafd38a8de53f872d1c28749b9f258483edb4320def8f838ac07e91b230fc8b",
+        "installedMatchesExactPatchedBytes": true
+      },
+      "DevToolsPluginCliExtensionResults.js": {
+        "bytes": 3310,
+        "pristineSha256": "9f8b8b6ed922a1c4b289d36f2b1447acebe8c2dfd6263e55e610e487f16988eb",
+        "repositoryFixtureEqual": true,
+        "uniqueGuardedPatchTargets": 3,
+        "patchedSha256": "eb2a6561a4b1dbe45f169f5ccfc5cd55860f8d30b3e31f70bfe41e57749c9850",
+        "installedMatchesExactPatchedBytes": true
+      }
+    },
+    "uri": {
+      "packageVersion": "0.2.2",
+      "reviewedBackport": "0.5.1 CommonJS",
+      "fixtureSha256": "62fb0bb0341a0a76776143ecbb9861bea1e4eacdcec79f2bd471f93d91d15ce7",
+      "installedMatchesExactPatchedBytes": true
+    }
+  },
+  "decision": "No dependency, lockfile or patch change is justified. All exact resolutions and guarded upstream fixtures are unchanged; only the Kitchen test registration alters package scripts. This is not a new vulnerability audit."
+}
