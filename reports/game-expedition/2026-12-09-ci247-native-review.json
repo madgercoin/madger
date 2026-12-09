@@ -1,0 +1,1123 @@
+{
+  "scope": "Read-only diagnosis of retained CI247 Linux native artifacts; no new runtime, jobs, edits to repository, or gate changes.",
+  "run_id": 48254753057,
+  "run_url": "https://github.com/madgercoin/madger/actions/runs/48254753057",
+  "head": "ddc2fb73b03b7c67b00e2a39f0e8774ecb0a42c9",
+  "embedded_merge": "926f9ef3e7ae254d5795d8c893e0a5b640971b51",
+  "apk_sha256": "9ad6f9abe75320f3cbb7ec768bcc08ec6f30d1eac14aa349086d78d2bd4ed392",
+  "backends": {
+    "lavapipe": {
+      "job_id": 148142343933,
+      "job_url": "https://github.com/madgercoin/madger/actions/runs/48254753057/job/148142343933",
+      "archive": {
+        "path": "native-analysis/ci247/native/lavapipe/ci247-lavapipe.zip",
+        "bytes": 6732410,
+        "sha256": "5672c6121954e83ff2c07edc672e4ed7f3a0b87ed421eab12a71ec53efca02b8",
+        "members": 47,
+        "review_independently_rechecked_archive_hash_and_selected_member_hashes": true,
+        "root_crc_and_full_manifest": "native-analysis/ci247/native/lavapipe/artifact-integrity.json"
+      },
+      "job_log": {
+        "path": "native-analysis/ci247/native/lavapipe/job-log.txt",
+        "sha256": "4ecf6483c4315b3dcc805a6d9220d165e5206e197294b8a7c4c9b46f54180a99",
+        "representation": "tool-decoded newline-normalized original job log"
+      },
+      "selected_original_member_hashes": {
+        "report.json": {
+          "sha256": "7b76604aabc8e86215dd9c3cfdd28369d91f8c2c31ca8d05cd270e2bea2b1b5e",
+          "bytes": 99791
+        },
+        "suite-report.json": {
+          "sha256": "fb6c2b97f4ac0b98038b00e248a3359c0d02a16970d99a8648873b51a4065f05",
+          "bytes": 862
+        },
+        "failure.txt": {
+          "sha256": "a7680e4f6354b0095cccd2727d047c679b0a819ab391b0ba66633ef2cf0ef380",
+          "bytes": 2248
+        },
+        "logcat.txt": {
+          "sha256": "7fa1ad27cb321069cd330d45da70ae26514ff4aa4ca1ed3e43ebe7be7a1be575",
+          "bytes": 1441245
+        },
+        "host-diagnostics/emulator-child-3267.json": {
+          "sha256": "3fcf06d86e0efafd9ed48757d2bbfcb839515f873965446d15b1151f7f9edd45",
+          "bytes": 4727
+        },
+        "host-diagnostics/emulator-supervisor-installation.json": {
+          "sha256": "c3904ba83a1c649f1ce215ddc3384e3ac22ec5241104d864e78a421e7d68e1b1",
+          "bytes": 394
+        },
+        "host-diagnostics/live-resource-samples.txt": {
+          "sha256": "c2aad8284b29f6be0129a03d19563d24f23749b0dbb3ff962f6d3a3588efaa2a",
+          "bytes": 13563
+        },
+        "host-diagnostics/kernel-emulator-events.txt": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "host-diagnostics/crash-database-inventory.txt": {
+          "sha256": "464d2c4aee5dd2544b66a6dd30a9d079ae12122c9a15564e62adebce52e7106f",
+          "bytes": 94
+        },
+        "legacy-burrow/legacy-burrow-console.log": {
+          "sha256": "8f41e8a952e9ac0e78af40734e5aed2272992fb1911da2972e34b8ae3a52bfa9",
+          "bytes": 265017
+        },
+        "failure.png": {
+          "sha256": "34bbf99519030c39290141681d303060946c8dfda3bef430f0f8ed1aae4279d3",
+          "bytes": 382304
+        },
+        "failure.xml": {
+          "sha256": "ea53f3b38766ff5e7bd9188252e40cfbc69b9021c749c58646180ab23e71299f",
+          "bytes": 50342
+        },
+        "legacy-burrow/foreground-kill-observation.json": {
+          "sha256": "a41a9dc9d534a124d83a25b1a069b0322107efc72e10731c3c61c619345c53f8",
+          "bytes": 3314
+        }
+      },
+      "full_suite": {
+        "status": "failed",
+        "scope": "expedition-full",
+        "started_utc": "20261209T080542Z",
+        "completed_utc": "2026-12-09T08:08:15.040689+00:00",
+        "duration_s": 152.657,
+        "application_pids": [
+          "2423",
+          "2966"
+        ],
+        "steps": [
+          {
+            "name": "Cold launch opens the 3D Expedition lobby directly",
+            "elapsed_s": 25.048
+          },
+          {
+            "name": "Native hub movement, market quest acceptance and cold reentry verified",
+            "elapsed_s": 133.706
+          }
+        ],
+        "errors": [
+          "AssertionError: Motion window initial-running end must show a running phase and complete HUD; observed {'phase': 'paused', 'hud': {'distance_m': 76, 'lane': 0, 'action': 'running', 'route': 'main', 'score': 250}, 'run_id': 'expedition-1796803681323-3305573977', 'elapsed_s': 152.272, 'source': 'app-PID scoped native post-draw log telemetry (not accessibility HUD)', 'hint': 'JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS', 'proof': {'observedAt': 1796803694207, 'rendered': {'at': 1796803693745, 'runId': 'expedition-1796803681323-3305573977', 'mode': 'paused', 'distance_m': 76, 'lane': 0, 'action': 'running', 'route': 'main', 'score': 250, 'jumpAt': -100, 'hint': 'JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS'}, 'current': {'runId': 'expedition-1796803681323-3305573977', 'mode': 'paused', 'distance_m': 76, 'lane': 0, 'action': 'running', 'route': 'main', 'score': 250, 'jumpAt': -100, 'hint': 'JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS'}}, 'age_upper_ms': 311.57}",
+          "Missing authored PBR Deep render proof near the reference scene"
+        ],
+        "crash_lines": []
+      },
+      "suite_children": [
+        {
+          "name": "expedition",
+          "status": "failed",
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_s": 152.827,
+          "evidence_dir": "/home/runner/work/madger/madger/mobile/android-smoke",
+          "console_log": "/home/runner/work/madger/madger/mobile/android-smoke/expedition-console.log"
+        },
+        {
+          "name": "legacy-burrow",
+          "status": "failed",
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_s": 49.811,
+          "evidence_dir": "/home/runner/work/madger/madger/mobile/android-smoke/legacy-burrow",
+          "console_log": "/home/runner/work/madger/madger/mobile/android-smoke/legacy-burrow/legacy-burrow-console.log"
+        }
+      ],
+      "supervisor": {
+        "status": "completed",
+        "startedUtc": "2026-12-09T08:05:06.065259+00:00",
+        "supervisorPid": 3267,
+        "launcherSha256": "5c48296df39c35bad694a361312e3c9915e47d4061eed475b061c98625599173",
+        "argv0Preserved": true,
+        "argumentsForwarded": true,
+        "environmentForwarded": true,
+        "qemuProcessObserved": true,
+        "receivedSignals": [],
+        "diagnosticLines": [
+          {
+            "stream": "stdout",
+            "line": "INFO         | Android emulator version 37.3.10.0 (build_id 16970787) (CL:N/A)"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Graphics backend: gfxstream"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Guest GLES Driver: Auto (ext controls)"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | emuglConfig_init: vulkan_mode_selected:lavapipe gles_mode_selected:swangle"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | startOpenglesRendererImpl: gpu info"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | initIcdPaths: ICD set to 'lavapipe', using Lavapipe ICD"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Setting ICD filenames for the loader = /usr/local/lib/android/sdk/emulator/lib64/vulkan/lvp_icd.json"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/qemu/linux-x86_64/lib64/vulkan/libvulkan.so]"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/qemu/linux-x86_64/lib64/vulkan/libvulkan.so.1]"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/lib64/vulkan/libvulkan.so]"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Added library: /usr/local/lib/android/sdk/emulator/lib64/vulkan/libvulkan.so"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Selecting Vulkan device: llvmpipe (LLVM 21.1.8, 256 bits), Version: 1.4.363"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Using Vulkan externalMemoryMode: OpaqueFd for VkEmulation"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     useVulkanComposition: false"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     useVulkanNativeSwapchain: false"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     guestVulkanOnly: false"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     guestVulkanMaxApiVersion: 1.3.0"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     VulkanDisableShaderFloatControls2: disabled ((vk_util::extensionSupported(mDeviceInfo.extensions, VK_KHR_SHADER_FLOAT_CONTROLS_2_EXTENSION_NAME) || mDeviceInfo.physdevProps.apiVersion >= VK_API_VERSION_1_4) && mDeviceInfo.physdevProps.vendorID == 0x1010)"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Graphics Adapter Android Emulator OpenGL ES Translator (ANGLE (Google, Vulkan 1.2.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver-5.0.0))"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Graphics API Version OpenGL ES 3.0 (OpenGL ES 3.1.0 (ANGLE 2.1.17841 git hash: 5fa2e61da947))"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Graphics API Extensions GL_OES_EGL_sync GL_OES_EGL_image GL_OES_EGL_image_external GL_OES_depth24 GL_OES_depth32 GL_OES_element_index_uint GL_OES_texture_float GL_OES_texture_float_linear GL_OES_compressed_paletted_texture GL_OES_compressed_ETC1_RGB8_texture GL_OES_depth_texture GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_packed_depth_stencil GL_OES_vertex_half_float GL_OES_standard_derivatives GL_OES_texture_npot GL_OES_rgb8_rgba8 GL_OVR_multiview2 GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float GL_EXT_texture_format_BGRA8888 GL_APPLE_texture_format_BGRA8888 GL_EXT_draw_buffers_indexed GL_EXT_clip_cull_distance "
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |   androidboot.hardware.vulkan=ranchu"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |   androidboot.opengles.version=196609"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |   androidboot.qemu.cpuvulkan.version=4206592"
+          }
+        ],
+        "interpretation": "A missing completion is incomplete supervision; an exit is not a cause diagnosis.",
+        "childPid": 3268,
+        "qemuExecutableName": "qemu-system-x86_64-headless",
+        "qemuObservedUtc": "2026-12-09T08:05:06.180510+00:00",
+        "returnCode": 0,
+        "signal": null,
+        "completedUtc": "2026-12-09T08:09:06.267230+00:00",
+        "streamDrainComplete": true
+      },
+      "installation": {
+        "status": "restored",
+        "installedUtc": "2026-12-09T08:05:05.972925+00:00",
+        "launcher": "/usr/local/lib/android/sdk/emulator/emulator",
+        "originalSha256": "5c48296df39c35bad694a361312e3c9915e47d4061eed475b061c98625599173",
+        "wrapperSha256": "9133fafc2fd93702484f8cf2b3dab8fd36e1a257f99a4c6f49a86e7ad19aeb1a",
+        "originalMode": 493,
+        "restoredUtc": "2026-12-09T08:09:06.387800+00:00"
+      },
+      "host_memory": {
+        "sample_count": 99,
+        "live_qemu_sample_count": 99,
+        "first_live_sample": {
+          "at": "2026-12-09T08:05:42Z",
+          "MemFree_KiB": 7030476,
+          "MemAvailable_KiB": 12182428,
+          "SwapFree_KiB": 3145724,
+          "qemu_RSS_KiB": 3141252,
+          "qemu_VSZ_KiB": 5623900
+        },
+        "last_live_sample": {
+          "at": "2026-12-09T08:09:03Z",
+          "MemFree_KiB": 5720728,
+          "MemAvailable_KiB": 11370164,
+          "SwapFree_KiB": 3145724,
+          "qemu_RSS_KiB": 4057008,
+          "qemu_VSZ_KiB": 5566996
+        },
+        "minimum_MemAvailable_KiB": 11370164,
+        "maximum_qemu_RSS_KiB": 4057128,
+        "limits": "Two-second periodic host samples are not a crash stack or allocator trace; post-cleanup memory is not pre-failure pressure."
+      },
+      "kernel_events_bytes": 0,
+      "crash_inventory": "/tmp/android-runner/emu-crash-37.3.10.db/settings.dat 40 bytes 2026-12-09T08:05:06.1274655350",
+      "app_lifecycle": [
+        {
+          "line": 4,
+          "text": "12-09 08:05:50.232   548  1934 I ActivityManager: Force stopping com.madgercoin.preview appid=10148 user=0: from pid 2414"
+        },
+        {
+          "line": 22,
+          "text": "12-09 08:05:50.298   548   584 I ActivityManager: Start proc 2423:com.madgercoin.preview/u0a148 for next-top-activity {com.madgercoin.preview/com.madgercoin.preview.MainActivity}"
+        },
+        {
+          "line": 3262,
+          "text": "12-09 08:07:26.699   548  1564 I ActivityManager: Force stopping com.madgercoin.preview appid=10148 user=0: from pid 2953"
+        },
+        {
+          "line": 3331,
+          "text": "12-09 08:07:27.143   548   584 I ActivityManager: Start proc 2966:com.madgercoin.preview/u0a148 for next-top-activity {com.madgercoin.preview/com.madgercoin.preview.MainActivity}"
+        }
+      ],
+      "observed_failure": "Fresh current-PID paused phase at76m after533ms running frame gap; unchanged400ms protective pause rejected by initial-running motion gate.",
+      "running_stalls": [
+        {
+          "line": 4965,
+          "log_timestamp": "12-09 08:08:02.789",
+          "value": {
+            "frameMs": 733,
+            "drawMs": 25,
+            "phase": "countdown",
+            "assetsReady": true,
+            "instances": 39,
+            "madgerRig": "authored-3d",
+            "madgerMeshCount": 102,
+            "madgerTriangles": 52618,
+            "compactScanBatches": 2,
+            "transitBoard": null,
+            "causeway": null,
+            "biome": "forest",
+            "route": "main",
+            "terrainProfileLoaded": true,
+            "sceneryProfileLoaded": true,
+            "terrainMaterial": "forest",
+            "atmosphereProfileLoaded": true,
+            "groundedSceneryInstances": 186,
+            "culledScanInstances": 19,
+            "culledScanTriangles": 96174,
+            "highDetail": false,
+            "scanCpuMs": 18.9,
+            "webglSubmitMs": 5.5,
+            "resolutionScale": 0.5184,
+            "baseResolutionScale": 0.72,
+            "pressureScale": 0.72,
+            "dynamicShadows": false,
+            "drawCalls": 46,
+            "triangles": 365344,
+            "photoscannedTrees": 2,
+            "photoscannedRoots": 2,
+            "photoscannedGrasses": 7,
+            "terrainVertices": 5529,
+            "cavernVaultTriangles": 0,
+            "cavernFormationInstances": 0,
+            "cavernMineralInstances": 0,
+            "cavernFormationTriangles": 0,
+            "ruinArchStones": 0,
+            "ruinPierBlocks": 0,
+            "ruinRubbleStones": 0,
+            "ruinTowerCourses": 0,
+            "ruinGears": 0,
+            "sunbeamPrimitives": 0,
+            "backgroundLandforms": 10,
+            "animatedSky": false,
+            "skyVisible": true,
+            "particles": 0,
+            "nativeWorldReady": false
+          }
+        },
+        {
+          "line": 5007,
+          "log_timestamp": "12-09 08:08:04.103",
+          "value": {
+            "frameMs": 450,
+            "drawMs": 6,
+            "phase": "countdown",
+            "assetsReady": true,
+            "instances": 39,
+            "madgerRig": "authored-3d",
+            "madgerMeshCount": 102,
+            "madgerTriangles": 52618,
+            "compactScanBatches": 2,
+            "transitBoard": null,
+            "causeway": null,
+            "biome": "forest",
+            "route": "main",
+            "terrainProfileLoaded": true,
+            "sceneryProfileLoaded": true,
+            "terrainMaterial": "forest",
+            "atmosphereProfileLoaded": true,
+            "groundedSceneryInstances": 186,
+            "culledScanInstances": 19,
+            "culledScanTriangles": 96174,
+            "highDetail": false,
+            "scanCpuMs": 1.3,
+            "webglSubmitMs": 3.4,
+            "resolutionScale": 0.5184,
+            "baseResolutionScale": 0.72,
+            "pressureScale": 0.72,
+            "dynamicShadows": false,
+            "drawCalls": 46,
+            "triangles": 365344,
+            "photoscannedTrees": 2,
+            "photoscannedRoots": 2,
+            "photoscannedGrasses": 7,
+            "terrainVertices": 5529,
+            "cavernVaultTriangles": 0,
+            "cavernFormationInstances": 0,
+            "cavernMineralInstances": 0,
+            "cavernFormationTriangles": 0,
+            "ruinArchStones": 0,
+            "ruinPierBlocks": 0,
+            "ruinRubbleStones": 0,
+            "ruinTowerCourses": 0,
+            "ruinGears": 0,
+            "sunbeamPrimitives": 0,
+            "backgroundLandforms": 10,
+            "animatedSky": false,
+            "skyVisible": true,
+            "particles": 0,
+            "nativeWorldReady": false
+          }
+        },
+        {
+          "line": 5105,
+          "log_timestamp": "12-09 08:08:13.797",
+          "value": {
+            "frameMs": 533,
+            "drawMs": 25,
+            "phase": "running",
+            "assetsReady": true,
+            "instances": 72,
+            "madgerRig": "authored-3d",
+            "madgerMeshCount": 102,
+            "madgerTriangles": 52618,
+            "compactScanBatches": 2,
+            "transitBoard": null,
+            "causeway": null,
+            "biome": "forest",
+            "route": "main",
+            "terrainProfileLoaded": true,
+            "sceneryProfileLoaded": true,
+            "terrainMaterial": "forest",
+            "atmosphereProfileLoaded": true,
+            "groundedSceneryInstances": 163,
+            "culledScanInstances": 20,
+            "culledScanTriangles": 133933,
+            "highDetail": false,
+            "scanCpuMs": 14.5,
+            "webglSubmitMs": 4.5,
+            "resolutionScale": 0.5184,
+            "baseResolutionScale": 0.72,
+            "pressureScale": 0.72,
+            "dynamicShadows": false,
+            "drawCalls": 50,
+            "triangles": 363915,
+            "photoscannedTrees": 2,
+            "photoscannedRoots": 2,
+            "photoscannedGrasses": 6,
+            "terrainVertices": 5529,
+            "cavernVaultTriangles": 0,
+            "cavernFormationInstances": 0,
+            "cavernMineralInstances": 0,
+            "cavernFormationTriangles": 0,
+            "ruinArchStones": 0,
+            "ruinPierBlocks": 0,
+            "ruinRubbleStones": 0,
+            "ruinTowerCourses": 0,
+            "ruinGears": 0,
+            "sunbeamPrimitives": 0,
+            "backgroundLandforms": 10,
+            "animatedSky": true,
+            "skyVisible": true,
+            "particles": 20,
+            "nativeWorldReady": false
+          }
+        }
+      ],
+      "paused_proof": [
+        {
+          "line": 5106,
+          "log_timestamp": "12-09 08:08:13.798",
+          "value": {
+            "observedAt": 1796803693745,
+            "rendered": {
+              "at": 1796803693745,
+              "runId": "expedition-1796803681323-3305573977",
+              "mode": "paused",
+              "distance_m": 76,
+              "lane": 0,
+              "action": "running",
+              "route": "main",
+              "score": 250,
+              "jumpAt": -100,
+              "hint": "JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS"
+            },
+            "current": {
+              "runId": "expedition-1796803681323-3305573977",
+              "mode": "paused",
+              "distance_m": 76,
+              "lane": 0,
+              "action": "running",
+              "route": "main",
+              "score": 250,
+              "jumpAt": -100,
+              "hint": "JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS"
+            }
+          }
+        },
+        {
+          "line": 5116,
+          "log_timestamp": "12-09 08:08:14.207",
+          "value": {
+            "observedAt": 1796803694207,
+            "rendered": {
+              "at": 1796803693745,
+              "runId": "expedition-1796803681323-3305573977",
+              "mode": "paused",
+              "distance_m": 76,
+              "lane": 0,
+              "action": "running",
+              "route": "main",
+              "score": 250,
+              "jumpAt": -100,
+              "hint": "JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS"
+            },
+            "current": {
+              "runId": "expedition-1796803681323-3305573977",
+              "mode": "paused",
+              "distance_m": 76,
+              "lane": 0,
+              "action": "running",
+              "route": "main",
+              "score": 250,
+              "jumpAt": -100,
+              "hint": "JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS"
+            }
+          }
+        }
+      ],
+      "motion_window": {
+        "frames": [
+          "03-running-a",
+          "04-running-b",
+          "04-sustained-motion-1",
+          "04-sustained-motion-2"
+        ],
+        "quiet_waits_s": [
+          0,
+          0.55,
+          0.4,
+          0.4
+        ],
+        "capture_method": "adb exec-out screencap -p",
+        "phase_and_progress_passed": false,
+        "before": {
+          "phase": "running",
+          "hud": {
+            "distance_m": 44,
+            "lane": 0,
+            "action": "running",
+            "route": "main",
+            "score": 200
+          },
+          "run_id": "expedition-1796803681323-3305573977",
+          "elapsed_s": 148.124,
+          "source": "app-PID scoped native post-draw log telemetry (not accessibility HUD)",
+          "hint": "JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS",
+          "proof": {
+            "observedAt": 1796803689988,
+            "rendered": {
+              "at": 1796803689987,
+              "runId": "expedition-1796803681323-3305573977",
+              "mode": "running",
+              "distance_m": 44,
+              "lane": 0,
+              "action": "running",
+              "route": "main",
+              "score": 200,
+              "jumpAt": -100,
+              "hint": "JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS"
+            },
+            "current": {
+              "runId": "expedition-1796803681323-3305573977",
+              "mode": "running",
+              "distance_m": 44,
+              "lane": 0,
+              "action": "running",
+              "route": "main",
+              "score": 200,
+              "jumpAt": -100,
+              "hint": "JUMP ONTO HIGH GROUND \u00b7 BURROW INTO LOW OPENINGS"
+            }
+          },
+          "age_upper_ms": 382.354
+        },
+        "sampling_start_s": 148.124,
+        "sampling_end_s": 152.271
+      },
+      "motion_automation_calls": [
+        {
+          "name": "hierarchy",
+          "start_s": 133.706,
+          "duration_ms": 4014.2
+        },
+        {
+          "name": "click:Start expedition",
+          "start_s": 137.725,
+          "duration_ms": 1208.02
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 143.982,
+          "duration_ms": 3149.52
+        },
+        {
+          "name": "screenshot:adb:03-running-a",
+          "start_s": 148.125,
+          "duration_ms": 620.73
+        },
+        {
+          "name": "screenshot:adb:04-running-b",
+          "start_s": 149.295,
+          "duration_ms": 588.33
+        },
+        {
+          "name": "screenshot:adb:04-sustained-motion-1",
+          "start_s": 150.284,
+          "duration_ms": 628.06
+        },
+        {
+          "name": "screenshot:adb:04-sustained-motion-2",
+          "start_s": 151.313,
+          "duration_ms": 958.31
+        },
+        {
+          "name": "screenshot:uiautomator:failure",
+          "start_s": 152.277,
+          "duration_ms": 101.64
+        },
+        {
+          "name": "hierarchy",
+          "start_s": 152.502,
+          "duration_ms": 84.14
+        }
+      ],
+      "nearby_hwui": [
+        {
+          "line": 5103,
+          "text": "12-09 08:08:13.706  2966  3107 I HWUI    : Davey! duration=950ms; Flags=0, FrameTimelineVsyncId=33497, IntendedVsync=184231319019, Vsync=184547985673, InputEventId=0, HandleInputStart=184561157815, AnimationStart=184561158546, PerformTraversalsStart=184636310824, DrawStart=184636496611, FrameDeadline=185164652315, FrameInterval=184561061975, FrameStartTime=16666666, SyncQueued=184636646792, SyncStart=184936498831, IssueDrawCommandsStart=184936566026, SwapBuffers=185471072669, FrameCompleted=185481899793, DequeueBufferDuration=2815, QueueBufferDuration=123551, GpuCompleted=185481899793, SwapBuffersCompleted=185471606236, DisplayPresentTime=0, CommandSubmissionCompleted=185471072669, ",
+          "issue_draw_to_swap_ms": 534.506643
+        }
+      ],
+      "failure_visual_review": {
+        "png": "failure.png",
+        "observed_png": "Visually inspected raw image: prior72/1080m HUD, score250, pause icon and ordinary controls; no pause overlay shown.",
+        "xml": "failure.xml",
+        "observed_xml": "Later accessibility capture reports76m, Resume expedition and TAKE A BREATH; fresh native post-draw paused proof independently records76m.",
+        "limit": "PNG and later XML/post-draw observations are not simultaneous; the PNG is not the pause proof."
+      },
+      "legacy_foreground_observation": {
+        "status": "failed",
+        "clock": "host monotonic seconds",
+        "started": 382.179929637,
+        "max_age_seconds": 2.0,
+        "queries": [
+          {
+            "name": "timer-and-pause-snapshot",
+            "started": 382.179929637,
+            "value": {
+              "timer": "50s",
+              "pause": true
+            },
+            "finished": 387.93691555
+          }
+        ],
+        "freshness_scope": "Before current UI hierarchy capture through completed force-stop",
+        "pre_observation": {
+          "started": 381.19798361,
+          "queries": [
+            {
+              "name": "driver-config",
+              "started": 381.198816684,
+              "value": {
+                "actionAcknowledgmentTimeout": 500,
+                "keyInjectionDelay": 0,
+                "scrollAcknowledgmentTimeout": 200,
+                "uiAutomationFlags": 0,
+                "waitForIdleTimeout": 0,
+                "waitForSelectorTimeout": 0
+              },
+              "finished": 381.318254182
+            },
+            {
+              "name": "screenshot",
+              "role": "pre-observation reference",
+              "started": 381.318267026,
+              "file": "foreground-reference.png",
+              "bytes": 446448,
+              "finished": 382.179921522
+            }
+          ],
+          "finished": 382.179926381
+        },
+        "paused_reference": [
+          {
+            "index": "7",
+            "text": "56s",
+            "resource-id": "",
+            "class": "android.widget.TextView",
+            "package": "com.madgercoin.preview",
+            "content-desc": "",
+            "checkable": "false",
+            "checked": "false",
+            "clickable": "false",
+            "enabled": "true",
+            "focusable": "false",
+            "focused": "false",
+            "scrollable": "false",
+            "long-clickable": "false",
+            "password": "false",
+            "selected": "false",
+            "visible-to-user": "true",
+            "bounds": "[418,137][456,174]",
+            "drawing-order": "9",
+            "hint": "",
+            "display-id": "0"
+          },
+          {
+            "index": "2",
+            "text": "",
+            "resource-id": "",
+            "class": "android.widget.Button",
+            "package": "com.madgercoin.preview",
+            "content-desc": "Resume run",
+            "checkable": "false",
+            "checked": "false",
+            "clickable": "true",
+            "enabled": "true",
+            "focusable": "true",
+            "focused": "false",
+            "scrollable": "false",
+            "long-clickable": "false",
+            "password": "false",
+            "selected": "false",
+            "visible-to-user": "true",
+            "bounds": "[412,74][460,122]",
+            "drawing-order": "3",
+            "hint": "",
+            "display-id": "0"
+          },
+          {
+            "index": "19",
+            "text": "",
+            "resource-id": "",
+            "class": "android.widget.Button",
+            "package": "com.madgercoin.preview",
+            "content-desc": "Back to the run",
+            "checkable": "false",
+            "checked": "false",
+            "clickable": "true",
+            "enabled": "true",
+            "focusable": "true",
+            "focused": "false",
+            "scrollable": "false",
+            "long-clickable": "false",
+            "password": "false",
+            "selected": "false",
+            "visible-to-user": "true",
+            "bounds": "[20,790][235,842]",
+            "drawing-order": "20",
+            "hint": "",
+            "display-id": "0"
+          }
+        ],
+        "hierarchy_max_depth": 18,
+        "driver_config": {
+          "actionAcknowledgmentTimeout": 500,
+          "keyInjectionDelay": 0,
+          "scrollAcknowledgmentTimeout": 200,
+          "uiAutomationFlags": 0,
+          "waitForIdleTimeout": 0,
+          "waitForSelectorTimeout": 0
+        },
+        "error": "Foreground observation became stale during snapshot"
+      },
+      "legacy_query_seconds": 5.756985912999994,
+      "legacy_force_stop_reached": false,
+      "action_cleanup_emu_kill_utc": "2026-12-09T08:09:04.9511052Z",
+      "cleanup_result": "Explicit adb emu kill acknowledged; QEMU then exited0, about1.316s after requested cleanup.",
+      "not_established": [
+        "one specific CPU/GPU/compositor operation causing the533ms gap",
+        "that an ADB screenshot or hierarchy query alone caused the pause",
+        "that new causeway/Kitchen/Latchford scene work was active at the failing frame",
+        "that replacing or loosening either gate is justified"
+      ]
+    },
+    "swiftshader": {
+      "job_id": 148142344002,
+      "job_url": "https://github.com/madgercoin/madger/actions/runs/48254753057/job/148142344002",
+      "archive": {
+        "path": "native-analysis/ci247/native/swiftshader/ci247-swiftshader.zip",
+        "bytes": 1667944,
+        "sha256": "e06345ac415d663033b8d049e852c0c475fa84822fe4c77358752a04bf488fac",
+        "members": 27,
+        "review_independently_rechecked_archive_hash_and_selected_member_hashes": true,
+        "root_crc_and_full_manifest": "native-analysis/ci247/native/swiftshader/artifact-integrity.json"
+      },
+      "job_log": {
+        "path": "native-analysis/ci247/native/swiftshader/job-log.txt",
+        "sha256": "2896bd54bde44c99423c6786d6a0dc715982c08fde655d91fbd5ebf9d1ac90bc",
+        "representation": "tool-decoded newline-normalized original job log"
+      },
+      "selected_original_member_hashes": {
+        "report.json": {
+          "sha256": "62293ed9d4e476079ba68f0d9f414cc3aa3f9d0f513d2438bdc7e03fa633c512",
+          "bytes": 85231
+        },
+        "suite-report.json": {
+          "sha256": "3c0dd959b7234ee0851502097020566da0f16d717cec3d40d51a31ddc502842a",
+          "bytes": 862
+        },
+        "failure.txt": {
+          "sha256": "2138602c9fc459a8fbfa8a08e8eb5421ef3b9aa9b9ca060c06e43df136f6cf5d",
+          "bytes": 3599
+        },
+        "logcat.txt": {
+          "sha256": "170091da6528551aba74c2f6131fde10691cfc10479b0ee1973f3440d00666e4",
+          "bytes": 1699897
+        },
+        "host-diagnostics/emulator-child-3204.json": {
+          "sha256": "7899b9658b057540cdf938c99c31dbf049e0a86e76f9d926f14d200e3b1035aa",
+          "bytes": 4570
+        },
+        "host-diagnostics/emulator-supervisor-installation.json": {
+          "sha256": "69cd3bd841d4265ec4d2c7675da38e6d11804583849db9ec05d57323a6e48d24",
+          "bytes": 394
+        },
+        "host-diagnostics/live-resource-samples.txt": {
+          "sha256": "c4d3a905ad60d300576b3200883ced64a2d340d69bbdb4ae44d59e49a8cfc490",
+          "bytes": 9156
+        },
+        "host-diagnostics/kernel-emulator-events.txt": {
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "host-diagnostics/crash-database-inventory.txt": {
+          "sha256": "e6d82c429ef3dbe0ae87b9c3f8c113486b3ff31baf04db78d8642bde847aa414",
+          "bytes": 94
+        },
+        "legacy-burrow/legacy-burrow-console.log": {
+          "sha256": "adcd33ed22bcf7e3a52171284c8d09dc372ce6ad7e8854b1ebdcb5af14c9e0c6",
+          "bytes": 889
+        }
+      },
+      "full_suite": {
+        "status": "failed",
+        "scope": "expedition-full",
+        "started_utc": "20261209T080619Z",
+        "completed_utc": "2026-12-09T08:08:25.951853+00:00",
+        "duration_s": 126.216,
+        "application_pids": [
+          "2367",
+          "3111"
+        ],
+        "steps": [
+          {
+            "name": "Cold launch opens the 3D Expedition lobby directly",
+            "elapsed_s": 28.68
+          }
+        ],
+        "errors": [
+          "RemoteDisconnected: Remote end closed connection without response",
+          "Logcat collector exited before validation completed: 255",
+          "Missing authored PBR Deep render proof near the reference scene"
+        ],
+        "crash_lines": []
+      },
+      "suite_children": [
+        {
+          "name": "expedition",
+          "status": "failed",
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_s": 126.332,
+          "evidence_dir": "/home/runner/work/madger/madger/mobile/android-smoke",
+          "console_log": "/home/runner/work/madger/madger/mobile/android-smoke/expedition-console.log"
+        },
+        {
+          "name": "legacy-burrow",
+          "status": "failed",
+          "exit_code": 1,
+          "timed_out": false,
+          "duration_s": 10.286,
+          "evidence_dir": "/home/runner/work/madger/madger/mobile/android-smoke/legacy-burrow",
+          "console_log": "/home/runner/work/madger/madger/mobile/android-smoke/legacy-burrow/legacy-burrow-console.log"
+        }
+      ],
+      "supervisor": {
+        "status": "completed",
+        "startedUtc": "2026-12-09T08:05:42.290884+00:00",
+        "supervisorPid": 3204,
+        "launcherSha256": "5c48296df39c35bad694a361312e3c9915e47d4061eed475b061c98625599173",
+        "argv0Preserved": true,
+        "argumentsForwarded": true,
+        "environmentForwarded": true,
+        "qemuProcessObserved": true,
+        "receivedSignals": [],
+        "diagnosticLines": [
+          {
+            "stream": "stdout",
+            "line": "INFO         | Android emulator version 37.3.10.0 (build_id 16970787) (CL:N/A)"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Graphics backend: gfxstream"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Guest GLES Driver: Auto (ext controls)"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | emuglConfig_init: vulkan_mode_selected:swiftshader gles_mode_selected:swiftshader"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | startOpenglesRendererImpl: gpu info"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | initIcdPaths: ICD set to 'swiftshader', using Swiftshader ICD"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Setting ICD filenames for the loader = /usr/local/lib/android/sdk/emulator/lib64/vulkan/vk_swiftshader_icd.json"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/qemu/linux-x86_64/lib64/vulkan/libvulkan.so]"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/qemu/linux-x86_64/lib64/vulkan/libvulkan.so.1]"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | SharedLibrary::open for [/usr/local/lib/android/sdk/emulator/lib64/vulkan/libvulkan.so]"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Added library: /usr/local/lib/android/sdk/emulator/lib64/vulkan/libvulkan.so"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Selecting Vulkan device: SwiftShader Device (Subzero), Version: 1.3.0"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Using Vulkan externalMemoryMode: OpaqueFd for VkEmulation"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     useVulkanComposition: false"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     useVulkanNativeSwapchain: false"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     guestVulkanOnly: false"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     guestVulkanMaxApiVersion: 1.3.0"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |     VulkanDisableShaderFloatControls2: disabled ((vk_util::extensionSupported(mDeviceInfo.extensions, VK_KHR_SHADER_FLOAT_CONTROLS_2_EXTENSION_NAME) || mDeviceInfo.physdevProps.apiVersion >= VK_API_VERSION_1_4) && mDeviceInfo.physdevProps.vendorID == 0x1010)"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Graphics Adapter Android Emulator OpenGL ES Translator (Google SwiftShader)"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Graphics API Version OpenGL ES 3.0 (OpenGL ES 3.0 SwiftShader 4.0.0.1)"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         | Graphics API Extensions GL_OES_EGL_sync GL_OES_EGL_image GL_OES_EGL_image_external GL_OES_depth24 GL_OES_depth32 GL_OES_element_index_uint GL_OES_texture_float GL_OES_texture_float_linear GL_OES_compressed_paletted_texture GL_OES_compressed_ETC1_RGB8_texture GL_OES_depth_texture GL_OES_texture_half_float GL_OES_texture_half_float_linear GL_OES_packed_depth_stencil GL_OES_vertex_half_float GL_OES_standard_derivatives GL_OES_texture_npot GL_OES_rgb8_rgba8 GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float GL_EXT_texture_format_BGRA8888 GL_APPLE_texture_format_BGRA8888 "
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |   androidboot.hardware.vulkan=ranchu"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |   androidboot.opengles.version=196608"
+          },
+          {
+            "stream": "stdout",
+            "line": "INFO         |   androidboot.qemu.cpuvulkan.version=4206592"
+          }
+        ],
+        "interpretation": "A missing completion is incomplete supervision; an exit is not a cause diagnosis.",
+        "childPid": 3205,
+        "qemuExecutableName": "qemu-system-x86_64-headless",
+        "qemuObservedUtc": "2026-12-09T08:05:42.402487+00:00",
+        "returnCode": -11,
+        "signal": 11,
+        "completedUtc": "2026-12-09T08:08:25.875514+00:00",
+        "streamDrainComplete": true
+      },
+      "installation": {
+        "status": "restored",
+        "installedUtc": "2026-12-09T08:05:42.224698+00:00",
+        "launcher": "/usr/local/lib/android/sdk/emulator/emulator",
+        "originalSha256": "5c48296df39c35bad694a361312e3c9915e47d4061eed475b061c98625599173",
+        "wrapperSha256": "9133fafc2fd93702484f8cf2b3dab8fd36e1a257f99a4c6f49a86e7ad19aeb1a",
+        "originalMode": 493,
+        "restoredUtc": "2026-12-09T08:08:36.381024+00:00"
+      },
+      "host_memory": {
+        "sample_count": 68,
+        "live_qemu_sample_count": 63,
+        "first_live_sample": {
+          "at": "2026-12-09T08:06:19Z",
+          "MemFree_KiB": 6418020,
+          "MemAvailable_KiB": 11529952,
+          "SwapFree_KiB": 3145724,
+          "qemu_RSS_KiB": 3499428,
+          "qemu_VSZ_KiB": 4958848
+        },
+        "last_live_sample": {
+          "at": "2026-12-09T08:08:24Z",
+          "MemFree_KiB": 242452,
+          "MemAvailable_KiB": 10864824,
+          "SwapFree_KiB": 3145644,
+          "qemu_RSS_KiB": 4206508,
+          "qemu_VSZ_KiB": 5701484
+        },
+        "minimum_MemAvailable_KiB": 10588016,
+        "maximum_qemu_RSS_KiB": 4206508,
+        "limits": "Two-second periodic host samples are not a crash stack or allocator trace; post-cleanup memory is not pre-failure pressure."
+      },
+      "kernel_events_bytes": 0,
+      "crash_inventory": "/tmp/android-runner/emu-crash-37.3.10.db/settings.dat 40 bytes 2026-12-09T08:05:42.3326388250",
+      "app_lifecycle": [
+        {
+          "line": 4,
+          "text": "12-09 08:06:23.072   536  2176 I ActivityManager: Force stopping com.madgercoin.preview appid=10148 user=0: from pid 2358"
+        },
+        {
+          "line": 30,
+          "text": "12-09 08:06:23.124   536   573 I ActivityManager: Start proc 2367:com.madgercoin.preview/u0a148 for next-top-activity {com.madgercoin.preview/com.madgercoin.preview.MainActivity}"
+        },
+        {
+          "line": 5224,
+          "text": "12-09 08:07:51.539   536  2073 I ActivityManager: Force stopping com.madgercoin.preview appid=10148 user=0: from pid 3098"
+        },
+        {
+          "line": 5291,
+          "text": "12-09 08:07:51.688   536   573 I ActivityManager: Start proc 3111:com.madgercoin.preview/u0a148 for next-top-activity {com.madgercoin.preview/com.madgercoin.preview.MainActivity}"
+        }
+      ],
+      "observed_failure": "Unsolicited host QEMU SIGSEGV after market acceptance and app cold relaunch, while waiting for the Expedition entry control.",
+      "actual_boundary": "hub_prelude -> launch(cold=True) -> wait_label(ENTRY); app PID3111 started, no current-PID completed road frame retained before host failure.",
+      "last_logcat_at": "12-09 08:07:55.665",
+      "last_hierarchy": {
+        "name": "hierarchy",
+        "start_s": 96.133,
+        "duration_ms": 29992.11
+      },
+      "action_cleanup_emu_kill_utc": "2026-12-09T08:08:36.3036318Z",
+      "cleanup_result": "Connection refused; QEMU had already exited with signal11 about10.428s earlier.",
+      "legacy_result": "Initial u2.connect failed because emulator-5554 was offline; no Classic gameplay accepted.",
+      "not_established": [
+        "specific graphics/WebView function causing SIGSEGV",
+        "host OOM or absence of all memory pressure",
+        "a product JavaScript crash",
+        "successful cold reentry"
+      ]
+    }
+  },
+  "comparison_ci246": {
+    "source_report": "native-analysis/ci246/native/review.json",
+    "source_report_sha256": "69e1afc49d9de6700ce12e7313cb35f9c7f5cd17b1c4c9f49d16c5af13b4ac51",
+    "head": "7035286f27e66917f4cd411e8553e80ffa490261",
+    "embedded_merge": "a5ad4e93e6dc717f6bc6f3d4dc5a480699f91d82",
+    "apk_sha256": "96ee80b9487ccb8d4817ce1ebf9267801293d6f0cf10645efb5010746913f7b4",
+    "swiftshader": {
+      "job": 148111527604,
+      "signal": 11,
+      "qemu_pid": 3222,
+      "completed_utc": "2026-12-09T07:01:35.462745+00:00",
+      "boundary": "Initial prepare()->wait_label(ENTRY), before any full-suite acceptance step.",
+      "difference_ci247": "Same observed host-exit class; CI247 progresses through lobby/market, then fails after cold relaunch. This variation does not isolate a product operation."
+    },
+    "lavapipe": {
+      "job": 148111527585,
+      "qemu_exit": 0,
+      "pause_distance_m": 58,
+      "running_gap_ms": 533,
+      "nearby_hwui_ms": 831,
+      "issue_draw_to_swap_ms": 532.331946,
+      "game_draw_ms": 13,
+      "scan_cpu_ms": 7.7,
+      "webgl_submit_ms": 2.1,
+      "classic_query_seconds": 2.460062695,
+      "difference_ci247": "CI247 pauses at76m on another533ms gap and Classic hierarchy takes5.756985913s; original guard meanings unchanged."
+    }
+  },
+  "recommendations": [
+    {
+      "priority": 1,
+      "action": "Keep both failures and unchanged400ms protective pause/2s live-observation gates. Do not auto-resume or certify later scopes after these failures.",
+      "why": "The observations are complete enough to reject the attempts correctly."
+    },
+    {
+      "priority": 2,
+      "action": "If additional host investigation is authorized, use a bounded, source-matched diagnostic arm with a real host crash stack or an explicitly isolated graphics variable; retain exact QEMU exit attribution and resource evidence.",
+      "why": "The current supervisor proves SIGSEGV but retains no host stack; current bytes do not justify a product fix or claim Vulkan causality."
+    },
+    {
+      "priority": 3,
+      "action": "If optimizing the original forest workload, compare the scratch outer-fern candidate against the unchanged original in one controlled backend/source/input experiment, with geometry review and actual frame evidence.",
+      "why": "The failure occurs on original Overgrown/main with transitBoard=null. Source triangle reductions alone cannot establish a stall fix or speedup."
+    },
+    {
+      "priority": 4,
+      "action": "For Classic, first add narrowly bounded observational timing inside the existing single hierarchy acquisition/parse/validation path, retaining its absolute2s deadline and no retry or fallback.",
+      "why": "The5.757s total is known; the record does not divide RPC/server wait, dump/serialization, transport or parse costs. Idle/selector waits are already0 and active-root/depth filtering already applied."
+    }
+  ],
+  "limits": [
+    "No Linux native scope passed; no world/Kitchen continuation ran after failed full/Classic.",
+    "The raw PNG was visually inspected; other correctness claims are explicitly backed by logs, source, and original reports.",
+    "Host memory/exit evidence is not an allocator or crash-stack diagnosis.",
+    "No Windows, browser, emulator, CI rerun, build or tracked-source mutation was performed."
+  ]
+}
