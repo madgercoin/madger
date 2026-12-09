@@ -988,5 +988,139 @@ class LifecycleCheckpointTests(unittest.TestCase):
             smoke.prepare_lifecycle_checkpoint.assert_not_called()
 
 
+# Extract the real Classic observer without importing its device-driving module.
+import ast
+import json
+import re
+import tempfile
+from types import SimpleNamespace
+import xml.etree.ElementTree as ET
+
+_CLASSIC_SCRIPTS = Path(__file__).parent
+_CLASSIC_PACKAGE = 'com.madgercoin.preview'
+
+
+def _classic_function_node(path, name):
+    return next(node for node in ast.parse(path.read_text()).body
+                if isinstance(node, ast.FunctionDef) and node.name == name)
+
+
+def _classic_tree(*, paused=False, include_pause=True):
+    root = ET.Element('hierarchy')
+    labels = [('android.widget.TextView', '56s' if paused else '50s', '')]
+    if paused:
+        labels.extend([('android.widget.Button', '', 'Resume run'),
+                       ('android.widget.Button', '', 'Back to the run')])
+    elif include_pause:
+        labels.append(('android.widget.Button', '', 'Pause run'))
+    for cls, text, label in labels:
+        ET.SubElement(root, 'node', {'class': cls, 'text': text, 'content-desc': label,
+            'package': _CLASSIC_PACKAGE, 'enabled': 'true', 'visible-to-user': 'true',
+            'bounds': '[10,10][30,30]'})
+    return root
+
+
+class ClassicObservationPhaseTests(unittest.TestCase):
+    def run_observation(self, rpc_delay=.3, parse_delay=.01, kill_delay=.1,
+                        rpc_error=None, include_pause=True):
+        clock = [100.0]
+        public_calls = []
+        adb_calls = []
+        def now():
+            return clock[0]
+        def configure():
+            clock[0] += .02
+            return {'waitForIdleTimeout': 0, 'waitForSelectorTimeout': 0}
+        def dump_hierarchy(**kwargs):
+            public_calls.append(kwargs)
+            clock[0] += rpc_delay
+            if rpc_error:
+                raise rpc_error
+            return ET.tostring(_classic_tree(include_pause=include_pause), encoding='unicode')
+        def parse(xml):
+            clock[0] += parse_delay
+            return ET.fromstring(xml)
+        def adb(*args):
+            adb_calls.append(args)
+            if args == ('exec-out', 'screencap', '-p'):
+                clock[0] += .1
+                return b'\x89PNG\r\n\x1a\nsynthetic-test-only'
+            self.assertEqual(args, ('shell', 'am', 'force-stop', _CLASSIC_PACKAGE))
+            clock[0] += kill_delay
+            return b''
+        with tempfile.TemporaryDirectory(prefix='classic-observation-unit-') as temporary:
+            namespace = {'time': SimpleNamespace(monotonic=now), 'json': json, 're': re,
+                'ET': SimpleNamespace(fromstring=parse), 'PACKAGE': _CLASSIC_PACKAGE,
+                'OUT': Path(temporary), 'last_root': _classic_tree(paused=True), 'adb': adb,
+                'device': SimpleNamespace(dump_hierarchy=dump_hierarchy,
+                    jsonrpc=SimpleNamespace(getConfigurator=configure))}
+            original_sampler = _classic_function_node(_CLASSIC_SCRIPTS / 'android_foreground_observation.py', 'sample_live_snapshot')
+            production_observer = _classic_function_node(_CLASSIC_SCRIPTS / 'android-preview-smoke.py', 'kill_observed_foreground_run')
+            module = ast.Module(body=[original_sampler, production_observer], type_ignores=[])
+            exec(compile(module, '<actual sampler plus production observer>', 'exec'), namespace)
+            error = None
+            try:
+                result = namespace['kill_observed_foreground_run']()
+            except Exception as exc:
+                error = exc
+                result = None
+            evidence = json.loads((Path(temporary) / 'foreground-kill-observation.json').read_text())
+        return result, error, evidence, public_calls, adb_calls
+
+    def test_original_public_call_and_full_freshness_window_remain(self):
+        result, error, evidence, calls, adb = self.run_observation()
+        self.assertIsNone(error)
+        self.assertEqual(result[0], 50)
+        self.assertAlmostEqual(result[1], .41)
+        self.assertEqual(calls, [{'compressed': False, 'max_depth': 1, 'root_in_active': True}])
+        phases = evidence['inner_phases']
+        self.assertEqual([p['phase'] for p in phases],
+            ['public_hierarchy_call', 'xml_parse', 'hud_semantic_validation'])
+        self.assertAlmostEqual(phases[0]['finished'] - phases[0]['started'], .3)
+        self.assertAlmostEqual(phases[1]['finished'] - phases[1]['started'], .01)
+        self.assertEqual(evidence['started'], phases[0]['started'])
+        self.assertEqual(evidence['max_age_seconds'], 2.0)
+        self.assertEqual(len(adb), 2)
+
+    def test_retained_5757ms_query_still_fails_before_force_stop(self):
+        _, error, evidence, calls, adb = self.run_observation(rpc_delay=5.756985913)
+        self.assertIn('became stale during snapshot', str(error))
+        self.assertNotIn('force_stop_requested', evidence)
+        self.assertAlmostEqual(evidence['inner_phases'][0]['finished'] - evidence['inner_phases'][0]['started'], 5.756985913)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(adb), 1)
+
+    def test_slow_local_parse_cannot_receive_a_fresh_clock_reset(self):
+        _, error, evidence, calls, adb = self.run_observation(rpc_delay=.1, parse_delay=2.01)
+        self.assertIn('became stale during snapshot', str(error))
+        self.assertAlmostEqual(evidence['inner_phases'][1]['finished'] - evidence['inner_phases'][1]['started'], 2.01)
+        self.assertNotIn('force_stop_requested', evidence)
+        self.assertEqual(len(calls), 1)
+
+    def test_rpc_exception_keeps_same_failure_without_an_added_retry(self):
+        _, error, evidence, calls, adb = self.run_observation(rpc_error=RuntimeError('synthetic RPC failure'))
+        self.assertIn('synthetic RPC failure', str(error))
+        self.assertEqual(evidence['inner_phases'][0]['error_type'], 'RuntimeError')
+        self.assertEqual(len(evidence['inner_phases']), 1)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(adb), 1)
+
+    def test_visible_control_validation_is_unchanged_and_timed(self):
+        _, error, evidence, calls, adb = self.run_observation(include_pause=False)
+        self.assertIn('Live Pause control missing', str(error))
+        self.assertEqual(evidence['inner_phases'][2]['phase'], 'hud_semantic_validation')
+        self.assertEqual(evidence['inner_phases'][2]['error_type'], 'AssertionError')
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(len(adb), 1)
+
+    def test_late_force_stop_still_fails_the_original_total_deadline(self):
+        _, error, evidence, calls, adb = self.run_observation(rpc_delay=.4, parse_delay=.1, kill_delay=1.6)
+        self.assertIn('stale when process kill completed', str(error))
+        self.assertAlmostEqual(evidence['observation_delay_seconds'], 2.1)
+        self.assertEqual(evidence['max_age_seconds'], 2.0)
+        self.assertEqual(len(calls), 1)
+
+
+
 if __name__ == "__main__":
     unittest.main()

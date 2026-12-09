@@ -145,6 +145,18 @@ def kill_observed_foreground_run():
                    'freshness_scope': 'Before current UI hierarchy capture through completed force-stop',
                    'pre_observation': preparation}
     screenshot = None
+    observation['inner_phases'] = []
+
+    def timed_read(phase, callback):
+        item = {'phase': phase, 'started': time.monotonic()}
+        observation['inner_phases'].append(item)
+        try:
+            return callback()
+        except Exception as error:
+            item['error_type'] = type(error).__name__
+            raise
+        finally:
+            item['finished'] = time.monotonic()
 
     def assert_visible(node):
         bounds = list(map(int, re.findall(r'-?\d+', node.get('bounds', ''))))
@@ -170,8 +182,8 @@ def kill_observed_foreground_run():
             if node is target:
                 return depth
             return max((node_depth(child, target, depth + 1) for child in node), default=-1)
-        # Only descend far enough to include the already-identified HUD and
-        # controls. Animated scenery below them is not part of this observation.
+        # Request XML deep enough for the already-identified HUD and controls.
+        # The pinned server's NAF checks can still traverse below this depth.
         hud_depth = max(node_depth(last_root, node) for node in timers + reference_controls)
         observation['hierarchy_max_depth'] = hud_depth
         # Read back the zero-idle/selector waits set at connection time. The
@@ -201,22 +213,26 @@ def kill_observed_foreground_run():
         # A single fresh hierarchy observes timer and Pause together; package,
         # visibility, and the same two-second kill deadline remain mandatory.
         def live_snapshot():
-            # Keep the same hierarchy mode used by the preceding observations.
-            # Toggling accessibility compression here refreshes Android's service
-            # and traverses animated nonessential nodes inside the strict deadline.
-            # The active window is also a stronger foreground check than
-            # traversing unrelated status-bar/background window roots.
-            current = ET.fromstring(device.dump_hierarchy(
+            # Preserve the same public hierarchy call and compression semantics.
+            # Jar 0.4.0 still reapplies service info and clears the accessibility
+            # cache on each dump. The active root avoids unrelated windows.
+            # This span includes library retries, if any; it is not wire time.
+            xml = timed_read('public_hierarchy_call', lambda: device.dump_hierarchy(
                 compressed=False, max_depth=hud_depth, root_in_active=True))
-            nodes = [n for n in current.iter('node') if n.get('package') == PACKAGE]
-            timers = [n for n in nodes if n.get('class') == 'android.widget.TextView'
-                      and re.fullmatch(r'\d+s', n.get('text', ''))]
-            controls = [n for n in nodes if n.get('content-desc') == 'Pause run']
-            assert len({n.get('text') for n in timers}) == 1, 'Live HUD timer missing or ambiguous'
-            assert controls, 'Live Pause control missing'
-            for node in timers + controls:
-                assert_visible(node)
-            return {'timer': timers[0].get('text'), 'pause': True}
+            current = timed_read('xml_parse', lambda: ET.fromstring(xml))
+
+            def validate():
+                nodes = [n for n in current.iter('node') if n.get('package') == PACKAGE]
+                timers = [n for n in nodes if n.get('class') == 'android.widget.TextView'
+                          and re.fullmatch(r'\d+s', n.get('text', ''))]
+                controls = [n for n in nodes if n.get('content-desc') == 'Pause run']
+                assert len({n.get('text') for n in timers}) == 1, 'Live HUD timer missing or ambiguous'
+                assert controls, 'Live Pause control missing'
+                for node in timers + controls:
+                    assert_visible(node)
+                return {'timer': timers[0].get('text'), 'pause': True}
+
+            return timed_read('hud_semantic_validation', validate)
 
         preparation['finished'] = time.monotonic()
         observation['status'] = 'sampling'
