@@ -52,7 +52,12 @@
     "@expo/cli": {
       ".": "57.0.35",
       "zod": "4.6.7"
-    }
+    },
+    "cross-spawn@^7": "7.1.1",
+    "glob@^14": "14.0.8",
+    "minimatch@>=10 <12": "11.0.10",
+    "terser@^5": "5.51.3",
+    "ws@^7": "7.5.14"
   },
   "scripts": {
     "postinstall": "node scripts/patch-uri-decoder.mjs && node scripts/patch-devtools-validation.mjs",
