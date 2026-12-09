@@ -162,6 +162,18 @@ export function createExpeditionStore(storage:StorageAdapter) {
       gateDeparture=result.reply.open==='map';
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
+    saveLatchfordPosition:(position:HubPosition)=>{
+      const p=snapshot.profile,world=p.world??freshWorld();
+      if(!snapshot.ready||snapshot.error||p.checkpoint||world.at!=='latchford'||world.journey||!latchfordPositionAllowed(position))return Promise.resolve();
+      const local=normalizeLatchford(world.settlements?.latchford),room=latchfordRoomAt(position);
+      const next=normalizeLatchford({...local,position,visitedRooms:room?[...local.visitedRooms,room]:local.visitedRooms});
+      snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,latchford:next}}}};return persist();},
+    interactLatchford:(station:LatchfordStation,position:HubPosition):LatchfordReply=>{
+      const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford);
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||world.at!=='latchford'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
+      const result=latchfordInteraction(p,station,position);
+      if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
+      return result.reply;},
     finish:(run:Expedition)=>{if(!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
     preferences:(settings:Partial<ExpeditionProfile['settings']>)=>{if(!snapshot.ready)return Promise.resolve();snapshot={...snapshot,profile:{...snapshot.profile,settings:{...snapshot.profile.settings,...settings}}};return persist();},
     buy:(id:MetaUpgrade)=>{if(!snapshot.ready||snapshot.error)return Promise.resolve(false);
@@ -215,7 +227,7 @@ export const WORLD_ROUTES=[
 export type RouteId=typeof WORLD_ROUTES[number]['id'];
 export type WorldRoute=typeof WORLD_ROUTES[number];
 export type Journey={runId:string;routeId:RouteId;from:PlaceId;to:PlaceId};
-export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress};
+export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress;settlements?:{latchford?:LatchfordProgress}};
 export const WORLD_START:PlaceId='burrow';
 export const freshWorld=():WorldProgress=>({version:1,at:WORLD_START,visited:[WORLD_START],completed:[],gameDays:0,journey:null});
 export const routeById=(id:unknown)=>WORLD_ROUTES.find(route=>route.id===id);
@@ -237,7 +249,7 @@ export function normalizeWorld(input:unknown,checkpointId?:string):WorldProgress
  const j=raw.journey,route=routeById(j?.routeId);
  const journey:Journey|null=j&&typeof j.runId==='string'&&j.runId===checkpointId&&j.runId.length<=100&&route?.playable&&j.from===at&&j.to===destination(at,route)
    ?{runId:j.runId,routeId:route.id,from:at,to:j.to}:null;
- return {version:1,at,visited,completed,gameDays,journey,...(raw.hub?{hub:normalizeHub(raw.hub)}:{})};
+ return {version:1,at,visited,completed,gameDays,journey,...(raw.hub?{hub:normalizeHub(raw.hub)}:{}),...(raw.settlements?.latchford?{settlements:{latchford:normalizeLatchford(raw.settlements.latchford)}}:{})};
 }
 export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string):WorldProgress|null {
  const route=routeById(routeId);
@@ -252,7 +264,8 @@ export function finishJourney(world:WorldProgress,runId:string,won:boolean):Worl
  if(!won)return {...world,journey:null};
  return {...world,at:j.to,visited:[...new Set([...world.visited,j.to])],
    completed:[...new Set([...world.completed,j.routeId])],gameDays:Math.min(1000000,world.gameDays+route.days),journey:null,
-   ...(j.to==='burrow'?{hub:{...normalizeHub(world.hub),position:[288,0,0] as HubPosition}}:{})};
+   ...(j.to==='burrow'?{hub:{...normalizeHub(world.hub),position:[288,0,0] as HubPosition}}:{}),
+   ...(j.to==='latchford'?{settlements:{...world.settlements,latchford:normalizeLatchford(world.settlements?.latchford)}}:{})};
 }
 /** Salt the deterministic board generator with the selected journey. */
 export function travelSeed(seed:number,id:RouteId):number {
@@ -320,4 +333,70 @@ export function hubInteraction(profile:ExpeditionProfile,station:HubStation,posi
   case 'gate':message='Choose a registered journey. The closed gate does not create an uncharted path.';open='map';break;
  }
  return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,hub:next}},reply:{message,stage:next.stage,terraceErrand:next.terraceErrand,...(open?{open}:{})}};
+}
+
+/** Latchford arrival state uses local metres above its own +12 m datum.
+ * Exact footprint/wall boxes below are derived from Blueprint_Data 3.0.0
+ * SHA fba915b1c13a56caee9b065779ce8446797eb5b8648a18248e6895c08b4c6df8.
+ * A cross-runtime contract test compares them to the full source subset.
+ * The spawn and movable task notices are gameplay staging, not new canon.
+ */
+export const LATCHFORD_SPAWN:HubPosition=[-120,-11,0];
+export const LATCHFORD_ROOMS=['Passage','Shelter west','Shelter east','Dry store','Guide/wash'] as const;
+export type LatchfordRoom=typeof LATCHFORD_ROOMS[number];
+export const LATCHFORD_POINTS={
+ arrival:{at:[-120,-5.2,0] as HubPosition,room:'Passage' as LatchfordRoom},
+ list:{at:[-126,-3,0] as HubPosition,room:'Shelter west' as LatchfordRoom},
+ guide:{at:[-114,5,0] as HubPosition,room:'Guide/wash' as LatchfordRoom},
+ dispatch:{at:[-120,5.2,0] as HubPosition,room:'Passage' as LatchfordRoom},
+};
+export type LatchfordStation=keyof typeof LATCHFORD_POINTS;
+export type LatchfordProgress={position:HubPosition;space:'civic'|'accord';floor:0;stage:0|1|2|3|4;visited:LatchfordStation[];visitedRooms:LatchfordRoom[]};
+export type LatchfordReply={message:string;stage:LatchfordProgress['stage'];open?:'map'};
+// Movable staged props, separately identified from the measured wall boxes.
+// The scene/layout contract verifies these exact solids before packaging.
+export const LATCHFORD_FURNITURE_BOXES:readonly (readonly number[])[]=[[-128.3,6.5,2.3,1.2],[-125.5,6.5,2.5,1.2],[-111.1,6.2,1.1,1.5]];
+export const LATCHFORD_COLLISION_BOXES:readonly (readonly number[])[]=[[-705,-140,30,20],[-405,-560,30,20],[195,-560,30,20],[495,-140,30,20],[195,280,30,20],[-405,280,30,20],[-635,-140,30,20],[-335,-560,30,20],[265,-560,30,20],[565,-140,30,20],[265,280,30,20],[-335,280,30,20],[-565,-140,30,20],[-265,-560,30,20],[335,-560,30,20],[635,-140,30,20],[335,280,30,20],[-265,280,30,20],[-495,-140,30,20],[-195,-560,30,20],[405,-560,30,20],[705,-140,30,20],[405,280,30,20],[-195,280,30,20],[-705,-70,30,20],[-405,-490,30,20],[195,-490,30,20],[495,-70,30,20],[195,350,30,20],[-405,350,30,20],[-635,-70,30,20],[-335,-490,30,20],[265,-490,30,20],[565,-70,30,20],[265,350,30,20],[-335,350,30,20],[-565,-70,30,20],[-265,-490,30,20],[335,-490,30,20],[635,-70,30,20],[0,0,24,20],[120,0,24,18],[-250,100,20,16],[-150,100,22,16],[-50,100,24,18],[50,100,24,20],[150,100,30,18],[250,100,36,24],[-130,0,0.25,16],[-122,-5.8,0.25,4.4],[-122,1,0.25,6.800000000000001],[-122,6.800000000000001,0.25,2.4000000000000004],[-125.6,-8,8.8,0.25],[-114.4,-8,8.8,0.25],[-126,2,8,0.25],[-114,2,8,0.25],[-118,-5.8,0.25,4.4],[-118,1,0.25,6.800000000000001],[-118,6.800000000000001,0.25,2.4000000000000004],[-110,0,0.25,16],[-125.45,8,9.1,0.25],[-114.55,8,9.1,0.25]];
+export function latchfordPositionAllowed(position:unknown):position is HubPosition {
+ if(!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite))return false;
+ const [x,n,h]=position,r=.37;
+ if(h!==0||x< -810+r||x>810-r||n< -640+r||n>640-r)return false;
+ const overlaps=([cx,cn,w,d]:readonly number[])=>Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<r-1e-8;
+ return !LATCHFORD_COLLISION_BOXES.some(overlaps)&&!LATCHFORD_FURNITURE_BOXES.some(overlaps);
+}
+export function latchfordRoomAt(position:HubPosition):LatchfordRoom|null {
+ const [x,n,h]=position;if(h!==0||x< -130||x>= -110||n< -8||n>=8)return null;
+ if(x>= -122&&x< -118)return 'Passage';
+ return x< -122?(n<2?'Shelter west':'Dry store'):(n<2?'Shelter east':'Guide/wash');
+}
+export function normalizeLatchford(input:unknown):LatchfordProgress {
+ const raw=input&&typeof input==='object'?input as Partial<LatchfordProgress>:{};
+ const p=latchfordPositionAllowed(raw.position)?raw.position:LATCHFORD_SPAWN,position:HubPosition=[...p];
+ const room=latchfordRoomAt(position),stage=([0,1,2,3,4].includes(raw.stage??-1)?raw.stage:0) as LatchfordProgress['stage'];
+ const visited=[...new Set(Array.isArray(raw.visited)?raw.visited.filter((id):id is LatchfordStation=>typeof id==='string'&&Object.prototype.hasOwnProperty.call(LATCHFORD_POINTS,id)):[])];
+ const visitedRooms=[...new Set(Array.isArray(raw.visitedRooms)?raw.visitedRooms.filter((id):id is LatchfordRoom=>(LATCHFORD_ROOMS as readonly unknown[]).includes(id)):[])];
+ return {position,space:room?'accord':'civic',floor:0,stage,visited,visitedRooms};
+}
+export function latchfordInteraction(profile:ExpeditionProfile,station:LatchfordStation,position:HubPosition):{profile:ExpeditionProfile;reply:LatchfordReply}{
+ const world=profile.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford),point=LATCHFORD_POINTS[station];
+ const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
+ if(world.at!=='latchford'||world.journey||profile.checkpoint||!Object.prototype.hasOwnProperty.call(LATCHFORD_POINTS,station))return deny('Finish the current journey before exploring Latchford.');
+ // Each task station occupies one convex measured room. Requiring that room
+ // prevents talking through its walls, even when a nearby doorway is open.
+ if(!latchfordPositionAllowed(position)||latchfordRoomAt(position)!==point.room||Math.hypot(position[0]-point.at[0],position[1]-point.at[1])>2.45)return deny('Enter the indicated room and move closer to interact.');
+ const next=normalizeLatchford({...local,position,visited:[...local.visited,station],visitedRooms:[...local.visitedRooms,point.room]});
+ let message='',reward=0,open:LatchfordReply['open'];
+ if(station==='arrival'){
+  if(next.stage===0){next.stage=1;message='ARRIVAL ROUND: Check the traveler list in the west shelter, then collect the road briefing in Guide/wash. Passenger and goods records are kept separately.';}
+  else if(next.stage===3){next.stage=4;reward=10;message='ARRIVAL RECORDED. The traveler list and road briefing are checked. Earned 10 gameplay coins. Registered departures are posted in the north passage.';}
+  else if(next.stage===4)message='Your arrival round is already recorded. The Accord refuge is open; choose your next registered journey when ready.';
+  else message='Your arrival round is in progress. Follow the gold marker to the next public notice.';
+ }else if(station==='list'){
+  if(next.stage===1){next.stage=2;message='TRAVELER LIST CHECKED. People and cargo have separate records. Collect the current road briefing from Guide/wash, through the north passage doorway.';}
+  else message=next.stage===0?'The arrival desk can start an optional check-in round.':'The traveler list is checked. Continue with your current objective.';
+ }else if(station==='guide'){
+  if(next.stage===2){next.stage=3;message='ROAD BRIEFING COLLECTED. Reedbank’s lower river branch can close in flood season; the high route is assessed separately. Take the checked briefing back to the arrival desk.';}
+  else message=next.stage===0?'Register at the arrival desk for an optional arrival round.':'Keep the road briefing with the traveler record. Only registered connections appear on the world map.';
+ }else{message='Choose a registered journey from Latchford. Road access and onward route conditions remain separate decisions.';open='map';}
+ return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,settlements:{...world.settlements,latchford:next}}},reply:{message,stage:next.stage,...(open?{open}:{})}};
 }

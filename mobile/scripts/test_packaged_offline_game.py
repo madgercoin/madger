@@ -69,6 +69,16 @@ class PackagedOfflineGameTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'hash mismatch'):
             self.verify(self.fixture(change=change))
 
+    def test_partial_latchford_export_fails_even_with_consistent_manifest(self):
+        for name in ('blackroot/canon/latchford-3.0.json',
+                     'blackroot/latchford-layout.mjs', 'blackroot/latchford-scene.mjs'):
+            with self.subTest(resource=name):
+                def remove(manifest, files):
+                    del files[name]
+                    manifest['files'] = [item for item in manifest['files'] if item['path'] != name]
+                with self.assertRaisesRegex(ValueError, 'Missing required 3D settlement'):
+                    self.verify(self.fixture(manifest_change=remove))
+
     def test_missing_or_extra_packaged_file_fails(self):
         with self.assertRaisesRegex(ValueError, 'inventory differs'):
             self.verify(self.fixture(change=lambda files: files.pop('blackroot/hub-layout.mjs')))

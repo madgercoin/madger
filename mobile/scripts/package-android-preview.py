@@ -17,6 +17,8 @@ sdk_tool_command = run_path(str(Path(__file__).with_name('android_build_tools.py
 OFFLINE_PREFIX = 'assets/expedition/'
 HUB_FILES = {
     'expedition.html', 'blackroot/hub-layout.mjs', 'blackroot/hub-scene.mjs',
+    'blackroot/canon/latchford-3.0.json',
+    'blackroot/latchford-layout.mjs', 'blackroot/latchford-scene.mjs',
     'blackroot/renderer.mjs', 'blackroot/madger-hero.mjs', 'blackroot/forest.pack',
     'blackroot/vendor/build/three.module.js',
     'blackroot/vendor/examples/jsm/loaders/GLTFLoader.js',
