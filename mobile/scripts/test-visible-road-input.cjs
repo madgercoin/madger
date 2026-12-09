@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {parseHud,parseRoadCue,validateObservation,createRoadPlanner,confirmInput,validateArrival,observeWithDeadline}=require('./visible-road-input.cjs');
+const {parseHud,parseRoadCue,validateObservation,createRoadPlanner,confirmInput,confirmedInputDeliverySeconds,validateArrival,observeWithDeadline}=require('./visible-road-input.cjs');
 
 // These are observer-contract fixtures, not a substitute for a real browser win.
 const observation=(extra={})=>({runId:'one-observed-run',mode:'running',focused:true,hidden:false,
@@ -79,7 +79,25 @@ test('planner never derives pace from an old paused interval',()=>{
 test('planner accounts for old displayed metres and actual measured input latency',()=>{
  const planner=createRoadPlanner();planner.decide(sample(1000,50,30));
  const plan=planner.decide(sample(1500,60,20,{at:1700,receivedAt:2700,roundTripMs:50}),{inputSeconds:.6});
- assert.equal(plan.speed,20);assert.equal(plan.remainingAdjusted,14.5);assert.equal(plan.leadSeconds,1);
+ assert.equal(plan.speed,20);assert.equal(plan.remainingAdjusted,15.5);assert.equal(plan.leadSeconds,1);
+ assert.equal(plan.decisionHudAgeMs,200);
+ assert.equal(plan.before.hudAgeMs,250,'The full transport freshness bound remains unchanged');
+});
+test('road timing counts host handling age but does not count a pre-read RPC wait as future motion',()=>{
+ const planner=createRoadPlanner();planner.decide(sample(1000,50,30));
+ const plan=planner.decide(sample(1500,60,20,{at:1700,receivedAt:2700,roundTripMs:50}),{inputSeconds:.6,hostNow:2750});
+ assert.equal(plan.decisionHudAgeMs,250);assert.equal(plan.remainingAdjusted,14.5);
+ assert.equal(plan.before.hudAgeMs,300,'The stricter transport-inclusive validation still runs');
+});
+test('the observed CI244 gap cue waits instead of jumping early from whole keypress latency',()=>{
+ const planner=createRoadPlanner();
+ planner.decide(sample(216468.3,487,18));
+ planner.decide(sample(217006.6,493,12));
+ const observed=sample(217012.2,494,11,{at:217128.1,receivedAt:217786.26,roundTripMs:79.684});
+ assert.equal(planner.decide(observed,{inputSeconds:.1517}),null,
+  '11m is still outside the action window with the measured read-to-keydown latency');
+ const plan=planner.decide(sample(217300,497,8,{at:217400,receivedAt:218050,roundTripMs:80}),{inputSeconds:.1517});
+ assert.equal(plan.control,'JUMP','A later, fresh visible approach must still produce the real control');
 });
 test('burrow uses the observed burrow warning and its shorter physical lead',()=>{
  const planner=createRoadPlanner();
@@ -155,6 +173,47 @@ test('input confirmation rejects wrong-run, loss, pause, backwards progress and 
 });
 test('an already airborne HUD cannot establish a newly commanded jump',()=>{
  assert.equal(confirmInput(observation({hud:{distance:50,lane:0,action:'jumping',route:'main',score:100}}),response(),'JUMP',[receipt()]),false);
+});
+test('confirmed input latency ends at the trusted keydown, never the later keyup',()=>{
+ assert.equal(confirmedInputDeliverySeconds(observation(),response(),'JUMP',[
+  receipt(),receipt({sequence:2,type:'keyup',prevented:false,at:1070}),
+ ]),.01);
+});
+test('known host handling is removed from calibration before the current handling is added once',()=>{
+ assert.equal(confirmedInputDeliverySeconds(observation(),response(),'JUMP',[receipt({at:1050})],2030),.02);
+});
+test('input calibration ignores a malformed earlier receipt sequence',()=>{
+ assert.equal(confirmedInputDeliverySeconds(observation(),response(),'JUMP',[
+  receipt({sequence:1.5,at:1001}),receipt({sequence:2,at:1010}),
+ ]),.01);
+});
+for(const sentAt of [NaN,Infinity,1999,2020])test('impossible host input timestamp is rejected: '+sentAt,()=>{
+ assert.throws(()=>confirmedInputDeliverySeconds(observation(),response(),'JUMP',[receipt()],sentAt),/handling timestamps/);
+});
+test('CI244 input calibration uses the observed 124.3ms delivery, not the 252.5ms press duration',()=>{
+ const before=observation({at:217128.1,hudAt:217012.2,drawAt:217012.2,receivedAt:217786.26,roundTripMs:79.684});
+ const after=response({at:217514.3,hudAt:217513.1,drawAt:217513.1,receivedAt:218172.46,roundTripMs:133.851});
+ const actual=confirmedInputDeliverySeconds(before,after,'JUMP',[
+  receipt({at:217252.4}),receipt({sequence:2,type:'keyup',prevented:false,at:217382.7}),
+ ]);
+ assert(Math.abs(actual-.1243)<1e-10);
+});
+for(const [label,events] of [
+ ['untrusted key',[receipt({trusted:false})]],['unhandled key',[receipt({prevented:false})]],
+ ['repeated key',[receipt({repeat:true})]],['keyup only',[receipt({type:'keyup'})]],
+ ['wrong key',[receipt({code:'ArrowDown'})]],['old sequence',[receipt({sequence:0})]],
+])test('input latency cannot be learned from '+label,()=>{
+ assert.equal(confirmedInputDeliverySeconds(observation(),response(),'JUMP',events),null);
+});
+test('input timing retains wrong-run, lost, paused, stale and missing visible-response guards',()=>{
+ for(const after of [response({runId:'other'}),response({mode:'lost'}),response({mode:'paused'}),response({at:4000})]){
+  assert.throws(()=>confirmedInputDeliverySeconds(observation(),after,'JUMP',[receipt()]));
+ }
+ assert.equal(confirmedInputDeliverySeconds(observation(),response({hudVersion:10}),'JUMP',[receipt()]),null);
+});
+test('a trusted but over-two-second delivery cannot calibrate later actions',()=>{
+ const after=response({at:3101,hudAt:3101,drawAt:3101,receivedAt:4101});
+ assert.throws(()=>confirmedInputDeliverySeconds(observation(),after,'JUMP',[receipt({at:3101})]),/two-second observation window/);
 });
 
 const arrival=(extra={})=>({result:{id:'one-observed-run',won:true,distance:1080,score:2000},checkpointId:null,journey:null,

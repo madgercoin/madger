@@ -81,11 +81,17 @@ function createRoadPlanner(){
    if(closing.length)speed=closing[Math.floor(closing.length/2)];
    if(!speed||hud.action!=='running'||responses.some(response=>response.key===key&&Math.abs(response.row-row)<=4))return null;
    assert(finite(inputSeconds)&&inputSeconds>=0&&inputSeconds<=2,'Invalid measured input latency');
-   const remaining=cue.remaining-.5-speed*current.hudAgeMs/1000;
+   // Input timing measures browser-read-to-keydown delivery with the known
+   // host handling interval removed; add current host handling exactly once.
+   // Full RPC round trip remains a conservative freshness bound, not elapsed
+   // motion after the browser read. Counting it again, and timing keyup,
+   // caused early jumps on the software-rendered run.
+   const decisionHudAgeMs=current.at-current.hudAt+hostNow-current.receivedAt;
+   const remaining=cue.remaining-.5-speed*decisionHudAgeMs/1000;
    const leadSeconds=(cue.control==='BURROW'?.3:.4)+inputSeconds;
    if(remaining>speed*leadSeconds)return null;
    assert(remaining>.5,'Missed visible road response window: '+cue.text);
-   return {...cue,key,row,runId,speed,remainingAdjusted:remaining,inputSeconds,leadSeconds,before:current};
+   return {...cue,key,row,runId,speed,remainingAdjusted:remaining,inputSeconds,leadSeconds,decisionHudAgeMs,before:current};
   },
   dispatched(plan){
    assert(plan.runId===runId,'Input plan belongs to another journey');
@@ -110,6 +116,19 @@ function confirmInput(before,after,control,receipts){
  if(after.hudVersion<=before.hudVersion||after.hudAt<receipt.at||after.drawAt<receipt.at)return false;
  if(control==='LEFT'||control==='RIGHT')return after.hud.lane===Math.max(-1,Math.min(1,before.hud.lane+(control==='LEFT'?-1:1)));
  return before.hud.action==='running'&&after.hud.action===(control==='JUMP'?'jumping':'burrowing');
+}
+
+function confirmedInputDeliverySeconds(before,after,control,receipts,inputStartedAt=before.receivedAt){
+ if(!confirmInput(before,after,control,receipts))return null;
+ const receipt=receipts.find(event=>Number.isSafeInteger(event.sequence)&&event.sequence>before.inputSequence&&event.type==='keydown'&&
+  event.code===KEYS[control]&&event.trusted&&event.prevented&&!event.repeat);
+ // Both endpoints are on the same browser monotonic clock. A completed
+ // keyboard.press also waits for keyup, which does not start this action.
+ const readToKeyMs=receipt.at-before.at,hostHandlingMs=inputStartedAt-before.receivedAt;
+ assert(finite(readToKeyMs)&&readToKeyMs>=0&&readToKeyMs<=2000,'Confirmed input delivery exceeded the two-second observation window');
+ assert(finite(inputStartedAt)&&hostHandlingMs>=0&&hostHandlingMs<=readToKeyMs,
+  'Input handling timestamps do not fit the observed browser delivery');
+ return (readToKeyMs-hostHandlingMs)/1000;
 }
 
 function validateArrival(identity,runId){
@@ -181,4 +200,4 @@ async function installJourneyObserver(page){
  });
 }
 
-module.exports={KEYS,parseHud,parseRoadCue,validateObservation,createRoadPlanner,confirmInput,validateArrival,installJourneyObserver,observeWithDeadline};
+module.exports={KEYS,parseHud,parseRoadCue,validateObservation,createRoadPlanner,confirmInput,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver,observeWithDeadline};

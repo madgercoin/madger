@@ -14,7 +14,7 @@ const {performance}=require('node:perf_hooks');
 const {chromium}=require('playwright');
 const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
 const {boundedDiagnostic}=require('./hub-input-observation.cjs');
-const {KEYS,parseHud,validateObservation,createRoadPlanner,confirmInput,validateArrival,installJourneyObserver,observeWithDeadline}=require('./visible-road-input.cjs');
+const {KEYS,parseHud,validateObservation,createRoadPlanner,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver,observeWithDeadline}=require('./visible-road-input.cjs');
 
 const dist=path.resolve(__dirname,'../dist');
 const out=path.resolve(process.env.MADGER_JOURNEY_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/world-journey'));
@@ -106,12 +106,15 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    assert(before.buttons.some(button=>button.label===control&&button.enabled),'Required visible control is disabled: '+control);
    const action={control,warning,before:brief(before),proof:'Trusted key delivery and a subsequent visible HUD action; browser observer does not expose native jumpAt'};
    report.inputs.push(action); // Retain attempted input even if response fails.
-   const began=performance.now();await page.keyboard.press(KEYS[control]);
-   action.inputDurationMs=performance.now()-began;inputs.push(action.inputDurationMs/1000);
+   const began=performance.now();action.inputStartedAt=began;action.hostInputHandlingMs=began-before.receivedAt;
+   await page.keyboard.press(KEYS[control]);
+   action.inputDurationMs=performance.now()-began;
    const deadline=performance.now()+2000;
    while(performance.now()<deadline){
     const current=await sample(),receipts=current.inputs.filter(event=>event.sequence>before.inputSequence);
-    if(confirmInput(before,current,control,receipts)){
+    const deliverySeconds=confirmedInputDeliverySeconds(before,current,control,receipts,began);
+    if(deliverySeconds!==null){
+     action.deliverySeconds=deliverySeconds;inputs.push(deliverySeconds);
      action.after=brief(current);action.receipts=receipts;record();return current;
     }
     await page.waitForTimeout(20);
@@ -170,7 +173,7 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
     assert(current.hint,'The running road warning region is not visible to the observer');
     const plan=planner.decide(current,{inputSeconds:median(inputs.slice(-3)),hostNow:performance.now()});
     if(plan){planner.dispatched(plan);await sendInput(plan.control,current,{name:plan.name,text:plan.text,rowEstimate:plan.row,speed:plan.speed,
-     remainingAdjusted:plan.remainingAdjusted,inputSeconds:plan.inputSeconds,leadSeconds:plan.leadSeconds});}
+     remainingAdjusted:plan.remainingAdjusted,inputSeconds:plan.inputSeconds,leadSeconds:plan.leadSeconds,decisionHudAgeMs:plan.decisionHudAgeMs});}
     else await page.waitForTimeout(40);
    }else if(['chamber','upgrade','fork'].includes(current.mode)){
     let label=current.mode==='chamber'?'Take survival supplies':current.mode==='upgrade'?'Reinforced shield. Two blocked hits and longer protection. Gaps still require a jump.':null;
