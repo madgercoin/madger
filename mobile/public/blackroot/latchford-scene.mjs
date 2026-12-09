@@ -80,6 +80,65 @@ export function createLatchfordStaticCulling(meshes){
   dispose(){if(dead)return;dead=true;entries.length=0;},
  };
 }
+/** Reveal only upper walls between the current camera and Madger's body.
+ * Bounds come from the same measured segments as the unchanged render meshes.
+ * Three body-height sight segments and a small lateral silhouette margin avoid
+ * hiding the head while leaving the feet behind a wall. Far/side walls retain
+ * their volume; no ray continues beyond the player into the rest of the house. */
+export function createLatchfordCutaway(layout,upper,roof){
+ if(upper.length!==layout.wallSegments.length)throw Error('Latchford cutaway wall ownership mismatch.');
+ const walls=layout.wallSegments.map((wall,i)=>{
+  const [x,n,w,d]=wall.box,pad=.6;
+  return {mesh:upper[i],axis:wall.orientation==='V'?0:2,plane:wall.orientation==='V'?x:-n,bounds:[x-w/2-pad,.72,-n-d/2-pad,x+w/2+pad,wall.height,-n+d/2+pad]};
+ });
+ const doors=layout.doors.filter(door=>door.building===layout.accord.id);
+ const eye=[0,0,0],body=[0,0,0],bodyHeights=[.85,1.5,2.15];let ready=false;
+ const intersects=bounds=>{
+  let lo=0,hi=1;
+  for(let axis=0;axis<3;axis++){
+   const delta=body[axis]-eye[axis];
+   if(Math.abs(delta)<1e-9){if(eye[axis]<bounds[axis]||eye[axis]>bounds[axis+3])return false;continue;}
+   let a=(bounds[axis]-eye[axis])/delta,b=(bounds[axis+3]-eye[axis])/delta;
+   if(a>b){const swap=a;a=b;b=swap;}lo=Math.max(lo,a);hi=Math.min(hi,b);if(lo>hi)return false;
+  }
+  return hi>=0&&lo<1-1e-7;
+ };
+ const approach=state=>{
+  if(layout.spaceAt(state.x,state.n)==='accord')return 1;
+  let reveal=0;
+  for(const door of doors){
+   const [x,n]=door.center_m,vertical=door.side==='W'||door.side==='E';
+   const offset=Math.abs(vertical?state.n-n:state.x-x);
+   const outward=door.side==='S'?n-state.n:door.side==='N'?state.n-n:door.side==='W'?x-state.x:state.x-x;
+   if(outward<0||outward>=2)continue;
+   reveal=Math.max(reveal,(1-outward/2)*clamp((door.width_m/2+.6-offset)/.6,0,1));
+  }
+  return reveal;
+ };
+ return {
+  update(camera,state,seconds){
+   const p=camera?.position;
+   if(!p||![p.x,p.y,p.z,state?.x,state?.n,seconds].every(Number.isFinite)||seconds<0)return false;
+   eye[0]=p.x;eye[1]=p.y;eye[2]=p.z;body[0]=state.x;body[2]=-state.n;
+   // Initialize before the first draw, including cold interior reentry. Later
+   // zero-time/lifecycle frames retain the last opacity instead of snapping.
+   const alpha=ready?1-Math.exp(-Math.min(seconds,.1)*8):1,reveal=approach(state);ready=true;
+   const roofOpacity=roof.material.opacity+(1-reveal-roof.material.opacity)*alpha;
+   roof.material.opacity=roofOpacity;roof.visible=roofOpacity>=.005;roof.material.depthWrite=roofOpacity>=.995;
+   for(const {mesh,axis,plane,bounds} of walls){
+    // Silhouette padding must not pull a far wall across the finite endpoint
+    // when Madger stands near it. The measured plane must face the camera.
+    const cameraSide=(plane-body[axis])*(eye[axis]-body[axis])>1e-7;
+    let blocked=false;if(reveal>0&&cameraSide)for(const height of bodyHeights){body[1]=height;if(intersects(bounds)){blocked=true;break;}}
+    const target=1-(blocked?.9*reveal:0);mesh.material.opacity+=(target-mesh.material.opacity)*alpha;
+    // Keep the existing transparent shader throughout the transition. Restoring
+    // depth writes at opacity one preserves the far walls without recompiling.
+    mesh.material.depthWrite=mesh.material.opacity>=.995;
+   }
+   return true;
+  },
+ };
+}
 function boxGeometry(w,h,d){
  const g=new T.BoxGeometry(w,h,d),uv=g.attributes.uv,s=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
  for(let i=0;i<uv.count;i++){const [a,b]=s[Math.floor(i/4)];uv.setXY(i,uv.getX(i)*a/3,uv.getY(i)*b/3);}return g;
@@ -170,7 +229,7 @@ export async function mountLatchford(host,options,signal){
   const hemi=new T.HemisphereLight('#dfedf5','#65705c',2.1),sun=new T.DirectionalLight('#ffe5b8',3.1);sun.position.set(-120,160,60);scene.add(hemi,sun);
   const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()),[ground,stone,wood]=await loadAll(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>loadLatchfordMaterialMaps(loader,n,textures,aniso)));if(dead){textures.dispose();throw Error('Latchford loading cancelled');}
   const std=p=>new T.MeshStandardMaterial(p),m={ground:std({...ground,color:'#bec2a9',roughness:1,normalScale:new T.Vector2(.55,.55)}),paving:std({...stone,color:'#c0c1b1',roughness:.95,normalScale:new T.Vector2(.3,.3)}),stone:std({...stone,color:'#b7c1c1',roughness:.92}),plaster:std({...stone,color:'#e4dcc0',roughness:.94,normalScale:new T.Vector2(.13,.13)}),wood:std({...wood,color:'#776653',roughness:.88}),floor:std({...wood,color:'#aa9981',roughness:.94}),roof:std({...wood,color:'#526d86',roughness:.85,side:T.DoubleSide}),door:std({...wood,color:'#506169',roughness:.9}),window:std({color:'#344855',emissive:'#d8b77b',emissiveIntensity:.25,roughness:.45}),cloth:std({color:'#ddd5bf',roughness:1}),water:std({color:'#74a9b1',roughness:.2,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.5,roughness:.4})};
-  const town=buildSettlement(scene,layout,m,textures);staticCulling=town.staticCulling;
+  const town=buildSettlement(scene,layout,m,textures),cutaway=createLatchfordCutaway(layout,town.upper,town.accordRoof);staticCulling=town.staticCulling;
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Latchford loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.55;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_LATCHFORD_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');
@@ -202,7 +261,7 @@ export async function mountLatchford(host,options,signal){
   const setActive=value=>{active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save();audio.ambience?.pause();}};listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',save);
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();save();options.onError('The Latchford graphics context was interrupted. Your settlement checkpoint is preserved.');dispose();});
   const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};resize=new ResizeObserver(size);resize.observe(host);size();
-  const look=new T.Vector3(state.x,1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3(),signView=new T.Vector3();camera.position.set(state.x,pitch,-state.n+zoom);let cutaway=0;updateHud();
+  const look=new T.Vector3(state.x,1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3(),signView=new T.Vector3();camera.position.set(state.x,pitch,-state.n+zoom);updateHud();
   const tick=now=>{
    if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
    const pressure=hubRenderPressure(timing,raw);if(pressure!==null){const base=pressure>100?Math.min(density,renderer.getPixelRatio()):density,next=hubRenderDensity(base,pressure);if(next!==density){density=next;size();}}
@@ -210,11 +269,11 @@ export async function mountLatchford(host,options,signal){
    if(dt>0)stepLatchford(state,{x:ix*Math.cos(orbit)-yn*Math.sin(orbit),n:ix*Math.sin(orbit)+yn*Math.cos(orbit),sprint:sprint||keys.has('shift')},dt,layout);
    const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn),room=layout.roomAt(state.x,state.n),inside=!!room;
    hero.update({id:'latchford',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);hero.root.position.set(state.x,-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,.025,-state.n);
-   const approach=inside||(Math.abs(state.x+120)<4&&Math.abs(state.n)<13),f=1-Math.exp(-Math.min(dt,.1)*6);cutaway+=(Number(approach)-cutaway)*(f||1);town.accordRoof.material.opacity=1-cutaway;town.accordRoof.visible=cutaway<.995;town.accordRoof.material.depthWrite=cutaway<.01;
-   for(const wall of town.upper){wall.material.opacity=1-cutaway*.9;wall.material.depthWrite=cutaway<.01;}
+   const f=1-Math.exp(-Math.min(dt,.1)*6);
    for(const marker of town.markers){const chosen=marker.id===latchfordObjective(stage).station;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);if(!options.calm){marker.notice.rotation.y=state.clock*.8;marker.notice.position.y=2.25+.09*Math.sin(state.clock*2);}}
    for(const sign of town.signs)sign.visible=!inside;
    const arm=inside?Math.min(zoom,6.2):zoom,height=inside?Math.max(4.2,Math.min(pitch,6)):pitch;desired.set(state.x+Math.sin(orbit)*arm,height,-state.n+Math.cos(orbit)*arm);target.set(state.x+state.vx*.15,1.3,-state.n-state.vn*.15);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
+   cutaway.update(camera,state,dt);
    // Keep the existing world labels readable without letting a close arrival
    // sign cover the whole narrow viewport and mask the doorway below it.
    camera.updateMatrixWorld();for(const sign of town.signs){if(!sign.visible)continue;signView.copy(sign.position).applyMatrix4(camera.matrixWorldInverse);const depth=Math.max(0,-signView.z),width=Math.min(sign.userData.labelWidth,2*depth*Math.tan(camera.fov*Math.PI/360)*camera.aspect*.6);sign.scale.set(width,width*96/512,1);}

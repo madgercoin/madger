@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-09 - Camera-aware Latchford interior visibility
+
+- Preserve the Accord refuge's far and side walls while fading only upper wall segments that obstruct the camera's view of Madger. Fade the existing roof at either measured doorway and indoors, with independent smooth transitions and correct first-frame cold reentry.
+- Retain all measured geometry, texture coordinates, wall collisions, doorway clearances, hero assets, static culling, graphics budgets and save behavior. Add source regressions for the production wall geometry and camera visibility; browser/native visual acceptance remains a separate gate.
+
 ## 2026-12-07 - Responsive settlement rendering and reproducible preview checks
 
 - Retain browser input receipts, lifecycle changes and an independent animation-frame observation when a hub action fails. Capture the hub command's Playwright protocol log while preserving its exact failing exit status and all five-second control checks. CI #224 still timed out inside the first right-click; the matching Headless Shell 156 Windows probe passed, so a browser-version explanation is not established.
