@@ -2,7 +2,7 @@
 
 ## Observed problem and unchanged baseline
 
-[Mobile CI245](https://github.com/madgercoin/madger/actions/runs/48230757187) retained an actual Latchford browser failure on ANGLE/Vulkan SwiftShader at 430 × 920. Its 164 consecutive settlement observations averaged **157.311 ms** between reported frames; 163 observations were already at the existing minimum pixel ratio of 0.55. The player reached the Accord Passage, but the original first-waypoint deadline expired. This establishes slow rendering during that interval and a separate input-convergence failure; it does not isolate the CPU, WebGL submission or GPU presentation cost.
+[Mobile CI245](https://github.com/madgercoin/madger/actions/runs/48230757187) retained an actual Latchford browser failure on ANGLE/Vulkan SwiftShader at 430 × 920. Its 164 consecutive settlement observations averaged **157.311 ms** in the reported raw callback interval (`frameMs`); 163 observations were already at the existing minimum pixel ratio of 0.55. The player reached the Accord Passage, but the original first-waypoint deadline expired. This establishes slow rendering during that interval and a separate input-convergence failure; it does not isolate the CPU, WebGL submission or GPU presentation cost.
 
 The retained report is `native-analysis/ci245/world/files/report.json`, SHA-256 `1911ebef26b727e0a7daf04c8a8678aa7339418cc61f2b70dcc2e6a2ac638dcb`. The independent inventory and review are `native-analysis/ci245/latchford-workload-review.{md,json,mjs}` in the development evidence workspace.
 
