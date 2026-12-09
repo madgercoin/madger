@@ -14,8 +14,19 @@ on:
       - mobile/scripts/test_android_build_tools.py
       - mobile/scripts/emulator-exit-supervisor.py
       - mobile/scripts/test_emulator_exit_supervisor.py
+      - mobile/scripts/ci244-vulkan-diagnostic.py
+      - mobile/scripts/test_ci244_vulkan_diagnostic.py
       - .github/workflows/expedition-preview-qa.yml
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Standard selected-APK QA, or the single frozen CI244 Vulkan diagnostic'
+        required: true
+        type: choice
+        default: standard
+        options:
+          - standard
+          - ci244-vulkan-diagnostic
 
 permissions:
   contents: read
@@ -23,7 +34,9 @@ permissions:
 
 jobs:
   exact-apk-smoke:
-    name: Verify and exercise the selected preview APK
+    if: github.event_name != 'workflow_dispatch' || inputs.mode != 'ci244-vulkan-diagnostic'
+    # A diagnostic's skipped job must not publish the normal acceptance name.
+    name: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'ci244-vulkan-diagnostic' && 'Standard QA not requested for CI244 diagnostic' || 'Verify and exercise the selected preview APK' }}
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -166,4 +179,114 @@ jobs:
           path: ${{ env.MADGER_ANDROID_APK }}
           compression-level: 0
           if-no-files-found: error
+          retention-days: 14
+
+  ci244-vulkan-diagnostic:
+    # This registered workflow has actual branch workflow_dispatch executions.
+    # Manual API/CLI mode only; never replace a required PR or normal QA job.
+    if: github.event_name == 'workflow_dispatch' && inputs.mode == 'ci244-vulkan-diagnostic'
+    name: CI244 Vulkan diagnostic (not native release acceptance)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    concurrency:
+      group: madger-ci244-vulkan-diagnostic
+      cancel-in-progress: false
+    env:
+      MADGER_CI244_DIAGNOSTIC: ${{ inputs.mode }}
+      MADGER_CI244_OUT: ${{ github.workspace }}/ci244-vulkan-evidence
+    steps:
+      - name: Check out the diagnostic controller
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Require explicit manual mode and verify the diagnostic contracts
+        run: |
+          python3 mobile/scripts/ci244-vulkan-diagnostic.py context
+          python3 -m unittest discover -s mobile/scripts -p 'test_ci244_vulkan_diagnostic.py' -v
+
+      - name: Check out the exact source used by CI244
+        uses: actions/checkout@v4
+        with:
+          ref: 309557393112a39392b030d46b8a8b2829f9aea5
+          path: .ci244-source
+          persist-credentials: false
+
+      - name: Retrieve the exact CI244 artifact without rebuilding
+        uses: actions/download-artifact@v4
+        with:
+          artifact-ids: 16246226522
+          run-id: 48219037556
+          github-token: ${{ github.token }}
+          path: .ci244-artifact
+          merge-multiple: true
+
+      - name: Set up Node 22 for the original offline fingerprint verifier
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java 17 for the original APK inspection tools
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up the original APK inspection tools
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;36.0.0'
+
+      - name: Verify the frozen source, signer, APK and all offline resources before input
+        run: >-
+          python3 mobile/scripts/ci244-vulkan-diagnostic.py verify
+          --source "$GITHUB_WORKSPACE/.ci244-source"
+          --artifact "$GITHUB_WORKSPACE/.ci244-artifact"
+          --out "$MADGER_CI244_OUT"
+
+      - name: Set up the same isolated native test dependencies
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ci244-qa-venv"
+          "$RUNNER_TEMP/ci244-qa-venv/bin/python" -m pip install --disable-pip-version-check 'uiautomator2==3.7.0' pillow
+
+      - name: Enable the same KVM acceleration as the control workflow
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot the control once and run the gated sequential comparison
+        # Invoke this action once: its installer otherwise downloads and rewrites
+        # SDK components again. The helper launches treatment from these bytes.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: default
+          emulator-build: 16970787
+          arch: x86_64
+          profile: pixel_6
+          cores: 2
+          avd-name: madger-ci244-control
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          pre-emulator-launch-script: >-
+            python3 "$GITHUB_WORKSPACE/mobile/scripts/ci244-vulkan-diagnostic.py" prelaunch
+            --source "$GITHUB_WORKSPACE/.ci244-source" --out "$MADGER_CI244_OUT"
+          script: >-
+            "$RUNNER_TEMP/ci244-qa-venv/bin/python" "$GITHUB_WORKSPACE/mobile/scripts/ci244-vulkan-diagnostic.py" run
+            --source "$GITHUB_WORKSPACE/.ci244-source" --out "$MADGER_CI244_OUT"
+
+      - name: Restore the original launcher and label the diagnostic outcome
+        if: always()
+        run: >-
+          python3 mobile/scripts/ci244-vulkan-diagnostic.py finalize
+          --source "$GITHUB_WORKSPACE/.ci244-source" --out "$MADGER_CI244_OUT"
+
+      - name: Preserve separate diagnostic evidence without an installer upload
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci244-vulkan-diagnostic-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ci244-vulkan-evidence/
+          if-no-files-found: warn
           retention-days: 14
