@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09 - Validated Latchford entry readiness
+
+- During new Android settlement entry, wait for a later completed draw after a fully validated first draw while pinning the app process and renderer session. Preserve normal two-frame acceptance, all source/geometry/freshness checks and the visible post-overlay draw. Retain the original failure and independent replay, plus CI248 browser/native outcomes, in docs/ci248-continuation-review.md.
+
 ## 2026-12-09 - Canonical river route checkpoint
 
 - Recover and verify the complete Journey Bible 3.4 and World Atlas 3.0 source bytes, then retain the exact Reedbank to Millmere route card and both community records for the next river increment. Preserve the 58 km outward route, two-day current/docking allowance, separate reverse assessment, and physical-arrival requirement; WAY03 remains unavailable until its gameplay and runtime acceptance are implemented.
