@@ -326,6 +326,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify strict live-HUD observation safety before emulator QA
         run: |
+          python3 -m unittest discover -s scripts -p 'test_emulator_exit_supervisor.py' -v
           python3 -m unittest discover -s scripts -p 'test_android_foreground_observation.py' -v
           python3 -m unittest discover -s scripts -p 'test_android_openways_smoke.py' -v
           python3 scripts/android-expedition-smoke.py --self-test-frame-observer
@@ -346,7 +347,8 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Smoke test the standalone APK on Android
-        uses: reactivecircus/android-emulator-runner@v2
+        # Exact v2 source inspected for the prelaunch hook and shutdown lifecycle.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
           # Official 37.3.10 stable baseline after a 37.2.13 emulator host exit.
@@ -362,6 +364,8 @@ jobs:
           # https://developer.android.com/studio/run/emulator-acceleration
           emulator-options: -no-window -gpu ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim
           working-directory: mobile
+          # Retain the real child exit/signal; arguments, GPU and image stay identical.
+          pre-emulator-launch-script: python3 "$GITHUB_WORKSPACE/mobile/scripts/emulator-exit-supervisor.py" install --sdk "$ANDROID_HOME" --out "$GITHUB_WORKSPACE/mobile/android-smoke/host-diagnostics"
           script: |
             python3 -m venv /tmp/madger-android-qa
             /tmp/madger-android-qa/bin/pip install 'uiautomator2==3.7.0' pillow
@@ -370,6 +374,9 @@ jobs:
             # The emulator action executes each script line in a fresh sh process.
             # Keep the sampler, its EXIT trap and the unmodified QA suite in one Bash invocation.
             bash -c 'set -eu; mkdir -p android-smoke/host-diagnostics; (while true; do date -u +%FT%TZ; grep -E "^(MemAvailable|MemFree|SwapFree):" /proc/meminfo || true; ps -eo comm,rss,vsz | grep -E "^(qemu-system|emulator)" || true; for metric in memory.events memory.current memory.max memory.peak; do if [ -r "/sys/fs/cgroup/$metric" ]; then printf "%s\n" "$metric"; cat "/sys/fs/cgroup/$metric" || true; fi; done; sleep 2; done) > android-smoke/host-diagnostics/live-resource-samples.txt 2>&1 & monitor_pid=$!; trap "kill $monitor_pid 2>/dev/null || true; wait $monitor_pid 2>/dev/null || true" EXIT; MADGER_ANDROID_APK="$PWD/android/app/build/outputs/apk/release/app-release.apk" MADGER_ANDROID_PACKAGE=com.madgercoin.preview MADGER_ANDROID_EVIDENCE_DIR="$PWD/android-smoke" MADGER_ANDROID_RESET=1 /tmp/madger-android-qa/bin/python scripts/android-preview-suite.py'
+      - name: Restore the inspected original emulator launcher
+        if: always()
+        run: python3 scripts/emulator-exit-supervisor.py restore --if-installed --sdk "$ANDROID_HOME" --out "$GITHUB_WORKSPACE/mobile/android-smoke/host-diagnostics"
       - name: Preserve host emulator diagnostics without process secrets
         if: always()
         continue-on-error: true

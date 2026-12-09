@@ -10,6 +10,8 @@ on:
       - mobile/scripts/verify-expedition-apk.py
       - mobile/scripts/android_build_tools.py
       - mobile/scripts/test_android_build_tools.py
+      - mobile/scripts/emulator-exit-supervisor.py
+      - mobile/scripts/test_emulator_exit_supervisor.py
       - .github/workflows/expedition-preview-qa.yml
   workflow_dispatch:
 
@@ -38,6 +40,7 @@ jobs:
           python3 mobile/scripts/test-android-quickstep-dialog.py -v
           python3 mobile/scripts/test-apk-source-manifest.py -v
           python3 -m unittest discover -s mobile/scripts -p 'test_android_build_tools.py' -v
+          python3 -m unittest discover -s mobile/scripts -p 'test_emulator_exit_supervisor.py' -v
           python3 -m unittest discover -s mobile/scripts -p 'test_android_foreground_observation.py' -v
           python3 -m unittest discover -s mobile/scripts -p 'test_android_openways_smoke.py' -v
           python3 mobile/scripts/android-expedition-smoke.py --self-test-frame-observer
@@ -84,7 +87,8 @@ jobs:
           sudo udevadm trigger --name-match=kvm
 
       - name: Run Expedition and Burrow Run native smoke tests
-        uses: reactivecircus/android-emulator-runner@v2
+        # Exact v2 source inspected for the prelaunch hook and shutdown lifecycle.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
           # Official 37.3.10 stable baseline after a 37.2.13 emulator host exit.
@@ -98,6 +102,7 @@ jobs:
           # Match Mobile CI: Vulkan-disabled runs repeatedly lost the emulator
           # during PBR loading. Keep real GLES and all strict runtime assertions.
           emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          pre-emulator-launch-script: python3 "$GITHUB_WORKSPACE/mobile/scripts/emulator-exit-supervisor.py" install --sdk "$ANDROID_HOME" --out "$GITHUB_WORKSPACE/mobile/expedition-evidence/android-preview/host-diagnostics"
           # Keep software-GPU fill rate representative of a low-density phone.
           # Pixel 6's full 1080x2400 buffer can stall SwiftShader, invoking the
           # app's intentional long-frame safety pause before controls are tested.
@@ -105,6 +110,10 @@ jobs:
             adb shell wm size 480x960
             adb shell wm density 160
             "$RUNNER_TEMP/expedition-qa-venv/bin/python" mobile/scripts/android-preview-suite.py
+
+      - name: Restore the inspected original emulator launcher
+        if: always()
+        run: python3 mobile/scripts/emulator-exit-supervisor.py restore --if-installed --sdk "$ANDROID_HOME" --out "$GITHUB_WORKSPACE/mobile/expedition-evidence/android-preview/host-diagnostics"
 
       - name: Preserve host emulator diagnostics without process secrets
         if: always()
