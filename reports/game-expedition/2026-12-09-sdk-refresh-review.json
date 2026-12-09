@@ -1,0 +1,330 @@
+{
+  "repository": "madgercoin/madger",
+  "head_sha": "9ae8c12cdf67ade89a0718b6976f081607fd01ab",
+  "workflow_run_id": 48204830161,
+  "workflow_run_number": 35,
+  "workflow_status": "success",
+  "artifact_id": 16237980985,
+  "artifact_bytes": 110955,
+  "artifact_sha256": "7745d3af2f7e5f1b1b6a7c832e9eb3596b2967fdb9a93c6ccbe41887bd030272",
+  "zip_crc": "passed",
+  "package_entry_count": 882,
+  "lock_delta_set_count": 0,
+  "lock_delta_remove_count": 0,
+  "direct_dependency_versions": {
+    "@expo/ui": {
+      "requested": "~57.0.26",
+      "resolved": "57.0.26",
+      "section": "dependencies"
+    },
+    "@expo/vector-icons": {
+      "requested": "^15.0.2",
+      "resolved": "15.1.1",
+      "section": "dependencies"
+    },
+    "@react-native-async-storage/async-storage": {
+      "requested": "2.2.0",
+      "resolved": "2.2.0",
+      "section": "dependencies"
+    },
+    "expo": {
+      "requested": "57.0.34",
+      "resolved": "57.0.34",
+      "section": "dependencies"
+    },
+    "expo-asset": {
+      "requested": "57.0.22",
+      "resolved": "57.0.22",
+      "section": "dependencies"
+    },
+    "expo-audio": {
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-clipboard": {
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "section": "dependencies"
+    },
+    "expo-constants": {
+      "requested": "57.0.25",
+      "resolved": "57.0.25",
+      "section": "dependencies"
+    },
+    "expo-device": {
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "section": "dependencies"
+    },
+    "expo-font": {
+      "requested": "~57.0.1",
+      "resolved": "57.0.4",
+      "section": "dependencies"
+    },
+    "expo-gl": {
+      "requested": "57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-glass-effect": {
+      "requested": "57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-haptics": {
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "section": "dependencies"
+    },
+    "expo-image": {
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-linear-gradient": {
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "section": "dependencies"
+    },
+    "expo-linking": {
+      "requested": "57.0.14",
+      "resolved": "57.0.14",
+      "section": "dependencies"
+    },
+    "expo-router": {
+      "requested": "57.0.32",
+      "resolved": "57.0.32",
+      "section": "dependencies"
+    },
+    "expo-splash-screen": {
+      "requested": "57.0.12",
+      "resolved": "57.0.12",
+      "section": "dependencies"
+    },
+    "expo-status-bar": {
+      "requested": "~57.0.1",
+      "resolved": "57.0.1",
+      "section": "dependencies"
+    },
+    "expo-symbols": {
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "section": "dependencies"
+    },
+    "expo-system-ui": {
+      "requested": "~57.0.4",
+      "resolved": "57.0.4",
+      "section": "dependencies"
+    },
+    "expo-video": {
+      "requested": "~57.0.5",
+      "resolved": "57.0.5",
+      "section": "dependencies"
+    },
+    "expo-web-browser": {
+      "requested": "~57.0.3",
+      "resolved": "57.0.3",
+      "section": "dependencies"
+    },
+    "react": {
+      "requested": "19.2.3",
+      "resolved": "19.2.3",
+      "section": "dependencies"
+    },
+    "react-dom": {
+      "requested": "19.2.3",
+      "resolved": "19.2.3",
+      "section": "dependencies"
+    },
+    "react-native": {
+      "requested": "0.86.3",
+      "resolved": "0.86.3",
+      "section": "dependencies"
+    },
+    "react-native-gesture-handler": {
+      "requested": "~2.32.0",
+      "resolved": "2.32.0",
+      "section": "dependencies"
+    },
+    "react-native-reanimated": {
+      "requested": "4.5.1",
+      "resolved": "4.5.1",
+      "section": "dependencies"
+    },
+    "react-native-safe-area-context": {
+      "requested": "~5.7.0",
+      "resolved": "5.7.0",
+      "section": "dependencies"
+    },
+    "react-native-screens": {
+      "requested": "~4.26.0",
+      "resolved": "4.26.2",
+      "section": "dependencies"
+    },
+    "react-native-web": {
+      "requested": "~0.21.0",
+      "resolved": "0.21.2",
+      "section": "dependencies"
+    },
+    "react-native-worklets": {
+      "requested": "0.10.1",
+      "resolved": "0.10.1",
+      "section": "dependencies"
+    },
+    "@types/react": {
+      "requested": "~19.2.2",
+      "resolved": "19.2.18",
+      "section": "devDependencies"
+    },
+    "eslint": {
+      "requested": "^9.0.0",
+      "resolved": "9.39.5",
+      "section": "devDependencies"
+    },
+    "eslint-config-expo": {
+      "requested": "~57.0.2",
+      "resolved": "57.0.2",
+      "section": "devDependencies"
+    },
+    "playwright": {
+      "requested": "1.64.1",
+      "resolved": "1.64.1",
+      "section": "devDependencies"
+    },
+    "typescript": {
+      "requested": "~6.0.3",
+      "resolved": "6.0.3",
+      "section": "devDependencies"
+    }
+  },
+  "cli": {
+    "version": "57.0.35",
+    "resolved": "https://registry.npmjs.org/@expo/cli/-/cli-57.0.35.tgz",
+    "integrity": "sha512-Vn2HjwHPMq0JSqaRm/67GbPpYzecfTZ/dz/O3ghpmPodpgqmCed7ubq8LWmtKEzVObKqeqOm5e+RbVpBste36w==",
+    "license": "MIT",
+    "dependencies": {
+      "@expo/code-signing-certificates": "^0.0.6",
+      "@expo/config": "~57.0.12",
+      "@expo/config-plugins": "~57.0.13",
+      "@expo/devcert": "^1.2.1",
+      "@expo/env": "~2.4.4",
+      "@expo/image-utils": "^0.11.7",
+      "@expo/inline-modules": "^0.1.10",
+      "@expo/json-file": "^11.0.1",
+      "@expo/log-box": "^57.0.5",
+      "@expo/metro": "~56.0.2",
+      "@expo/metro-config": "~57.0.14",
+      "@expo/metro-file-map": "^57.0.5",
+      "@expo/osascript": "^2.7.1",
+      "@expo/package-manager": "^1.13.1",
+      "@expo/plist": "^0.8.2",
+      "@expo/prebuild-config": "^57.0.21",
+      "@expo/require-utils": "^57.0.7",
+      "@expo/router-server": "^57.0.16",
+      "@expo/schema-utils": "^57.0.3",
+      "@expo/spawn-async": "^1.8.0",
+      "@expo/ws-tunnel": "^2.0.0",
+      "@expo/xcpretty": "^4.4.4",
+      "@react-native/dev-middleware": "0.86.3",
+      "accepts": "^1.3.8",
+      "agent-cli-detector": "^0.1.8",
+      "arg": "^5.0.2",
+      "bplist-creator": "0.1.0",
+      "bplist-parser": "^0.3.1",
+      "chalk": "^4.0.0",
+      "ci-info": "^3.3.0",
+      "compression": "^1.7.4",
+      "connect": "^3.7.0",
+      "debug": "^4.3.4",
+      "dnssd-advertise": "^1.1.4",
+      "expo-server": "^57.0.3",
+      "fetch-nodeshim": "^0.4.10",
+      "getenv": "^2.0.0",
+      "glob": "^14.0.3",
+      "lan-network": "^0.2.1",
+      "multitars": "^1.0.2",
+      "node-forge": "^1.3.3",
+      "npm-package-arg": "^11.0.0",
+      "ora": "^3.4.0",
+      "picomatch": "^4.0.4",
+      "pretty-format": "^29.7.0",
+      "progress": "^2.0.3",
+      "prompts": "^2.3.2",
+      "resolve-from": "^5.0.0",
+      "sandbox-cli-detector": "^0.2.0",
+      "semver": "^7.6.0",
+      "send": "^0.19.0",
+      "slugify": "^1.3.4",
+      "stacktrace-parser": "^0.1.10",
+      "structured-headers": "^0.4.1",
+      "terminal-link": "^2.1.1",
+      "toqr": "^0.1.1",
+      "wrap-ansi": "^7.0.0",
+      "ws": "^8.12.1"
+    },
+    "bin": {
+      "expo-internal": "main.js"
+    },
+    "peerDependencies": {
+      "expo": "*",
+      "expo-mcp": "*",
+      "expo-router": "*",
+      "react-native": "*"
+    },
+    "peerDependenciesMeta": {
+      "expo-mcp": {
+        "optional": true
+      },
+      "expo-router": {
+        "optional": true
+      },
+      "react-native": {
+        "optional": true
+      }
+    }
+  },
+  "verified_repository_blob_matches": [
+    {
+      "sha": "02e24c8051dbc62cdd76fc1641293f7ae655f51f",
+      "display_url": "https://github.com/madgercoin/madger/blob/9ae8c12cdf67ade89a0718b6976f081607fd01ab/mobile/package.json",
+      "length": 4369
+    },
+    {
+      "sha": "8535cf3fc7722d99ca89178a334ad50adc2eaae9",
+      "display_url": "https://github.com/madgercoin/madger/blob/9ae8c12cdf67ade89a0718b6976f081607fd01ab/mobile/package-lock.json",
+      "length": 450659
+    },
+    {
+      "sha": "84317b994a4db086b38599ce361f295a29c94be2",
+      "display_url": "https://github.com/madgercoin/madger/blob/9ae8c12cdf67ade89a0718b6976f081607fd01ab/mobile/scripts/devtools-validation-57_0_33-original/DevToolsPlugin.schema.js.txt",
+      "length": 4446
+    },
+    {
+      "sha": "521d4f6b7e32aa36044619a0eb34390af4fc2f78",
+      "display_url": "https://github.com/madgercoin/madger/blob/9ae8c12cdf67ade89a0718b6976f081607fd01ab/mobile/scripts/devtools-validation-57_0_33-original/DevToolsPluginCliExtensionResults.js.txt",
+      "length": 3310
+    }
+  ],
+  "artifact_file_sha256": {
+    "package.json": "3c971cb5878683dfdf3a037c48e4252cc6e18e877c231e927998cb9516150093",
+    "package-lock.json": "00ba05de4953df42e0dc407e4028139226e737ee5e4892ffda35b8a8737acbb8",
+    "lock-delta.json": "11ed20ab74500bccdc9be59f0fd1a2959b3da24a912ac011cb7eceb479e165c7",
+    "DevToolsPlugin.schema.js": "58eddd614cfe8cdd0f28367a868f81cf46c0422ae9fc3ca713f135fe18479e86",
+    "DevToolsPluginCliExtensionResults.js": "9f8b8b6ed922a1c4b289d36f2b1447acebe8c2dfd6263e55e610e487f16988eb"
+  },
+  "protections_reviewed": [
+    "read-only contents permission",
+    "persist-credentials false",
+    "ignore-scripts resolution and installation",
+    "exact CLI override/lock/installed version 57.0.35 and zod 4.6.7",
+    "exact pristine fixture SHA-256 guards and refusal of unknown source",
+    "idempotent recognized patched bytes only",
+    "maximum 2 environments, 64 parameters, 128 commands, 1024 output items",
+    "1 MiB pre-parse UTF-8 output bound and accumulated output cap",
+    "URI decoder exact version/source guard retains reviewed upstream 0.5.1 single-pass CommonJS backport"
+  ],
+  "dependency_update_required": false,
+  "security_patch_update_required": false,
+  "runtime_tests_performed_by_this_review": false
+}

@@ -14,6 +14,27 @@ Run all existing tests, typechecking, native WebView and browser playthrough, ac
 ## Next increment
 Extend the implemented freely navigable Burrow surface hub with measured building interiors and underground districts, retaining World Bible 2.1 geometry and the east public gate. Build unique approaches and playable interiors for Latchford and Stonewake, route-specific monsters and wildlife, civilian allies, enemy factions, rescue encounters and optional exploration. Do not invent intermediate canonical roads from schematic connections. Snow White remains a non-speaking dog in story canon; existing offensive gameplay role, Gorilla White defensive role and Madger Bot electronic support are retained. Implement remaining modes against route constraints and measured habitat blueprints.
 
+## Supplemental native settlement and transit acceptance
+
+`mobile/scripts/android-openways-smoke.py` exercises the installed Android APK through physical joystick input, native button bounds and physical map scrolling. Its separate `openways-settlement-transit` report covers the Care House → 12 m Garden Terraces → Care House provision errand, a cold restart while carrying the bundle, the one-time 12-coin reward and completed-quest recovery. It also completes the existing market → workshop → Records House supply quest, verifies the combined 30 earned coins, walks to the East Gate, begins the Latchford travel board, then pauses, cold-restores and resumes that same journey.
+
+The suite uses the existing driver's app-PID-scoped post-draw observations, two-second freshness limit, visible nonblank frame checks and native/JavaScript crash checks. It records new process and scene identities for settlement recovery and the same run identity for transit recovery. Quest or rendering state is never injected. Its scope does not establish arrival at Latchford, the Deep reference scene, Classic-game acceptance, a physical-phone result or a sustained performance verdict. The original `android-expedition-smoke.py` entrypoint still requires its complete Expedition/Deep checks; the original full and Classic suites remain separate requirements.
+
+Run on a dedicated emulator/test profile after building and verifying the exact APK (the explicit reset below clears only that test package):
+
+```sh
+MADGER_ANDROID_PACKAGE=com.madgercoin.preview \
+MADGER_ANDROID_SERIAL=emulator-5554 \
+MADGER_ANDROID_APK=/absolute/path/to/source-matched-preview.apk \
+MADGER_ANDROID_RESET=1 \
+MADGER_ANDROID_EVIDENCE_DIR=/absolute/path/to/openways-evidence \
+python mobile/scripts/android-openways-smoke.py
+```
+
+On Windows, set the same environment variables in PowerShell before invoking Python. The default evidence directory is `mobile/expedition-evidence/android-openways/<UTC timestamp>`. Exit code 0 applies only to the named supplemental scope. PNG/XML evidence, physical input receipts, logcat, recovery comparisons and the report are retained on success or failure. Scope/freshness/crash/scroll regression checks run with `python -m unittest discover -s mobile/scripts -p 'test_android_openways_smoke.py' -v`.
+
+The original native Expedition suite also preserves real gameplay between its Deep reference capture and lifecycle checks. [CI #242](https://github.com/madgercoin/madger/actions/runs/48204830245) captured Deep, paused at 376 m with a visible `BROKEN TRAIL · JUMP · 5m` warning, then resumed and lost at 379 m before Android Home arrived. Its failed recovery assertion remains a failed result. After the unchanged 353–380 m image check, the driver now continues its existing real-input hazard responses until the visible warning clears and the character is grounded, with a separate eight-second bound. It records that later checkpoint explicitly. Both lifecycle resumes require fresh same-run running progress; loss cannot satisfy a distance-only observation. The original reference-image/PBR bounds, 400 ms protection, two-second proof freshness, background pause, exact cold recovery and restored-motion checks remain required.
+
 
 ## Burrow surface simulation
 The public-circulation hub uses the Bible source coordinates and BP-00/BP-17–20 crossing and threshold constraints. All 16 landmarks remain fixed; three crossings only. Private relay, spring inspection and reserved doors are not public walkways. A local supply quest is a game prototype, not a newly dated episode: the player accepts the requisition at the market, carries it to the workshop and files the receipt at Records House. Reward and visited stations are serialized with the existing game profile. Continuous movement and collision tests are included. Building interiors, underground districts and full story scenes require later authored assets.

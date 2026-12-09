@@ -39,6 +39,7 @@ jobs:
           python3 mobile/scripts/test-apk-source-manifest.py -v
           python3 -m unittest discover -s mobile/scripts -p 'test_android_build_tools.py' -v
           python3 -m unittest discover -s mobile/scripts -p 'test_android_foreground_observation.py' -v
+          python3 -m unittest discover -s mobile/scripts -p 'test_android_openways_smoke.py' -v
           python3 mobile/scripts/android-expedition-smoke.py --self-test-frame-observer
 
       - name: Validate the selected build source

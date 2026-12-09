@@ -64,7 +64,8 @@ async function observeHubInput(page,evidence,persist,action){
      button:typeof event.button==='number'?event.button:null,
      buttons:typeof event.buttons==='number'?event.buttons:null,
      pointerId:typeof event.pointerId==='number'?event.pointerId:null,
-     pointerType:event.pointerType??null};
+     pointerType:event.pointerType??null,key:event.key??null,code:event.code??null,
+     repeat:event.repeat??null};
     // Emit each receipt now; the host saves it even if the action never returns.
     console.info(prefix+JSON.stringify(row));
    };
@@ -78,11 +79,12 @@ async function observeHubInput(page,evidence,persist,action){
     state.bindings.length=0;delete window[key];
    };
    window[key]=state;
-   for(const type of ['pointerdown','pointerup','mousedown','mouseup','auxclick','click','contextmenu'])
+   for(const type of ['pointerdown','pointerup','mousedown','mouseup','auxclick','click','contextmenu','keydown','keyup'])
     bind(window,type,event=>emit(event,'capture'),true);
    // At the end of bubbling, allow all synchronous handlers to finish before
    // reading defaultPrevented. This observes cancellation without changing it.
-   bind(window,'contextmenu',event=>queueMicrotask(()=>emit(event,'bubble')));
+   for(const type of ['contextmenu','keydown','keyup'])
+    bind(window,type,event=>queueMicrotask(()=>emit(event,'bubble')));
    for(const type of ['focus','blur'])
     bind(window,type,event=>{if(event.target===window)emit(event,'window');});
    bind(document,'visibilitychange',event=>emit(event,'document'));

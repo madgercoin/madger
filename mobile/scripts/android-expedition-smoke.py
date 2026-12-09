@@ -67,7 +67,7 @@ class Smoke:
         self.road_samples = []
         self.road_cue_samples = []
         self.road_responses = []
-        self.report = {"status": "running", "package": PACKAGE, "started_utc": STAMP,
+        self.report = {"status": "running", "scope": "expedition-full", "package": PACKAGE, "started_utc": STAMP,
                        "steps": [], "states": {}, "frames": {}, "errors": [], "automation_calls": []}
 
     def timed(self, name, call):
@@ -125,10 +125,10 @@ class Smoke:
 
     @staticmethod
     def bounds(node):
-        numbers = re.findall(r"\d+", node.get("bounds", ""))
-        if len(numbers) != 4:
+        rectangle = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
+        if not rectangle:
             return None
-        x1, y1, x2, y2 = map(int, numbers)
+        x1, y1, x2, y2 = map(int, rectangle.groups())
         return (x1, y1, x2, y2) if x2 > x1 and y2 > y1 else None
 
     def label_node(self, nodes, label, enabled=True, clickable=False):
@@ -786,9 +786,9 @@ class Smoke:
         self.capture(name)
         return after
 
-    def run(self):
+    def prepare(self):
+        """Install/connect and observe the real cold-launch lobby for each suite."""
         import uiautomator2 as u2
-        from PIL import ImageChops, ImageStat
         if not self.serial:
             available = [line.split()[0] for line in self.adb("devices").splitlines()[1:] if line.endswith("\tdevice")]
             if len(available) != 1:
@@ -830,6 +830,10 @@ class Smoke:
         self.wait_label("Classic games", clickable=True)
         self.mark("Cold launch opens the 3D Expedition lobby directly")
         self.capture("02-expedition-ready")
+
+    def run(self):
+        from PIL import ImageChops, ImageStat
+        self.prepare()
         self.hub_prelude()
         self.tap("Start expedition")
         try:
@@ -902,12 +906,11 @@ class Smoke:
         self.tap("Pause expedition")
         paused = self.paused_state("05-manual-pause")
         self.mark("Manual pause freezes distance, score, lane, and action")
-        # Collect the requested real-input Deep scene before process recreation.
-        # This changes evidence order only: background/cold recovery below remain
-        # mandatory, now comparing the same paused Deep checkpoint end-to-end.
+        # Collect the real-input Deep scene, then clear its visible hazards.
+        # Background/cold recovery remains mandatory against the same later
+        # paused Deep checkpoint, rather than the reference image's distance.
         paused = self.deep_reference_run()
-        self.tap("Resume expedition")
-        self.wait_hud(lambda state: state["distance_m"] > paused["distance_m"], "progress after resume")
+        run_id, _ = self.resume_observed_run()
         self.device.press("home")
         time.sleep(1.2)
         self.launch()
@@ -920,8 +923,9 @@ class Smoke:
         if background != restored:
             raise AssertionError(f"Cold checkpoint changed: before={background}, restored={restored}")
         self.mark("Force-stop and cold launch restore the same saved run", restored_state=restored)
-        self.tap("Resume expedition")
-        self.wait_hud(lambda state: state["distance_m"] > restored["distance_m"], "progress after cold restore")
+        restored_run_id, _ = self.resume_observed_run()
+        if restored_run_id != run_id:
+            raise AssertionError("Cold lifecycle recovery changed the observed run identity")
         image = self.capture("08-restored-running", require_running=True)
         self.rendered("08-restored-running", image)
         self.tap("Pause expedition")
@@ -1240,10 +1244,42 @@ class Smoke:
             if state["route"] != "deep" or not 353 <= state["distance_m"] <= 380:
                 raise AssertionError(f"Deep screenshot not near the user's 353 m scene: {state}")
         self.rendered("12-deep-reference-353m", frames[0])
+        self.prepare_lifecycle_checkpoint(window["after"]["run_id"])
         self.tap("Pause expedition")
         paused = self.paused_state("13-deep-reference-paused")
-        self.mark("Real-input Deep run captured near the user's 353 m reference; left safely paused")
+        self.mark("Real-input Deep reference captured; visible hazards cleared before the later lifecycle checkpoint",
+                  reference_window=window, lifecycle_checkpoint=paused)
         return paused
+
+    def prepare_lifecycle_checkpoint(self, run_id):
+        """Keep playing visible hazards before pausing for lifecycle recovery.
+
+        CI #242 resumed five metres before a visible broken trail and lost the
+        run before Android Home was delivered. The reference image still uses
+        its original distance bounds; this later checkpoint may be farther on.
+        No course rows, seed or hidden hazard schedule are read here.
+        """
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            self.hud()
+            observation = self.last_observation
+            self.require_running_observation(observation, "Lifecycle checkpoint approach")
+            state = observation["hud"]
+            if observation["run_id"] != run_id or state["route"] != "deep":
+                raise AssertionError("Lifecycle checkpoint approach changed run or left Deep")
+            cue = self.visible_road_cue(observation.get("hint"))
+            if cue is None and state["action"] == "running":
+                self.report["lifecycle_handoff"] = observation
+                return
+            self.respond_to_visible_road_cue(observation)
+            time.sleep(.06)
+        raise AssertionError("Visible hazards did not clear for a lifecycle checkpoint within 8 seconds")
+
+    def validate_scope(self, authored):
+        """The original Expedition suite always requires the actual Deep draw."""
+        if not any(proof.get("route") == "deep" and isinstance(proof.get("distance"), (int, float))
+                   and 350 <= proof["distance"] <= 380 for proof in authored):
+            self.report["errors"].append("Missing authored PBR Deep render proof near the reference scene")
 
     def finish(self):
         if self.log:
@@ -1289,9 +1325,7 @@ class Smoke:
             self.report["authored_pbr_render_metrics"] = authored
             if not authored:
                 self.report["errors"].append("Missing app-scoped MadgerOfflineGame authored-3d PBR render proof")
-            if not any(proof.get("route") == "deep" and isinstance(proof.get("distance"), (int, float))
-                       and 350 <= proof["distance"] <= 380 for proof in authored):
-                self.report["errors"].append("Missing authored PBR Deep render proof near the reference scene")
+            self.validate_scope(authored)
             if not lines:
                 self.report["errors"].append("Logcat capture is empty; native/JavaScript crash checks lack evidence")
             for line in lines:
@@ -1317,6 +1351,8 @@ class Smoke:
             self.report["crash_lines"] = crashes[:100]
             if crashes:
                 self.report["errors"].append("Native/JavaScript error or app ANR lines detected in logcat")
+        else:
+            self.report["errors"].append("Logcat capture is missing; native/JavaScript crash checks lack evidence")
         self.report["status"] = "failed" if self.report["errors"] else "passed"
         self.report["duration_s"] = round(time.monotonic() - self.started, 3)
         self.report["completed_utc"] = datetime.now(timezone.utc).isoformat()
@@ -1613,9 +1649,9 @@ def self_test_frame_observer():
     return 0
 
 
-def main():
+def main(smoke_type=Smoke):
     OUT.mkdir(parents=True, exist_ok=True)
-    smoke = Smoke()
+    smoke = smoke_type()
     try:
         smoke.run()
     except Exception as error:

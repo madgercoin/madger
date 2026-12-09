@@ -157,6 +157,12 @@ class ExpeditionResumeObservationTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "run identity"):
             smoke.resume_observed_run()
 
+    def test_lost_distance_progress_cannot_satisfy_resume_before_home(self):
+        smoke = self.smoke([("paused", 376, "one"), ("lost", 379, "one")])
+        with self.assertRaisesRegex(AssertionError, "running phase"):
+            smoke.resume_observed_run()
+        self.assertEqual(smoke.clicks, ["Resume expedition"])
+
     def test_resume_rejects_genuine_repause_without_second_tap(self):
         smoke = self.smoke([("paused", 233, "one"), ("running", 233, "one"),
                             ("paused", 233, "one")])
@@ -805,6 +811,92 @@ class NavigationTapTransportTests(unittest.TestCase):
         ns["adb"]("shell", "input", "touchscreen", "tap", "438", "86", timeout=10)
         ns["subprocess"].check_output.assert_called_once_with(
             ["adb", "shell", "input", "touchscreen", "tap", "438", "86"], timeout=10)
+
+
+class LifecycleCheckpointTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        spec = importlib.util.spec_from_file_location(
+            "expedition_lifecycle_harness", Path(__file__).with_name("android-expedition-smoke.py"))
+        cls.harness = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.harness)
+
+    def frame(self, *, hint="BROKEN TRAIL · JUMP · 13m", action="running",
+              phase="running", run_id="deep-run", route="deep", distance=368):
+        return {"phase": phase, "run_id": run_id, "hint": hint,
+                "hud": {"distance_m": distance, "lane": 0, "action": action, "route": route, "score": 2350}}
+
+    def smoke(self, frames):
+        smoke = self.harness.Smoke()
+        iterator = iter(frames)
+        def hud():
+            value = next(iterator)
+            if isinstance(value, Exception):
+                raise value
+            smoke.last_observation = value
+            return value["hud"]
+        smoke.hud = hud
+        smoke.respond_to_visible_road_cue = Mock()
+        smoke.tree = Mock()
+        smoke.tap = Mock()
+        return smoke
+
+    def test_handoff_keeps_playing_visible_hazards_until_running_and_clear(self):
+        frames = [self.frame(), self.frame(hint="BROKEN TRAIL · JUMP · 7m", distance=374),
+                  self.frame(hint="LOOK FOR GLEAMS ABOVE THE TRAIL AND CLAW MARKS BELOW", action="jumping", distance=383),
+                  self.frame(hint="LOOK FOR GLEAMS ABOVE THE TRAIL AND CLAW MARKS BELOW", distance=388)]
+        smoke = self.smoke(frames)
+        with patch.object(self.harness.time, "sleep"):
+            smoke.prepare_lifecycle_checkpoint("deep-run")
+        self.assertEqual(smoke.report["lifecycle_handoff"], frames[-1])
+        self.assertEqual([call.args[0] for call in smoke.respond_to_visible_road_cue.call_args_list], frames[:-1])
+        smoke.tree.assert_not_called()
+        smoke.tap.assert_not_called()
+
+    def test_lost_paused_changed_identity_or_changed_route_cannot_handoff(self):
+        for frame in (self.frame(phase="lost"), self.frame(phase="paused"),
+                      self.frame(run_id="another-run"), self.frame(route="ridge")):
+            with self.subTest(frame=frame):
+                smoke = self.smoke([frame])
+                with self.assertRaises(AssertionError):
+                    smoke.prepare_lifecycle_checkpoint("deep-run")
+                smoke.respond_to_visible_road_cue.assert_not_called()
+                self.assertNotIn("lifecycle_handoff", smoke.report)
+
+    def test_stale_proof_and_unconfirmed_jump_fail_without_retry(self):
+        smoke = self.smoke([AssertionError("Foreground frame heartbeat is stale (>2 seconds)")])
+        with self.assertRaisesRegex(AssertionError, "heartbeat is stale"):
+            smoke.prepare_lifecycle_checkpoint("deep-run")
+        smoke.respond_to_visible_road_cue.assert_not_called()
+        smoke = self.smoke([self.frame()])
+        smoke.respond_to_visible_road_cue.side_effect = AssertionError("No genuine jump event")
+        with self.assertRaisesRegex(AssertionError, "genuine jump"):
+            smoke.prepare_lifecycle_checkpoint("deep-run")
+        self.assertEqual(smoke.respond_to_visible_road_cue.call_count, 1)
+        self.assertNotIn("lifecycle_handoff", smoke.report)
+
+    def test_handoff_has_an_eight_second_bound_without_relaxing_observations(self):
+        smoke = self.smoke([self.frame()])
+        with patch.object(self.harness.time, "monotonic", side_effect=[0, 0, 8.001]), \
+                patch.object(self.harness.time, "sleep"):
+            with self.assertRaisesRegex(AssertionError, "within 8 seconds"):
+                smoke.prepare_lifecycle_checkpoint("deep-run")
+        self.assertNotIn("lifecycle_handoff", smoke.report)
+
+    def test_lifecycle_checkpoint_cannot_bypass_reference_capture_bounds(self):
+        for invalid in (self.frame(distance=352), self.frame(distance=381), self.frame(route="ridge", distance=360)):
+            smoke = self.smoke([self.frame(distance=353)])
+            smoke.resume_observed_run = Mock(return_value=("prior-run", {}))
+            smoke.wait_prior_run_result = Mock()
+            smoke.capture = Mock()
+            smoke.wait_hud = Mock(return_value={"distance_m": 2})
+            smoke.enter_deep_route = Mock(return_value={"route": "deep"})
+            smoke.capture_running_window = Mock(return_value=[object()])
+            smoke.prepare_lifecycle_checkpoint = Mock()
+            smoke.report["motion_windows"] = {"deep-reference": {"before": self.frame(distance=353), "after": invalid}}
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(AssertionError, "Deep screenshot not near"):
+                smoke.deep_reference_run()
+            smoke.prepare_lifecycle_checkpoint.assert_not_called()
 
 
 if __name__ == "__main__":
