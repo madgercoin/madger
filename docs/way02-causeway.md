@@ -57,4 +57,25 @@ The generated character bridge and `CHARACTER_PROVENANCE.json` include the new m
 
 Use a profile that has actually earned Latchford arrival. From its actual atlas, press **Travel to Reedbank** and verify a fresh run ID, the visible **MADGER / WAY-02 HIGH ROUTE** heading and the supported descriptor in fresh, read-only post-draw observations. Play through visible hazards with real inputs. Pause and directly reload during the causeway, proving the same run/board/revision and preserved checkpoint before continuing. Complete an actual victory, then verify Reedbank, five accumulated game days, two completed routes and three visited places, with no duplicate banking after reload.
 
+The optional acceptance drivers first complete the original actual WAY-01 victory and full measured Latchford round. They then make one outward WAY-02 attempt; its 180-second wall-clock victory deadline includes the intentional pause and direct reload. A loss, unexpected pause, changed run, stale observation, incomplete checkpoint or missed deadline fails that attempt without restarting it. From `mobile`, use new evidence directories for each actual run:
+
+```sh
+MADGER_WAY02_CONTINUE=1 \
+  MADGER_JOURNEY_EVIDENCE_DIR=/absolute/path/to/new-browser-way02-evidence \
+  node scripts/world-journey-browser-smoke.cjs
+
+MADGER_ANDROID_WAY02=1 MADGER_ANDROID_RESET=1 \
+  MADGER_ANDROID_APK=/absolute/path/to/source-matched-preview.apk \
+  MADGER_ANDROID_EVIDENCE_DIR=/absolute/path/to/new-native-way02-evidence \
+  python scripts/android-world-journey-smoke.py
+```
+
+The native command uses a dedicated test emulator and the existing `MADGER_ANDROID_SERIAL` selection when more than one device is connected. Its original WAY-01/Latchford scope remains the default when the optional flag is absent; the separate full Expedition/Deep and Classic suites remain required. The browser flag automatically includes Latchford exploration, rather than starting from a fabricated destination. These commands are prepared acceptance procedures; contract passes do not establish actual browser or Android completion.
+
+Native route selection targets the actual **Travel to Reedbank** accessibility button and captures its visible card. The retained source8285 evidence member `native-world/latchford-07-departures.xml` exposes the same map component's **Travel to The Burrow** as an `android.widget.Button` leaf with no child nodes. It does not establish that the Reedbank card's nested distance text is a separately selectable native node. The driver therefore verifies the exact **Latchford → Reedbank · 48 km / 3 planning days** subtitle after physical departure, in addition to the supported board descriptor and final atlas totals. The original XML is retained in the source8285 evidence archive; no first-run Reedbank XML or successful new-route runtime is claimed from it.
+
+For this supported tag only, `renderSnapshot` now copies `transitProgress`: exact current distance, lateral/vertical position and run time, current earned coins/relics/fragments, health/reserves/shields/keys and used-item IDs. The array is bounded to 256 with a separate full `usedCount`; acceptance rejects any mismatch or overflow. Arrays, fragment totals and the board descriptor are detached from gameplay. There is no seed, course, future hazard or writable command in this observation. It is published through the existing completed-draw path; the browser publication additionally carries a monotonic frame timestamp and counter. Hazard decisions still use the ordinary visible warning and HUD. Checkpoint details support recovery and banking assertions only.
+
+The paused road deliberately retains its image. Its recovery gate therefore requires the new pause transition draw, a fresh matching heartbeat and visible completed save, followed by unchanged exact state in the new app process/document. It does not demand repeated paused draws. Android also retains its original app-PID filtering, two-second observation freshness, crash/source checks, physical steering and genuine jump acknowledgements. The extension requires its own tagged authored PBR causeway proof and bracketed running captures of the departure, river section and high-bank approach; earlier WAY-01 or Deep rendering cannot satisfy that new requirement. The visible journal checks the exact earned coin/relic delta and unchanged banked totals after cold return; route/day/location totals must also remain unchanged.
+
 Capture the departure, real gap geometry, river section and high-bank approach on the narrow viewport. Verify hero/obstacle contact, readable controls, foreground performance and disposal/reentry using source-bound browser and Android evidence. Do not label the new board accepted, package it as the tested installer, or substitute the earlier WAY-01/Latchford pass until those checks complete.

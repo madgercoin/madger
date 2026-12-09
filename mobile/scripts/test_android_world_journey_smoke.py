@@ -38,6 +38,373 @@ def stationary_observation(frame=24, at=1000, pid="42", **updates):
     return {"pid": pid, "proof": value, "age_upper_ms": 1}
 
 
+def road_observation(phase="running", *, run_id="actual-way02", at=1000, distance=300.125):
+    progress = {"distance": distance, "x": -2.15, "y": 0, "time": 28.125,
+                "coins": 14, "gems": 2, "hp": 3, "lives": 0, "shields": 1, "keys": 0,
+                "usedCount": 2, "used": [20003, 20010], "heroShards": {"snow": 1, "gorilla": 0, "bot": 0}}
+    current = {"runId": run_id, "mode": phase, "distance_m": int(distance), "lane": -1,
+               "action": "running", "route": "main", "score": 750, "jumpAt": 26,
+               "hint": "HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP",
+               "transitBoard": dict(journey.WAY02_BOARD), "transitProgress": progress}
+    value = {"observedAt": at, "rendered": {"at": at - 1, **copy.deepcopy(current)}, "current": current}
+    hud = {key: current[key] for key in ("distance_m", "lane", "action", "route", "score")}
+    return {"phase": phase, "run_id": run_id, "hud": hud, "proof": value,
+            "hint": current["hint"], "age_upper_ms": 1}
+
+
+class Way02ProofTests(unittest.TestCase):
+    def test_continuation_is_explicit_and_unknown_flag_values_do_not_silently_enable_or_skip(self):
+        for value in (None, "", "0"):
+            self.assertFalse(journey.way02_opt_in(value))
+        self.assertTrue(journey.way02_opt_in("1"))
+        for value in (True, 1, "true", "yes", "01", " 1", "2"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                journey.way02_opt_in(value)
+
+    def test_supported_frame_returns_detached_earned_state_without_changing_legacy_shape(self):
+        observed = road_observation()
+        result = journey.require_way02_observation(observed, "actual-way02", {"running"}, 1001)
+        result["used"].append(29999)
+        result["heroShards"]["snow"] = 99
+        self.assertEqual(observed["proof"]["current"]["transitProgress"]["used"], [20003, 20010])
+        self.assertEqual(observed["proof"]["current"]["transitProgress"]["heroShards"]["snow"], 1)
+        for part in ("current", "rendered"):
+            del observed["proof"][part]["transitBoard"]
+            del observed["proof"][part]["transitProgress"]
+        self.assertEqual(journey.WorldJourneySmoke.validate_frame(observed["proof"], 1000, 1001), observed["hud"])
+        with self.assertRaisesRegex(AssertionError, "supported rendered board"):
+            journey.require_way02_observation(observed, "actual-way02", {"running"}, 1001)
+
+    def test_either_descriptor_side_and_every_earned_field_must_match_the_actual_draw(self):
+        for part in ("current", "rendered"):
+            for descriptor in (None, {}, {"id": "other", "revision": 1},
+                    {"id": "way02-raised-causeway", "revision": True},
+                    {"id": "way02-raised-causeway", "revision": 2},
+                    {**journey.WAY02_BOARD, "seed": 123}):
+                observed = road_observation()
+                observed["proof"][part]["transitBoard"] = descriptor
+                with self.subTest(part=part, descriptor=descriptor), self.assertRaises(AssertionError):
+                    journey.WorldJourneySmoke.validate_frame(observed["proof"], 1000, 1001)
+        for field in journey.WAY02_PROGRESS_FIELDS:
+            observed = road_observation()
+            del observed["proof"]["rendered"]["transitProgress"][field]
+            with self.subTest(field=field), self.assertRaisesRegex(AssertionError, "completed draw"):
+                journey.require_way02_observation(observed, "actual-way02", {"running"}, 1001)
+
+    def test_incomplete_overflow_duplicate_or_invalid_inventory_never_counts_as_exact_recovery(self):
+        overrides = ({"usedCount": 257, "used": list(range(256))}, {"usedCount": 3},
+            {"used": [20003, 20003]}, {"used": [True, 20010]}, {"used": [-1, 20010]},
+            {"used": [2**53, 20010]}, {"usedCount": True}, {"used": "20003,20010"},
+            {"coins": True}, {"coins": 5001}, {"gems": -1}, {"hp": 4}, {"lives": 3},
+            {"shields": 3}, {"keys": 3}, {"heroShards": {"snow": 1}},
+            {"heroShards": {"snow": 101, "gorilla": 0, "bot": 0}},
+            {"heroShards": {"snow": True, "gorilla": 0, "bot": 0}})
+        for override in overrides:
+            observed = road_observation()
+            for part in ("current", "rendered"):
+                observed["proof"][part]["transitProgress"].update(copy.deepcopy(override))
+            with self.subTest(override=override), self.assertRaises(AssertionError):
+                journey.require_way02_observation(observed, "actual-way02", {"running"}, 1001)
+
+    def test_nonfinite_out_of_bounds_or_hud_inconsistent_position_is_rejected(self):
+        for key, value in (("distance", 301), ("distance", float("nan")), ("distance", 1081),
+                           ("x", 2.2), ("x", float("inf")), ("y", -.01), ("y", 5),
+                           ("time", False), ("time", 2001), ("time", -1)):
+            observed = road_observation()
+            for part in ("current", "rendered"):
+                observed["proof"][part]["transitProgress"][key] = value
+            with self.subTest(key=key, value=value), self.assertRaises(AssertionError):
+                journey.require_way02_observation(observed, "actual-way02", {"running"}, 1001)
+
+    def test_same_run_main_route_and_original_two_second_clock_guards_are_mandatory(self):
+        for candidate, now in ((road_observation(run_id="another-run"), 1001),
+                (road_observation("lost"), 1001), (road_observation("paused"), 1001),
+                (road_observation("fork"), 1001), (road_observation(), 3001),
+                (road_observation(), 999), (road_observation(), float("nan"))):
+            with self.subTest(candidate=candidate, now=now), self.assertRaises(AssertionError):
+                journey.require_way02_observation(candidate, "actual-way02", {"running", "won"}, now)
+        for key, value in (("route", "deep"), ("runId", "another-run"), ("mode", "paused")):
+            observed = road_observation()
+            for part in ("current", "rendered"):
+                observed["proof"][part][key] = value
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                journey.require_way02_observation(observed, "actual-way02", {"running"}, 1001)
+
+    def test_paused_immutable_draw_still_needs_fresh_heartbeat_and_exact_current_values(self):
+        observed = road_observation("paused", at=5000)
+        observed["proof"]["rendered"]["at"] = 999
+        journey.require_way02_observation(observed, "actual-way02", {"paused"}, 5001)
+        with self.assertRaisesRegex(AssertionError, "heartbeat is stale"):
+            journey.require_way02_observation(observed, "actual-way02", {"paused"}, 7001)
+        observed["proof"]["current"]["transitProgress"]["x"] += 1e-12
+        with self.assertRaisesRegex(AssertionError, "completed draw"):
+            journey.require_way02_observation(observed, "actual-way02", {"paused"}, 5001)
+
+    def test_reader_uses_only_latest_current_pid_tagged_proof_and_never_falls_back(self):
+        smoke = journey.WorldJourneySmoke()
+        smoke.current_pids = {"43"}
+        smoke.clock_calibration = {"android_ms": 1000, "host_mid_s": 10, "rtt_ms": 2}
+        good = road_observation()["proof"]
+        with tempfile.TemporaryDirectory() as folder, patch.object(native, "OUT", Path(folder)), patch.object(journey.time, "monotonic", return_value=10):
+            path = Path(folder) / "logcat.txt"
+            path.write_text(line(good, "42", "MADGER_OFFLINE_FRAME "))
+            self.assertIsNone(smoke.read_frame())
+            path.write_text(line(good, "43", "MADGER_OFFLINE_FRAME "))
+            self.assertEqual(smoke.read_frame()["distance_m"], 300)
+            bad = copy.deepcopy(good)
+            bad["current"]["transitBoard"]["revision"] = 2
+            path.write_text(line(good, "43", "MADGER_OFFLINE_FRAME ") + line(bad, "43", "MADGER_OFFLINE_FRAME "))
+            with self.assertRaisesRegex(AssertionError, "supported rendered board"):
+                smoke.read_frame()
+
+    def test_direct_cold_recovery_requires_new_pid_and_exact_pose_time_and_earned_state(self):
+        before, after = road_observation("paused"), road_observation("paused", at=5000)
+        journey.require_way02_recovery(before, after, {"42"}, {"43"})
+        for key, value in (("x", -2.150000000001), ("distance", 300.125000000001),
+                           ("time", 28.125000000001), ("coins", 15), ("hp", 2),
+                           ("used", [20003, 20011]), ("heroShards", {"snow": 2, "gorilla": 0, "bot": 0})):
+            candidate = copy.deepcopy(after)
+            for part in ("current", "rendered"):
+                candidate["proof"][part]["transitProgress"][key] = value
+            with self.subTest(key=key), self.assertRaisesRegex(AssertionError, "exact position"):
+                journey.require_way02_recovery(before, candidate, {"42"}, {"43"})
+        for old, new in ((set(), {"43"}), ({"42"}, set()), ({"42"}, {"42", "43"})):
+            with self.subTest(old=old, new=new), self.assertRaisesRegex(AssertionError, "new app PID"):
+                journey.require_way02_recovery(before, after, old, new)
+        for candidate in (road_observation("running"), road_observation("paused", run_id="another-run")):
+            with self.assertRaisesRegex(AssertionError, "paused run identity"):
+                journey.require_way02_recovery(before, candidate, {"42"}, {"43"})
+
+    def test_actual_victory_cannot_be_replaced_by_distance_alone_or_a_different_board(self):
+        won = road_observation("won", distance=1080)
+        self.assertEqual(journey.require_way02_victory(won, "actual-way02", 1001)["distance"], 1080)
+        for phase, distance in (("running", 1080), ("lost", 1080), ("paused", 1080), ("won", 1079.99)):
+            with self.subTest(phase=phase, distance=distance), self.assertRaises(AssertionError):
+                journey.require_way02_victory(road_observation(phase, distance=distance), "actual-way02", 1001)
+        won["proof"]["current"]["transitBoard"]["revision"] = 2
+        with self.assertRaises(AssertionError):
+            journey.require_way02_victory(won, "actual-way02", 1001)
+
+    def test_wall_clock_deadline_has_no_reload_subtraction_or_late_success_grace(self):
+        journey.require_way02_budget(180, 179.999)
+        for now in (180, 181, float("inf"), float("nan"), -1, True):
+            with self.subTest(now=now), self.assertRaisesRegex(AssertionError, "wall-clock victory deadline"):
+                journey.require_way02_budget(180, now)
+
+
+class Way02PhysicalFlowTests(unittest.TestCase):
+    def enabled(self):
+        with patch.dict(journey.os.environ, {"MADGER_ANDROID_WAY02": "1"}):
+            smoke = journey.WorldJourneySmoke()
+        smoke.mark = Mock()
+        smoke.current_pids = {"42"}
+        smoke.android_upper = Mock(return_value=1001)
+        return smoke
+
+    def test_extension_never_dispatches_before_all_original_gates_or_repeats_an_attempt(self):
+        for missing in journey.REQUIRED_CHECKS:
+            smoke = self.enabled()
+            smoke.report.update(checks=sorted(journey.REQUIRED_CHECKS - {missing}),
+                settlement_rooms=sorted(journey.ROOMS), journey_run_id="actual-way01",
+                journey_victory={"phase": "won", "run_id": "actual-way01"})
+            smoke.tap, smoke.launch, smoke.coin_balance = Mock(), Mock(), Mock()
+            with self.subTest(missing=missing), self.assertRaisesRegex(AssertionError, "all actual earned"):
+                smoke.continue_way02()
+            smoke.tap.assert_not_called()
+            smoke.launch.assert_not_called()
+            smoke.coin_balance.assert_not_called()
+        smoke.report["checks"] = sorted(journey.REQUIRED_CHECKS)
+        smoke.report["way02"]["attempts"] = 1
+        with self.assertRaisesRegex(AssertionError, "no earlier WAY-02 attempt"):
+            smoke.continue_way02()
+        smoke.tap.assert_not_called()
+
+    def test_map_departure_uses_the_labelled_button_without_requiring_hidden_child_text(self):
+        # The retained source8285 map XML exposes a Travel Pressable as an
+        # android.widget.Button leaf, with no descendant route-card text.
+        smoke = self.enabled()
+        smoke.report.update(checks=sorted(journey.REQUIRED_CHECKS), settlement_rooms=sorted(journey.ROOMS),
+            journey_run_id="actual-way01", journey_victory={"phase": "won", "run_id": "actual-way01"},
+            arrival_coin_baseline=40)
+        smoke.coin_balance = Mock(return_value=50)
+        smoke.banked_inventory = Mock(return_value={"discoveries": 1, "coins": 50, "gems": 4})
+        smoke.way02_atlas, smoke.capture, smoke.tap = Mock(), Mock(), Mock()
+        accessible_labels = {"Travel to Reedbank"}
+        def observed_target(label, *args, **kwargs):
+            if label not in accessible_labels:
+                raise AssertionError("The labelled native button has no separately exposed child: " + label)
+            return [30, 400, 450, 600], {"text": label, "class": "android.widget.Button", "clickable": "true"}
+        smoke.scroll_to_label, smoke.wait_label = Mock(side_effect=observed_target), Mock(side_effect=observed_target)
+        def ready():
+            smoke.last_observation = {"phase": "ready", "run_id": "idle-latchford"}
+            return {}
+        smoke.hud = ready
+        smoke.play_way02 = Mock(side_effect=RuntimeError("Stop fixture after its one physical departure"))
+        with self.assertRaisesRegex(RuntimeError, "one physical departure"):
+            smoke.continue_way02()
+        smoke.scroll_to_label.assert_called_once_with("Travel to Reedbank")
+        smoke.wait_label.assert_called_once_with("Travel to Reedbank", timeout=20, clickable=True)
+        smoke.tap.assert_called_once_with("Travel to Reedbank")
+        smoke.capture.assert_called_once_with("way02-01-departure-card")
+        self.assertEqual(smoke.report["way02"]["attempts"], 1)
+        self.assertNotIn("way02_single_victory", smoke.report["way02"]["checks"])
+
+    def test_pause_proof_requires_new_transition_draw_then_original_visible_save_and_stable_state(self):
+        smoke = self.enabled()
+        before = road_observation("paused")
+        after = road_observation("paused", at=2500)
+        after["proof"]["rendered"]["at"] = 999
+        smoke.wait_hud = Mock()
+        smoke.way02_observation = Mock(side_effect=[before, after])
+        smoke.paused_state, smoke.tap, smoke.launch = Mock(), Mock(), Mock()
+        with patch.object(journey.time, "monotonic", return_value=0):
+            self.assertEqual(smoke.way02_paused("pause", "actual-way02", 998, 180), after)
+        smoke.paused_state.assert_called_once_with("pause", cold_startup=False)
+        smoke.tap.assert_not_called()
+        smoke.launch.assert_not_called()
+        self.assertEqual(smoke.report["way02"]["paused_observations"]["pause"]["before"], before)
+        smoke.paused_state.reset_mock()
+        smoke.way02_observation = Mock(return_value=before)
+        with patch.object(journey.time, "monotonic", return_value=0):
+            with self.assertRaisesRegex(AssertionError, "new post-input draw"):
+                smoke.way02_paused("old", "actual-way02", 999, 180)
+        smoke.paused_state.assert_not_called()
+
+    def test_same_paused_hud_cannot_mask_changed_earned_inventory_or_expired_deadline(self):
+        for late, change in ((False, True), (True, False)):
+            smoke = self.enabled()
+            before, after = road_observation("paused"), road_observation("paused")
+            if change:
+                for part in ("current", "rendered"):
+                    after["proof"][part]["transitProgress"]["coins"] += 1
+            clock = [0]
+            smoke.wait_hud = Mock()
+            smoke.way02_observation = Mock(side_effect=[before, after])
+            smoke.paused_state = Mock(side_effect=lambda *args, **kwargs: clock.__setitem__(0, 180 if late else 1))
+            with patch.object(journey.time, "monotonic", side_effect=lambda: clock[0]):
+                with self.subTest(late=late, change=change), self.assertRaises(AssertionError):
+                    smoke.way02_paused("pause", "actual-way02", 998, 180)
+            self.assertNotIn("paused_observations", smoke.report["way02"])
+
+    def test_direct_cold_handoff_uses_one_pause_one_force_stop_and_no_navigation_or_fallback(self):
+        smoke = self.enabled()
+        approach, before = road_observation(), road_observation("paused")
+        after = road_observation("paused", at=5000)
+        resumed = road_observation(distance=301.5, at=5100)
+        smoke.way02_observation = Mock(side_effect=[approach, resumed])
+        events = []
+        smoke.foreground = Mock(side_effect=lambda: events.append("foreground"))
+        smoke.tap = Mock(side_effect=lambda label: events.append(("input", label)))
+        smoke.way02_paused = Mock(side_effect=[before, after])
+        def launch(**kwargs):
+            self.assertEqual(kwargs, {"cold": True})
+            events.append("force-stop-and-launch")
+            smoke.current_pids = {"43"}
+        smoke.launch = Mock(side_effect=launch)
+        smoke.resume_observed_run = Mock(side_effect=lambda: (events.append("one physical resume"), ("actual-way02", resumed["hud"]))[1])
+        smoke.road_samples, smoke.road_cue_samples = [(999, 200)], [(999, 10, 210, "old")]
+        with patch.object(journey.time, "monotonic", return_value=0):
+            smoke.way02_cold_recovery("actual-way02", 180)
+        self.assertEqual(events, ["foreground", ("input", "Pause expedition"), "force-stop-and-launch", "one physical resume"])
+        smoke.tap.assert_called_once_with("Pause expedition")
+        smoke.launch.assert_called_once_with(cold=True)
+        self.assertEqual(smoke.road_samples, [])
+        self.assertEqual(smoke.road_cue_samples, [])
+        self.assertIn("way02_cold_recovery", smoke.report["way02"]["checks"])
+        self.assertEqual(smoke.report["way02"]["cold_recovery"]["current_pids"], ["43"])
+
+    def test_failed_pause_or_cold_launch_propagates_without_retry_resume_or_new_journey(self):
+        for failed in ("pause", "cold"):
+            smoke = self.enabled()
+            smoke.way02_observation = Mock(return_value=road_observation())
+            smoke.foreground, smoke.tap, smoke.resume_observed_run = Mock(), Mock(), Mock()
+            smoke.way02_paused = (Mock(side_effect=AssertionError("pause input not acknowledged")) if failed == "pause"
+                                   else Mock(return_value=road_observation("paused")))
+            smoke.launch = Mock(side_effect=RuntimeError("cold transport failed"))
+            with patch.object(journey.time, "monotonic", return_value=0):
+                with self.subTest(failed=failed), self.assertRaises((AssertionError, RuntimeError)):
+                    smoke.way02_cold_recovery("actual-way02", 180)
+            smoke.tap.assert_called_once_with("Pause expedition")
+            self.assertEqual(smoke.launch.call_count, 0 if failed == "pause" else 1)
+            smoke.resume_observed_run.assert_not_called()
+            self.assertNotIn("way02_cold_recovery", smoke.report["way02"]["checks"])
+
+    def test_warning_airborne_pose_or_missing_earned_items_cannot_be_used_for_cold_handoff(self):
+        for change in ("warning", "airborne", "early", "late", "empty"):
+            smoke = self.enabled()
+            observed = road_observation(distance=200 if change == "early" else 520 if change == "late" else 300)
+            if change == "warning":
+                observed["hint"] = "BROKEN TRAIL · JUMP · 5m"
+            if change in ("airborne", "empty"):
+                for part in ("current", "rendered"):
+                    progress = observed["proof"][part]["transitProgress"]
+                    if change == "airborne":
+                        progress["y"] = .05
+                    else:
+                        progress.update(coins=0, gems=0, usedCount=0, used=[], heroShards={"snow": 0, "gorilla": 0, "bot": 0})
+            smoke.way02_observation = Mock(return_value=observed)
+            smoke.tap, smoke.launch = Mock(), Mock()
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                smoke.way02_cold_recovery("actual-way02", 180)
+            smoke.tap.assert_not_called()
+            smoke.launch.assert_not_called()
+
+    def prepare_play(self):
+        smoke = self.enabled()
+        smoke.report["journey_run_id"] = "actual-way01"
+        smoke.wait_label, smoke.tap, smoke.way02_running_image = Mock(), Mock(), Mock()
+        def wait_hud(predicate, *_args, **_kwargs):
+            observed = road_observation(distance=5)
+            if smoke.tap.call_count == 0:
+                observed["hud"]["lane"] = 0
+                observed["proof"]["current"]["lane"] = observed["proof"]["rendered"]["lane"] = 0
+            smoke.last_observation = observed
+            self.assertTrue(predicate(observed["hud"]))
+            return observed["hud"]
+        smoke.wait_hud = wait_hud
+        return smoke
+
+    def test_one_attempt_loss_is_terminal_and_never_receives_resume_or_restart_input(self):
+        smoke = self.prepare_play()
+        def loss():
+            smoke.last_observation = road_observation("lost", distance=300)
+            return smoke.last_observation["hud"]
+        smoke.hud = loss
+        smoke.launch, smoke.resume_observed_run = Mock(), Mock()
+        with self.assertRaisesRegex(AssertionError, "ended or safety-paused"):
+            smoke.play_way02("ready-run", 0, journey.time.monotonic() + 180)
+        smoke.tap.assert_called_once_with("LEFT")
+        smoke.launch.assert_not_called()
+        smoke.resume_observed_run.assert_not_called()
+        smoke.wait_label.assert_any_call("MADGER / WAY-02 HIGH ROUTE", timeout=30)
+        smoke.wait_label.assert_any_call("Latchford → Reedbank · 48 km / 3 planning days", timeout=30)
+        self.assertNotIn("victory", smoke.report["way02"])
+
+    def test_won_frame_received_after_the_deadline_cannot_pass_even_if_its_timestamp_is_fresh(self):
+        smoke = self.prepare_play()
+        clock = [0]
+        def won(_run_id, _phases):
+            clock[0] = 180
+            return road_observation("won", distance=1080)
+        smoke.way02_observation = Mock(side_effect=won)
+        with patch.object(journey.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaisesRegex(AssertionError, "wall-clock victory deadline"):
+                smoke.play_way02("ready-run", 0, 180)
+        self.assertNotIn("victory", smoke.report["way02"])
+
+    def test_ui_banking_requires_exact_earned_delta_and_unchanged_cold_journal(self):
+        before = {"discoveries": 1, "gems": 4, "coins": 50}
+        earned = road_observation()["proof"]["current"]["transitProgress"]
+        after = {"discoveries": 1, "gems": 6, "coins": 64}
+        journey.require_way02_bank(before, earned, after, dict(after))
+        for field, value in (("coins", 63), ("coins", 78), ("gems", 5), ("gems", 8)):
+            with self.subTest(field=field, value=value), self.assertRaisesRegex(AssertionError, "bank exactly"):
+                journey.require_way02_bank(before, earned, {**after, field: value})
+        for field in after:
+            with self.subTest(field=field), self.assertRaisesRegex(AssertionError, "changed or duplicated"):
+                journey.require_way02_bank(before, earned, after, {**after, field: after[field] + 1})
+
+
 class StationarySettlementTests(unittest.TestCase):
     def observer(self, pids=frozenset({"42"})):
         return journey.StationarySettlementObserver("latchford-test-scene", pids)
@@ -502,10 +869,11 @@ class IndependentScopeTests(unittest.TestCase):
         smoke.report["settlement_rooms"] = sorted(journey.ROOMS)
         return smoke
 
-    def finish(self, smoke, *, crash=False, log_pid="42", route="main", distance=12):
+    def finish(self, smoke, *, crash=False, log_pid="42", route="main", distance=12, render_extra=None):
         with tempfile.TemporaryDirectory() as folder, patch.object(native, "OUT", Path(folder)):
             smoke.pids = {"42"}
             render = {"renderer": "pbr", "madgerRig": "authored-3d", "route": route, "distance": distance}
+            render.update(render_extra or {})
             text = line(render, log_pid, "MADGER_OFFLINE_RENDER ")
             if crash:
                 text += "12-09 05:00:00.001 42 8 E AndroidRuntime: FATAL EXCEPTION: main\n"
@@ -541,6 +909,58 @@ class IndependentScopeTests(unittest.TestCase):
     def test_common_crash_and_current_application_pbr_gates_are_retained(self):
         self.assertEqual(self.finish(self.complete(), crash=True)["status"], "failed")
         self.assertEqual(self.finish(self.complete(), log_pid="99")["status"], "failed")
+
+    def optional_complete(self):
+        with patch.dict(journey.os.environ, {"MADGER_ANDROID_WAY02": "1"}):
+            smoke = self.complete()
+        smoke.report["way02"].update(checks=sorted(journey.WAY02_CHECKS), attempts=1)
+        return smoke
+
+    def test_opted_in_scope_requires_its_own_tagged_causeway_draw_not_a_way01_or_deep_proof(self):
+        extra = {"transitBoard": dict(journey.WAY02_BOARD), "terrainMaterial": "causeway-stone"}
+        self.assertEqual(self.finish(self.optional_complete(), distance=300, render_extra=extra)["status"], "passed")
+        for override in ({}, {"transitBoard": dict(journey.WAY02_BOARD)},
+                         {"transitBoard": {"id": "way02-raised-causeway", "revision": True}, "terrainMaterial": "causeway-stone"},
+                         {**extra, "route": "deep"}, {**extra, "distance": 179}, {**extra, "distance": 881},
+                         {**extra, "terrainMaterial": "forest"}):
+            with self.subTest(override=override):
+                report = self.finish(self.optional_complete(), distance=353, render_extra=override)
+                self.assertEqual(report["status"], "failed")
+                self.assertTrue(any("tagged authored PBR" in error for error in report["errors"]))
+
+    def test_every_original_and_optional_gate_remains_required_without_repeat_attempts(self):
+        extra = {"transitBoard": dict(journey.WAY02_BOARD), "terrainMaterial": "causeway-stone"}
+        for field, value in (("checks", sorted(journey.WAY02_CHECKS - {check})) for check in journey.WAY02_CHECKS):
+            smoke = self.optional_complete()
+            smoke.report["way02"][field] = value
+            self.assertEqual(self.finish(smoke, distance=300, render_extra=extra)["status"], "failed")
+        for attempts in (0, 2):
+            smoke = self.optional_complete()
+            smoke.report["way02"]["attempts"] = attempts
+            self.assertEqual(self.finish(smoke, distance=300, render_extra=extra)["status"], "failed")
+        for original in journey.REQUIRED_CHECKS:
+            smoke = self.optional_complete()
+            smoke.report["checks"].remove(original)
+            report = self.finish(smoke, distance=300, render_extra=extra)
+            self.assertEqual(report["status"], "failed")
+            self.assertTrue(any(original in error for error in report["errors"]))
+
+    def test_optional_success_cannot_hide_an_app_crash_foreign_pid_or_missing_measured_room(self):
+        extra = {"transitBoard": dict(journey.WAY02_BOARD), "terrainMaterial": "causeway-stone"}
+        self.assertEqual(self.finish(self.optional_complete(), distance=300, render_extra=extra, crash=True)["status"], "failed")
+        self.assertEqual(self.finish(self.optional_complete(), distance=300, render_extra=extra, log_pid="99")["status"], "failed")
+        smoke = self.optional_complete()
+        smoke.report["settlement_rooms"] = ["Passage"]
+        self.assertEqual(self.finish(smoke, distance=300, render_extra=extra)["status"], "failed")
+
+    def test_default_scope_does_not_claim_or_require_the_optional_route(self):
+        with patch.dict(journey.os.environ, {"MADGER_ANDROID_WAY02": "0"}):
+            smoke = self.complete()
+        self.assertFalse(smoke.way02_enabled)
+        self.assertNotIn("way02", smoke.report)
+        with self.assertRaisesRegex(AssertionError, "unrequested"):
+            smoke.checked_way02("reedbank_arrival", "No opt-in")
+        self.assertEqual(self.finish(smoke)["status"], "passed")
 
 
 if __name__ == "__main__":

@@ -4,6 +4,8 @@
 Use a dedicated emulator and the original MADGER_ANDROID_* options:
   MADGER_ANDROID_APK=/path/preview.apk MADGER_ANDROID_RESET=1 \
     python scripts/android-world-journey-smoke.py
+Set MADGER_ANDROID_WAY02=1 to extend the earned Latchford result through one
+actual WAY-02 attempt, direct paused cold recovery and Reedbank arrival.
 
 This supplemental scope never substitutes for the full Expedition/Deep and
 Classic suites. It observes app-PID-scoped post-draw telemetry and visible UI;
@@ -39,6 +41,11 @@ REQUIRED_CHECKS = frozenset({
     "measured_south_entry", "cold_stage2_restore", "five_measured_rooms",
     "north_door_exit", "arrival_reward_once", "atlas_exact_reentry",
 })
+WAY02_BOARD = {"id": "way02-raised-causeway", "revision": 1}
+WAY02_CHECKS = frozenset({"earned_latchford_departure", "way02_cold_recovery",
+    "way02_rendered_sections", "way02_single_victory", "reedbank_arrival", "reedbank_bank_once"})
+WAY02_PROGRESS_FIELDS = frozenset({"distance", "x", "y", "time", "coins", "gems",
+    "hp", "lives", "shields", "keys", "usedCount", "used", "heroShards"})
 SETTLEMENT_MARKER = "MADGER_OFFLINE_SETTLEMENT_FRAME "
 SETTLEMENT_ERRORS = ("Settlement save interrupted", "Latchford graphics unavailable",
                      "The Latchford graphics context was interrupted")
@@ -46,6 +53,106 @@ SETTLEMENT_ERRORS = ("Settlement save interrupted", "Latchford graphics unavaila
 
 def finite(value):
     return type(value) in (int, float) and math.isfinite(value)
+
+
+def way02_opt_in(value):
+    if value not in (None, "", "0", "1"):
+        raise ValueError("MADGER_ANDROID_WAY02 must be 0 or 1")
+    return value == "1"
+
+
+def supported_way02_board(board):
+    return (isinstance(board, dict) and set(board) == {"id", "revision"}
+            and type(board["revision"]) is int and board == WAY02_BOARD)
+
+
+def way02_progress(proof):
+    """Validate detached current-earned evidence; never inspect the course."""
+    if not isinstance(proof, dict):
+        raise AssertionError("WAY-02 recovery lacks its rendered proof")
+    current, rendered = proof.get("current"), proof.get("rendered")
+    if not isinstance(current, dict) or not isinstance(rendered, dict):
+        raise AssertionError("WAY-02 recovery lacks current/rendered snapshots")
+    for state in (current, rendered):
+        board = state.get("transitBoard")
+        if not supported_way02_board(board):
+            raise AssertionError("WAY-02 requires its supported rendered board/revision")
+    progress = current.get("transitProgress")
+    if (not isinstance(progress, dict) or set(progress) != WAY02_PROGRESS_FIELDS
+            or rendered.get("transitProgress") != progress):
+        raise AssertionError("WAY-02 earned progress differs from its completed draw")
+    for key, low, high in (("distance", 0, 1080), ("x", -2.19, 2.19),
+                           ("y", 0, 4), ("time", 0, 2000)):
+        if not finite(progress[key]) or not low <= progress[key] <= high:
+            raise AssertionError("Invalid current WAY-02 " + key)
+    if current.get("distance_m") != math.floor(progress["distance"]):
+        raise AssertionError("WAY-02 exact position disagrees with the rendered HUD")
+    for key, maximum in (("coins", 5000), ("gems", 1000), ("hp", 3),
+                         ("lives", 2), ("shields", 2), ("keys", 2), ("usedCount", 256)):
+        if type(progress[key]) is not int or not 0 <= progress[key] <= maximum:
+            raise AssertionError("Invalid or truncated current WAY-02 " + key)
+    used = progress["used"]
+    if (not isinstance(used, list) or len(used) != progress["usedCount"]
+            or any(type(item) is not int or not 0 <= item <= 2**53 - 1 for item in used)
+            or len(set(used)) != len(used)):
+        raise AssertionError("WAY-02 used-item observation is incomplete or invalid")
+    shards = progress["heroShards"]
+    if (not isinstance(shards, dict) or set(shards) != {"snow", "gorilla", "bot"}
+            or any(type(value) is not int or not 0 <= value <= 100 for value in shards.values())):
+        raise AssertionError("Invalid current WAY-02 earned fragments")
+    return copy.deepcopy(progress)
+
+
+def require_way02_observation(observation, run_id, phases, android_now_high):
+    require_journey_observation(observation, run_id, phases)
+    if not finite(android_now_high) or android_now_high <= 0:
+        raise AssertionError("Invalid WAY-02 observation clock")
+    proof = observation.get("proof")
+    hud = native.Smoke.validate_frame(proof, android_now_high, android_now_high)
+    if (proof["current"]["runId"] != run_id or proof["current"]["mode"] != observation["phase"]
+            or hud != observation["hud"] or hud["route"] != "main"):
+        raise AssertionError("WAY-02 identity/HUD differs from its actual main-route draw")
+    return way02_progress(proof)
+
+
+def require_way02_recovery(before, after, previous_pids, current_pids):
+    if (not previous_pids or not current_pids or set(previous_pids).intersection(current_pids)):
+        raise AssertionError("WAY-02 cold recovery requires a new app PID")
+    if (before.get("phase") != "paused" or after.get("phase") != "paused"
+            or not before.get("run_id") or before["run_id"] != after.get("run_id")):
+        raise AssertionError("WAY-02 cold recovery changed its paused run identity")
+    # Revalidate retained structure at its original receipt time; the caller
+    # separately checks each live observation against its then-current clock.
+    for observation in (before, after):
+        require_way02_observation(observation, before["run_id"], {"paused"},
+                                  observation.get("proof", {}).get("observedAt"))
+    if (before.get("hud") != after.get("hud")
+            or way02_progress(before["proof"]) != way02_progress(after["proof"])):
+        raise AssertionError("WAY-02 cold recovery changed exact position, time or earned state")
+
+
+def require_way02_victory(observation, run_id, android_now_high):
+    progress = require_way02_observation(observation, run_id, {"won"}, android_now_high)
+    if progress["distance"] != 1080 or observation["hud"]["distance_m"] != 1080:
+        raise AssertionError("WAY-02 victory did not reach its actual 1080m finish")
+    return progress
+
+
+def require_way02_budget(deadline, now):
+    if not finite(deadline) or not finite(now) or now < 0 or now >= deadline:
+        raise AssertionError("The single actual WAY-02 journey exceeded its 180-second wall-clock victory deadline")
+
+
+def require_way02_bank(before, earned, after, restored=None):
+    for observed in (before, after, *(() if restored is None else (restored,))):
+        if (not isinstance(observed, dict) or set(observed) != {"discoveries", "gems", "coins"}
+                or any(type(value) is not int or value < 0 for value in observed.values())):
+            raise AssertionError("Invalid visible journal inventory")
+    if (after["coins"] != before["coins"] + earned["coins"]
+            or after["gems"] != before["gems"] + earned["gems"]):
+        raise AssertionError("WAY-02 victory did not bank exactly its actually earned coins/relics once")
+    if restored is not None and restored != after:
+        raise AssertionError("Cold Reedbank return changed or duplicated the banked journal inventory")
 
 
 def validate_settlement_frame(proof, android_now_high, expected_session=None):
@@ -223,10 +330,23 @@ def acknowledges_settlement_input(before, after, requested):
 class WorldJourneySmoke(openways.OpenWaysSmoke):
     def __init__(self):
         super().__init__()
+        self.way02_enabled = way02_opt_in(os.environ.get("MADGER_ANDROID_WAY02"))
         self.last_settlement_observation = None
         self.report.update(scope=SCOPE, checks=[], journey_attempts=1, settlement_rooms=[],
             excluded_scope=["Full Expedition/Deep reference and Classic-game suites remain separate required scopes",
                             "Physical-phone release and sustained-session performance acceptance"])
+        if self.way02_enabled:
+            self.report["way02"] = {"scope": "optional-earned-latchford-way02-reedbank",
+                "checks": [], "attempts": 0, "board": dict(WAY02_BOARD),
+                "victory_deadline_s": 180, "deadline_includes_cold_recovery": True}
+
+    @staticmethod
+    def validate_frame(proof, android_now_low, android_now_high):
+        hud = native.Smoke.validate_frame(proof, android_now_low, android_now_high)
+        if any(key in proof[part] for part in ("current", "rendered")
+               for key in ("transitBoard", "transitProgress")):
+            way02_progress(proof)
+        return hud
 
     def mark(self, name, **details):
         # The shared responder was originally introduced for the Deep scope.
@@ -238,6 +358,12 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
         self.report["checks"].append(key)
         self.mark(message, **evidence)
 
+    def checked_way02(self, key, message, **evidence):
+        if not self.way02_enabled or key not in WAY02_CHECKS:
+            raise AssertionError("Unknown or unrequested WAY-02 acceptance check")
+        self.report["way02"]["checks"].append(key)
+        self.mark(message, **evidence)
+
     def validate_scope(self, authored):
         missing = REQUIRED_CHECKS - set(self.report["checks"])
         if self.report["scope"] != SCOPE or missing:
@@ -246,6 +372,16 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
             self.report["errors"].append("Not all five measured Accord rooms were physically observed")
         if self.report.get("journey_attempts") != 1:
             self.report["errors"].append("Destination acceptance requires exactly one actual journey attempt")
+        if self.way02_enabled:
+            extra = self.report["way02"]
+            missing_way02 = WAY02_CHECKS - set(extra["checks"])
+            if missing_way02 or extra["attempts"] != 1:
+                self.report["errors"].append("Incomplete single-attempt WAY-02 acceptance: " + ", ".join(sorted(missing_way02)))
+            if not any(supported_way02_board(proof.get("transitBoard")) and proof.get("route") == "main"
+                       and proof.get("terrainMaterial") == "causeway-stone"
+                       and finite(proof.get("distance")) and 180 <= proof["distance"] <= 880
+                       for proof in authored):
+                self.report["errors"].append("Missing tagged authored PBR proof on the actual WAY-02 causeway")
 
     def tree(self):
         xml, nodes, labels = super().tree()
@@ -540,6 +676,228 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
             choice["after"] = self.last_observation
         raise AssertionError("The single actual WAY-01 journey did not win within 180 seconds")
 
+    def banked_inventory(self, name):
+        """Read the player's actual journal; no storage or profile API access."""
+        self.tap("Open discovery journal")
+        self.wait_label("The world remembers.", timeout=20)
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            _, _, labels = self.tree()
+            values = {tuple(map(int, match.groups())) for label in labels
+                      if (match := re.fullmatch(r"(\d+) discoveries · (\d+) banked relics · (\d+) coins", label))}
+            if len(values) == 1:
+                discoveries, gems, coins = next(iter(values))
+                observed = {"discoveries": discoveries, "gems": gems, "coins": coins}
+                self.report["way02"].setdefault("banked_journals", {})[name] = observed
+                self.capture(name)
+                self.scroll_to_label("Back to the expedition")
+                self.tap("Back to the expedition")
+                return observed
+            time.sleep(.12)
+        raise AssertionError("Actual journal did not show one unambiguous banked inventory")
+
+    def way02_atlas(self, name, *, destination=False, close=True):
+        place, locations, routes, days = ("Reedbank", 3, 2, 5) if destination else ("Latchford", 2, 1, 2)
+        self.tap("Explore the world map")
+        for label in (f"You are in {place}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.",
+                      f"{locations}/15 LOCATIONS", f"{routes}/16 ROUTES", f"{days} GAME DAYS", f"Departures from {place}"):
+            self.scroll_to_label(label)
+        if destination:
+            self.scroll_to_label("Road · 48 km · 3 planning days · Travelled")
+        self.capture(name)
+        if close:
+            self.scroll_to_label("Close world map", direction="up")
+            self.tap("Close world map")
+
+    def way02_observation(self, run_id, phases):
+        self.hud()
+        require_way02_observation(self.last_observation, run_id, phases, self.android_upper())
+        return copy.deepcopy(self.last_observation)
+
+    def way02_running_image(self, name, run_id, deadline):
+        require_way02_budget(deadline, time.monotonic())
+        before = self.way02_observation(run_id, {"running"})
+        if before["hud"]["action"] != "running" or self.visible_road_cue(before.get("hint")) is not None:
+            raise AssertionError("WAY-02 screenshot handoff requires a grounded interval without a visible road warning")
+        image = self.capture_running_window(name, [name], [.2], targeted=True)[0]
+        window = self.report["motion_windows"][name]
+        for observed in (window["before"], window["after"]):
+            require_way02_observation(observed, run_id, {"running"}, observed["proof"]["observedAt"])
+        self.rendered(name, image)
+        require_way02_budget(deadline, time.monotonic())
+        self.report["way02"].setdefault("rendered_sections", []).append(name)
+
+    def way02_paused(self, name, run_id, boundary, deadline, *, cold=False):
+        require_way02_budget(deadline, time.monotonic())
+        if cold:
+            self.wait_startup_frame("paused")
+        else:
+            def paused(_):
+                require_way02_observation(self.last_observation, run_id, {"running", "paused"}, self.android_upper())
+                return self.last_observation["phase"] == "paused"
+            self.wait_hud(paused, "one actual WAY-02 pause input", timeout=8)
+        before = self.way02_observation(run_id, {"paused"})
+        if before["proof"]["rendered"]["at"] <= boundary:
+            raise AssertionError("WAY-02 pause/restore lacks a new post-input draw")
+        # The road intentionally holds its paused image. Preserve the original
+        # live-heartbeat, visible-save and .8s unchanged-HUD check, then compare
+        # the complete earned snapshot as well; repeated paused draws are not required.
+        self.paused_state(name, cold_startup=cold)
+        after = self.way02_observation(run_id, {"paused"})
+        if before["hud"] != after["hud"] or way02_progress(before["proof"]) != way02_progress(after["proof"]):
+            raise AssertionError("WAY-02 exact position or earned state changed while visibly paused")
+        require_way02_budget(deadline, time.monotonic())
+        self.report["way02"].setdefault("paused_observations", {})[name] = {"before": before, "after": after}
+        return after
+
+    def way02_cold_recovery(self, run_id, deadline):
+        approach = self.way02_observation(run_id, {"running"})
+        progress = way02_progress(approach["proof"])
+        if (not 240 <= approach["hud"]["distance_m"] < 520 or approach["hud"]["action"] != "running"
+                or progress["y"] != 0 or self.visible_road_cue(approach.get("hint")) is not None):
+            raise AssertionError("WAY-02 cold checkpoint requires a safe visible midcourse handoff")
+        if not progress["used"] or progress["coins"] + progress["gems"] + sum(progress["heroShards"].values()) <= 0:
+            raise AssertionError("WAY-02 cold recovery must preserve something actually earned through play")
+        began = time.monotonic()
+        self.foreground()
+        boundary = self.android_upper()
+        self.tap("Pause expedition")
+        before = self.way02_paused("way02-04-paused-causeway", run_id, boundary, deadline)
+        previous_pids, cold_boundary = set(self.current_pids), self.android_upper()
+        self.launch(cold=True)
+        after = self.way02_paused("way02-05-cold-restored", run_id, cold_boundary, deadline, cold=True)
+        require_way02_recovery(before, after, previous_pids, self.current_pids)
+        if time.monotonic() - began >= 150:
+            raise AssertionError("Direct WAY-02 cold recovery exceeded its 150-second bound")
+        evidence = {"before": before, "after": after, "previous_pids": sorted(previous_pids),
+                    "current_pids": sorted(self.current_pids), "duration_s": time.monotonic() - began,
+                    "handoff": "one physical pause then direct force-stop; no leave, restart, map or checkpoint mutation"}
+        self.report["way02"]["cold_recovery"] = evidence
+        self.road_samples, self.road_cue_samples = [], []
+        resumed_id, _ = self.resume_observed_run()
+        if resumed_id != run_id:
+            raise AssertionError("WAY-02 resume changed the recovered run")
+        evidence["resumed"] = self.way02_observation(run_id, {"running"})
+        require_way02_budget(deadline, time.monotonic())
+        self.checked_way02("way02_cold_recovery", "New app PID restores the same paused WAY-02 identity, exact pose/time and earned inventory before physical resume", **evidence)
+
+    def play_way02(self, previous_run_id, began, deadline):
+        self.wait_label("MADGER / WAY-02 HIGH ROUTE", timeout=30)
+        self.wait_label("Latchford → Reedbank · 48 km / 3 planning days", timeout=30)
+        candidate_run = None
+        def departure(_):
+            nonlocal candidate_run
+            observed = self.last_observation
+            if observed.get("run_id") == previous_run_id:
+                if observed.get("phase") != "ready":
+                    raise AssertionError("WAY-02 departure reused an existing active run")
+                return False
+            run_id = observed.get("run_id")
+            if not run_id or run_id == self.report["journey_run_id"] or candidate_run not in (None, run_id):
+                raise AssertionError("WAY-02 departure did not establish one fresh run identity")
+            require_way02_observation(observed, run_id, {"countdown", "running"}, self.android_upper())
+            candidate_run = run_id
+            return observed["phase"] == "running"
+        initial = self.wait_hud(departure, "one new supported WAY-02 departure", timeout=30)
+        run_id = candidate_run
+        if initial["lane"] != 0:
+            raise AssertionError("WAY-02 departure did not use its normal initial lane")
+        require_way02_budget(deadline, time.monotonic())
+        extra = self.report["way02"]
+        extra.update(run_id=run_id, departure=copy.deepcopy(self.last_observation))
+        self.road_samples, self.road_cue_samples = [], []
+        self.tap("LEFT")
+        def steered(state):
+            require_way02_observation(self.last_observation, run_id, {"running"}, self.android_upper())
+            return state["lane"] == -1
+        self.wait_hud(steered, "one actual WAY-02 lateral input", timeout=2)
+        extra["steer"] = copy.deepcopy(self.last_observation)
+        self.way02_running_image("way02-02-departure", run_id, deadline)
+        last_logged, captured_causeway, captured_approach = -math.inf, False, False
+        while time.monotonic() < deadline:
+            observed = self.way02_observation(run_id, {"running", "won"})
+            require_way02_budget(deadline, time.monotonic())
+            if time.monotonic() - last_logged >= .5:
+                extra.setdefault("observations", []).append(observed)
+                last_logged = time.monotonic()
+            if observed["phase"] == "won":
+                victory = require_way02_victory(observed, run_id, self.android_upper())
+                if "way02_cold_recovery" not in extra["checks"] or not captured_causeway or not captured_approach:
+                    raise AssertionError("WAY-02 victory lacks its mandatory recovery or rendered sections")
+                if not any(response.get("run_id") == run_id for response in self.report.get("visible_road_responses", [])):
+                    raise AssertionError("WAY-02 victory lacks its own real visible-hazard response")
+                extra.update(victory=observed, duration_s=time.monotonic() - began)
+                self.wait_label("Expedition complete.", timeout=15)
+                self.wait_label("Run another expedition", timeout=15, clickable=True)
+                self.wait_label("REEDBANK REACHED", timeout=15)
+                self.capture("way02-07-actual-victory")
+                self.checked_way02("way02_rendered_sections", "Actual same-run authored views cover departure, river causeway and high-bank approach")
+                self.checked_way02("way02_single_victory", "One actual WAY-02 attempt reaches the 1080m finish within 180 wall-clock seconds including direct cold recovery", run_id=run_id, duration_s=extra["duration_s"])
+                return victory
+            distance = observed["hud"]["distance_m"]
+            quiet = observed["hud"]["action"] == "running" and self.visible_road_cue(observed.get("hint")) is None
+            if "way02_cold_recovery" not in extra["checks"] and distance >= 520:
+                raise AssertionError("WAY-02 did not reach its bounded safe midcourse cold checkpoint")
+            if quiet and 240 <= distance < 520 and not captured_causeway:
+                self.way02_running_image("way02-03-river-causeway", run_id, deadline)
+                captured_causeway = True
+                continue
+            if (quiet and 240 <= distance < 520 and "way02_cold_recovery" not in extra["checks"]
+                    and way02_progress(observed["proof"])["y"] == 0):
+                self.way02_cold_recovery(run_id, deadline)
+                continue
+            if quiet and 900 <= distance < 1050 and not captured_approach:
+                self.way02_running_image("way02-06-high-bank-approach", run_id, deadline)
+                captured_approach = True
+                continue
+            if not self.respond_to_visible_road_cue(observed):
+                time.sleep(.04)
+        raise AssertionError("The single actual WAY-02 journey did not win within 180 wall-clock seconds")
+
+    def continue_way02(self):
+        extra = self.report.get("way02")
+        if (not self.way02_enabled or not extra or extra["attempts"] != 0
+                or REQUIRED_CHECKS - set(self.report["checks"]) or set(self.report["settlement_rooms"]) != ROOMS
+                or self.report.get("journey_victory", {}).get("phase") != "won"
+                or self.report["journey_victory"].get("run_id") != self.report.get("journey_run_id")):
+            raise AssertionError("WAY-02 continuation requires all actual earned WAY-01/Latchford gates and no earlier WAY-02 attempt")
+        coins = self.coin_balance(self.report["arrival_coin_baseline"] + 10)
+        before_bank = self.banked_inventory("way02-00-earned-journal")
+        if before_bank["coins"] != coins:
+            raise AssertionError("Earned Latchford journal and lobby currency disagree")
+        self.way02_atlas("way02-01-earned-atlas", close=False)
+        # Labelled map Pressables are native accessibility button leaves. Use
+        # their actual action name; the required post-departure subtitle below
+        # independently verifies 48 km / 3 planning days as visible text.
+        self.scroll_to_label("Travel to Reedbank")
+        self.wait_label("Travel to Reedbank", timeout=20, clickable=True)
+        self.capture("way02-01-departure-card")
+        self.hud()
+        if self.last_observation.get("phase") != "ready" or not self.last_observation.get("run_id"):
+            raise AssertionError("Earned Latchford departure is not an observed ready run")
+        previous_run_id = self.last_observation["run_id"]
+        extra["attempts"] = 1
+        began = time.monotonic()
+        self.tap("Travel to Reedbank")
+        self.checked_way02("earned_latchford_departure", "Actual earned Latchford atlas dispatches outward WAY-02 with its canonical 48km/three-day schedule", banked_before=before_bank)
+        earned = self.play_way02(previous_run_id, began, began + 180)
+        after_bank = self.banked_inventory("way02-08-won-journal")
+        require_way02_bank(before_bank, earned, after_bank)
+        self.way02_atlas("way02-09-reedbank-atlas", destination=True)
+        self.checked_way02("reedbank_arrival", "Real WAY-02 victory reaches Reedbank: three visited locations, two completed routes and five game days")
+        old_pids = set(self.current_pids)
+        self.launch(cold=True)
+        self.wait_label(native.ENTRY, timeout=90, clickable=True)
+        if not self.current_pids or self.current_pids.intersection(old_pids):
+            raise AssertionError("Completed WAY-02 verification did not use a new app PID")
+        self.coin_balance(after_bank["coins"])
+        restored_bank = self.banked_inventory("way02-10-cold-won-journal")
+        require_way02_bank(before_bank, earned, after_bank, restored_bank)
+        self.way02_atlas("way02-11-cold-reedbank-atlas", destination=True)
+        self.checked_way02("reedbank_bank_once", "A new app process retains Reedbank and exactly the same banked coins, relics and discovery totals without starting another run",
+            before=before_bank, earned=earned, banked=after_bank, restored=restored_bank,
+            previous_pids=sorted(old_pids), current_pids=sorted(self.current_pids))
+
     def run(self):
         self.prepare()
         self.coin_balance(0)
@@ -618,6 +976,8 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
         require_reentry(before_atlas, reentered, self.current_pids, self.current_pids)
         self.leave_settlement(coins + 10)
         self.checked("atlas_exact_reentry", "Existing registered-departure atlas returns to the exact saved room position with unchanged completion and reward", before=before_atlas, after=reentered)
+        if self.way02_enabled:
+            self.continue_way02()
 
 
 if __name__ == "__main__":
