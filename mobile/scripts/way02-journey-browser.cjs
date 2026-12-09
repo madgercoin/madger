@@ -6,6 +6,14 @@
 const assert=require('node:assert/strict'),{performance}=require('node:perf_hooks');
 const {KEYS,parseHud,parseRoadCue,validateObservation,createRoadPlanner,confirmedInputDeliverySeconds,installJourneyObserver,observeWithDeadline}=require('./visible-road-input.cjs');
 const BOARD=Object.freeze({id:'way02-raised-causeway',revision:1});
+function way02DepartureReady(){
+ const draw=window.madgerRenderedExpedition;
+ // The actual first running draw can precede the visible GO text disappearing.
+ // Wait for both within the original startup and total journey bounds;
+ // subsequent full observation/input validation remains unchanged.
+ return Boolean(draw?.transitBoard?.id==='way02-raised-causeway'&&draw.transitBoard.revision===1&&draw.mode==='running'&&
+  !document.body.innerText.includes('FOLLOW THE GOLD'));
+}
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
 const median=values=>values.length?[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)]:.1;
 const exactSet=(actual,expected,label)=>{assert(Array.isArray(actual),label);assert.deepEqual([...actual].sort(),[...expected].sort(),label);};
@@ -172,7 +180,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
   await page.getByText('2 GAME DAYS',{exact:true}).waitFor({timeout:10000});await shot('16-way02-earned-latchford-departure');await install();
   const journeyBegan=performance.now(),journeyDeadline=journeyBegan+180000;result.departureInput={label:'Travel to Reedbank',attempt:1,at:journeyBegan};await click('Travel to Reedbank');
   await page.getByText('MADGER / WAY-02 HIGH ROUTE',{exact:true}).waitFor({timeout:30000});
-  await page.waitForFunction(()=>window.madgerRenderedExpedition?.transitBoard?.id==='way02-raised-causeway'&&window.madgerRenderedExpedition.mode==='running',null,{timeout:30000});
+  await page.waitForFunction(way02DepartureReady,null,{timeout:30000});
   const first=await sample();runId=first.draw?.runId;assert(typeof runId==='string'&&runId&&runId!==priorRunId&&!baseline.completedIds.includes(runId),'Departure did not start a genuinely fresh run');validateWay02Observation(first,runId);
   result.runId=runId;result.departure=brief(first);metrics=await observeWithDeadline(()=>page.evaluateHandle(installWay02PerformanceObserver,runId));
   const viewport=page.viewportSize();assert.deepEqual(viewport,{width:430,height:920});
@@ -218,4 +226,4 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
  }catch(error){result.failure=String(error.stack||error);result.lastObservation=last?brief(last):null;record();throw error;}
  finally{if(observer||metrics){try{await remove();}catch(error){result.cleanupError=String(error);if(result.status==='PASS'){result.status='FAIL';record();throw error;}record();}}}
 }
-module.exports={BOARD,validateProgress,validateBaseline,validateBinding,validateWay02Observation,validatePausedSave,validateColdRestore,validateWay02Arrival,validatePerformanceSessions,readWay02Page,readWay02SavedProof,installWay02PerformanceObserver,verifyWay02Journey};
+module.exports={BOARD,way02DepartureReady,validateProgress,validateBaseline,validateBinding,validateWay02Observation,validatePausedSave,validateColdRestore,validateWay02Arrival,validatePerformanceSessions,readWay02Page,readWay02SavedProof,installWay02PerformanceObserver,verifyWay02Journey};

@@ -2,6 +2,7 @@
 /** Contract fixtures only: these do not claim a browser attempt or a victory. */
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const W=require('./way02-journey-browser.cjs');
+const departureRace=require('./fixtures/way02-departure-ui-race.json');
 const clone=value=>structuredClone(value),board=()=>({...W.BOARD});
 const progress=()=>({distance:410.25,x:-2.15,y:0,time:34.75,coins:5,gems:2,hp:2,lives:0,shields:0,keys:0,usedCount:3,used:[20001,20004,20012],heroShards:{snow:1,gorilla:0,bot:0}});
 const baseline=()=>({checkpoint:null,checkpointSha256:null,journey:null,world:{at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2},
@@ -18,6 +19,21 @@ const observation=(phase='running')=>({runId:'fresh-way02',mode:phase,focused:tr
  binding:{checkpoint:checkpoint(),journey:journey(),world:baseline().world}});
 const arrival=()=>{const b=baseline(),p=progress();return {...b,world:{at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5},
  result:{id:'fresh-way02',won:true,distance:1080,score:6000},resultCopies:1,coins:b.coins+p.coins,gems:b.gems+p.gems,runs:2,heroShards:{snow:2,gorilla:0,bot:0},completedIds:['earned-way01','fresh-way02']};};
+
+test('actual departure draw cannot outrun the still-visible GO countdown readiness gate',()=>{
+ const names=['window','document'],prior=new Map(names.map(n=>[n,Object.getOwnPropertyDescriptor(globalThis,n)]));
+ const window={madgerRenderedExpedition:clone(departureRace.lastObservation.draw)},document={body:{innerText:departureRace.visibleCountdownText}};
+ try{
+  for(const [name,value]of Object.entries({window,document}))Object.defineProperty(globalThis,name,{configurable:true,writable:true,value});
+  assert.equal(departureRace.lastObservation.mode,'countdown');assert.equal(window.madgerRenderedExpedition.mode,'running');
+  assert.equal(W.way02DepartureReady(),false,'The exact observed transition must keep waiting without accepting input');
+  document.body.innerText='MADGER / WAY-02 HIGH ROUTE';assert.equal(W.way02DepartureReady(),true);
+  for(const patch of [{mode:'countdown'},{mode:'lost'},{mode:'paused'},{transitBoard:{id:'overgrown',revision:1}},{transitBoard:{...board(),revision:2}}]){
+   window.madgerRenderedExpedition={...departureRace.lastObservation.draw,...patch};assert.equal(W.way02DepartureReady(),false);
+  }
+  window.madgerRenderedExpedition=null;assert.equal(W.way02DepartureReady(),false);
+ }finally{for(const name of names){const value=prior.get(name);if(value)Object.defineProperty(globalThis,name,value);else delete globalThis[name];}}
+});
 
 test('continuation requires the genuinely completed original road and all five Latchford rooms',()=>{
  assert.equal(W.validateBaseline(baseline(),'earned-way01').local.stage,4);
