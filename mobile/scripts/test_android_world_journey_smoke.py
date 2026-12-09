@@ -52,6 +52,182 @@ def road_observation(phase="running", *, run_id="actual-way02", at=1000, distanc
             "hint": current["hint"], "age_upper_ms": 1}
 
 
+class Way02NativeReadinessTests(unittest.TestCase):
+    def fixture(self, labels=None):
+        # This is the retained browser/UI transition, projected into the native
+        # observer shape for a contract. It is not a claimed Android capture.
+        race = json.loads(Path(__file__).with_name("fixtures").joinpath("way02-departure-ui-race.json").read_text())
+        self.assertEqual(race["lastObservation"]["mode"], "countdown")
+        self.assertEqual(race["lastObservation"]["draw"]["mode"], "running")
+        with patch.dict(journey.os.environ, {"MADGER_ANDROID_WAY02": "1"}):
+            smoke = journey.WorldJourneySmoke()
+        clock, present, clicks = [0.0], [False], []
+        samples = iter(labels if labels is not None else [race["visibleCountdownText"], None])
+        run_id = race["lastObservation"]["runId"]
+        epoch = race["lastObservation"]["documentAt"] + race["lastObservation"]["at"]
+        smoke.current_pids = {"42"}
+        smoke.report["journey_run_id"] = "earned-way01"
+        smoke.android_upper = lambda: epoch + clock[0] * 1000 + 1
+        smoke.device = Mock()
+        smoke.device.window_size.return_value = (480, 960)
+        smoke.device.app_current.return_value = {"package": native.PACKAGE}
+        def hierarchy(**kwargs):
+            self.assertEqual(kwargs, {"compressed": False})
+            label = next(samples)
+            clock[0] += .1
+            present[0] = label is not None
+            nodes = [f'<node text="{label}" class="android.widget.TextView" bounds="[40,250][440,290]" />'] if label else []
+            for i, control in enumerate(("LEFT", "RIGHT", "JUMP", "BURROW", "Pause expedition")):
+                nodes.append(f'<node text="{control}" class="android.widget.Button" enabled="true" visible-to-user="true" clickable="true" bounds="[{10+i*80},800][{80+i*80},880]" />')
+            return '<hierarchy>' + ''.join(nodes) + '</hierarchy>'
+        smoke.device.dump_hierarchy.side_effect = hierarchy
+        smoke.device.click.side_effect = lambda x, y: clicks.append({"point": [x, y], "banner_present": present[0]})
+        def hud():
+            state = road_observation(run_id=run_id, distance=0, at=epoch + clock[0] * 1000)
+            lane = -1 if clicks else 0
+            for part in ("current", "rendered"):
+                state["proof"][part].update(lane=lane, score=0, hint=race["lastObservation"]["hint"])
+                state["proof"][part]["transitProgress"].update(x=0, time=0, coins=0, gems=0, shields=0,
+                    usedCount=0, used=[], heroShards={"snow": 0, "gorilla": 0, "bot": 0})
+            state["hud"].update(lane=lane, score=0)
+            state["hint"] = race["lastObservation"]["hint"]
+            smoke.last_observation = state
+            return state["hud"]
+        smoke.hud = hud
+        smoke.wait_label = Mock()
+        smoke.way02_running_image = Mock(side_effect=RuntimeError("fixture stop after verified steering"))
+        smoke.launch, smoke.resume_observed_run = Mock(), Mock()
+        return smoke, clock, clicks, run_id, epoch
+
+    def test_actual_go_banner_running_draw_race_does_not_send_the_first_control_early(self):
+        smoke, clock, clicks, _, _ = self.fixture()
+        smoke.wait_hud = Mock(wraps=smoke.wait_hud)
+        with patch.object(journey.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(journey.time, "sleep", side_effect=lambda duration: clock.__setitem__(0, clock[0] + duration)):
+            with self.assertRaisesRegex(RuntimeError, "fixture stop after verified steering"):
+                smoke.play_way02("idle-latchford", 0, 180)
+        self.assertEqual(len(clicks), 1)
+        self.assertFalse(clicks[0]["banner_present"], "A running draw alone must not bypass the visible GO/countdown readiness gate")
+        self.assertEqual(smoke.device.dump_hierarchy.call_count, 2)
+        self.assertEqual(smoke.wait_hud.call_args_list[-1].kwargs["timeout"], 2,
+                         "Visible readiness cannot extend the physical steering acknowledgement")
+        smoke.launch.assert_not_called()
+        smoke.resume_observed_run.assert_not_called()
+
+    def observe(self, smoke, clock, run_id, startup=30, total=180):
+        with patch.object(journey.time, "monotonic", side_effect=lambda: clock[0]), \
+                patch.object(journey.time, "sleep", side_effect=lambda duration: clock.__setitem__(0, clock[0] + duration)):
+            return smoke.way02_input_ready(run_id, startup, total, frozenset({"42"}))
+
+    def test_actual_countdown_caption_also_waits_for_visible_enabled_controls_without_input(self):
+        smoke, clock, clicks, run_id, _ = self.fixture(["FOLLOW THE GOLD", None])
+        observed = self.observe(smoke, clock, run_id)
+        self.assertEqual(observed["phase"], "running")
+        self.assertEqual(smoke.report["way02"]["input_readiness"]["samples"][0]["ui_phase"], "countdown")
+        self.assertEqual(smoke.control_run_id, run_id)
+        self.assertEqual(clicks, [], "Readiness itself must not send a control")
+
+    def test_countdown_that_never_disappears_exhausts_the_same_startup_window_without_retry(self):
+        smoke, clock, clicks, run_id, _ = self.fixture(["GO! FOLLOW THE GOLD"] * 250)
+        with self.assertRaisesRegex(AssertionError, "original 30-second departure window"):
+            self.observe(smoke, clock, run_id)
+        self.assertGreaterEqual(clock[0], 30)
+        self.assertLess(clock[0], 30.2)
+        self.assertNotIn("ready_host_s", smoke.report["way02"]["input_readiness"])
+        self.assertEqual(clicks, [])
+        smoke.launch.assert_not_called()
+        smoke.resume_observed_run.assert_not_called()
+
+    def test_disabled_hidden_or_clipped_left_is_not_an_input_ready_control(self):
+        for attribute in (('enabled="true"', 'enabled="false"'),
+                          ('visible-to-user="true"', 'visible-to-user="false"'),
+                          ('bounds="[10,800][80,880]"', 'bounds="[-10,800][80,880]"')):
+            smoke, clock, clicks, run_id, _ = self.fixture([None] * 20)
+            original = smoke.device.dump_hierarchy.side_effect
+            smoke.device.dump_hierarchy.side_effect = lambda **kwargs: original(**kwargs).replace(*attribute, 1)
+            with self.subTest(attribute=attribute), self.assertRaisesRegex(AssertionError, "departure window"):
+                self.observe(smoke, clock, run_id, startup=1)
+            self.assertEqual(clicks, [])
+
+    def test_lost_paused_wrong_run_or_stale_proof_is_rejected_without_waiting_for_recovery(self):
+        for change in ("lost", "paused", "wrong-run", "stale"):
+            smoke, clock, clicks, run_id, _ = self.fixture([None])
+            original = smoke.hud
+            def hud():
+                value = original()
+                observed = smoke.last_observation
+                if change in ("lost", "paused"):
+                    observed["phase"] = change
+                    for part in ("current", "rendered"):
+                        observed["proof"][part]["mode"] = change
+                elif change == "wrong-run":
+                    observed["run_id"] = "replacement"
+                    for part in ("current", "rendered"):
+                        observed["proof"][part]["runId"] = "replacement"
+                else:
+                    observed["proof"]["observedAt"] -= 2001
+                    observed["proof"]["rendered"]["at"] -= 2001
+                return value
+            smoke.hud = hud
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                self.observe(smoke, clock, run_id)
+            smoke.device.dump_hierarchy.assert_not_called()
+            self.assertEqual(clicks, [])
+            smoke.launch.assert_not_called()
+            smoke.resume_observed_run.assert_not_called()
+
+    def test_new_pid_or_background_application_cannot_supply_departure_readiness(self):
+        for change in ("before", "during-ui", "after-draw", "background"):
+            smoke, clock, clicks, run_id, _ = self.fixture([None])
+            if change == "before":
+                smoke.current_pids = {"43"}
+            elif change == "during-ui":
+                original = smoke.device.dump_hierarchy.side_effect
+                def tree(**kwargs):
+                    xml = original(**kwargs)
+                    smoke.current_pids = {"43"}
+                    return xml
+                smoke.device.dump_hierarchy.side_effect = tree
+            elif change == "after-draw":
+                original = smoke.way02_observation
+                count = [0]
+                def frame(*args):
+                    value = original(*args)
+                    count[0] += 1
+                    if count[0] == 2:
+                        smoke.current_pids = {"43"}
+                    return value
+                smoke.way02_observation = frame
+            else:
+                smoke.device.app_current.return_value = {"package": "other.app"}
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                self.observe(smoke, clock, run_id)
+            self.assertEqual(clicks, [])
+
+    def test_good_control_observed_after_startup_or_total_deadline_is_never_accepted(self):
+        for startup, total, elapsed in ((30, 180, 29.95), (180, 180, 179.95)):
+            smoke, clock, clicks, run_id, _ = self.fixture([None])
+            clock[0] = elapsed
+            with self.subTest(startup=startup, total=total), self.assertRaises(AssertionError):
+                self.observe(smoke, clock, run_id, startup, total)
+            self.assertEqual(clicks, [])
+            self.assertNotIn("ready_host_s", smoke.report["way02"]["input_readiness"])
+
+    def test_header_and_draw_queries_consume_the_same_30_second_departure_budget(self):
+        smoke, clock, clicks, _, _ = self.fixture([None])
+        def header(*args, **kwargs):
+            self.assertLessEqual(kwargs["timeout"], 30)
+            clock[0] += 15
+        smoke.wait_label = Mock(side_effect=header)
+        with patch.object(journey.time, "monotonic", side_effect=lambda: clock[0]):
+            with self.assertRaisesRegex(AssertionError, "original 30-second startup window"):
+                smoke.play_way02("idle-latchford", 0, 180)
+        self.assertEqual(smoke.wait_label.call_count, 2)
+        self.assertEqual(smoke.wait_label.call_args_list[1].kwargs["timeout"], 15)
+        smoke.device.dump_hierarchy.assert_not_called()
+        self.assertEqual(clicks, [])
+
+
 class Way02ProofTests(unittest.TestCase):
     def test_continuation_is_explicit_and_unknown_flag_values_do_not_silently_enable_or_skip(self):
         for value in (None, "", "0"):
@@ -353,6 +529,7 @@ class Way02PhysicalFlowTests(unittest.TestCase):
         smoke = self.enabled()
         smoke.report["journey_run_id"] = "actual-way01"
         smoke.wait_label, smoke.tap, smoke.way02_running_image = Mock(), Mock(), Mock()
+        smoke.way02_input_ready = Mock()
         def wait_hud(predicate, *_args, **_kwargs):
             observed = road_observation(distance=5)
             if smoke.tap.call_count == 0:
@@ -371,13 +548,15 @@ class Way02PhysicalFlowTests(unittest.TestCase):
             return smoke.last_observation["hud"]
         smoke.hud = loss
         smoke.launch, smoke.resume_observed_run = Mock(), Mock()
+        began = journey.time.monotonic()
         with self.assertRaisesRegex(AssertionError, "ended or safety-paused"):
-            smoke.play_way02("ready-run", 0, journey.time.monotonic() + 180)
+            smoke.play_way02("ready-run", began, began + 180)
         smoke.tap.assert_called_once_with("LEFT")
         smoke.launch.assert_not_called()
         smoke.resume_observed_run.assert_not_called()
-        smoke.wait_label.assert_any_call("MADGER / WAY-02 HIGH ROUTE", timeout=30)
-        smoke.wait_label.assert_any_call("Latchford → Reedbank · 48 km / 3 planning days", timeout=30)
+        self.assertEqual([call.args[0] for call in smoke.wait_label.call_args_list[:2]],
+                         ["MADGER / WAY-02 HIGH ROUTE", "Latchford → Reedbank · 48 km / 3 planning days"])
+        self.assertTrue(all(0 < call.kwargs["timeout"] <= 30 for call in smoke.wait_label.call_args_list[:2]))
         self.assertNotIn("victory", smoke.report["way02"])
 
     def test_won_frame_received_after_the_deadline_cannot_pass_even_if_its_timestamp_is_fresh(self):

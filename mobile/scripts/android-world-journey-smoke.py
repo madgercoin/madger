@@ -781,12 +781,80 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
         require_way02_budget(deadline, time.monotonic())
         self.checked_way02("way02_cold_recovery", "New app PID restores the same paused WAY-02 identity, exact pose/time and earned inventory before physical resume", **evidence)
 
+    def way02_input_ready(self, run_id, startup_deadline, deadline, expected_pids):
+        """Observe coherent native UI and running draw without sending input.
+
+        The source3909 browser report caught GO! FOLLOW THE GOLD after the
+        actual running draw. That banner lasts 1800ms. Native tree() also owns
+        the real control bounds; both observations must qualify before LEFT.
+        This consumes the original departure window, never a new timeout.
+        """
+        if not expected_pids or frozenset(self.current_pids) != expected_pids:
+            raise AssertionError("WAY-02 app PID changed during departure readiness")
+        record = {"current_pids": sorted(expected_pids), "startup_deadline_host_s": startup_deadline,
+                  "started_host_s": time.monotonic(), "samples": []}
+        self.report["way02"]["input_readiness"] = record
+        width, height = self.timed("way02-readiness-window", self.device.window_size)
+        if not all(finite(value) and value > 0 for value in (width, height)):
+            raise AssertionError("WAY-02 readiness needs an actual native viewport")
+        while time.monotonic() < startup_deadline:
+            require_way02_budget(deadline, time.monotonic())
+            if frozenset(self.current_pids) != expected_pids:
+                raise AssertionError("WAY-02 app PID changed during departure readiness")
+            before = self.way02_observation(run_id, {"running"})
+            if self.timed("way02-readiness-foreground", self.device.app_current).get("package") != native.PACKAGE:
+                raise AssertionError("WAY-02 departure controls are not in the foreground game")
+            _, nodes, labels = self.tree()
+            ui_phase = self.last_observation["phase"]
+            if frozenset(self.current_pids) != expected_pids:
+                raise AssertionError("WAY-02 app PID changed during departure readiness")
+            after = self.way02_observation(run_id, {"running"})
+            if frozenset(self.current_pids) != expected_pids:
+                raise AssertionError("WAY-02 app PID changed during departure readiness")
+            require_way02_budget(deadline, time.monotonic())
+            if time.monotonic() >= startup_deadline:
+                break
+            if ui_phase == "paused":
+                raise AssertionError("WAY-02 departure UI unexpectedly paused")
+            countdown = sorted({label for label in labels if "FOLLOW THE GOLD" in label})
+            found = self.label_node(nodes, "LEFT", clickable=True)
+            visible = False
+            if found:
+                bounds, node = found
+                visible = (node.get("enabled") == "true" and node.get("visible-to-user") == "true"
+                           and 0 <= bounds[0] < bounds[2] <= width and 0 <= bounds[1] < bounds[3] <= height)
+            sample = {"ui_phase": ui_phase, "countdown_text": countdown, "left_visible_enabled": visible,
+                      "left_bounds": list(found[0]) if found else None,
+                      "frame_at": after["proof"]["rendered"]["at"], "observed_at": after["proof"]["observedAt"]}
+            record["samples"].append(sample)
+            if (not countdown and ui_phase == "running" and visible
+                    and self.control_bounds.get("LEFT") == found[0]):
+                ready_at = time.monotonic()
+                require_way02_budget(deadline, ready_at)
+                if ready_at >= startup_deadline:
+                    break
+                record.update(before=before, after=after, ready_host_s=ready_at)
+                self.control_run_id = run_id
+                return after
+            time.sleep(min(.06, max(0, startup_deadline - time.monotonic())))
+        raise AssertionError("WAY-02 enabled visible LEFT and countdown dismissal did not qualify within the original 30-second departure window")
+
     def play_way02(self, previous_run_id, began, deadline):
-        self.wait_label("MADGER / WAY-02 HIGH ROUTE", timeout=30)
-        self.wait_label("Latchford → Reedbank · 48 km / 3 planning days", timeout=30)
+        startup_deadline = min(began + 30, deadline)
+        expected_pids = frozenset(self.current_pids)
+        def remaining_startup():
+            require_way02_budget(deadline, time.monotonic())
+            remaining = startup_deadline - time.monotonic()
+            if remaining <= 0:
+                raise AssertionError("WAY-02 departure exceeded its original 30-second startup window")
+            return remaining
+        self.wait_label("MADGER / WAY-02 HIGH ROUTE", timeout=remaining_startup())
+        self.wait_label("Latchford → Reedbank · 48 km / 3 planning days", timeout=remaining_startup())
         candidate_run = None
         def departure(_):
             nonlocal candidate_run
+            if not expected_pids or frozenset(self.current_pids) != expected_pids:
+                raise AssertionError("WAY-02 app PID changed during departure")
             observed = self.last_observation
             if observed.get("run_id") == previous_run_id:
                 if observed.get("phase") != "ready":
@@ -798,13 +866,14 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
             require_way02_observation(observed, run_id, {"countdown", "running"}, self.android_upper())
             candidate_run = run_id
             return observed["phase"] == "running"
-        initial = self.wait_hud(departure, "one new supported WAY-02 departure", timeout=30)
+        initial = self.wait_hud(departure, "one new supported WAY-02 departure", timeout=remaining_startup())
         run_id = candidate_run
         if initial["lane"] != 0:
             raise AssertionError("WAY-02 departure did not use its normal initial lane")
         require_way02_budget(deadline, time.monotonic())
         extra = self.report["way02"]
         extra.update(run_id=run_id, departure=copy.deepcopy(self.last_observation))
+        self.way02_input_ready(run_id, startup_deadline, deadline, expected_pids)
         self.road_samples, self.road_cue_samples = [], []
         self.tap("LEFT")
         def steered(state):
