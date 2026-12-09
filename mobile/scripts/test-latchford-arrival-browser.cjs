@@ -127,3 +127,28 @@ test('subpixel intended pulses become a nonzero measured pointer displacement wi
   const north=joystickCoordinates(cx,cy,[0,.003]);assert.equal(north.x,cx);assert.equal(north.y,cy-1);assert.deepEqual(north.input,[0,1/48]);
  }
 });
+
+test('CI245 pointer cadence reaches the measured doorway within the original twenty-second budget',async()=>{
+ const fs=require('node:fs'),path=require('node:path'),{observePulse}=require('./hub-joystick-pulse.cjs');
+ const fixture=require('./fixtures/ci245-latchford-input-cadence.json');
+ const {createLatchfordLayout,stepLatchford}=await import('../public/blackroot/latchford-layout.mjs');
+ const layout=createLatchfordLayout(JSON.parse(fs.readFileSync(path.join(__dirname,'../public/blackroot/canon/latchford-3.0.json'),'utf8')));
+ const state=layout.spawnAt(fixture.initialPosition);let elapsed=0,frameMs=fixture.initialFrameMs,gain=0,pulses=0;
+ const advance=(milliseconds,input)=>{let left=milliseconds/1000;while(left>1e-8){const seconds=Math.min(1/120,left);stepLatchford(state,input,seconds,layout);left-=seconds;}};
+ // Counterfactual controller model using the actual complete CI pointer spans
+ // and released observation costs. This is not a replacement browser run.
+ // Beyond the recorded complete pulses, retain their final measured cadence.
+ while(elapsed<fixture.deadlineMs&&Math.hypot(state.x-fixture.target[0],state.n-fixture.target[1])>=.10){
+  const dx=fixture.target[0]-state.x,dn=fixture.target[1]-state.n,remaining=Math.hypot(dx,dn),plan=precisePulse(remaining,frameMs,gain);
+  const input=joystickCoordinates(81,830,[plan.strength*dx/remaining,plan.strength*dn/remaining]).input;
+  const observed=fixture.pulses[Math.min(pulses,fixture.pulses.length-1)],held=Math.max(plan.holdMs,observed.heldMs),cycle=held+observed.releasedAndObservedMs;
+  if(elapsed+cycle>fixture.deadlineMs)break;
+  const before=state.distance;advance(held,{x:input[0],n:input[1]});advance(observed.releasedAndObservedMs,{x:0,n:0});
+  elapsed+=cycle;frameMs=observed.frameMs;pulses++;gain=observePulse({...plan,strength:Math.hypot(...input)},state.distance-before);
+  assert(layout.groundAt(state.x,state.n,state.h)!==null,'Controller crossed a measured wall');
+ }
+ assert(Math.hypot(state.x-fixture.target[0],state.n-fixture.target[1])<.10,JSON.stringify({position:[state.x,state.n],elapsed,pulses}));
+ assert(Math.hypot(state.vx,state.vn)<.08,'The unchanged doorway rest gate must still pass');
+ assert.equal(layout.roomAt(state.x,state.n),'Passage');
+ assert(elapsed<=fixture.deadlineMs);
+});

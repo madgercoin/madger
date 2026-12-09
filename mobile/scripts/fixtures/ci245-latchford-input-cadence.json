@@ -1,0 +1,76 @@
+{
+  "source": "https://github.com/madgercoin/madger/actions/runs/48230757187/job/148054925536",
+  "artifactId": 16250336235,
+  "artifactSha256": "a8854ad28b02312c8ecac5a73aea8412f29ea4bfc74f806acf0df15ace80de01",
+  "sourceRevision": "03d2d3c36bd63c54909703ec45b2b863e7550f8a",
+  "scope": "First measured south-door waypoint; actual complete pointerdown/up receipt spans, released observation time and controller overhead. Model input only, not a new playthrough.",
+  "initialPosition": [
+    -120,
+    -11,
+    0
+  ],
+  "target": [
+    -120,
+    -5.2,
+    0
+  ],
+  "deadlineMs": 20000,
+  "initialFrameMs": 383.3000000000011,
+  "pulses": [
+    {
+      "heldMs": 400.0,
+      "releasedAndObservedMs": 951.0,
+      "frameMs": 150
+    },
+    {
+      "heldMs": 404.6,
+      "releasedAndObservedMs": 963.4,
+      "frameMs": 133.40000000000146
+    },
+    {
+      "heldMs": 407.7,
+      "releasedAndObservedMs": 968.3,
+      "frameMs": 133.29999999999927
+    },
+    {
+      "heldMs": 432.3,
+      "releasedAndObservedMs": 1120.7,
+      "frameMs": 183.29999999999927
+    },
+    {
+      "heldMs": 518.1,
+      "releasedAndObservedMs": 1214.9,
+      "frameMs": 166.70000000000073
+    },
+    {
+      "heldMs": 517.0,
+      "releasedAndObservedMs": 1219.0,
+      "frameMs": 166.59999999999854
+    },
+    {
+      "heldMs": 524.1,
+      "releasedAndObservedMs": 1218.9,
+      "frameMs": 166.70000000000437
+    },
+    {
+      "heldMs": 524.3,
+      "releasedAndObservedMs": 1217.7,
+      "frameMs": 166.70000000000437
+    },
+    {
+      "heldMs": 521.9,
+      "releasedAndObservedMs": 1223.1,
+      "frameMs": 183.29999999999563
+    },
+    {
+      "heldMs": 536.4,
+      "releasedAndObservedMs": 1236.6,
+      "frameMs": 183.40000000000146
+    },
+    {
+      "heldMs": 528.8,
+      "releasedAndObservedMs": 1226.2,
+      "frameMs": 166.6999999999971
+    }
+  ]
+}

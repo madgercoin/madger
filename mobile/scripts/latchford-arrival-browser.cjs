@@ -62,9 +62,11 @@ function validateRestingSave(saved,runId,draw,coins){
 }
 function precisePulse(remaining,frameMs,learnedGain){
  const p=planPulse(remaining,frameMs,false,learnedGain);
- // Small analogue pulses align with measured 1.2 m doors; the existing
- // Burrow driver retains its broader waypoint tolerance unchanged.
- return {...p,strength:Math.min(p.strength,Math.max(.003,.45*remaining/p.gain))};
+ // Retain the existing controller's conservative 65% travel target, while
+ // allowing smaller analogue inputs at measured 1.2 m doors. CI245 showed
+ // that lowering the target further to 45% made a clear doorway consume its entire
+ // unchanged 20-second budget in repeated low-gain software-rendered pulses.
+ return {...p,strength:Math.min(p.strength,Math.max(.003,.65*remaining/p.gain))};
 }
 function joystickCoordinates(cx,cy,input){
  let ox=Math.round(48*input[0]),oy=Math.round(-48*input[1]);
