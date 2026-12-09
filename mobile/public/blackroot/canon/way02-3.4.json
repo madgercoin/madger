@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "id": "way02-raised-causeway",
+  "revision": 1,
+  "source": {
+    "journeysEdition": "3.4.0",
+    "journeysDriveId": "1PgC9UW2S1K1OZGgmPUs2ck1Jh-tWm1Ca",
+    "journeysSha256": "565e5bffc7b258485280742ef522e9720c697d9187759830faca4f8da4825bde",
+    "atlasEdition": "3.0.0",
+    "atlasDriveId": "1-AR-dHfsWF3Gsa6nuMiOC4C_XksIIpqQ",
+    "atlasSha256": "7350200ca9a5874dca3d77e6608f8ab36cd0233ba888b5cb70ba3f6125950e64"
+  },
+  "route": {
+    "id": "WAY-02",
+    "baseline": {
+      "a": "EXT-03",
+      "b": "EXT-01",
+      "mode": "road",
+      "length_km": 48,
+      "days": 3,
+      "conditions": "Raised river causeway; flood season can close the lower branch.",
+      "id": "WAY-02"
+    },
+    "origin_name": "Latchford",
+    "destination_name": "Reedbank",
+    "title": "The high road has a price",
+    "daily_life": "Reedbank kitchens buy flour and river households send repaired gear toward the junction. Flood marks on older stone tell the story of collective work, not a prophecy.",
+    "timing": "The raised causeway and lower river branch are distinct. Closing the lower branch does not automatically close the high route; local observers decide each separately.",
+    "handoff": "Before accepting a lower-branch instruction, compare its observation time with the bank marks. Do not relocate Floodglass Ford onto the main centreline simply to shorten a scene.",
+    "story_option": "A courier pays for a high-route berth, then finds the receipt describes the closed lower branch. The error can be exploited by a broker without making the river a conspiracy.",
+    "production": "Keep SITE-01 a separate local branch with no invented regional travel duration. Use the 3.3 habitat sheet if that encounter is staged.",
+    "schedule_days": 3,
+    "schedule_status": "Inherited base schedule",
+    "direction": "Listed a-to-b planning reference; reverse passage requires a fresh itinerary.",
+    "geometry": "Regional endpoints and route length inherited; connecting line is not a surveyed track."
+  },
+  "destination": {
+    "id": "EXT-01",
+    "name": "Reedbank",
+    "region": "REG-01",
+    "layout": "river",
+    "population": 3600,
+    "appearance": "Raised river houses, terracotta roofs, timber wharves and long flood stairs.",
+    "government": "An elected harbor council; depot owners can petition but do not own the river.",
+    "economy": "Boat repair, reeds, ceramics and fish; grain arrives from the floodplain.",
+    "custom": "At Watermark Night families repaint their flood marks and launch harmless paper boats carrying promises they actually kept.",
+    "safe": "High-bank kitchen and public lofts during flood season.",
+    "danger": "Low wharves close in floodwater; boats follow marked channels.",
+    "history": "Founded 240 years ago around a ferry; survived the Severance on local river trade. The flood seven years ago scattered households and strengthened depot power.",
+    "conflict": "Dara and Hollis remain here. Veyra buys influence while kitchen volunteers investigate unfair allotments.",
+    "buildings": "Reedbank Kitchen|Flood Charter House|Kest Depot",
+    "position_km": [
+      5,
+      -45
+    ],
+    "datum_z_m": 4
+  },
+  "interpretation": {
+    "scope": "An outward main-route game challenge, not a surveyed reconstruction.",
+    "units": "1080 arcade metres are separate from the canonical 48 km and 3 outward planning days.",
+    "sections": [
+      "Latchford departure approach",
+      "Raised river causeway",
+      "Reedbank high-bank approach"
+    ],
+    "geometry": "Pavement, bank heights, river presentation, cargo, watermark posts and distant house positions are game staging; they create no named place, registered road, interior or measured local endpoint.",
+    "separateBranch": "SITE-01 Floodglass Ford remains a separate local branch and is not included. No local-branch duration or current closure decision is invented.",
+    "return": "The existing reverse prototype journey retains its earlier untagged board; the listed 3 day timetable is the inherited outward reference."
+  }
+}

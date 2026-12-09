@@ -750,8 +750,8 @@ function fixedStep(s, course, events) {
     // missed actions without damage or teleporting. Historical modal saves still
     // recover through chooseFork, but new runs never stop for a route menu.
     const physicalLane = s.x < -exports.LANE_WIDTH * .56 ? -1 : s.x > exports.LANE_WIDTH * .56 ? 1 : 0;
-    const firstEntrance = s.board === 'overgrown' && s.forkStage === 0 && s.distance >= 140;
-    const secondEntrance = s.board === 'overgrown' && s.forkStage === 1 && s.distance >= 455;
+    const firstEntrance = s.board === 'overgrown' && !s.transitBoard && s.forkStage === 0 && s.distance >= 140;
+    const secondEntrance = s.board === 'overgrown' && !s.transitBoard && s.forkStage === 1 && s.distance >= 455;
     if (firstEntrance || secondEntrance) {
         const family = (s.majorPath === 'ridge' || s.majorPath === 'deep') ? s.majorPath : 'rootway';
         const options = firstEntrance ? exports.MAJOR_FORKS : exports.SUB_FORKS[family];
@@ -940,6 +940,8 @@ function nearbyHint(s, course) {
         const hidden = course.find(i => i.secret && i.route === s.route && !s.used.includes(i.id) && i.d > s.distance && i.d < s.distance + (0, exports.secretRevealDistance)(s));
         if (hidden)
             return hidden.requiredAction === 'burst' ? 'A SEALED CACHE HUMS WITH BURST ENERGY' : hidden.requiredAction === 'burrow' ? 'FRESH CLAW MARKS UNDER THE BANK' : 'A GOLD GLINT ABOVE THE TRAIL';
+        if (s.transitBoard)
+            return s.distance < 180 ? 'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE' : s.distance < 880 ? 'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP' : 'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
         const chamber = exports.CHAMBERS.find(c => c.route === s.route && c.d > s.distance - 1 && c.d < s.distance + (s.courseRevision === 2 ? 28 : 65));
         if (chamber)
             return s.courseRevision === 2 ? chamber.clue.toUpperCase() : `${chamber.clue.toUpperCase()} · ${['LEFT', 'CENTRE', 'RIGHT'][chamber.lane + 1]} · ${chamber.action === 'burrow' ? 'BURROW' : 'JUMP'} AT ${chamber.d}m`;
@@ -1149,7 +1151,7 @@ function commitFork(s, choice, events) {
     event(s, events, 'fork', choice.name.toUpperCase() + ' · ' + choice.reward.toUpperCase());
 }
 function chooseFork(s, chosen, events) {
-    if (s.board !== 'overgrown' || s.mode !== 'fork')
+    if (s.board !== 'overgrown' || s.transitBoard || s.mode !== 'fork')
         return false;
     const choice = availableForks(s).find(o => o.id === chosen);
     if (!choice)
@@ -1346,6 +1348,127 @@ function enrichOvergrownCourse(seed, items) {
             for (const offset of [-3, 0, 3])
                 append(d + offset, lane, 'crate', route);
     }
+}
+};
+factories["transit-boards"]=function(require,module,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CAUSEWAY_GAP_HALF_LENGTH = exports.CAUSEWAY_GAP_HALF_WIDTH = exports.CAUSEWAY_ROAD_HALF_WIDTH = exports.WAY02_TRANSIT = void 0;
+exports.parseTransitBoard = parseTransitBoard;
+exports.sameTransitBoard = sameTransitBoard;
+exports.transitBoardForJourney = transitBoardForJourney;
+exports.transitBoardMatchesJourney = transitBoardMatchesJourney;
+exports.transitSection = transitSection;
+exports.causewaySurfaceRects = causewaySurfaceRects;
+exports.buildTransitCourse = buildTransitCourse;
+exports.buildExpeditionCourse = buildExpeditionCourse;
+const core_1 = require("./core");
+exports.WAY02_TRANSIT = Object.freeze({
+    id: 'way02-raised-causeway', revision: 1, routeId: 'WAY-02', from: 'latchford', to: 'reedbank',
+    name: 'Raised river causeway', regionalKm: 48, outwardPlanningDays: 3, gameLength: 1080,
+    source: 'Journeys_Bible.json', sourceEdition: '3.4.0', sourceSha256: '565e5bffc7b258485280742ef522e9720c697d9187759830faca4f8da4825bde',
+});
+function parseTransitBoard(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input))
+        return null;
+    const p = input;
+    if (p.id !== exports.WAY02_TRANSIT.id || p.revision !== 1 || Object.keys(p).some(k => k !== 'id' && k !== 'revision'))
+        return null;
+    return { id: exports.WAY02_TRANSIT.id, revision: 1 };
+}
+function sameTransitBoard(a, b) {
+    if (a === undefined && b === undefined)
+        return true;
+    const left = parseTransitBoard(a), right = parseTransitBoard(b);
+    return Boolean(left && right && left.id === right.id && left.revision === right.revision);
+}
+function transitBoardForJourney(routeId, from, to) {
+    // Only the inherited outward itinerary owns this first authored board.
+    // Reverse prototype travel retains its previous course and timing disclaimer.
+    return routeId === 'WAY-02' && from === 'latchford' && to === 'reedbank' ? { id: exports.WAY02_TRANSIT.id, revision: 1 } : undefined;
+}
+function transitBoardMatchesJourney(board, journey) {
+    return board !== undefined && sameTransitBoard(board, transitBoardForJourney(journey.routeId, journey.from, journey.to));
+}
+function transitSection(distance) {
+    return distance < 180 ? 'Latchford departure approach' : distance < 880 ? 'Raised river causeway' : 'Reedbank high-bank approach';
+}
+exports.CAUSEWAY_ROAD_HALF_WIDTH = 3.25;
+exports.CAUSEWAY_GAP_HALF_WIDTH = .82;
+exports.CAUSEWAY_GAP_HALF_LENGTH = 1.55;
+/** Exact gap footprints match the existing centre-based gap collision rule.
+ * Split the pavement rather than painting a dark, still-solid road surface. */
+function causewaySurfaceRects(course, from, to) {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > 250)
+        throw Error('Invalid causeway view extent.');
+    const gaps = course.filter(i => i.route === 'main' && i.kind === 'gap' && i.d + exports.CAUSEWAY_GAP_HALF_LENGTH > from && i.d - exports.CAUSEWAY_GAP_HALF_LENGTH < to);
+    const xs = [...new Set([-exports.CAUSEWAY_ROAD_HALF_WIDTH, exports.CAUSEWAY_ROAD_HALF_WIDTH, ...gaps.flatMap(i => [i.lane * 2.15 - exports.CAUSEWAY_GAP_HALF_WIDTH, i.lane * 2.15 + exports.CAUSEWAY_GAP_HALF_WIDTH])])].sort((a, b) => a - b);
+    const rects = [];
+    for (let x = 1; x < xs.length; x++) {
+        const minX = xs[x - 1], maxX = xs[x], centre = (minX + maxX) / 2;
+        let spans = [[from, to]];
+        for (const gap of gaps)
+            if (Math.abs(centre - gap.lane * 2.15) < exports.CAUSEWAY_GAP_HALF_WIDTH) {
+                const lo = gap.d - exports.CAUSEWAY_GAP_HALF_LENGTH, hi = gap.d + exports.CAUSEWAY_GAP_HALF_LENGTH;
+                spans = spans.flatMap(([a, b]) => hi <= a || lo >= b ? [[a, b]] : [[a, Math.min(b, lo)], [Math.max(a, hi), b]].filter(([p, q]) => q - p > 1e-8));
+            }
+        for (const [a, b] of spans)
+            for (let d = a; d < b - 1e-8; d += 2)
+                rects.push({ minX, maxX, from: d, to: Math.min(b, d + 2) });
+    }
+    return rects;
+}
+/** Revision 1 uses the existing physical obstacle/companion rules. Every row has
+ * a visible open lane; optional action-earned fragments never require taking a
+ * closed lower river branch. Positions are authored arcade metres, not an
+ * asserted survey, a new road, or the measured SITE-01 Floodglass Ford. */
+function buildTransitCourse(seed, board) {
+    if (!parseTransitBoard(board) || !Number.isSafeInteger(seed) || seed < 0)
+        throw Error('Unsupported transit course.');
+    const random = (0, core_1.randomGenerator)(seed), items = [];
+    const add = (d, lane, kind, extra = {}) => items.push({ id: 20000 + items.length, d, lane, kind, route: 'main', phase: random() * Math.PI * 2, ...extra });
+    for (const d of [16, 24, 32, 40, 48])
+        add(d, 0, 'coin');
+    add(76, -1, 'crate');
+    add(104, 1, 'mud');
+    add(112, 0, 'gem');
+    add(130, -1, 'heart');
+    let safe = 0;
+    for (let row = 0, d = 170; d <= 938; row++, d += 48) {
+        safe = Math.max(-1, Math.min(1, safe + (random() < .5 ? -1 : 1)));
+        const palette = d < 350 ? ['crate', 'mud'] : d < 830 ? ['gap', 'crate', 'mud'] : ['mud', 'crate'];
+        const blocked = [-1, 0, 1].filter(lane => lane !== safe);
+        // Alternating paired/static rows and single obstacles leave enough room to
+        // recover a lane choice. No moving object can drift into the advertised gap.
+        for (const [index, lane] of blocked.entries())
+            if (row % 3 !== 1 || index === 0)
+                add(d, lane, palette[(row + index) % palette.length]);
+        for (const delta of [-12, -5, 7])
+            add(d + delta, safe, 'coin');
+        if (row % 4 === 2)
+            add(d + 17, safe, 'gem');
+    }
+    // Existing fragments and action verification preserve permanent progression.
+    add(286, 1, 'snow-sigil', { requiredAction: 'jump', elevation: 1.15 });
+    add(574, -1, 'guardian-totem', { requiredAction: 'jump', elevation: 1.15 });
+    add(862, 1, 'tech-cell', { requiredAction: 'jump', elevation: 1.15 });
+    add(708, -1, 'treasure-cache', { requiredAction: 'burst', secret: true });
+    add(404, 0, 'shield');
+    add(644, 0, 'heart');
+    add(974, 0, 'heart');
+    for (const d of [1004, 1014, 1024, 1034, 1044, 1054])
+        add(d, 0, d === 1054 ? 'gem' : 'coin');
+    return items.sort((a, b) => a.d - b.d || a.id - b.id);
+}
+/** Departure, checkpoint recovery and used-item validation share one selector.
+ * An untagged record uses exactly its old generator, including revision 1. */
+function buildExpeditionCourse(s) {
+    if (s.transitBoard !== undefined) {
+        const board = parseTransitBoard(s.transitBoard);
+        if (!board || s.board !== 'overgrown' || s.courseRevision !== 2)
+            throw Error('Unsupported saved transit board.');
+        return buildTransitCourse(s.seed, board);
+    }
+    return s.board === 'overgrown' ? (0, core_1.buildOvergrownCourse)(s.seed, s.courseRevision ?? 1) : (0, core_1.buildCourse)(s.seed);
 }
 };
 factories["animation"]=function(require,module,exports){"use strict";
@@ -1627,6 +1750,7 @@ const math_1 = require("./math");
 const animation_1 = require("./animation");
 const companions_1 = require("./companions");
 const companion_models_1 = require("./companion-models");
+const transit_boards_1 = require("./transit-boards");
 const C = { fur: (0, gl_1.color)('#24272a', -4), furLight: (0, gl_1.color)('#353237', -4), black: (0, gl_1.color)('#0d1117'), cream: (0, gl_1.color)('#f2d9a2'), pale: (0, gl_1.color)('#fff0c7'), gold: (0, gl_1.color)('#ffcb5a'), goldGlow: (0, gl_1.color)('#ffc765', 1.15), mint: (0, gl_1.color)('#70e4d7', .35), violet: (0, gl_1.color)('#b4a0fa', .45), red: (0, gl_1.color)('#e8795e'), pink: (0, gl_1.color)('#da818b'), stone: (0, gl_1.color)('#758474', -8), stoneDark: (0, gl_1.color)('#425450', -8), wood: (0, gl_1.color)('#6c4b35', -7), woodLight: (0, gl_1.color)('#a47c4b', -7), leaf: (0, gl_1.color)('#427763'), leafLight: (0, gl_1.color)('#75aa63'), iron: (0, gl_1.color)('#657579'), copper: (0, gl_1.color)('#ad8155'), water: (0, gl_1.color)('#254d56', -2), shadow: (0, gl_1.color)('#000000', -3) };
 const TAU = Math.PI * 2;
 const hash = (n) => { const x = Math.sin(n * 127.13 + 91.7) * 43758.5453; return x - Math.floor(x); };
@@ -1834,6 +1958,10 @@ class ExpeditionScene {
         }
     }
     scenery(s, time, calm) {
+        if (s.transitBoard) {
+            this.causewayScenery(s);
+            return;
+        }
         if (s.board === 'overgrown') {
             this.overgrownScenery(s, time, calm);
             return;
@@ -2094,6 +2222,25 @@ class ExpeditionScene {
                     plant('leaf', C.leaf, x + side * (4.0 + Math.sin(time * .5 + n)), y + 1.5 + Math.sin(time * .7 + n) * .5, z + Math.cos(time * .4 + n), .16, .22, .26, time * .4, n, time * .6);
             }
         }
+    }
+    causewayScenery(s) {
+        // The authored browser/WebView renderer owns the textured river landscape.
+        // Keep the native fallback physically readable with the identical road cuts.
+        if (this.renderer.authoredWorld)
+            return;
+        const d = s.distance, base = curve(d), from = Math.floor(d / 6) * 6 - 18, to = from + 114;
+        for (const r of (0, transit_boards_1.causewaySurfaceRects)(this.course, from, to)) {
+            const wd = (r.from + r.to) / 2, x = (r.minX + r.maxX) / 2 + curve(wd) - base;
+            this.shape('box', (0, gl_1.color)('#a79b7c', -8), x, floorY(wd) - .16, d - wd, r.maxX - r.minX, .32, r.to - r.from);
+        }
+        this.shape('box', C.water, 0, -2.5, -40, 160, .1, 200);
+        for (let wd = Math.ceil(from / 12) * 12; wd < to; wd += 12)
+            for (const side of [-1, 1]) {
+                const x = curve(wd) - base + side * 3.7, y = floorY(wd), z = d - wd;
+                this.shape('box', C.wood, x, y + .55, z, .13, 1.1, .13);
+                for (let mark = 0; mark < 3; mark++)
+                    this.shape('box', C.cream, x, y + .18 + mark * .27, z + .073, .15, .055, .02);
+            }
     }
     overgrownScenery(s, time, calm) {
         const d = s.distance, base = curve(d);
@@ -2688,7 +2835,7 @@ class ExpeditionScene {
         const cavernRoutes = ['deep', 'mudslide', 'crystal-vein', 'ancient-vault', 'hollow', 'grotto'];
         if (s.board === 'overgrown' && !chamber && !cavernRoutes.includes(s.route)) {
             const ruinRoutes = ['ridge', 'causeway', 'watchtower', 'gearworks'];
-            const skyTint = ruinRoutes.includes(s.route) ? '#bdc4b2' : '#b4cfc8';
+            const skyTint = s.transitBoard ? '#b5d3d8' : ruinRoutes.includes(s.route) ? '#bdc4b2' : '#b4cfc8';
             this.shape('sphere', (0, gl_1.color)(skyTint, -9), eye[0], eye[1], eye[2], 138, 138, 138);
         }
         const lightZone = (0, core_1.environmentZone)(s);
@@ -3678,4 +3825,4 @@ class ExpeditionRenderer {
 exports.ExpeditionRenderer = ExpeditionRenderer;
 };
 factories.gl=function(require,module,exports){exports.ExpeditionRenderer=Renderer;exports.color=require("legacy-geometry").color;};
-return {Scene:require("scene").ExpeditionScene,drawCompanion:require("companion-models").drawCompanion,geometry:require("legacy-geometry").geometry,tailGeometry:require("legacy-geometry").tailGeometry,fresh:require("core").freshExpedition,pathHeight:require("core").overgrownPathHeight,pathOffset:require("core").overgrownPathOffset,pathWidth:require("core").overgrownPathWidth};}
+return {Scene:require("scene").ExpeditionScene,drawCompanion:require("companion-models").drawCompanion,geometry:require("legacy-geometry").geometry,tailGeometry:require("legacy-geometry").tailGeometry,fresh:require("core").freshExpedition,pathHeight:require("core").overgrownPathHeight,pathOffset:require("core").overgrownPathOffset,pathWidth:require("core").overgrownPathWidth,causewaySurfaceRects:require("transit-boards").causewaySurfaceRects};}

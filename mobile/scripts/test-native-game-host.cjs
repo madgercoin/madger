@@ -22,6 +22,32 @@ test('render observer only snapshots actual state and never mutates gameplay',()
  assert.equal(renderSnapshot({...state,mode:'paused'}).mode,'paused');
 });
 
+test('tagged transit recovery evidence copies only current position and earned inventory',()=>{
+ const {renderSnapshot}=load('src/game/expedition/render-observation.ts',{});
+ const state=Object.freeze({id:'earned-way02',mode:'paused',distance:312.125,lane:-1,x:-2.15,y:0,time:26.75,slide:0,route:'main',score:640,
+  transitBoard:Object.freeze({id:'way02-raised-causeway',revision:1}),coins:12,gems:2,hp:3,lives:0,shields:1,keys:0,
+  used:Object.freeze([20003,20010]),heroShards:Object.freeze({snow:1,gorilla:0,bot:0}),seed:123,course:[{d:1000,kind:'gap'}]});
+ const original=JSON.stringify(state),observed=renderSnapshot(state,'Visible warning'),progress=observed.transitProgress;
+ assert.deepEqual(JSON.parse(JSON.stringify(progress)),{distance:312.125,x:-2.15,y:0,time:26.75,coins:12,gems:2,hp:3,lives:0,shields:1,keys:0,
+  usedCount:2,used:[20003,20010],heroShards:{snow:1,gorilla:0,bot:0}});
+ assert.notEqual(progress.used,state.used);assert.notEqual(progress.heroShards,state.heroShards);
+ progress.used.push(29999);progress.heroShards.snow=99;observed.transitBoard.revision=9;
+ assert.equal(JSON.stringify(state),original,'diagnostic edits cannot mutate gameplay or its checkpoint');
+ assert.equal('seed' in observed,false);assert.equal('course' in observed,false);
+ assert.equal(Object.values(progress).some(value=>typeof value==='function'),false);
+ for(const transitBoard of [undefined,{id:'other-board',revision:1},{id:'way02-raised-causeway',revision:2}])
+  assert.equal('transitProgress' in renderSnapshot({...state,transitBoard}),false,'only the supported tagged board exposes recovery detail');
+});
+
+test('transit inventory observation is bounded and reports overflow without changing state',()=>{
+ const {renderSnapshot}=load('src/game/expedition/render-observation.ts',{}),used=Array.from({length:300},(_,i)=>20000+i);
+ const state={id:'bounded',mode:'paused',distance:300,lane:0,x:0,y:0,time:25,slide:0,route:'main',score:10,
+  transitBoard:{id:'way02-raised-causeway',revision:1},coins:0,gems:0,hp:3,lives:0,shields:0,keys:0,used,heroShards:{snow:0,gorilla:0,bot:0}};
+ const {transitProgress}=renderSnapshot(state);
+ assert.equal(transitProgress.used.length,256);assert.equal(transitProgress.usedCount,300);
+ assert.equal(state.used.length,300);assert.deepEqual(Array.from(transitProgress.used),used.slice(0,256));
+});
+
 // Exercise the Android wrapper's actual handlers with a minimal hook host. This
 // checks save/exit ordering and recovery UI, not Android rendering or GPU health.
 const turn = () => new Promise(resolve => setImmediate(resolve));

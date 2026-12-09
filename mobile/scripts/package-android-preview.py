@@ -19,6 +19,7 @@ HUB_FILES = {
     'expedition.html', 'blackroot/hub-layout.mjs', 'blackroot/hub-scene.mjs',
     'blackroot/canon/latchford-3.0.json',
     'blackroot/latchford-layout.mjs', 'blackroot/latchford-scene.mjs',
+    'blackroot/causeway-environment.mjs', 'blackroot/canon/way02-3.4.json',
     'blackroot/renderer.mjs', 'blackroot/madger-hero.mjs', 'blackroot/forest.pack',
     'blackroot/vendor/build/three.module.js',
     'blackroot/vendor/examples/jsm/loaders/GLTFLoader.js',

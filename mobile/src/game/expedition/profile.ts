@@ -1,5 +1,6 @@
-import { buildCourse, buildOvergrownCourse, bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
+import { bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
 import { sanitizeCompanions, type CompanionId } from './companions';
+import { buildExpeditionCourse, parseTransitBoard, sameTransitBoard, transitBoardForJourney, transitBoardMatchesJourney, type TransitBoard } from './transit-boards';
 export const EXPEDITION_KEY = 'madger-expedition-3d-v1';
 export type ExpeditionResult = {id:string; score:number; coins:number; gems:number; secrets:string[]; distance:number; won:boolean; hits:number; date:string};
 export type MetaUpgrade='armor'|'magnet'|'fortune';
@@ -10,16 +11,22 @@ const finite=(value:unknown,lo:number,hi:number,fallback=0)=>typeof value==='num
 const discoveries=(value:unknown)=>[...new Set((Array.isArray(value)?value:[]).filter((s):s is string=>['hollow','grotto','workshop','sealed-vault','finish-vault',...OVERGROWN_ROUTES,...CHAMBERS.map(c=>c.id)].includes(s)))];
 export const emptyExpeditionProfile=():ExpeditionProfile=>({version:1,best:0,runs:0,gems:0,coins:0,heroShards:{snow:0,gorilla:0,bot:0},heroUnlocks:{snow:false,gorilla:false,bot:false},upgrades:{armor:0,magnet:0,fortune:0},discoveries:[],history:[],completedIds:[],checkpoint:null,settings:{sound:true,calm:false,music:true}});
 export const upgradeCost=(id:MetaUpgrade,level:number)=>({armor:18,magnet:22,fortune:28}[id])*(level+1);
+function supportedTransitState(p:Partial<Expedition>){
+  return p.transitBoard===undefined||Boolean(parseTransitBoard(p.transitBoard)&&p.board==='overgrown'&&p.courseRevision===2&&p.route==='main'&&p.forkStage===0&&p.routeStart===0&&p.routeEnd===0&&p.routeSide===0&&p.majorPath===undefined&&p.subPath===undefined&&p.chamber===undefined&&p.mode!=='fork'&&p.mode!=='chamber');
+}
 export function sanitizeExpedition(input:unknown):Expedition|null {
   if(!input||typeof input!=='object')return null;
   const p=input as Partial<Expedition>;
   if(p.version!==1||typeof p.id!=='string'||!p.id||p.id.length>100||!Number.isSafeInteger(p.seed)||Number(p.seed)<0||!Number.isFinite(p.distance)||Number(p.distance)<0||Number(p.distance)>=1080||p.finished||p.mode==='won'||p.mode==='lost'||p.mode==='ready')return null;
   const overgrown=p.board==='overgrown';
+  const transit=p.transitBoard===undefined?undefined:parseTransitBoard(p.transitBoard);
+  if(!supportedTransitState(p))return null;
   if(!['countdown','running','paused','upgrade',...(overgrown?['fork','chamber']:[])].includes(p.mode??'')||![-1,0,1].includes(Number(p.lane))||!(overgrown?['main',...OVERGROWN_ROUTES]:['main','hollow','grotto']).includes(p.route??''))return null;
   if(Number(p.hp)<=0||Number(p.hp)>3)return null;
   const s=overgrown?freshOvergrownExpedition(Number(p.seed),p.id):freshExpedition(Number(p.seed),p.id);
   const revision=p.courseRevision===2?2:1;
-  const course=overgrown?buildOvergrownCourse(Number(p.seed),revision):buildCourse(Number(p.seed)),ids=new Set(course.map(i=>i.id));
+  if(transit)s.transitBoard=transit;
+  const course=buildExpeditionCourse({...s,courseRevision:revision}),ids=new Set(course.map(i=>i.id));
   Object.assign(s,{
     tick:int(p.tick,200000),time:finite(p.time,0,2000),distance:finite(p.distance,0,1079.99),
     countdown:finite(p.countdown,0,2.4),lane:p.lane,x:finite(p.x,
@@ -42,7 +49,7 @@ export function sanitizeExpedition(input:unknown):Expedition|null {
   }
   if(overgrown){
     const stage=int(p.forkStage,2);
-    if(stage===0&&s.distance>=141)return null;
+    if(!transit&&stage===0&&s.distance>=141)return null;
     if(stage===1&&s.distance<139)return null;
     if(stage===2&&s.distance<454)return null;
     const major=MAJOR_FORKS.find(o=>o.id===p.majorPath);
@@ -96,13 +103,19 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
   d.discoveries=discoveries(p.discoveries);
   d.completedIds=[...new Set([...(Array.isArray(p.completedIds)?p.completedIds:[]).filter((v):v is string=>typeof v==='string'&&v.length>0&&v.length<=100),...seen])].slice(-512);
   d.checkpoint=sanitizeExpedition(p.checkpoint);if(d.checkpoint&&d.completedIds.includes(d.checkpoint.id))d.checkpoint=null;
-  if(p.world!==undefined)d.world=normalizeWorld(p.world,d.checkpoint?.id);
+  if(p.world!==undefined)d.world=normalizeWorld(p.world,d.checkpoint?.id,d.checkpoint?.transitBoard);
+  // A tagged transit checkpoint cannot become an unbound free expedition if
+  // its paired journey is absent, damaged, or describes another board.
+  if(d.checkpoint?.transitBoard&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
+  if(p.world?.journey?.transitBoard!==undefined&&d.checkpoint&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
   d.settings={sound:p.settings?.sound!==false,calm:p.settings?.calm===true,music:p.settings?.music!==false};return d;
 }
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
-  if(!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id))return profile;
+  if(!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;
+  const journey=profile.world?.journey;
+  if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return profile;
   const result:ExpeditionResult={id:run.id,score:run.score,coins:run.coins,gems:run.gems,secrets:[...run.secrets],distance:run.distance,won:run.mode==='won',hits:run.hits,date};
-  const world=profile.world?finishJourney(profile.world,run.id,run.mode==='won'):undefined;
+  const world=profile.world?finishJourney(profile.world,run.id,run.mode==='won',run.transitBoard):undefined;
   return {...profile,...(world?{world}:{}),best:Math.max(profile.best,run.score),runs:profile.runs+1,gems:profile.gems+run.gems,
     coins:profile.coins+(run.board==='overgrown'?run.coins:0),
     heroShards:{snow:profile.heroShards.snow+(run.heroShards?.snow??0),gorilla:profile.heroShards.gorilla+(run.heroShards?.gorilla??0),bot:profile.heroShards.bot+(run.heroShards?.bot??0)},
@@ -138,13 +151,17 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
   return {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
-    checkpoint:(run:Expedition)=>{if(!snapshot.ready||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready')return Promise.resolve();
+    checkpoint:(run:Expedition)=>{if(!snapshot.ready||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run))return Promise.resolve();
+      const journey=snapshot.profile.world?.journey;
+      if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return Promise.resolve();
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;snapshot={...snapshot,profile:{...snapshot.profile,checkpoint:copy}};return persist();},
     cancelGateDeparture:()=>{gateDeparture=false;},
-    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id))return false;
+    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run))return false;
       const origin=snapshot.profile.world??freshWorld();
       if(origin.at==='burrow'&&(!gateDeparture||!nearHubStation('gate',normalizeHub(origin.hub).position)))return false;
-      const world=beginJourney(origin,routeId,run.id);if(!world)return false;
+      const route=routeById(routeId),to=route?destination(origin.at,route):null;
+      if(!to||!sameTransitBoard(run.transitBoard,transitBoardForJourney(routeId,origin.at,to)))return false;
+      const world=beginJourney(origin,routeId,run.id,run.transitBoard);if(!world)return false;
       gateDeparture=false;
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;
       // The travel intent and run checkpoint must survive or fail together.
@@ -226,7 +243,7 @@ export const WORLD_ROUTES=[
 ] as const satisfies readonly RouteRecord[];
 export type RouteId=typeof WORLD_ROUTES[number]['id'];
 export type WorldRoute=typeof WORLD_ROUTES[number];
-export type Journey={runId:string;routeId:RouteId;from:PlaceId;to:PlaceId};
+export type Journey={runId:string;routeId:RouteId;from:PlaceId;to:PlaceId;transitBoard?:TransitBoard};
 export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress;settlements?:{latchford?:LatchfordProgress}};
 export const WORLD_START:PlaceId='burrow';
 export const freshWorld=():WorldProgress=>({version:1,at:WORLD_START,visited:[WORLD_START],completed:[],gameDays:0,journey:null});
@@ -238,7 +255,7 @@ export function destination(at:PlaceId,route:WorldRoute):PlaceId|null {
  return at===route.from?route.to:at===route.to?route.from:null;
 }
 export const availableJourneys=(at:PlaceId)=>WORLD_ROUTES.filter(route=>route.playable&&destination(at,route)!==null);
-export function normalizeWorld(input:unknown,checkpointId?:string):WorldProgress {
+export function normalizeWorld(input:unknown,checkpointId?:string,checkpointBoard?:TransitBoard):WorldProgress {
  if(!input||typeof input!=='object')return freshWorld();
  const raw=input as Partial<WorldProgress>;
  if(raw.version!==1||!isPlace(raw.at))return freshWorld();
@@ -247,20 +264,25 @@ export function normalizeWorld(input:unknown,checkpointId?:string):WorldProgress
  const completed:RouteId[]=[...new Set(Array.isArray(raw.completed)?raw.completed.filter(isRoute):[])];
  const gameDays=typeof raw.gameDays==='number'&&Number.isSafeInteger(raw.gameDays)?Math.max(0,Math.min(raw.gameDays,1000000)):0;
  const j=raw.journey,route=routeById(j?.routeId);
- const journey:Journey|null=j&&typeof j.runId==='string'&&j.runId===checkpointId&&j.runId.length<=100&&route?.playable&&j.from===at&&j.to===destination(at,route)
-   ?{runId:j.runId,routeId:route.id,from:at,to:j.to}:null;
+  const board=j?.transitBoard===undefined?undefined:parseTransitBoard(j.transitBoard);
+  const compatible=j?.transitBoard===undefined?checkpointBoard===undefined:Boolean(board&&j&&transitBoardMatchesJourney(board,j)&&sameTransitBoard(board,checkpointBoard));
+  const journey:Journey|null=compatible&&j&&typeof j.runId==='string'&&j.runId===checkpointId&&j.runId.length<=100&&route?.playable&&j.from===at&&j.to===destination(at,route)
+   ?{runId:j.runId,routeId:route.id,from:at,to:j.to,...(board?{transitBoard:board}:{})}:null;
  return {version:1,at,visited,completed,gameDays,journey,...(raw.hub?{hub:normalizeHub(raw.hub)}:{}),...(raw.settlements?.latchford?{settlements:{latchford:normalizeLatchford(raw.settlements.latchford)}}:{})};
 }
-export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string):WorldProgress|null {
+export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string,board?:TransitBoard):WorldProgress|null {
  const route=routeById(routeId);
  if(!route?.playable||world.journey||!runId||runId.length>100)return null;
  const to=destination(world.at,route);
  if(!to)return null;
- return {...world,journey:{runId,routeId,from:world.at,to}};
+  if(board!==undefined&&!transitBoardMatchesJourney(board,{routeId,from:world.at,to}))return null;
+  return {...world,journey:{runId,routeId,from:world.at,to,...(board?{transitBoard:parseTransitBoard(board)!}:{})}};
 }
-export function finishJourney(world:WorldProgress,runId:string,won:boolean):WorldProgress {
+export function finishJourney(world:WorldProgress,runId:string,won:boolean,board?:TransitBoard):WorldProgress {
  const j=world.journey,route=routeById(j?.routeId);
  if(!j||j.runId!==runId||!route?.playable||j.from!==world.at||destination(world.at,route)!==j.to)return world;
+  if(!sameTransitBoard(j.transitBoard,board))return world;
+  if(board!==undefined&&!transitBoardMatchesJourney(board,j))return world;
  if(!won)return {...world,journey:null};
  return {...world,at:j.to,visited:[...new Set([...world.visited,j.to])],
    completed:[...new Set([...world.completed,j.routeId])],gameDays:Math.min(1000000,world.gameDays+route.days),journey:null,
