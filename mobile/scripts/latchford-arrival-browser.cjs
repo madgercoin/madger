@@ -71,9 +71,44 @@ function joystickCoordinates(cx,cy,input){
  if(ox===0&&oy===0&&Math.hypot(...input)>0){if(Math.abs(input[0])>=Math.abs(input[1]))ox=Math.sign(input[0]);else oy=-Math.sign(input[1]);}
  const dx=ox/48,dn=-oy/48,scale=Math.max(1,Math.hypot(dx,dn));return {x:cx+ox,y:cy+oy,input:[dx/scale,dn/scale]};
 }
+/** Runs in the page, observing only completed scene diagnostics and trusted
+ * input events. Its own rAF does not call gameplay or modify application state. */
+function installSettlementObserver(expectedSession){
+ const receipts=[],limit=600,ring=new Array(limit),excluded={wrongSession:0,inactive:0,stale:0,invalid:0};
+ let sequence=0,raf=null,stopped=false,seen='',count=0,first=null,last=null,unobserved=0;
+ const metrics=Object.fromEntries(['frameMs','pixelRatio','drawCalls','triangles'].map(key=>[key,{min:Infinity,max:-Infinity,sum:0}]));
+ const listen=e=>{if(!e.target?.closest?.('[aria-label="360 degree movement joystick"]'))return;receipts.push({sequence:++sequence,type:e.type,trusted:e.isTrusted,x:e.clientX,y:e.clientY,at:window.performance.now()});if(receipts.length>32)receipts.shift();};
+ const tick=()=>{
+  if(stopped)return;raf=requestAnimationFrame(tick);
+  const d=window.madgerSettlementDiagnostics;if(!d)return;
+  const key=d.sessionId+':'+d.renderedFrames;if(key===seen)return;seen=key;
+  if(d.sessionId!==expectedSession||d.place!=='latchford'||d.mode!=='settlement'){excluded.wrongSession++;return;}
+  if(!d.active||document.hidden||!document.hasFocus()){excluded.inactive++;return;}
+  const now=window.performance.now();
+  if(!Number.isFinite(d.frameAt)||d.frameAt>now||now-d.frameAt>2000){excluded.stale++;return;}
+  if(!Number.isSafeInteger(d.renderedFrames)||d.renderedFrames<2||
+   !Object.keys(metrics).every(key=>Number.isFinite(d[key])&&(key==='frameMs'?d[key]>=0:d[key]>0))||
+   (last&&(d.renderedFrames<=last.renderedFrames||d.frameAt<=last.frameAt))){excluded.invalid++;return;}
+  const value={renderedFrames:d.renderedFrames,frameAt:d.frameAt,frameMs:d.frameMs,pixelRatio:d.pixelRatio,drawCalls:d.drawCalls,triangles:d.triangles,space:d.space,room:d.room,stage:d.stage};
+  if(last)unobserved+=d.renderedFrames-last.renderedFrames-1;
+  first??=value;last=value;ring[count%limit]=value;count++;
+  for(const [key,metric] of Object.entries(metrics)){metric.min=Math.min(metric.min,d[key]);metric.max=Math.max(metric.max,d[key]);metric.sum+=d[key];}
+ };
+ window.addEventListener('pointerdown',listen,true);window.addEventListener('pointerup',listen,true);window.addEventListener('pointercancel',listen,true);tick();
+ return {
+  read:()=>({sequence,receipts:[...receipts]}),
+  performance:()=>({sessionId:expectedSession,
+   scope:'Read-only foreground post-draw diagnostics observed by browser requestAnimationFrame. Summary covers observed frames only; frame-number gaps are unobserved snapshots, not evidence of dropped GPU frames or a device benchmark.',
+   observedSamples:count,observedSpanMs:count?last.frameAt-first.frameAt:0,spanMeaning:'Last accepted frameAt minus first; may include excluded intervals and is not active rendering time or an FPS denominator.',first,last,unobservedSnapshotFrameNumbers:unobserved,excludedObservations:{...excluded},
+   metrics:Object.fromEntries(Object.entries(metrics).map(([key,metric])=>[key,count?{min:metric.min,max:metric.max,mean:metric.sum/count}:null])),
+   rawSampleLimit:limit,rawSamplesDiscarded:Math.max(0,count-limit),rawSamples:Array.from({length:Math.min(count,limit)},(_,index)=>ring[(Math.max(0,count-limit)+index)%limit]),
+  }),
+  dispose:()=>{if(stopped)return;stopped=true;cancelAnimationFrame(raf);window.removeEventListener('pointerdown',listen,true);window.removeEventListener('pointerup',listen,true);window.removeEventListener('pointercancel',listen,true);},
+ };
+}
 async function verifyLatchfordArrival({page,report,record,click,shot,runId}){
  assert(typeof runId==='string'&&runId,'The completed journey ID is required');
- const result=report.latchford={status:'FAIL',scope:'Supplemental real-input Latchford exploration after a won WAY-01',runId,startedAt:new Date().toISOString(),checks:[],waypoints:[],interactions:[],reentries:[],inputs:[],rests:[]};record();
+ const result=report.latchford={status:'FAIL',scope:'Supplemental real-input Latchford exploration after a won WAY-01',runId,startedAt:new Date().toISOString(),checks:[],waypoints:[],interactions:[],reentries:[],inputs:[],rests:[],performanceSessions:[]};record();
  let observer=null,held=false,sessionId=null;
  const saveRead=()=>observeWithDeadline(()=>page.evaluate(id=>{
   const p=JSON.parse(localStorage.getItem('madger-expedition-3d-v1')||'null'),history=p?.history||[],r=history.find(item=>item.id===id),w=p?.world;
@@ -81,13 +116,8 @@ async function verifyLatchfordArrival({page,report,record,click,shot,runId}){
  },runId));
  const read=async()=>{const began=performance.now(),value=await observeWithDeadline(()=>page.evaluate(()=>({at:performance.now(),draw:window.madgerSettlementDiagnostics,focused:document.hasFocus(),hidden:document.hidden,error:/Settlement save interrupted|Latchford graphics unavailable/.test(document.body.innerText)})));return {...value,roundTripMs:performance.now()-began};};
  const sample=async()=>{const current=await read();validateSettlement(current,sessionId);return current.draw;};
- const installObserver=async()=>{observer=await observeWithDeadline(()=>page.evaluateHandle(()=>{
-  const receipts=[];let sequence=0;
-  const listen=e=>{if(!e.target?.closest?.('[aria-label="360 degree movement joystick"]'))return;receipts.push({sequence:++sequence,type:e.type,trusted:e.isTrusted,x:e.clientX,y:e.clientY,at:performance.now()});if(receipts.length>32)receipts.shift();};
-  window.addEventListener('pointerdown',listen,true);window.addEventListener('pointerup',listen,true);window.addEventListener('pointercancel',listen,true);
-  return {read:()=>({sequence,receipts:[...receipts]}),dispose:()=>{window.removeEventListener('pointerdown',listen,true);window.removeEventListener('pointerup',listen,true);window.removeEventListener('pointercancel',listen,true);}};
- }));};
- const removeObserver=async()=>{if(!observer)return;const current=observer;observer=null;await observeWithDeadline(async()=>{await current.evaluate(o=>o.dispose());await current.dispose();});};
+ const installObserver=async()=>{observer=await observeWithDeadline(()=>page.evaluateHandle(installSettlementObserver,sessionId));};
+ const removeObserver=async()=>{if(!observer)return;const current=observer;observer=null;await observeWithDeadline(async()=>{const stats=await current.evaluate(o=>{const value=o.performance();o.dispose();return value;});result.performanceSessions.push(stats);record();await current.dispose();});};
  const enter=async()=>{
   await click('Enter Latchford',90000);await page.getByLabel('3D Latchford settlement',{exact:true}).waitFor({timeout:90000});
   await page.waitForFunction(()=>window.madgerSettlementDiagnostics?.renderedFrames>=2,null,{timeout:90000});
@@ -162,4 +192,4 @@ async function verifyLatchfordArrival({page,report,record,click,shot,runId}){
  }catch(error){result.failure=String(error.stack||error);record();throw error;}
  finally{if(held)await page.mouse.up().catch(()=>{});if(observer){try{await removeObserver();}catch(error){result.cleanupError=String(error);record();}}}
 }
-module.exports={verifyLatchfordArrival,validateSettlement,validateLocalSave,validateReentry,createStationaryObserver,validateRestingSave,precisePulse,joystickCoordinates};
+module.exports={verifyLatchfordArrival,validateSettlement,validateLocalSave,validateReentry,createStationaryObserver,validateRestingSave,precisePulse,joystickCoordinates,installSettlementObserver};

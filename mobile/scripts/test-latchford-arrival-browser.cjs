@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {validateSettlement,validateLocalSave,validateReentry,createStationaryObserver,validateRestingSave,precisePulse,joystickCoordinates}=require('./latchford-arrival-browser.cjs');
+const {validateSettlement,validateLocalSave,validateReentry,createStationaryObserver,validateRestingSave,precisePulse,joystickCoordinates,installSettlementObserver}=require('./latchford-arrival-browser.cjs');
 const draw=()=>({sessionId:'latchford-a',place:'latchford',mode:'settlement',active:true,frameAt:1000,renderedFrames:20,drawCalls:24,triangles:25000,footprints:49,measuredDoors:98,floor:0,position:[-126,-3,0],space:'accord',room:'Shelter west',velocity:[0,0],input:[0,0],stage:2});
 const sample=()=>({at:1050,roundTripMs:20,draw:draw(),focused:true,hidden:false,error:false});
 const saved=()=>({checkpointId:null,journey:null,world:{at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2},result:{id:'won-route',won:true,distance:1080,score:9000},resultCopies:1,coins:41,local:{position:[-126,-3,0],space:'accord',floor:0,stage:2,visited:['arrival','list'],visitedRooms:['Passage','Shelter west']}});
@@ -70,6 +70,51 @@ test('actual released-joystick physics settles before acceptance without changin
  const resting=latchfordPosition(state);for(let i=0;i<600;i++)stepLatchford(state,{x:0,n:0},1/60,layout);
  assert.deepEqual(latchfordPosition(state),resting,'The observed resting pose must remain exactly stable through later idle frames');
 });
+function withObserverPage(run){
+ const names=['window','document','requestAnimationFrame','cancelAnimationFrame'],original=new Map(names.map(name=>[name,Object.getOwnPropertyDescriptor(globalThis,name)]));
+ let now=1000,next=0,focused=true;const callbacks=new Map(),listeners=new Map(),document={hidden:false,hasFocus:()=>focused};
+ const window={performance:{now:()=>now},madgerSettlementDiagnostics:null,addEventListener:(type,listener)=>listeners.set(type,listener),removeEventListener:(type,listener)=>{if(listeners.get(type)===listener)listeners.delete(type);}};
+ const replacements={window,document,requestAnimationFrame:callback=>{callbacks.set(++next,callback);return next;},cancelAnimationFrame:id=>callbacks.delete(id)};
+ try{
+  for(const name of names)Object.defineProperty(globalThis,name,{configurable:true,writable:true,value:replacements[name]});
+  const observer=installSettlementObserver('latchford-a');
+  const frame=(d,at=d?.frameAt??now)=>{now=at;window.madgerSettlementDiagnostics=d?Object.freeze(d):null;const [id,callback]=callbacks.entries().next().value||[];assert(callback,'The observer must have one scheduled callback');callbacks.delete(id);callback(now);};
+  run({observer,frame,document,focus:value=>{focused=value;},callbacks,listeners});observer.dispose();
+ }finally{for(const name of names){const descriptor=original.get(name);if(descriptor)Object.defineProperty(globalThis,name,descriptor);else delete globalThis[name];}}
+}
+const performanceDraw=(frame,at,extra={})=>({...draw(),renderedFrames:frame,frameAt:at,frameMs:16,pixelRatio:1,...extra});
+test('continuous frame evidence counts distinct fresh draws independently of waypoint samples',()=>withObserverPage(({observer,frame})=>{
+ frame(performanceDraw(20,1000));frame(performanceDraw(20,1000),1100);
+ frame(performanceDraw(22,1200,{frameMs:40,pixelRatio:.8,drawCalls:30,triangles:30000}));
+ const stats=observer.performance();assert.equal(stats.sessionId,'latchford-a');assert.equal(stats.observedSamples,2);assert.equal(stats.observedSpanMs,200);
+ assert.equal(stats.unobservedSnapshotFrameNumbers,1);assert.deepEqual(stats.metrics.frameMs,{min:16,max:40,mean:28});
+ assert.deepEqual(stats.rawSamples.map(value=>value.renderedFrames),[20,22]);assert.match(stats.scope,/not evidence of dropped GPU frames/);
+}));
+test('performance evidence excludes wrong scenes, hidden/unfocused activity and invalid or stale diagnostics',()=>withObserverPage(({observer,frame,document,focus})=>{
+ frame(performanceDraw(20,1000));
+ frame(performanceDraw(21,1100,{sessionId:'another-scene'}));
+ frame(performanceDraw(22,1200,{mode:'hub'}));
+ document.hidden=true;frame(performanceDraw(23,1300));document.hidden=false;
+ focus(false);frame(performanceDraw(24,1400));focus(true);
+ frame(performanceDraw(25,1500,{active:false}));
+ frame(performanceDraw(26,1000),4000);frame(performanceDraw(27,5000),4000);
+ frame(performanceDraw(28,4100,{frameMs:NaN}));frame(performanceDraw(29,4200,{pixelRatio:0}));
+ frame(performanceDraw(30,900),4300);
+ const stats=observer.performance();assert.equal(stats.observedSamples,1);
+ assert.deepEqual(stats.excludedObservations,{wrongSession:2,inactive:3,stale:3,invalid:2});
+}));
+test('raw frame retention is bounded while summaries retain the complete observed session',()=>withObserverPage(({observer,frame})=>{
+ for(let i=0;i<605;i++)frame(performanceDraw(i+2,1000+i*16,{drawCalls:20+i%3,space:i<300?'civic':'accord',room:i<300?null:'Shelter west'}));
+ const stats=observer.performance();assert.equal(stats.observedSamples,605);assert.equal(stats.rawSampleLimit,600);assert.equal(stats.rawSamples.length,600);assert.equal(stats.rawSamplesDiscarded,5);
+ assert.equal(stats.first.renderedFrames,2);assert.equal(stats.last.renderedFrames,606);assert.equal(stats.rawSamples[0].renderedFrames,7);
+ assert.equal(stats.observedSpanMs,604*16);assert.equal(stats.metrics.frameMs.mean,16);assert.equal(stats.rawSamples.at(-1).room,'Shelter west');
+}));
+test('frame observation retains trusted pointer receipts and fully disposes its own callback/listeners',()=>withObserverPage(({observer,frame,callbacks,listeners})=>{
+ frame(performanceDraw(20,1000));
+ listeners.get('pointerdown')({target:{closest:()=>true},type:'pointerdown',isTrusted:true,clientX:81,clientY:830});
+ assert.deepEqual(observer.read().receipts,[{sequence:1,type:'pointerdown',trusted:true,x:81,y:830,at:1000}]);
+ observer.dispose();observer.dispose();assert.equal(callbacks.size,0);assert.equal(listeners.size,0);assert.equal(observer.performance().observedSamples,1);
+}));
 test('physical fine-control planning remains bounded and accounts for learned pulse travel',()=>{
  for(const remaining of [.02,.08,.2,1,8,20])for(const frame of [16,120,250,900]){const p=precisePulse(remaining,frame,0);assert(p.strength>0&&p.strength<=1);assert(p.holdMs>=120&&p.holdMs<=600);assert(p.gain>=p.baseGain);const slower=precisePulse(remaining,frame,p.gain*2);assert(slower.strength<=p.strength);}
 });
