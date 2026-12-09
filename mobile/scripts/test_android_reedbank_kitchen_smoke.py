@@ -72,6 +72,192 @@ def continuation():
     return runner
 
 
+def ci247_cold_entry_draws():
+    """Original CI247 Windows APK9ad6 first cold-entry draw, then its next log.
+
+    Head/native QA ddc2fb73; merge926f9ef3; PID10544. Original log receipts
+    2026-12-09 02:36:20.622 and02:36:20.832 (device clock) differ by210ms;
+    completed-draw timestamps differ by198ms. The untouched original lines,
+    traceback and loading-overlay PNG remain in the first failed native archive.
+    These are observer fixtures, not a claim of completed runtime acceptance.
+    """
+    state = {"sessionId": "reedbank-kitchen-mxfvj4c6-zw9ndu73", "mode": "settlement",
+             "place": "reedbank", "space": "kitchen", "room": "Common room", "floor": 0,
+             "active": True, "position": [-124.11612973579244, -4.116023289249387, 2.4],
+             "velocity": [0, 0], "input": [0, 0], "distance": 0, "stage": 2,
+             "carrying": "empty", "station": "basket", "renderedFrames": 1, "frameMs": 0,
+             "footprints": 1, "measuredDoors": 8, "drawCalls": 35, "triangles": 53998}
+    first = {"pid": "10544", "proof": {"observedAt": 1796805380621,
+        "rendered": {"at": 1796805380619, **copy.deepcopy(state)}, "current": copy.deepcopy(state)}}
+    state.update(renderedFrames=7, frameMs=16.800000000000182, drawCalls=34, triangles=53986)
+    later = {"pid": "10544", "proof": {"observedAt": 1796805380817,
+        "rendered": {"at": 1796805380817, **copy.deepcopy(state)}, "current": copy.deepcopy(state)}}
+    return first, later
+
+
+class KitchenEntryReadinessContracts(unittest.TestCase):
+    def entry_runner(self):
+        runner = continuation()
+        runner.host.current_pids = {"10544"}
+        runner.host.device = Mock()
+        runner.tap = Mock()
+        runner.visible = Mock(side_effect=lambda name, session: {"sessionId": session})
+        runner.last = frame(pid="7122", session="reedbank-kitchen-outgoing-scene")
+        clock = [100.0]
+        runner.host.android_upper = lambda: 1796805380625 + (clock[0] - 100) * 1000
+        return runner, clock
+
+    def log_line(self, item):
+        return f'12-09 02:36:20.622 {item["pid"]} 1 I MadgerOfflineGame: {world.SETTLEMENT_MARKER}{json.dumps(item["proof"])}\n'
+
+    def test_actual_first_draw_waits_for_newer_valid_draw_before_visible_acceptance(self):
+        first, later = ci247_cold_entry_draws()
+        runner, clock = self.entry_runner()
+        with tempfile.TemporaryDirectory() as directory:
+            runner.native = types.SimpleNamespace(OUT=directory)
+            path = Path(directory) / "logcat.txt"
+            path.write_text(self.log_line(first), encoding="utf8")
+            def sleep(duration):
+                runner.visible.assert_not_called()
+                self.assertEqual(runner.last["pid"], "7122")
+                clock[0] += duration
+                if clock[0] >= 100.21:
+                    path.write_text(self.log_line(later), encoding="utf8")
+            with patch.object(kitchen.time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(kitchen.time, "sleep", side_effect=sleep):
+                result = runner.enter("actual-cold-entry")
+        self.assertEqual(result["sessionId"], later["proof"]["current"]["sessionId"])
+        runner.tap.assert_called_once_with("Enter Reedbank Kitchen", timeout=90)
+        runner.visible.assert_called_once_with("actual-cold-entry", result["sessionId"])
+        self.assertEqual(runner.last["proof"], later["proof"])
+        self.assertEqual(len(runner.report["render_samples"]), 1)
+        receipt = runner.report["entry_readiness"][0]
+        self.assertEqual(receipt["pending"]["proof"], first["proof"])
+        self.assertEqual(receipt["ready"]["proof"], later["proof"])
+        self.assertEqual(receipt["ready"]["proof"]["rendered"]["at"] - receipt["pending"]["proof"]["rendered"]["at"], 198)
+        runner.host.device.touch.down.assert_not_called()
+        runner.host.device.click.assert_not_called()
+
+    def test_first_draw_is_still_invalid_for_normal_live_observation(self):
+        first, _ = ci247_cold_entry_draws()
+        with self.assertRaises(AssertionError):
+            kitchen.validate_kitchen_frame(first["proof"], 1796805380625)
+        runner, _ = self.entry_runner()
+        with tempfile.TemporaryDirectory() as directory:
+            runner.native = types.SimpleNamespace(OUT=directory)
+            Path(directory, "logcat.txt").write_text(self.log_line(first), encoding="utf8")
+            with self.assertRaises(AssertionError):
+                runner.wait_frame(lambda state: True, "ordinary live draw", session=first["proof"]["current"]["sessionId"])
+        runner.visible.assert_not_called()
+
+    def test_invalid_first_draw_invariants_are_fatal_even_during_entry(self):
+        first, _ = ci247_cold_entry_draws()
+        updates = ({"renderedFrames": 0}, {"renderedFrames": -1}, {"renderedFrames": True},
+            {"footprints": 49}, {"measuredDoors": 98}, {"drawCalls": 0}, {"triangles": 0},
+            {"frameMs": float("nan")}, {"distance": -1}, {"station": "invented"},
+            {"active": False}, {"carrying": "prepared"}, {"floor": 1}, {"place": "latchford"})
+        for update in updates:
+            runner, _ = self.entry_runner()
+            bad = copy.deepcopy(first)
+            for key in ("current", "rendered"):
+                bad["proof"][key].update(update)
+            with self.subTest(update=update), tempfile.TemporaryDirectory() as directory:
+                runner.native = types.SimpleNamespace(OUT=directory)
+                Path(directory, "logcat.txt").write_text(self.log_line(bad), encoding="utf8")
+                with patch.object(kitchen.time, "sleep") as sleep, self.assertRaises(AssertionError):
+                    runner.enter("invalid-first-draw")
+                sleep.assert_not_called()
+                runner.visible.assert_not_called()
+
+    def test_stale_future_or_current_draw_disagreement_never_become_pending(self):
+        first, _ = ci247_cold_entry_draws()
+        mutations = (lambda proof: proof["rendered"].update(at=1796805378000),
+                     lambda proof: proof.update(observedAt=1796805380700),
+                     lambda proof: proof["rendered"].update(carrying="prepared"),
+                     lambda proof: proof["current"].pop("station"))
+        for mutate in mutations:
+            runner, _ = self.entry_runner()
+            bad = copy.deepcopy(first)
+            mutate(bad["proof"])
+            with tempfile.TemporaryDirectory() as directory:
+                runner.native = types.SimpleNamespace(OUT=directory)
+                Path(directory, "logcat.txt").write_text(self.log_line(bad), encoding="utf8")
+                with patch.object(kitchen.time, "sleep") as sleep, self.assertRaises(AssertionError):
+                    runner.enter("invalid-first-proof")
+                sleep.assert_not_called()
+                runner.visible.assert_not_called()
+
+    def test_pending_first_draw_does_not_reset_deadline_or_hide_staleness(self):
+        first, _ = ci247_cold_entry_draws()
+        runner, clock = self.entry_runner()
+        with tempfile.TemporaryDirectory() as directory:
+            runner.native = types.SimpleNamespace(OUT=directory)
+            Path(directory, "logcat.txt").write_text(self.log_line(first), encoding="utf8")
+            with patch.object(kitchen.time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(kitchen.time, "sleep", side_effect=lambda duration: clock.__setitem__(0, clock[0] + duration)), \
+                    self.assertRaisesRegex(AssertionError, "stale"):
+                runner.enter("frozen-first-draw")
+        self.assertLess(clock[0] - 100, 2.1)
+        self.assertNotIn("ready", runner.report["entry_readiness"][0])
+        runner.tap.assert_called_once()
+        runner.visible.assert_not_called()
+
+    def test_entry_cannot_accept_a_foreign_pid_or_extend_its_existing_scope_deadline(self):
+        first, _ = ci247_cold_entry_draws()
+        first["pid"] = "999"
+        runner, clock = self.entry_runner()
+        runner.deadline = 100.18
+        with tempfile.TemporaryDirectory() as directory:
+            runner.native = types.SimpleNamespace(OUT=directory)
+            Path(directory, "logcat.txt").write_text(self.log_line(first), encoding="utf8")
+            with patch.object(kitchen.time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(kitchen.time, "sleep", side_effect=lambda duration: clock.__setitem__(0, clock[0] + duration)), \
+                    self.assertRaises(AssertionError):
+                runner.enter("foreign-pid")
+        self.assertLessEqual(clock[0], 100.18)
+        self.assertEqual(runner.report["entry_readiness"], [])
+        runner.tap.assert_called_once()
+        runner.visible.assert_not_called()
+
+    def test_bound_live_session_cannot_enable_first_draw_waiting(self):
+        runner, _ = self.entry_runner()
+        runner.read_frame = Mock()
+        with self.assertRaisesRegex(AssertionError, "new Kitchen entry"):
+            runner.wait_frame(lambda state: True, "ongoing scene", session="reedbank-kitchen-existing-scene", initial_entry=True)
+        runner.read_frame.assert_not_called()
+
+    def test_pending_entry_rejects_changed_pid_scene_or_reversed_draw(self):
+        first, later = ci247_cold_entry_draws()
+        for change in ("pid", "session", "reversed", "changed-first"):
+            runner, clock = self.entry_runner()
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as directory:
+                runner.native = types.SimpleNamespace(OUT=directory)
+                path = Path(directory) / "logcat.txt"
+                path.write_text(self.log_line(first), encoding="utf8")
+                def sleep(duration):
+                    clock[0] += .21
+                    candidate = copy.deepcopy(later)
+                    if change == "pid":
+                        runner.host.current_pids = {"10545"}
+                        candidate["pid"] = "10545"
+                    elif change == "session":
+                        for key in ("current", "rendered"):
+                            candidate["proof"][key]["sessionId"] = "reedbank-kitchen-other-scene"
+                    elif change == "reversed":
+                        candidate["proof"]["rendered"]["at"] = first["proof"]["rendered"]["at"]
+                    else:
+                        candidate = copy.deepcopy(first)
+                        for key in ("current", "rendered"):
+                            candidate["proof"][key]["drawCalls"] += 1
+                    path.write_text(self.log_line(candidate), encoding="utf8")
+                with patch.object(kitchen.time, "monotonic", side_effect=lambda: clock[0]), \
+                        patch.object(kitchen.time, "sleep", side_effect=sleep), self.assertRaises(AssertionError):
+                    runner.enter("changed-entry")
+                self.assertEqual(len(runner.report["entry_readiness"]), 1)
+                self.assertNotIn("ready", runner.report["entry_readiness"][0])
+                runner.visible.assert_not_called()
+
+
 class KitchenObservationContracts(unittest.TestCase):
     def test_exact_source_datum_and_current_postdraw_carry_validate(self):
         for stage in range(6):

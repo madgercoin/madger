@@ -61,6 +61,15 @@ def measured_room(position):
     return None
 
 
+class KitchenFirstDrawPending(AssertionError):
+    """A valid first completed draw still fails normal live-frame acceptance."""
+
+    def __init__(self, state):
+        super().__init__("Kitchen entry has only its first completed draw")
+        self.state = copy.deepcopy(state)
+        self.observation = None
+
+
 def validate_kitchen_frame(proof, android_now_high, expected_session=None):
     """Strict post-draw evidence, including the carried-object state."""
     if not isinstance(proof, dict):
@@ -100,13 +109,19 @@ def validate_kitchen_frame(proof, android_now_high, expected_session=None):
         raise AssertionError("Kitchen proof is outside its measured available +2.4 m ground floor")
     if state["stage"] not in range(6) or state["carrying"] != carrying(state["stage"]):
         raise AssertionError("Kitchen stage and carried basket disagree")
-    if (state["renderedFrames"] < 2 or state["footprints"] != 1 or state["measuredDoors"] != 8
+    if (state["renderedFrames"] < 1 or state["footprints"] != 1 or state["measuredDoors"] != 8
             or state["drawCalls"] <= 0 or state["triangles"] <= 0):
         raise AssertionError("Kitchen lacks its authored geometry or completed draw")
     if any(not finite(state[key]) or state[key] < 0 for key in ("distance", "frameMs")):
         raise AssertionError("Invalid Kitchen motion timing")
     if state["station"] not in (None, "serving", "basket", "wash", "token", "departures"):
         raise AssertionError("Unknown Kitchen furnishing")
+    # Every other invariant, including freshness and current/drawn equality,
+    # must pass before entry may classify this one completed draw as pending.
+    # Normal observations still reject it; only the existing entry wait catches
+    # this specific exception, without accepting pixels or sending more input.
+    if state["renderedFrames"] == 1:
+        raise KitchenFirstDrawPending(state)
     return copy.deepcopy(state)
 
 
@@ -231,6 +246,7 @@ class KitchenContinuation:
         self.report = {"scope": SCOPE, "status": "running", "checks": [], "rooms": [], "waypoints": [],
             "input_events": [], "interactions": [], "stationary": [], "door_crossings": [], "frames": {},
             "journals": {}, "atlas": [], "render_samples": [], "discarded_render_samples": 0,
+            "entry_readiness": [],
             "apk_sha256": smoke.report["apk_sha256"], "package": native.PACKAGE, "serial": smoke.report["serial"],
             "prefix_elapsed_s": self.started - smoke.started, "prefix_limit_s": WORLD_PREFIX_SECONDS,
             "scope_limit_s": KITCHEN_SECONDS, "original_world_evidence_sha256": self.prior_digest,
@@ -307,7 +323,11 @@ class KitchenContinuation:
                 and proof["current"].get("sessionId") == excluded_session):
             return None  # Only a specifically known outgoing scene, never a stale new frame.
         now = self.host.android_upper()
-        state = validate_kitchen_frame(proof, now, session)
+        try:
+            state = validate_kitchen_frame(proof, now, session)
+        except KitchenFirstDrawPending as pending:
+            pending.observation = {"pid": pid, "proof": copy.deepcopy(proof), "age_upper_ms": now - proof["rendered"]["at"]}
+            raise
         previous = self.last
         self.last = {"pid": pid, "proof": copy.deepcopy(proof), "age_upper_ms": now - proof["rendered"]["at"]}
         if state["room"] not in self.report["rooms"]:
@@ -322,13 +342,38 @@ class KitchenContinuation:
                 self.report["discarded_render_samples"] += 1
         return state
 
-    def wait_frame(self, predicate, description, timeout=20, session=None, excluded_session=None):
+    def wait_frame(self, predicate, description, timeout=20, session=None, excluded_session=None, *, initial_entry=False):
+        if initial_entry and session is not None:
+            raise AssertionError("First-draw waiting is limited to a new Kitchen entry")
         deadline = time.monotonic() + self.remaining(timeout)
-        last = None
+        last, entry = None, None
+        pids = frozenset(self.host.current_pids)
+        expected_session = session
         while time.monotonic() < deadline:
-            last = self.read_frame(session, excluded_session)
+            if initial_entry and frozenset(self.host.current_pids) != pids:
+                raise AssertionError("Current app PID set changed during Kitchen entry")
+            try:
+                last = self.read_frame(expected_session, excluded_session)
+            except KitchenFirstDrawPending as pending:
+                if not initial_entry:
+                    raise
+                observation = pending.observation
+                if entry is None:
+                    expected_session = pending.state["sessionId"]
+                    entry = {"description": description, "pending": copy.deepcopy(observation)}
+                    self.report["entry_readiness"].append(entry)
+                elif (observation["pid"] != entry["pending"]["pid"]
+                        or observation["proof"]["rendered"] != entry["pending"]["proof"]["rendered"]
+                        or observation["proof"]["current"] != entry["pending"]["proof"]["current"]):
+                    raise AssertionError("Kitchen first completed draw changed while entry was pending")
+                last = None
             if last is not None and predicate(last):
                 self.remaining(deadline=deadline)
+                if entry is not None:
+                    if (self.last["pid"] != entry["pending"]["pid"]
+                            or self.last["proof"]["rendered"]["at"] <= entry["pending"]["proof"]["rendered"]["at"]):
+                        raise AssertionError("Kitchen entry lacks a newer draw from its same app PID")
+                    entry["ready"] = copy.deepcopy(self.last)
                 return last
             time.sleep(min(.06, self.remaining(deadline=deadline)))
         raise AssertionError("Fresh Kitchen frame did not show " + description + "; last=" + str(last))
@@ -379,7 +424,8 @@ class KitchenContinuation:
     def enter(self, name):
         outgoing = (self.last or self.host.last_settlement_observation or {}).get("proof", {}).get("current", {}).get("sessionId")
         self.tap("Enter Reedbank Kitchen", timeout=self.remaining(90))
-        frame = self.wait_frame(lambda state: True, "initial earned Kitchen scene", timeout=90, excluded_session=outgoing)
+        frame = self.wait_frame(lambda state: True, "initial earned Kitchen scene", timeout=90,
+                                excluded_session=outgoing, initial_entry=True)
         if frame["sessionId"] == outgoing:
             raise AssertionError("Kitchen entry reused its outgoing renderer")
         return self.visible(name, frame["sessionId"])

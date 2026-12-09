@@ -1,4 +1,4 @@
-# CI247 Linux native failure review
+# CI247 native failure review
 
 The two native failures reproduce two distinct observed classes from CI246. SwiftShader lost the host QEMU process to **SIGSEGV** after the market/cold-relaunch boundary. Lavapipe completed that hub check, then the original Overgrown run correctly entered its protective pause after a **533 ms** running gap; its separate Classic test subsequently rejected an over-age live hierarchy observation. Neither failure licenses relaxed gameplay, freshness or release gates.
 
@@ -70,3 +70,29 @@ The differing SwiftShader failure boundary does not isolate a particular app ope
 4. The smallest useful Classic instrumentation is separate elapsed spans inside its existing hierarchy acquisition and local validation, optionally bounded transport-attempt attribution, with the absolute 2-second gate unchanged. Existing evidence does not justify an idle-wait tweak, retry, or tolerance increase.
 
 No new jobs, reruns, Windows/browser/emulator/GPU actions, builds, or tracked source changes occurred in this review. Neither Linux native suite passed, and no world/Kitchen acceptance or physical-device release is claimed.
+
+## Subsequent Windows attempt: first Kitchen draw rejected during cold entry
+
+A separate, single Windows host-GPU Android-emulator attempt used the same exact `9ad6f9ab…4ed392` APK and frozen `ddc2fb73` native QA. The completed controller is still **failed**: its full/Classic child exited zero after 197.719 seconds, and its world/WAY02/Kitchen child exited one after 1151.937 seconds. The original world and WAY02 checks reached the parent's required final handoff at **947.797 seconds** from world launch and **1145.516 seconds** from aggregate launch, within the unchanged 1200/1500-second prefix limits. The later Kitchen portion failed after 203.328 seconds. Original source, archive and APK hashes remained unchanged, and the report's crash filter returned no matching fatal lines.
+
+The failure traceback is `cold_carry → enter → wait_frame → read_frame → validate_kitchen_frame`. Actual movement had reached the Common room, accepted the optional carry task, collected the empty basket at stage 2, observed exact rest, and stopped the app directly inside the room. The first new-process observation then met every source, room, geometry and carry field but had only one completed draw:
+
+| Original observation | First draw | Next retained draw |
+| --- | --- | --- |
+| Device log receipt | `02:36:20.622` | `02:36:20.832` |
+| App PID | `10544` | `10544` |
+| Scene session | `reedbank-kitchen-mxfvj4c6-zw9ndu73` | Same |
+| Completed-draw timestamp | `1796805380619` | `1796805380817` |
+| `renderedFrames` | 1 | 7 |
+| Position | `[-124.11612973579244, -4.116023289249387, 2.4]` | Exactly equal |
+| Objective / carried object | Stage 2 / `empty` | Exactly equal |
+| Footprints / measured doors | 1 / 8 | 1 / 8 |
+| Draw calls / triangles | 35 / 53,998 | 34 / 53,986 |
+
+The draw timestamps differ by **198 ms**; the log receipts differ by **210 ms**. The original `failure.png` shows the ordinary **Entering Reedbank Kitchen** overlay. The old observer immediately rejected `renderedFrames=1` before its existing 90-second initial-scene wait could observe the next draw. The later valid state supports this narrow readiness diagnosis; it does **not** turn the failed attempt into completed cold-recovery or Kitchen acceptance.
+
+The QA correction distinguishes this fully validated first completed draw as pending **only inside the initial entry wait**. Normal live observations still reject it. Stale, future, mismatched current/drawn state, invalid geometry, invalid stage/carry, changed PID/session, reversed draw time and changed first-draw contents remain fatal. The first candidate binds the new PID and scene; acceptance still requires a newer valid draw, followed by the unchanged visible-overlay/control and post-overlay screenshot gates. No additional tap, restart, gameplay input, relaxed freshness, changed physics or altered save behavior is introduced. The existing entry and overall scope deadlines are not reset.
+
+The focused test embeds the two exact original proof objects and reproduces the old failure before the correction. Its negative cases retain the strict 2-second freshness and current-PID requirements, reject foreign PIDs and prevent an ongoing scene from opting into initial-draw waiting. These are local observer contracts; the corrected driver remains **runtime pending**.
+
+Original evidence is preserved in `MADGER-CI247-first-native-Kitchen-failure.zip` (7,005,811 bytes; SHA-256 `7fecabe76e24349a2783fadf8f76d5137aa349dffa25c444e3c33c7c8aa7b6b4`): 110 members, 109 manifest hashes, complete original JSON/log/XML and 13 selected existing PNGs. Transfer independently verified every chunk, the whole archive, CRC and member hashes. The original world report SHA is `158b5ed1f59fb3d47f46b08d70824ac768c633fcf73b3145e58bb52a8cb0a81b`; its logcat SHA is `0e807bac967809cda4f18714c2dd7f7df9224076a7c5f50d54f3df3a34d64425`. No runtime was repeated for this correction or evidence packaging.
