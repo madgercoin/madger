@@ -8,6 +8,8 @@
  * playthrough after the original successful transit and reload gates pass.
  * MADGER_WAY02_CONTINUE=1 requires that entire Latchford scope, then one real
  * outward causeway, exact midcourse reload and saved Reedbank arrival.
+ * MADGER_REEDBANK_KITCHEN=1 additionally requires the measured interior,
+ * physical carry work, exact carried-state reload and once-only reward.
  * No checkpoints, seeds, course rows, clock overrides or application calls are injected.
  */
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
@@ -21,7 +23,8 @@ const {KEYS,parseHud,validateObservation,createRoadPlanner,confirmedInputDeliver
 const dist=path.resolve(__dirname,'../dist');
 const out=path.resolve(process.env.MADGER_JOURNEY_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/world-journey'));
 const software=process.env.MADGER_SOFTWARE_GL==='1';
-const continueWay02=process.env.MADGER_WAY02_CONTINUE==='1';
+const exploreKitchen=process.env.MADGER_REEDBANK_KITCHEN==='1';
+const continueWay02=process.env.MADGER_WAY02_CONTINUE==='1'||exploreKitchen;
 const exploreLatchford=process.env.MADGER_LATCHFORD_EXPLORE==='1'||continueWay02;
 const types={'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ttf':'font/ttf','.woff2':'font/woff2','.wav':'audio/wav','.mp3':'audio/mpeg','.json':'application/json'};
 const server=http.createServer((req,res)=>{
@@ -43,7 +46,7 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
 (async()=>{
  fs.mkdirSync(out,{recursive:true});
  const report={status:'FAIL',scope:'One real-input browser WAY-01 completion and saved Latchford arrival; no Android or physical-device performance claim',
-  requestedScopes:['way01-arrival',...(exploreLatchford?['latchford-arrival-round']:[]),...(continueWay02?['way02-causeway-reedbank']:[])],
+  requestedScopes:['way01-arrival',...(exploreLatchford?['latchford-arrival-round']:[]),...(continueWay02?['way02-causeway-reedbank']:[]),...(exploreKitchen?['reedbank-kitchen-carry']:[])],
   attempts:1,startedAt:new Date().toISOString(),checks:[],waypoints:[],observations:[],inputs:[],choices:[],errors:[],badRequests:[],stallWarnings:[]};
  const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
  let browser,page,observer,runId=null,last=null,serverStarted=false;
@@ -234,6 +237,11 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    const {verifyWay02Journey}=require('./way02-journey-browser.cjs');
    await verifyWay02Journey({page,report,record,click,shot,runId,assertHealthy});
    assert.equal(report.way02?.status,'PASS','Requested actual WAY-02 continuation is incomplete');
+  }
+  if(exploreKitchen){
+   const {verifyReedbankKitchen}=require('./reedbank-kitchen-browser.cjs');
+   await verifyReedbankKitchen({page,report,record,click,shot,assertHealthy});
+   assert.equal(report.reedbank?.status,'PASS','Requested physical Reedbank Kitchen acceptance is incomplete');
   }
   report.status='PASS';report.durationSeconds=(performance.now()-begun)/1000;report.completedAt=new Date().toISOString();record();
   fs.writeFileSync(path.join(out,'arrival.json'),JSON.stringify({runId,arrival:report.arrival,reloadedArrival:report.reloadedArrival},null,2));

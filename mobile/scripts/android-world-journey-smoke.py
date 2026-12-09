@@ -6,6 +6,8 @@ Use a dedicated emulator and the original MADGER_ANDROID_* options:
     python scripts/android-world-journey-smoke.py
 Set MADGER_ANDROID_WAY02=1 to extend the earned Latchford result through one
 actual WAY-02 attempt, direct paused cold recovery and Reedbank arrival.
+MADGER_ANDROID_REEDBANK=1 additionally requires WAY-02 and appends the measured
+Kitchen carry/recovery scope after the unchanged original world gates.
 
 This supplemental scope never substitutes for the full Expedition/Deep and
 Classic suites. It observes app-PID-scoped post-draw telemetry and visible UI;
@@ -24,6 +26,7 @@ from pathlib import Path
 import re
 import sys
 import time
+from types import SimpleNamespace
 
 
 spec = importlib.util.spec_from_file_location(
@@ -33,6 +36,10 @@ spec.loader.exec_module(openways)
 native = openways.native
 native.OUT = Path(os.environ.get("MADGER_ANDROID_EVIDENCE_DIR", str(
     native.ROOT / "expedition-evidence" / "android-world-journey" / native.STAMP)))
+reedbank_spec = importlib.util.spec_from_file_location(
+    "madger_reedbank_kitchen", Path(__file__).with_name("android-reedbank-kitchen-smoke.py"))
+reedbank = importlib.util.module_from_spec(reedbank_spec)
+reedbank_spec.loader.exec_module(reedbank)
 
 SCOPE = "world-journey-latchford-arrival"
 ROOMS = frozenset({"Passage", "Shelter west", "Shelter east", "Dry store", "Guide/wash"})
@@ -331,6 +338,9 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
     def __init__(self):
         super().__init__()
         self.way02_enabled = way02_opt_in(os.environ.get("MADGER_ANDROID_WAY02"))
+        self.reedbank_enabled = reedbank.kitchen_opt_in(os.environ.get("MADGER_ANDROID_REEDBANK"))
+        if self.reedbank_enabled and not self.way02_enabled:
+            raise ValueError("Reedbank Kitchen acceptance requires MADGER_ANDROID_WAY02=1")
         self.last_settlement_observation = None
         self.report.update(scope=SCOPE, checks=[], journey_attempts=1, settlement_rooms=[],
             excluded_scope=["Full Expedition/Deep reference and Classic-game suites remain separate required scopes",
@@ -382,6 +392,12 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
                        and finite(proof.get("distance")) and 180 <= proof["distance"] <= 880
                        for proof in authored):
                 self.report["errors"].append("Missing tagged authored PBR proof on the actual WAY-02 causeway")
+        if self.reedbank_enabled:
+            kitchen = self.report.get("reedbank_kitchen", {})
+            if (kitchen.get("status") != "passed" or kitchen.get("scope") != reedbank.SCOPE
+                    or reedbank.CHECKS - set(kitchen.get("checks", []))
+                    or kitchen.get("apk_sha256") != self.report.get("apk_sha256")):
+                self.report["errors"].append("Incomplete same-APK Reedbank Kitchen acceptance")
 
     def tree(self):
         xml, nodes, labels = super().tree()
@@ -1047,6 +1063,14 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
         self.checked("atlas_exact_reentry", "Existing registered-departure atlas returns to the exact saved room position with unchanged completion and reward", before=before_atlas, after=reentered)
         if self.way02_enabled:
             self.continue_way02()
+        if self.reedbank_enabled:
+            # A curated read-only adapter also works when this driver is loaded
+            # by path; it never assumes a dynamic import registered sys.modules.
+            world_api = SimpleNamespace(SCOPE=SCOPE, ROOMS=ROOMS, REQUIRED_CHECKS=REQUIRED_CHECKS,
+                WAY02_CHECKS=WAY02_CHECKS, require_way02_victory=require_way02_victory,
+                latest_settlement_proof=latest_settlement_proof, settlement_pulse=settlement_pulse,
+                acknowledges_settlement_input=acknowledges_settlement_input)
+            reedbank.continue_reedbank_kitchen(self, native=native, world_api=world_api)
 
 
 if __name__ == "__main__":

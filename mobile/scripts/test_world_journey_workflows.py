@@ -41,7 +41,7 @@ def require_browser_flag(source):
     step = step_with(job(source, "world-journey-browser"), "run: node scripts/world-journey-browser-smoke.cjs")
     if re.search(r"^        (?:if|continue-on-error):", step, re.M):
         raise AssertionError("World browser acceptance must remain required")
-    for flag in ("MADGER_WAY02_CONTINUE", "MADGER_LATCHFORD_EXPLORE"):
+    for flag in ("MADGER_WAY02_CONTINUE", "MADGER_LATCHFORD_EXPLORE", "MADGER_REEDBANK_KITCHEN"):
         if not re.search(r"^          " + flag + r": ['\"]1['\"]$", step, re.M):
             raise AssertionError("Missing effective required scope: " + flag)
     return step
@@ -77,11 +77,13 @@ def probe_commands(commands, fail_scope=""):
             from pathlib import Path
             scope = 'world' if Path(__file__).name == 'android-world-journey-smoke.py' else 'full'
             event = dict(scope=scope, way02=os.environ.get('MADGER_ANDROID_WAY02'),
+                         reedbank=os.environ.get('MADGER_ANDROID_REEDBANK'),
                          reset=os.environ.get('MADGER_ANDROID_RESET'), apk=os.environ.get('MADGER_ANDROID_APK'),
                          evidence=os.environ.get('MADGER_ANDROID_EVIDENCE_DIR'))
             with open(os.environ['PROBE_EVENTS'], 'a') as stream: stream.write(json.dumps(event)+'\\n')
             if scope == os.environ.get('PROBE_FAIL_SCOPE'): sys.exit(23)
             if scope == 'world' and event['way02'] != '1': sys.exit(24)
+            if scope == 'world' and event['reedbank'] != '1': sys.exit(25)
         """)
         for folder in (root / "scripts", root / "mobile/scripts"):
             folder.mkdir(parents=True)
@@ -94,6 +96,7 @@ def probe_commands(commands, fail_scope=""):
                "MADGER_ANDROID_APK": str(root / "verified.apk"), "MADGER_ANDROID_RESET": "1",
                "MADGER_ANDROID_EVIDENCE_DIR": str(root / "evidence")}
         env.pop("MADGER_ANDROID_WAY02", None)
+        env.pop("MADGER_ANDROID_REEDBANK", None)
         # The emulator action aborts after a failed script line; set -e models
         # that same behavior for its two independent selected-APK commands.
         result = subprocess.run(["bash", "-ec", "\n".join(prepared)], cwd=root, env=env,
@@ -110,9 +113,10 @@ class WorldWorkflowContracts(unittest.TestCase):
         contracts = step_with(browser, "scripts/test-visible-road-input.cjs")
         self.assertIn("scripts/test-latchford-arrival-browser.cjs", contracts)
         self.assertIn("scripts/test-way02-browser-continuation.cjs", contracts)
+        self.assertIn("scripts/test-reedbank-browser-inputs.cjs", contracts)
 
     def test_browser_scope_cannot_be_missing_disabled_or_optional(self):
-        for flag in ("MADGER_WAY02_CONTINUE", "MADGER_LATCHFORD_EXPLORE"):
+        for flag in ("MADGER_WAY02_CONTINUE", "MADGER_LATCHFORD_EXPLORE", "MADGER_REEDBANK_KITCHEN"):
             for value in ("0", "true", ""):
                 changed = MOBILE.replace(flag + ": '1'", flag + ": '" + value + "'")
                 with self.subTest(flag=flag, value=value), self.assertRaises(AssertionError):
@@ -129,7 +133,9 @@ class WorldWorkflowContracts(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual([call["scope"] for call in calls], ["full", "world"])
                 self.assertIsNone(calls[0]["way02"])
+                self.assertIsNone(calls[0]["reedbank"])
                 self.assertEqual(calls[1]["way02"], "1")
+                self.assertEqual(calls[1]["reedbank"], "1")
                 self.assertEqual(calls[1]["reset"], "1")
                 self.assertEqual(calls[0]["apk"], calls[1]["apk"])
                 self.assertEqual(calls[1]["evidence"], calls[0]["evidence"] + "/world-journey")
@@ -145,6 +151,9 @@ class WorldWorkflowContracts(unittest.TestCase):
             with self.subTest(job=name, failure="removed scope"):
                 result, _ = probe_commands([command.replace("MADGER_ANDROID_WAY02=1 ", "") for command in commands])
                 self.assertEqual(result.returncode, 24, result.stderr)
+            with self.subTest(job=name, failure="removed Kitchen scope"):
+                result, _ = probe_commands([command.replace("MADGER_ANDROID_REEDBANK=1 ", "") for command in commands])
+                self.assertEqual(result.returncode, 25, result.stderr)
 
     def test_existing_deadlines_required_jobs_artifacts_and_source_gates_remain(self):
         for source, name, minutes in ((MOBILE, "world-journey-browser", 15),
@@ -156,10 +165,16 @@ class WorldWorkflowContracts(unittest.TestCase):
         publish = job(MOBILE, "publish-preview")
         self.assertRegex(publish, r"needs: \[[^\]\n]*android-runtime[^\]\n]*world-journey-browser[^\]\n]*\]")
         runtime = job(MOBILE, "android-runtime")
+        self.assertIn("test_android_reedbank_kitchen_smoke.py", runtime)
+        self.assertLess(runtime.index("uses: actions/setup-node@v4"), runtime.index("test_android_reedbank_kitchen_smoke.py"))
+        self.assertIn("node-version: 22", runtime)
         self.assertIn("gpu: [lavapipe, swiftshader]", runtime)
         self.assertIn("fail-fast: false", runtime)
         self.assertIn("needs: android-preview", runtime)
         selected = job(EXACT, "exact-apk-smoke")
+        self.assertIn("test_android_reedbank_kitchen_smoke.py", selected)
+        self.assertLess(selected.index("uses: actions/setup-node@v4"), selected.index("test_android_reedbank_kitchen_smoke.py"))
+        self.assertIn("node-version: 22", selected)
         self.assertLess(selected.index("run: python3 mobile/scripts/verify-expedition-apk.py\n"), selected.index("uses: reactivecircus/android-emulator-runner@"))
         diagnostic = job(EXACT, "ci244-vulkan-diagnostic")
         self.assertNotIn("MADGER_ANDROID_WAY02", diagnostic)
