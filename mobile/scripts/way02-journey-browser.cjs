@@ -146,9 +146,90 @@ function installWay02PerformanceObserver(expectedRunId){
   rawSampleLimit:limit,rawSamplesDiscarded:Math.max(0,count-limit),rawSamples:Array.from({length:Math.min(count,limit)},(_,i)=>ring[(Math.max(0,count-limit)+i)%limit])}),
   dispose(){if(stopped)return;stopped=true;cancelAnimationFrame(raf);}};
 }
-const brief=o=>({at:o.at,receivedAt:o.receivedAt,roundTripMs:o.roundTripMs,documentAt:o.documentAt,runId:o.runId,mode:o.mode,hud:o.hud,hint:o.hint,
+const brief=o=>({at:o.at,hudAt:o.hudAt,hudVersion:o.hudVersion,drawAt:o.drawAt,drawFrames:o.drawFrames,renderer:o.renderer,
+ receivedAt:o.receivedAt,roundTripMs:o.roundTripMs,documentAt:o.documentAt,runId:o.runId,mode:o.mode,hud:o.hud,hint:o.hint,
  draw:o.draw?{runId:o.draw.runId,mode:o.draw.mode,transitBoard:o.draw.transitBoard,frameAt:o.draw.frameAt,renderedFrames:o.draw.renderedFrames,contextGeneration:o.draw.contextGeneration,distance_m:o.draw.distance_m,action:o.draw.action,lane:o.draw.lane,score:o.draw.score}:null,
  focused:o.focused,hidden:o.hidden,graphics:o.graphics,renderInfo:o.renderInfo});
+/** Read-only capture-phase receipt, before the app handles the real click.
+ * Paused geometry intentionally draws once: do not manufacture a replacement
+ * paused frame or reset the visible-HUD observer's timestamp to resume it. */
+function installWay02ResumeReceipt(){
+ let count=0,disposed=false;const clicks=[];
+ const onClick=event=>{
+  const target=event.target?.closest?.('[role="button"],button');
+  if(target?.getAttribute('aria-label')!=='Resume expedition')return;
+  count=Math.min(count+1,3);if(clicks.length===2)return;
+  const d=window.madgerRenderedExpedition;
+  clicks.push({label:'Resume expedition',trusted:event.isTrusted===true,at:window.performance.now(),documentAt:window.performance.timeOrigin,
+   runId:d?.runId??null,mode:d?.mode??null,contextGeneration:d?.contextGeneration??null,renderedFrames:d?.renderedFrames??null});
+ };
+ window.addEventListener('click',onClick,true);
+ return {read:()=>({count,clicks:clicks.map(value=>({...value}))}),dispose(){if(disposed)return;disposed=true;window.removeEventListener('click',onClick,true);}};
+}
+function validateWay02ResumeReceipt(receipt,paused){
+ assert(receipt?.count===1&&receipt.clicks?.length===1,'Resume requires exactly one observed click');const c=receipt.clicks[0];
+ assert(c.label==='Resume expedition'&&c.trusted===true,'Resume requires the trusted visible Resume expedition control');
+ assert(finite(c.at)&&c.at>=paused.at,'Resume click precedes the validated paused observation');
+ assert.equal(c.documentAt,paused.documentAt,'Resume click changed browser document');assert.equal(c.runId,paused.runId,'Resume click changed run');
+ assert.equal(c.mode,'paused','Resume click was not delivered to the paused run');assert.equal(c.contextGeneration,paused.draw.contextGeneration,'Resume click changed renderer context');
+ assert(Number.isSafeInteger(c.renderedFrames)&&c.renderedFrames>=paused.draw.renderedFrames,'Resume click lost the actual paused draw');return c;
+}
+async function resumeWay02Journey({page,sample,paused,entry,record,clock=performance}){
+ assert(paused.mode==='paused'&&paused.draw?.mode==='paused','Resume requires the already validated paused run');
+ assert(Number.isSafeInteger(paused.hudVersion)&&paused.hudVersion>0,'Resume lacks its original visible-HUD version');
+ assert(entry.label==='Resume expedition'&&entry.attempt===1,'Resume permits one control input');
+ entry.proof='One trusted Resume click, then a changed visible HUD and subsequent same-document/run/context completed draw within the original two-second response scope';
+ entry.before=brief(paused);entry.observations=[];let handle=null,deadline=null,click=null,accepted=null,failure=null;
+ const inTime=()=>{const remaining=deadline-clock.now();assert(finite(remaining)&&remaining>0,'WAY-02 resume did not produce fresh HUD and draw within 2000 ms');return remaining;};
+ const bounded=async operation=>{const value=await observeWithDeadline(operation,Math.min(2000,inTime()));inTime();return value;};
+ const sinceClick=(o,now)=>{
+  assert(finite(o.at)&&finite(o.roundTripMs)&&o.roundTripMs>=0&&finite(o.receivedAt)&&now>=o.receivedAt,'Invalid resumed observation clocks');
+  const elapsed=o.at-click.at+o.roundTripMs+now-o.receivedAt;
+  assert(o.at>=click.at&&elapsed<=2000,'Resume response is stale relative to its actual trusted click');return elapsed;
+ };
+ try{
+  handle=await observeWithDeadline(()=>page.evaluateHandle(installWay02ResumeReceipt));
+  entry.inputStartedAt=clock.now();await page.getByRole('button',{name:'Resume expedition',exact:true}).last().click({timeout:10000});
+  entry.inputReturnedAt=clock.now();entry.inputDurationMs=entry.inputReturnedAt-entry.inputStartedAt;deadline=entry.inputReturnedAt+2000;
+  entry.receipt=await bounded(()=>handle.evaluate(o=>o.read()));click=validateWay02ResumeReceipt(entry.receipt,paused);record();
+  while(clock.now()<deadline){
+   const current=await bounded(sample),now=clock.now();entry.observations.push(brief(current));
+   assert.equal(current.runId,paused.runId,'Resume changed run');assert.equal(current.documentAt,paused.documentAt,'Resume changed browser document');
+   assert(current.focused===true&&current.hidden===false,'Resume requires the visible focused document');
+   assert(['paused','running'].includes(current.mode)&&['paused','running'].includes(current.draw?.mode),'Resume lost or left its paused/running journey');
+   assert.equal(current.draw.runId,paused.runId,'Resume draw changed run');assert.equal(current.draw.contextGeneration,paused.draw.contextGeneration,'Resume draw changed renderer context');
+   board(current.draw.transitBoard);validateBinding(current.binding,paused.runId);sinceClick(current,now);
+   assert(Number.isSafeInteger(current.hudVersion)&&current.hudVersion>=paused.hudVersion&&finite(current.hudAt),'Resume lost its original visible-HUD observation');
+   assert(current.hudAt>=0&&current.hudAt<=current.at&&finite(current.draw.frameAt)&&current.draw.frameAt<=current.at,'Resume contains a future HUD or draw');
+   // A first running draw can retain the old paused integer-metre label. It is
+   // pending evidence only: no hazard input or success may use it. A genuine
+   // post-click HUD mutation and a later draw must pass the unchanged validator.
+   if(current.mode==='running'&&current.draw.mode==='running'&&current.hudVersion>paused.hudVersion&&current.hudAt>click.at&&
+      current.draw.renderedFrames>click.renderedFrames&&current.draw.frameAt>=current.hudAt){
+    validateWay02Observation(current,paused.runId,{hostNow:now});
+    entry.finalReceipt=await bounded(()=>handle.evaluate(o=>o.read()));validateWay02ResumeReceipt(entry.finalReceipt,paused);
+    assert.deepEqual(entry.finalReceipt,entry.receipt,'Resume receipt changed during its response');accepted=current;break;
+   }
+   await bounded(()=>page.waitForTimeout(Math.min(20,inTime())));
+  }
+  assert(accepted,'WAY-02 resume did not produce fresh HUD and draw within 2000 ms');
+ }catch(error){failure=error;}
+ if(handle){const old=handle;handle=null;
+  const cleanupDeadline=accepted&&!failure?deadline:clock.now()+2000;
+  // Always attempt handle release even if listener removal rejects or hangs.
+  // A spent cleanup budget permits only a bounded 1 ms release attempt; that
+  // cannot extend acceptance, which is checked again against the same deadline.
+  for(const operation of [()=>old.evaluate(o=>o.dispose()),()=>old.dispose()]){
+   try{await observeWithDeadline(operation,Math.max(1,Math.min(2000,cleanupDeadline-clock.now())));
+    assert(clock.now()<=cleanupDeadline,'Resume observer cleanup exceeded its existing response deadline');}
+   catch(error){(entry.cleanupErrors??=[]).push(String(error));entry.cleanupError??=String(error);failure??=error;}
+  }
+ }
+ if(!failure){try{inTime();entry.responseElapsedUpperMs=sinceClick(accepted,clock.now());validateWay02Observation(accepted,paused.runId,{hostNow:clock.now()});}
+  catch(error){failure=error;}}
+ if(failure){entry.status='FAIL';entry.failure=String(failure.stack||failure);record();throw failure;}
+ entry.status='PASS';entry.after=brief(accepted);entry.completedAt=clock.now();record();return accepted;
+}
 async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunId,assertHealthy}){
  assert.equal(report.latchford?.status,'PASS','WAY-02 cannot bypass the original physical Latchford acceptance');
  const result=report.way02={status:'FAIL',scope:'Optional single real-input outward WAY-02 after actual WAY-01 and five-room Latchford completion; no physical-device claim',attempts:1,source:report.source,startedAt:new Date().toISOString(),checks:[],inputs:[],observations:[],screenshots:[],performanceSessions:[]};record();
@@ -206,7 +287,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
     await page.getByText('Your run is safe.',{exact:true}).waitFor({timeout:90000});
     await page.waitForFunction(id=>{const d=window.madgerRenderedExpedition;return d?.runId===id&&d.mode==='paused'&&window.madgerActiveRenderer==='pbr';},runId,{timeout:90000});
     const restored=await phase('paused'),restoredSave=await save();result.reload.after={observation:restored,saved:restoredSave};validateColdRestore(result.reload.before,result.reload.after,baseline);result.reload.status='PASS';record();await shot('20-way02-cold-restored');
-    result.reload.resumeInput={label:'Resume expedition',attempt:1};await page.getByRole('button',{name:'Resume expedition',exact:true}).last().click({timeout:10000});const resumed=await phase('running');
+    result.reload.resumeInput={label:'Resume expedition',attempt:1};const resumed=await resumeWay02Journey({page,sample,paused:restored,entry:result.reload.resumeInput,record});
     assert(resumed.hud.distance>=restored.hud.distance,'Resume moved backwards');result.reload.resumed=brief(resumed);planner=createRoadPlanner();lastLogged=-Infinity;
     result.checks.push('Direct full-page reload creates a new document and restores the exact same paused descriptor/run/full checkpoint digest and actually rendered position/earned items');record();continue;
    }
@@ -228,4 +309,4 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
  }catch(error){result.failure=String(error.stack||error);result.lastObservation=last?brief(last):null;record();throw error;}
  finally{if(observer||metrics){try{await remove();}catch(error){result.cleanupError=String(error);if(result.status==='PASS'){result.status='FAIL';record();throw error;}record();}}}
 }
-module.exports={BOARD,way02DepartureReady,validateProgress,validateBaseline,validateBinding,validateWay02Observation,validatePausedSave,validateColdRestore,validateWay02Arrival,validatePerformanceSessions,readWay02Page,readWay02SavedProof,installWay02PerformanceObserver,verifyWay02Journey};
+module.exports={BOARD,way02DepartureReady,validateProgress,validateBaseline,validateBinding,validateWay02Observation,validatePausedSave,validateColdRestore,validateWay02Arrival,validatePerformanceSessions,readWay02Page,readWay02SavedProof,installWay02PerformanceObserver,installWay02ResumeReceipt,validateWay02ResumeReceipt,resumeWay02Journey,verifyWay02Journey};

@@ -187,3 +187,124 @@ test('cold reload observes the one-shot paused draw before an unrelated network 
 test('prompt observer setup still rejects a completed paused draw that actually becomes stale',async()=>{
  await assert.rejects(exercisePausedReload({lateReadyMs:2001}),/Actual completed draw is stale/);
 });
+
+
+/** CI247 retained the old paused HUD timestamp and a later running brief, but
+ * not the final raw HUD timestamp. The pending/fresh live records below are
+ * explicit synthetic scheduling fixtures, never reconstructed gameplay proof. */
+async function exerciseResumeHandshake({neverAdvance=false,extraReceipt=false,lateRead=false,mutateSample=()=>{},mutateReceipt=()=>{},lateReceipt=false,lateCleanup=false,cleanupFailure=false,listenerFailure=false,clickFailure=false}={}){
+ const vm=require('node:vm'),ts=require('typescript'),trace=require('./fixtures/ci247-way02-resume-hud.json');
+ const source=fs.readFileSync(path.join(__dirname,'way02-journey-browser.cjs'),'utf8'),parsed=ts.createSourceFile('helper.cjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+ const fn=parsed.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='verifyWay02Journey');
+ const phaseDeclaration=fn.body.statements.filter(ts.isVariableStatement).flatMap(n=>[...n.declarationList.declarations]).find(d=>d.name.getText(parsed)==='phase');
+ let statements;const visit=node=>{if(ts.isBlock(node)){const rows=[...node.statements],start=rows.findIndex(s=>s.getText(parsed).startsWith('result.reload.resumeInput='));
+  if(start>=0){const end=rows.findIndex((s,i)=>i>=start&&ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>d.name.getText(parsed)==='resumed'));assert(end>=start);statements=rows.slice(start,end+1).map(s=>s.getText(parsed)).join('\n');}}
+  ts.forEachChild(node,visit);};visit(fn);assert(statements,'Missing production one-click resume flow');
+ const paused=clone(trace.restoredPausedObservation),initial=JSON.stringify(paused),events=[];
+ let now=paused.at+20,clickAt=null,clicks=0,reads=0,disposed=0,step=0;
+ const clock={now:()=>now},runId=paused.runId;
+ const sample=async()=>{
+  step++;now=step===1?trace.resumedLastBrief.at:now+(lateRead?2100:70);
+  const fresh=step>1&&!neverAdvance,o=clone(paused);
+  Object.assign(o,{at:now,receivedAt:now,roundTripMs:0,mode:'running',drawAt:now-10,drawFrames:step+2,
+   hudAt:fresh?now-20:paused.hudAt,hudVersion:fresh?paused.hudVersion+1:paused.hudVersion});
+  o.hud={...paused.hud,distance:fresh?363:362};o.hudLabel='Expedition distance '+o.hud.distance+' meters; lane -1; running; route main';
+  o.draw={...paused.draw,mode:'running',frameAt:now-10,renderedFrames:step+2,distance_m:o.hud.distance,
+   transitProgress:{...paused.draw.transitProgress,distance:fresh?363.1:362.7}};
+  mutateSample(o,{step,paused,clickAt,now});
+  return o;
+ };
+ const page={
+  async evaluateHandle(install){assert.equal(install,W.installWay02ResumeReceipt);events.push('install-read-only-click-observer');
+   const listener={read(){reads++;const receipt={count:clicks+(extraReceipt?1:0),clicks:clicks?[{label:'Resume expedition',trusted:true,at:clickAt,
+    documentAt:paused.documentAt,runId,mode:'paused',contextGeneration:paused.draw.contextGeneration,renderedFrames:paused.draw.renderedFrames}]:[]};
+    mutateReceipt(receipt,{reads,paused});if(lateReceipt&&reads===2)now+=2001;return receipt;},dispose(){events.push('dispose-listener');if(lateCleanup)now+=2001;if(listenerFailure)throw Error('Synthetic listener removal failure');}};
+   return {async evaluate(fn){return fn(listener);},async dispose(){disposed++;if(cleanupFailure)throw Error('Synthetic cleanup failure');}};
+  },
+  getByRole(role,options){assert.equal(role,'button');assert.deepEqual({...options},{name:'Resume expedition',exact:true});return {last(){return {async click(options){assert.equal(options.timeout,10000);clicks++;clickAt=now+=60;events.push('trusted-click');if(clickFailure)throw Error('Synthetic original click failure');}};}};},
+  async waitForTimeout(ms){assert(ms>=0&&ms<=20);now+=ms;}
+ };
+ const env={performance:clock,sample,assert,validateWay02Observation:W.validateWay02Observation,page,runId,restored:paused,
+  result:{reload:{}},record(){},resumeWay02Journey:options=>W.resumeWay02Journey({...options,clock})};
+ env.phase=vm.runInNewContext(phaseDeclaration.initializer.getText(parsed),env);
+ let resumed;try{resumed=await vm.runInNewContext('(async()=>{'+statements+';return resumed;})()',env);}
+ catch(error){error.resumeExercise={clicks,reads,disposed,step,events,entry:env.result.reload.resumeInput};throw error;}
+ assert.equal(JSON.stringify(paused),initial,'The previously validated paused baseline must stay immutable');
+ return {resumed,clicks,reads,disposed,step,events,entry:env.result.reload.resumeInput};
+}
+test('resume waits for a real HUD mutation after one click instead of accepting the first running draw',async()=>{
+ const result=await exerciseResumeHandshake();assert.equal(result.clicks,1);assert.equal(result.resumed.hud.distance,363);
+ assert(result.step>=2,'The old still-paused HUD must not attest resumed input readiness');assert.equal(result.disposed,1);
+ assert.equal(result.events[0],'install-read-only-click-observer');assert.equal(result.events[1],'trusted-click');
+ assert.equal(result.entry.status,'PASS');assert(result.entry.responseElapsedUpperMs<=2000);
+ assert.equal(result.entry.observations[0].hudAt,require('./fixtures/ci247-way02-resume-hud.json').restoredPausedObservation.hudAt,'The old paused timestamp must remain in retained evidence');
+ assert(result.entry.after.hudAt>result.entry.receipt.clicks[0].at);assert(result.entry.after.draw.frameAt>=result.entry.after.hudAt);
+});
+
+test('resume never retries its click or accepts an unchanged, pre-click or undrawn HUD',async()=>{
+ for(const options of [
+  {neverAdvance:true},{mutateSample:(o,{clickAt})=>{o.hudAt=clickAt-1;}},
+  {mutateSample:(o,{step})=>{if(step>1)o.draw.frameAt=o.hudAt-1;}},
+  {mutateSample:(o,{paused})=>{o.draw.renderedFrames=paused.draw.renderedFrames;}},
+ ])await assert.rejects(exerciseResumeHandshake(options),error=>{
+  assert.match(String(error),/within 2000 ms|stale relative to its actual trusted click|cleanup exceeded its existing response deadline/);
+  assert.equal(error.resumeExercise.clicks,1);assert.equal(error.resumeExercise.disposed,1);assert.equal(error.resumeExercise.entry.status,'FAIL');return true;
+ });
+});
+test('late samples, receipt reads and cleanup cannot extend the original resume deadline',async()=>{
+ for(const options of [{lateRead:true},{lateReceipt:true},{lateCleanup:true}])await assert.rejects(exerciseResumeHandshake(options),error=>{
+  assert.match(String(error),/within 2000 ms|stale relative to its actual trusted click|cleanup exceeded its existing response deadline/);
+  assert.equal(error.resumeExercise.clicks,1);assert.equal(error.resumeExercise.disposed,1);return true;
+ });
+});
+test('resume receipts must be unique, trusted and bound to the same paused document/run/context',async()=>{
+ const patches=[r=>r.count=0,r=>r.clicks=[],r=>r.clicks.push({...r.clicks[0]}),r=>r.clicks[0].trusted=false,
+  r=>r.clicks[0].label='Pause expedition',r=>r.clicks[0].at=0,r=>r.clicks[0].at=NaN,r=>r.clicks[0].documentAt++,
+  r=>r.clicks[0].runId='other',r=>r.clicks[0].mode='running',r=>r.clicks[0].contextGeneration++,r=>r.clicks[0].renderedFrames=0];
+ for(const mutateReceipt of patches)await assert.rejects(exerciseResumeHandshake({mutateReceipt}),error=>{
+  assert.match(String(error),/Resume/);assert.equal(error.resumeExercise.step,0);assert.equal(error.resumeExercise.clicks,1);assert.equal(error.resumeExercise.disposed,1);return true;
+ });
+ await assert.rejects(exerciseResumeHandshake({extraReceipt:true}),/exactly one observed click/);
+ await assert.rejects(exerciseResumeHandshake({mutateReceipt:(r,{reads})=>{if(reads===2){r.count++;r.clicks.push({...r.clicks[0]});}}}),/exactly one observed click/);
+});
+test('pending resume cannot change identity/focus/binding and accepted data retains full freshness checks',async()=>{
+ const patches=[o=>o.runId='other',o=>o.documentAt++,o=>o.focused=false,o=>o.hidden=true,o=>o.mode='lost',o=>o.draw.mode='lost',
+  o=>o.draw.runId='other',o=>o.draw.contextGeneration++,o=>o.draw.transitBoard.revision++,o=>o.binding.journey.runId='other',
+  o=>o.roundTripMs=2001,o=>o.at=Infinity,o=>o.receivedAt=Infinity,o=>o.hudVersion=0,
+  o=>o.renderer='fallback',o=>o.graphics.triangles=0,o=>o.drawAt=o.at-2001,o=>o.hudAt=o.at+1,o=>o.renderInfo.terrainMaterial='dirt'];
+ for(const patch of patches)await assert.rejects(exerciseResumeHandshake({mutateSample:(o,{step})=>{if(step===2)patch(o);}}),error=>{
+  assert.equal(error.resumeExercise.clicks,1);assert.equal(error.resumeExercise.disposed,1);return true;
+ });
+});
+test('read-only resume cleanup retains the original failure and prevents a cleanup error from passing',async()=>{
+ await assert.rejects(exerciseResumeHandshake({clickFailure:true,cleanupFailure:true}),error=>{
+  assert.match(String(error),/original click failure/);assert.match(error.resumeExercise.entry.cleanupError,/cleanup failure/);
+  assert.equal(error.resumeExercise.clicks,1);assert.equal(error.resumeExercise.disposed,1);return true;
+ });
+ await assert.rejects(exerciseResumeHandshake({cleanupFailure:true}),/Synthetic cleanup failure/);
+ await assert.rejects(exerciseResumeHandshake({listenerFailure:true}),error=>{
+  assert.match(String(error),/listener removal failure/);assert.equal(error.resumeExercise.disposed,1,'Failed listener removal must still release the handle');return true;
+ });
+ await assert.rejects(exerciseResumeHandshake({clickFailure:true,listenerFailure:true,cleanupFailure:true}),error=>{
+  assert.match(String(error),/original click failure/);assert.equal(error.resumeExercise.entry.cleanupErrors.length,2);assert.equal(error.resumeExercise.disposed,1);return true;
+ });
+});
+test('capture-phase resume observer copies bounded primitive receipts without mutating the page',()=>{
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'window'),events=[],listeners=new Map();let now=4100;
+ const draw=Object.freeze({runId:'actual-run',mode:'paused',contextGeneration:2,renderedFrames:4});
+ const window={performance:{now:()=>now,timeOrigin:1700000000000},madgerRenderedExpedition:draw,
+  addEventListener(type,fn,capture){assert.equal(type,'click');assert.equal(capture,true);events.push('listen');listeners.set(type,fn);},
+  removeEventListener(type,fn,capture){assert.equal(type,'click');assert.equal(capture,true);assert.equal(fn,listeners.get(type));events.push('remove');listeners.delete(type);}};
+ const forbidden=()=>{throw Error('Read-only observer attempted to change event delivery');};
+ const event=(label,trusted)=>({target:{closest(selector){assert.equal(selector,'[role="button"],button');return {getAttribute:key=>{assert.equal(key,'aria-label');return label;}};}},
+  isTrusted:trusted,preventDefault:forbidden,stopPropagation:forbidden});
+ try{Object.defineProperty(globalThis,'window',{configurable:true,value:window});const observer=W.installWay02ResumeReceipt(),dispatch=()=>listeners.get('click');
+  dispatch()(event('Pause expedition',true));dispatch()({target:null});assert.deepEqual(observer.read(),{count:0,clicks:[]});
+  dispatch()(event('Resume expedition',false));now++;dispatch()(event('Resume expedition',true));
+  const snapshot=observer.read();assert.equal(snapshot.count,2);assert.equal(snapshot.clicks[0].trusted,false);assert.equal(snapshot.clicks[1].trusted,true);
+  assert.deepEqual(snapshot.clicks[1],{label:'Resume expedition',trusted:true,at:4101,documentAt:1700000000000,runId:'actual-run',mode:'paused',contextGeneration:2,renderedFrames:4});
+  snapshot.clicks[0].at=-1;assert.equal(observer.read().clicks[0].at,4100,'A caller cannot rewrite retained click evidence');
+  for(let i=0;i<100;i++)dispatch()(event('Resume expedition',true));assert.equal(observer.read().count,3);assert.equal(observer.read().clicks.length,2);
+  assert.equal(window.madgerRenderedExpedition,draw);observer.dispose();observer.dispose();assert.deepEqual(events,['listen','remove']);assert.equal(listeners.size,0);
+ }finally{if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window;}
+});
