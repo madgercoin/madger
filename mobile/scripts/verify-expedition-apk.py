@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,9 @@ import zipfile
 from urllib.parse import urlsplit
 from uuid import UUID
 
+
+# This script is also loaded by absolute file path outside the scripts directory.
+sdk_tool_command = run_path(str(Path(__file__).with_name("android_build_tools.py")))["sdk_tool_command"]
 
 ROOT = Path(__file__).resolve().parents[1]
 KEYS = {"apkUrl", "sha256", "package", "version", "buildNumber", "easBuildId"}
@@ -83,8 +87,8 @@ def inspect_apk(apk, build_tools, evidence, expected):
             raise RuntimeError(f"APK inspection failed: {name}; see the evidence artifact")
         return result.stdout
 
-    capture("apksigner.txt", [str(build_tools / "apksigner"), "verify", "--verbose", "--print-certs", str(apk)])
-    badging = capture("aapt-badging.txt", [str(build_tools / "aapt"), "dump", "badging", str(apk)])
+    capture("apksigner.txt", sdk_tool_command(build_tools, "apksigner", "verify", "--verbose", "--print-certs", apk))
+    badging = capture("aapt-badging.txt", sdk_tool_command(build_tools, "aapt", "dump", "badging", apk))
     package_line = next((line for line in badging.splitlines() if line.startswith("package:")), "")
     fields = dict(re.findall(r"(\w+)='([^']*)'", package_line))
     actual = {"package": fields.get("name"), "version": fields.get("versionName"),
@@ -92,7 +96,7 @@ def inspect_apk(apk, build_tools, evidence, expected):
     for key in actual:
         if actual[key] != expected[key]:
             raise ValueError(f"APK {key} does not match the build manifest")
-    permissions_text = capture("aapt-permissions.txt", [str(build_tools / "aapt"), "dump", "permissions", str(apk)])
+    permissions_text = capture("aapt-permissions.txt", sdk_tool_command(build_tools, "aapt", "dump", "permissions", apk))
     permissions = set(re.findall(r"\bname='([^']+)'", permissions_text))
     forbidden = sorted(FORBIDDEN & permissions)
     if forbidden:

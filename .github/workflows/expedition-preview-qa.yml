@@ -8,6 +8,8 @@ on:
       - mobile/scripts/android-preview-smoke.py
       - mobile/scripts/android-preview-suite.py
       - mobile/scripts/verify-expedition-apk.py
+      - mobile/scripts/android_build_tools.py
+      - mobile/scripts/test_android_build_tools.py
       - .github/workflows/expedition-preview-qa.yml
   workflow_dispatch:
 
@@ -35,6 +37,7 @@ jobs:
         run: |
           python3 mobile/scripts/test-android-quickstep-dialog.py -v
           python3 mobile/scripts/test-apk-source-manifest.py -v
+          python3 -m unittest discover -s mobile/scripts -p 'test_android_build_tools.py' -v
           python3 -m unittest discover -s mobile/scripts -p 'test_android_foreground_observation.py' -v
           python3 mobile/scripts/android-expedition-smoke.py --self-test-frame-observer
 

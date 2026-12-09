@@ -29,7 +29,7 @@ def adb(*args, timeout=30):
 def hierarchy():
     global last_root
     data = device.dump_hierarchy(compressed=False)
-    OUT.joinpath('latest-ui.xml').write_text(data)
+    OUT.joinpath('latest-ui.xml').write_text(data, encoding='utf-8')
     last_root = ET.fromstring(data)
     return last_root
 
@@ -250,7 +250,7 @@ def kill_observed_foreground_run():
             preparation['finished'] = time.monotonic()
         if screenshot is not None:
             OUT.joinpath('foreground-reference.png').write_bytes(screenshot)
-        OUT.joinpath('foreground-kill-observation.json').write_text(json.dumps(observation, indent=2))
+        OUT.joinpath('foreground-kill-observation.json').write_text(json.dumps(observation, indent=2), encoding='utf-8')
 
 
 def capture(name):
@@ -399,7 +399,7 @@ capture('08-scores-after-restart')
 passed('The high score survives a full native app process restart')
 assert adb('shell', 'pidof', PACKAGE).strip(), 'App process stopped'
 logs = adb('logcat', '-d').decode(errors='replace')
-OUT.joinpath('logcat.txt').write_text(logs)
+OUT.joinpath('logcat.txt').write_text(logs, encoding='utf-8')
 assert not re.search(rf'FATAL EXCEPTION|ANR in {re.escape(PACKAGE)}|ReactNativeJS.*(?:TypeError|ReferenceError|Invariant Violation)', logs), 'Native runtime failure; inspect logcat.txt'
 passed('App stays running with no fatal native or JavaScript errors')
-OUT.joinpath('report.json').write_text(json.dumps({'checks': checks, 'package': PACKAGE}, indent=2))
+OUT.joinpath('report.json').write_text(json.dumps({'checks': checks, 'package': PACKAGE}, indent=2), encoding='utf-8')

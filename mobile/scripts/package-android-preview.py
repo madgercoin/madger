@@ -5,11 +5,14 @@ import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import shutil
 import subprocess
 import zipfile
 
 
+# Keep absolute-path imports working for the independent offline-asset verifier.
+sdk_tool_command = run_path(str(Path(__file__).with_name('android_build_tools.py')))['sdk_tool_command']
 
 OFFLINE_PREFIX = 'assets/expedition/'
 HUB_FILES = {
@@ -90,7 +93,7 @@ def main():
     build_tools = sdk / 'build-tools/36.0.0'
 
     def run(tool, *args):
-        return subprocess.check_output([str(build_tools / tool), *map(str, args)], text=True)
+        return subprocess.check_output(sdk_tool_command(build_tools, tool, *args), text=True)
 
     badging = run('aapt', 'dump', 'badging', apk)
     match = re.search(r"package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'", badging)
