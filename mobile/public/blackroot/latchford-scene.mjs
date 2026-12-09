@@ -32,6 +32,54 @@ export async function loadLatchfordMaterialMaps(loader,name,resources,aniso){
  const textures=await loadAll(['diff','nor_gl','rough'].map(key=>loader.loadAsync(ASSET+name+'/'+name+'_'+key+'_1k.jpg').then(t=>{resources.add(t);t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=aniso;if(key==='diff')t.colorSpace=T.SRGBColorSpace;return t;})));
  return {map:textures[0],normalMap:textures[1],roughnessMap:textures[2]};
 }
+export const LATCHFORD_STATIC_CULL_MARGIN=.5;
+/** These opaque town instances never move independently. Keep every original
+ * matrix/color and the full aggregate bounds; only compact the submitted slots.
+ * A sphere enclosing the transformed geometry box, plus an outward half-metre,
+ * rejects no intersecting geometry, including at near/far and side planes. */
+export function createLatchfordStaticCulling(meshes){
+ const entries=meshes.map(mesh=>{
+  if(mesh.geometry.boundingBox===null)mesh.geometry.computeBoundingBox();
+  if(mesh.boundingSphere===null)mesh.computeBoundingSphere();
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);mesh.instanceColor?.setUsage(T.DynamicDrawUsage);
+  const count=mesh.count,slots=new Uint32Array(count);for(let i=0;i<count;i++)slots[i]=i;
+  return {mesh,count,slots,matrices:mesh.instanceMatrix.array.slice(),colors:mesh.instanceColor?.array.slice(),bounds:new Float64Array(count*4),world:new T.Matrix4(),valid:false};
+ });
+ const projection=new T.Matrix4(),previous=new T.Matrix4(),matrix=new T.Matrix4(),worldMatrix=new T.Matrix4(),box=new T.Box3(),sphere=new T.Sphere(),frustum=new T.Frustum();let ready=false,dead=false,coordinates,reversed;
+ const copySlot=(entry,slot,original)=>{
+  const {mesh,matrices,colors}=entry;for(let j=0;j<16;j++)mesh.instanceMatrix.array[slot*16+j]=matrices[original*16+j];
+  if(colors)for(let j=0;j<3;j++)mesh.instanceColor.array[slot*3+j]=colors[original*3+j];entry.slots[slot]=original;
+ };
+ const upload=entry=>{entry.mesh.instanceMatrix.needsUpdate=true;if(entry.colors)entry.mesh.instanceColor.needsUpdate=true;};
+ const restore=()=>{
+  if(dead)return false;let changed=false;for(const entry of entries){let copied=false;for(let i=0;i<entry.count;i++)if(entry.slots[i]!==i){copySlot(entry,i,i);copied=true;}
+   if(copied)upload(entry);changed=changed||copied||entry.mesh.count!==entry.count;entry.mesh.count=entry.count;
+  }ready=false;return changed;
+ };
+ return {
+  update(camera){
+   if(dead)return false;camera.updateWorldMatrix(true,false);projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+   // Invalid camera data must fail open, never discard authored geometry.
+   if(!projection.elements.every(Number.isFinite))return restore();
+   const viewChanged=!ready||!previous.equals(projection)||coordinates!==camera.coordinateSystem||reversed!==camera.reversedDepth;
+   if(viewChanged){frustum.setFromProjectionMatrix(projection,camera.coordinateSystem,camera.reversedDepth);previous.copy(projection);coordinates=camera.coordinateSystem;reversed=camera.reversedDepth;ready=true;}
+   let changed=false;for(const entry of entries){const {mesh,bounds}=entry;mesh.updateWorldMatrix(true,false);const worldChanged=!entry.valid||!entry.world.equals(mesh.matrixWorld);
+    if(worldChanged){
+     for(let i=0;i<entry.count;i++){matrix.fromArray(entry.matrices,i*16);worldMatrix.multiplyMatrices(mesh.matrixWorld,matrix);box.copy(mesh.geometry.boundingBox).applyMatrix4(worldMatrix).getBoundingSphere(sphere);const b=i*4;bounds[b]=sphere.center.x;bounds[b+1]=sphere.center.y;bounds[b+2]=sphere.center.z;bounds[b+3]=sphere.radius+LATCHFORD_STATIC_CULL_MARGIN;}
+     entry.world.copy(mesh.matrixWorld);entry.valid=true;
+    }
+    if(!viewChanged&&!worldChanged)continue;let count=0,copied=false;
+    for(let i=0;i<entry.count;i++){const b=i*4;let visible=true;for(const plane of frustum.planes){const n=plane.normal;if(n.x*bounds[b]+n.y*bounds[b+1]+n.z*bounds[b+2]+plane.constant < -bounds[b+3]){visible=false;break;}}
+     if(visible){if(entry.slots[count]!==i){copySlot(entry,count,i);copied=true;}count++;}
+    }
+    if(copied)upload(entry);changed=changed||copied||mesh.count!==count;mesh.count=count;
+   }return changed;
+  },
+  restore,
+  // Scene disposal still owns the original meshes, geometry and materials.
+  dispose(){if(dead)return;dead=true;entries.length=0;},
+ };
+}
 function boxGeometry(w,h,d){
  const g=new T.BoxGeometry(w,h,d),uv=g.attributes.uv,s=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
  for(let i=0;i<uv.count;i++){const [a,b]=s[Math.floor(i/4)];uv.setXY(i,uv.getX(i)*a/3,uv.getY(i)*b/3);}return g;
@@ -88,7 +136,7 @@ function buildSettlement(scene,layout,m,textures){
   const notice=new T.Mesh(new T.OctahedronGeometry(.19),m.marker.clone());notice.position.set(x,2.25,-n);scene.add(notice);markers.push({id:station.id,ring,notice});
  }
  const signs=[];for(const b of layout.source.settlement.signature_buildings){const [x,n]=b.center_m;signs.push(labelSprite(scene,b.name,x,3,n-b.depth_m/2-.14,textures,b.id===layout.accord.id?7:8));}
- return {upper,accordRoof,markers,signs,roads};
+ return {upper,accordRoof,markers,signs,roads,staticCulling:createLatchfordStaticCulling(scene.children.filter(o=>o.isInstancedMesh))};
 }
 function drawMap(canvas,state,stage,layout,roads){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,inside=layout.spaceAt(state.x,state.n)==='accord',extent=inside?23:Math.max(180,Math.min(1650,Math.hypot(state.x+120,state.n)*2.3+180)),k=Math.min((w-16)/extent,(h-16)/(extent*.76)),cx=inside?-120:state.x,cn=inside?0:state.n,p=(x,n)=>[w/2+(x-cx)*k,h/2-(n-cn)*k];
@@ -104,7 +152,7 @@ export async function mountLatchford(host,options,signal){
  const scene=new T.Scene();scene.background=new T.Color('#b4c6d0');scene.fog=new T.FogExp2('#b4c6d0',.0032);
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Latchford settlement');root.append(renderer.domElement);host.append(root);
- const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,650),textures=createTextureLifetime(),listeners=[],keys=new Set();let hero=null,dead=false,raf=0,resize=null;
+ const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,650),textures=createTextureLifetime(),listeners=[],keys=new Set();let hero=null,staticCulling=null,dead=false,raf=0,resize=null;
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const sessionId='latchford-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  let stage=options.progress?.stage??0,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.2,zoom=10.4,joy={x:0,n:0},joyId=null,dragId=null,dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=latchfordPosition(state),lastRoom=layout.roomAt(state.x,state.n),uiAt=0,lastMap=null,timing=[],density=1.5,rendered=0,nativeAt=-Infinity,lastInteract=-100,lastStep=0;
@@ -113,7 +161,7 @@ export async function mountLatchford(host,options,signal){
  const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
  const save=(force=false)=>{const p=latchfordPosition(state);if(force===true||Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1])>.06){lastPos=p;options.onPosition(p);}};
  const dispose=()=>{
-  if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});hero?.dispose();hero=null;
+  if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});hero?.dispose();hero=null;staticCulling?.dispose();staticCulling=null;
   const geometries=new Set(),materials=new Set();scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>materials.add(m));});
   for(const m of materials){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geometries)g.dispose();textures.dispose();renderer.dispose();renderer.forceContextLoss();root.remove();if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;
  };
@@ -122,7 +170,7 @@ export async function mountLatchford(host,options,signal){
   const hemi=new T.HemisphereLight('#dfedf5','#65705c',2.1),sun=new T.DirectionalLight('#ffe5b8',3.1);sun.position.set(-120,160,60);scene.add(hemi,sun);
   const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()),[ground,stone,wood]=await loadAll(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>loadLatchfordMaterialMaps(loader,n,textures,aniso)));if(dead){textures.dispose();throw Error('Latchford loading cancelled');}
   const std=p=>new T.MeshStandardMaterial(p),m={ground:std({...ground,color:'#bec2a9',roughness:1,normalScale:new T.Vector2(.55,.55)}),paving:std({...stone,color:'#c0c1b1',roughness:.95,normalScale:new T.Vector2(.3,.3)}),stone:std({...stone,color:'#b7c1c1',roughness:.92}),plaster:std({...stone,color:'#e4dcc0',roughness:.94,normalScale:new T.Vector2(.13,.13)}),wood:std({...wood,color:'#776653',roughness:.88}),floor:std({...wood,color:'#aa9981',roughness:.94}),roof:std({...wood,color:'#526d86',roughness:.85,side:T.DoubleSide}),door:std({...wood,color:'#506169',roughness:.9}),window:std({color:'#344855',emissive:'#d8b77b',emissiveIntensity:.25,roughness:.45}),cloth:std({color:'#ddd5bf',roughness:1}),water:std({color:'#74a9b1',roughness:.2,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.5,roughness:.4})};
-  const town=buildSettlement(scene,layout,m,textures);
+  const town=buildSettlement(scene,layout,m,textures);staticCulling=town.staticCulling;
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Latchford loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.55;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_LATCHFORD_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');
@@ -170,7 +218,7 @@ export async function mountLatchford(host,options,signal){
    // Keep the existing world labels readable without letting a close arrival
    // sign cover the whole narrow viewport and mask the doorway below it.
    camera.updateMatrixWorld();for(const sign of town.signs){if(!sign.visible)continue;signView.copy(sign.position).applyMatrix4(camera.matrixWorldInverse);const depth=Math.max(0,-signView.z),width=Math.min(sign.userData.labelWidth,2*depth*Math.tan(camera.fov*Math.PI/360)*camera.aspect*.6);sign.scale.set(width,width*96/512,1);}
-   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
+   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}staticCulling.update(camera);renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
    if(now-uiAt>150){uiAt=now;updateHud();}
    const snapshot={sessionId,mode:'settlement',place:'latchford',space:inside?'accord':'civic',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:latchfordPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,station:layout.nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,footprints:layout.buildings.length,measuredDoors:layout.doors.length,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
    window.madgerSettlementDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};

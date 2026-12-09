@@ -65,7 +65,7 @@ Native causeway evidence retains twenty-two PID/run-bound PBR samples: 41–50 d
 
 Actual running PNGs show the approved Madger, readable controls, river, causeway, cargo, mud and raised houses. The native262m cold-restored image shows saved recovery and the resume modal. Reedbank's actual atlas shows WAY-01 and WAY-02 travelled and WAY-03 in development. Neither reviewed river/approach image clearly resolves an individual pavement hole. Real broken-trail input and hole/collision geometry contracts remain separate from a clear close-range gap screenshot, which is still outstanding.
 
-The separate static-culling candidate is **not in this APK**. Its source triangle counts do not establish a performance improvement. [CI245 and the controlled Vulkan comparison](ci245-native-and-vulkan-review.md) remain separate Linux failures; the Windows host-GPU pass does not replace those required gates. No physical phone was tested.
+The separate static-culling candidate is **not in this APK**. Its [bounded browser comparison](latchford-culling-review.md) records a higher-resolution adaptive outcome, actual camera/door/reload checks and the limits of comparing different pixel ratios. [CI245 and the controlled Vulkan comparison](ci245-native-and-vulkan-review.md) remain separate Linux failures; the Windows host-GPU pass does not replace those required gates. No physical phone was tested.
 
 ## Portable evidence integrity
 

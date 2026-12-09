@@ -1,0 +1,162 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+import * as T from '../public/blackroot/vendor/build/three.module.js';
+import {createLatchfordLayout,LATCHFORD_STATIONS,latchfordRoadPieces} from '../public/blackroot/latchford-layout.mjs';
+import {MadgerHero} from '../public/blackroot/madger-hero.mjs';
+const previousWindow=globalThis.window;globalThis.window={};
+const {createLatchfordStaticCulling,LATCHFORD_STATIC_CULL_MARGIN}=await import('../public/blackroot/latchford-scene.mjs');
+if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+const publicRoot=new URL('../public/blackroot/',import.meta.url);
+const source=fs.readFileSync(new URL('latchford-scene.mjs',publicRoot),'utf8');
+const digest=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
+// These byte fixtures were recorded from the untouched source3909 builder,
+// before culling implementation. They include all geometry attributes/indexes,
+// every original instance transform, and every authored instance color.
+const FIXTURES=[
+ ['paving',16,12,'4ba7d98999a4d376586c7e213733a7fdb6f3608b2722e87fd010b124cafa6f3c'],
+ ['plaster',48,12,'a14e5d7ba391b462652b2650f34326c55014b7d61f5ddfed212d32e8fe592cb4'],
+ ['roof',48,6,'32434cc628b48bd6839e529653501bbfb968b1bad3ccb6b830370f5bdc0ea32c'],
+ ['wood',1734,12,'772e3d61c25e9530d80dff40a0e89e6a4fb2ebf07273bebf04091e27da4a303d'],
+ ['window',1538,12,'a84bac2b65a5410888f39b98a4f45cd66ba2608660179f457e611b0c52ff3085'],
+ ['door',96,12,'d3aea7eea9dc9d4fcb311f29c369f14956ac9ccf69cbf2f27234f502942e9f14'],
+ ['cloth',24,12,'991a867e599dc69c912af80b4fbf9a5b7c603f794f704cbc3fced002305daafc'],
+];
+const triangles=mesh=>(mesh.geometry.index?.count??mesh.geometry.attributes.position.count)/3;
+function signature(mesh){
+ const hash=crypto.createHash('sha256');for(const name of Object.keys(mesh.geometry.attributes).sort()){hash.update(name);hash.update(Buffer.from(mesh.geometry.attributes[name].array.buffer));}
+ if(mesh.geometry.index)hash.update(Buffer.from(mesh.geometry.index.array.buffer));hash.update(Buffer.from(mesh.instanceMatrix.array.buffer));if(mesh.instanceColor)hash.update(Buffer.from(mesh.instanceColor.array.buffer));return hash.digest('hex');
+}
+function fixtureTown(t,{hero=false}={}){
+ // Run the actual production construction functions without a WebGL context.
+ // Only the canvas text sink and material textures are omitted from inventory.
+ const document={createElement(){return {getContext(){return {fillRect(){},strokeRect(){},fillText(){}};}};}};
+ const body=source.slice(source.indexOf('function boxGeometry('),source.indexOf('function drawMap('));
+ const build=new Function('T','document','LATCHFORD_STATIONS','latchfordRoadPieces','GOLD','CREAM','createLatchfordStaticCulling',body+';return buildSettlement;')(T,document,LATCHFORD_STATIONS,latchfordRoadPieces,'#ffd37f','#f9ecd3',createLatchfordStaticCulling);
+ const layout=createLatchfordLayout(JSON.parse(fs.readFileSync(new URL('canon/latchford-3.0.json',publicRoot),'utf8')));
+ const scene=new T.Scene(),textures=new Set(),materials=Object.fromEntries(['ground','paving','stone','plaster','wood','floor','roof','door','window','cloth','water','marker'].map(name=>[name,new T.MeshStandardMaterial({name,side:name==='roof'?T.DoubleSide:T.FrontSide})]));
+ const town=build(scene,layout,materials,textures),batches=scene.children.filter(object=>object.isInstancedMesh),rig=hero?new MadgerHero(scene,()=>0,null,()=>0):null;
+ if(rig){rig.root.userData.review='hero';rig.shadow.userData.review='hero-shadow';}
+ t.after(()=>{town.staticCulling.dispose();rig?.dispose();const geometries=new Set(),allMaterials=new Set();scene.traverse(object=>{if(object.isInstancedMesh)object.dispose();if(object.geometry)geometries.add(object.geometry);if(object.material)allMaterials.add(object.material);});for(const geometry of geometries)geometry.dispose();for(const material of allMaterials)material.dispose();for(const texture of textures)texture.dispose();});
+ return {scene,layout,town,batches,rig,materials};
+}
+function snapshot(mesh){return {mesh,count:mesh.count,matrices:mesh.instanceMatrix.array.slice(),colors:mesh.instanceColor?.array.slice(),geometry:mesh.geometry,material:mesh.material,sphere:mesh.boundingSphere.clone()};}
+function visibleOriginals(original){
+ const {mesh,matrices,colors,count}=original,selected=[];let last=-1;
+ for(let slot=0;slot<mesh.count;slot++){
+  let found=-1;for(let i=last+1;i<count;i++){
+   let same=true;for(let k=0;k<16;k++)if(mesh.instanceMatrix.array[slot*16+k]!==matrices[i*16+k]){same=false;break;}
+   if(same&&colors)for(let k=0;k<3;k++)if(mesh.instanceColor.array[slot*3+k]!==colors[i*3+k]){same=false;break;}
+   if(same){found=i;break;}
+  }assert(found>=0,'Submitted transform/color was changed or original order was lost');selected.push(found);last=found;
+ }
+ assert.equal(mesh.geometry,original.geometry);assert.equal(mesh.material,original.material);assert(mesh.boundingSphere.equals(original.sphere),'Full aggregate bounds changed during compaction');return selected;
+}
+function pose(fixture,n,inside){
+ const {rig,town,scene}=fixture,camera=new T.PerspectiveCamera(58,430/920,.08,650);
+ rig?.update({id:'latchford',board:'overgrown',route:'main',mode:'ready',distance:0,x:0,vx:0,y:0,speed:0,slide:0,slideAge:0,time:10},10,false);
+ if(rig){rig.root.position.set(-120,-.125,-n);rig.root.rotation.y=0;rig.shadow.position.set(-120,.025,-n);}
+ town.accordRoof.visible=false;for(const wall of town.upper){wall.material.opacity=.1;wall.material.depthWrite=false;}for(const sign of town.signs)sign.visible=!inside;
+ camera.position.set(-120,5.2,-n+(inside?6.2:10.4));camera.lookAt(-120,1.3,-n);camera.updateWorldMatrix(true,false);scene.updateMatrixWorld(true);return camera;
+}
+function submitted(scene,camera){
+ scene.updateMatrixWorld(true);camera.updateWorldMatrix(true,false);const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));let calls=0,total=0,hero=0;
+ scene.traverse(object=>{
+  if(!object.isMesh&&!object.isSprite)return;for(let ancestor=object;ancestor;ancestor=ancestor.parent)if(!ancestor.visible)return;
+  if(object.isInstancedMesh&&object.count===0)return;if(object.frustumCulled&&!(object.isSprite?frustum.intersectsSprite(object):frustum.intersectsObject(object)))return;
+  const material=object.material;assert(!Array.isArray(material));if(!material.visible)return;
+  const passes=material.transparent&&material.side===T.DoubleSide&&!material.forceSinglePass?2:1,count=(object.isSprite?2:triangles(object))*(object.isInstancedMesh?object.count:1)*passes;
+  calls+=passes;total+=count;for(let ancestor=object;ancestor;ancestor=ancestor.parent)if(ancestor.userData.review){hero+=count;break;}
+ });return {calls,triangles:total,hero};
+}
+function smallBatch(t,records,{geometry=new T.BoxGeometry(1,1,1)}={}){
+ const material=new T.MeshStandardMaterial(),mesh=new T.InstancedMesh(geometry,material,records.length),object=new T.Object3D();
+ for(const [i,record] of records.entries()){object.position.fromArray(record.position);object.scale.fromArray(record.scale??[1,1,1]);object.rotation.set(...(record.rotation??[0,0,0]));object.updateMatrix();mesh.setMatrixAt(i,object.matrix);mesh.setColorAt(i,new T.Color(record.color??(i%2?'#668a91':'#b4a078')));}
+ mesh.computeBoundingSphere();const culling=createLatchfordStaticCulling([mesh]),original=snapshot(mesh);t.after(()=>{culling.dispose();mesh.dispose();geometry.dispose();material.dispose();});return {mesh,culling,original};
+}
+const orthographic=()=>{const camera=new T.OrthographicCamera(-2,2,2,-2,1,10);camera.lookAt(0,0,-1);return camera;};
+
+test('all 3,504 static instances retain original geometry/matrix/color bytes and canonical collision data',t=>{
+ const {batches,layout,town,scene,materials}=fixtureTown(t);
+ assert.deepEqual(batches.map(mesh=>[mesh.material.name,mesh.count,triangles(mesh),signature(mesh)]),FIXTURES);
+ assert.equal(batches.reduce((sum,mesh)=>sum+mesh.count,0),3504);assert.equal(batches.reduce((sum,mesh)=>sum+mesh.count*triangles(mesh),0),41760);
+ assert(batches.every(mesh=>!mesh.material.transparent&&!mesh.castShadow),'Only original opaque non-shadow batches qualify');
+ assert.equal(layout.buildings.length,49);assert.equal(layout.doors.length,98);assert.equal(layout.wallSegments.length,14);assert.equal(town.upper.length,14);
+ assert.equal(scene.children.filter(mesh=>mesh.isMesh&&!mesh.isInstancedMesh&&mesh.material===materials.plaster).length,14);
+ assert.equal(digest(fs.readFileSync(new URL('latchford-layout.mjs',publicRoot))),'b18020744ab472e0ebfadb18e4c2c3270200157ebc313c482cd43f0b8ba43c92');
+ assert.equal(digest(fs.readFileSync(new URL('canon/latchford-3.0.json',publicRoot))),'5231e758f6fc3fd4975a90c3a35c1491ee55c6b5409b83ebf85b8e332b6eaed5');
+});
+
+test('actual arrival and doorway workloads match frozen baseline; only static submitted instances change',t=>{
+ const fixture=fixtureTown(t,{hero:true}),originals=fixture.batches.map(snapshot),results=[];
+ for(const [label,n,inside,before] of [['courtyard',-11,false,{calls:71,triangles:98936,hero:52682}],['doorway',-5.44,true,{calls:67,triangles:98402,hero:52682}]]){
+  fixture.town.staticCulling.restore();const camera=pose(fixture,n,inside);assert.deepEqual(submitted(fixture.scene,camera),before);
+  fixture.town.staticCulling.update(camera);const after=submitted(fixture.scene,camera);assert.equal(after.hero,before.hero);assert(after.triangles<before.triangles-39000);assert(after.calls<=before.calls);
+  results.push({label,before,after,instances:fixture.batches.map(mesh=>[mesh.material.name,mesh.count])});for(const original of originals)visibleOriginals(original);
+ }
+ t.diagnostic(JSON.stringify({scope:'Actual Three geometry submission inventory; no WebGL/GPU timing or visual-pass claim',results}));
+ fixture.town.staticCulling.restore();assert.deepEqual(fixture.batches.map(mesh=>[mesh.material.name,mesh.count,triangles(mesh),signature(mesh)]),FIXTURES);
+});
+
+test('all six planes retain tangent geometry and an outward margin, while wholly distant instances can be omitted',t=>{
+ const tangents=smallBatch(t,[[2.5,0,-5.5],[-2.5,0,-5.5],[0,2.5,-5.5],[0,-2.5,-5.5],[0,0,-.5],[0,0,-10.5]].map(position=>({position})));
+ tangents.culling.update(orthographic());assert.deepEqual(visibleOriginals(tangents.original),[0,1,2,3,4,5],'Geometry exactly touching each clipping plane must remain');
+ const r=Math.sqrt(3)/2+LATCHFORD_STATIC_CULL_MARGIN,epsilon=.0001,records=[];
+ for(const delta of [-epsilon,epsilon])for(const [axis,sign,boundary] of [[0,1,2],[0,-1,2],[1,1,2],[1,-1,2],[2,1,-1],[2,-1,10]]){
+  const position=[0,0,-5.5];position[axis]=axis===2&&sign===1?-1+r+delta:sign*(boundary+r+delta);records.push({position});
+ }
+ const {mesh,culling,original}=smallBatch(t,records);culling.update(orthographic());assert.equal(mesh.count,6);assert.deepEqual(visibleOriginals(original),[0,1,2,3,4,5]);
+});
+
+test('near-plane crossing geometry remains even when its centre is behind the camera',t=>{
+ const {culling,original}=smallBatch(t,[{position:[0,0,.5],scale:[1,1,4]},{position:[0,0,6]}]);culling.update(orthographic());assert.deepEqual(visibleOriginals(original),[0]);
+});
+
+test('rotation away and all-visible return restore every original matrix/color without reconstructing geometry',t=>{
+ const {mesh,culling,original}=smallBatch(t,[{position:[0,0,-5]},{position:[0,0,5]},{position:[20,0,0],rotation:[.2,.7,.1],scale:[1,2,3]},{position:[-20,0,0]}]);
+ const camera=orthographic();culling.update(camera);assert.deepEqual(visibleOriginals(original),[0]);camera.lookAt(0,0,1);culling.update(camera);assert.deepEqual(visibleOriginals(original),[1]);
+ const all=new T.OrthographicCamera(-100,100,100,-100,.1,200);all.position.set(0,0,100);all.lookAt(0,0,0);culling.update(all);assert.equal(mesh.count,4);assert.deepEqual(mesh.instanceMatrix.array,original.matrices);assert.deepEqual(mesh.instanceColor.array,original.colors);
+ assert.equal(mesh.geometry,original.geometry);assert.equal(mesh.material,original.material);assert(mesh.boundingSphere.equals(original.sphere));
+});
+
+test('fixed views and changed views with the same selection cause no repeated instance-buffer uploads',t=>{
+ const {mesh,culling,original}=smallBatch(t,[{position:[20,0,-5]},{position:[0,0,-5]},{position:[-20,0,-5]}]);const camera=orthographic();culling.update(camera);assert.deepEqual(visibleOriginals(original),[1]);
+ const versions=[mesh.instanceMatrix.version,mesh.instanceColor.version];for(let i=0;i<30;i++)assert.equal(culling.update(camera),false);
+ camera.position.x=.01;assert.equal(culling.update(camera),false);assert.deepEqual([mesh.instanceMatrix.version,mesh.instanceColor.version],versions);
+ camera.left=-30;camera.right=30;camera.updateProjectionMatrix();assert.equal(culling.update(camera),true);assert.equal(mesh.count,3);assert.deepEqual(mesh.instanceMatrix.array,original.matrices);assert.deepEqual(mesh.instanceColor.array,original.colors);
+ const restored=[mesh.instanceMatrix.version,mesh.instanceColor.version];culling.update(camera);assert.deepEqual([mesh.instanceMatrix.version,mesh.instanceColor.version],restored);
+});
+
+test('actual changed parent/world transforms update bounds even with an unchanged camera',t=>{
+ const {mesh,culling,original}=smallBatch(t,[{position:[0,0,-5]},{position:[20,0,-5]}]);const parent=new T.Group();parent.add(mesh);const camera=orthographic();culling.update(camera);assert.deepEqual(visibleOriginals(original),[0]);
+ parent.position.x=-20;culling.update(camera);assert.deepEqual(visibleOriginals(original),[1]);parent.position.x=0;culling.update(camera);assert.deepEqual(visibleOriginals(original),[0]);
+});
+
+test('an independent geometry-plane oracle finds no removed potentially visible source instance across camera/viewport poses',t=>{
+ const {scene,batches,town}=fixtureTown(t),originals=batches.map(snapshot),matrix=new T.Matrix4(),world=new T.Matrix4(),vertex=new T.Vector3();let candidates=0;
+ for(const [x,n] of [[-120,-11],[-120,-5.44],[-126,-3],[-114,-3],[-126,5],[-114,5],[-120,11],[90,-90]])for(const [orbit,aspect] of [[0,430/920],[Math.PI/2,1],[Math.PI,920/430],[Math.PI*1.5,.3]]){
+  const camera=new T.PerspectiveCamera(58,aspect,.08,650);camera.position.set(x+Math.sin(orbit)*10.4,5.2,-n+Math.cos(orbit)*10.4);camera.lookAt(x,1.3,-n);town.staticCulling.update(camera);scene.updateMatrixWorld(true);
+  const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  for(const original of originals){const selected=new Set(visibleOriginals(original)),positions=original.geometry.attributes.position;
+   for(let i=0;i<original.count;i++){
+    matrix.fromArray(original.matrices,i*16);world.multiplyMatrices(original.mesh.matrixWorld,matrix);let outside=false;
+    for(const plane of frustum.planes){let allOutside=true;for(let v=0;v<positions.count;v++){vertex.fromBufferAttribute(positions,v).applyMatrix4(world);if(plane.distanceToPoint(vertex)>=0){allOutside=false;break;}}if(allOutside){outside=true;break;}}
+    if(!outside){candidates++;assert(selected.has(i),'A potentially intersecting original geometry was omitted: '+original.mesh.material.name+' '+i);}
+   }
+  }
+ }
+ assert(candidates>1000,'The geometry oracle must exercise a substantial visible sample');town.staticCulling.restore();assert.deepEqual(batches.map(mesh=>[mesh.material.name,mesh.count,triangles(mesh),signature(mesh)]),FIXTURES);
+});
+
+test('invalid projection fails open and disposal leaves GPU resource ownership with the scene',t=>{
+ const {mesh,culling,original}=smallBatch(t,[{position:[20,0,-5]},{position:[0,0,-5]}]);const camera=orthographic();let disposed=0;for(const resource of [mesh,mesh.geometry,mesh.material])resource.addEventListener('dispose',()=>disposed++);
+ culling.update(camera);assert.equal(mesh.count,1);camera.projectionMatrix.elements[0]=NaN;culling.update(camera);assert.equal(mesh.count,2);assert.deepEqual(mesh.instanceMatrix.array,original.matrices);assert.deepEqual(mesh.instanceColor.array,original.colors);
+ camera.updateProjectionMatrix();culling.update(camera);assert.equal(mesh.count,1);culling.dispose();culling.dispose();assert.equal(disposed,0);assert.equal(culling.update(camera),false);assert.equal(culling.restore(),false);
+});
+
+test('production compacts only settlement static batches after the current camera pose and before its actual draw',()=>{
+ assert(source.includes('staticCulling:createLatchfordStaticCulling(scene.children.filter(o=>o.isInstancedMesh))'));
+ const tick=source.slice(source.indexOf('const tick=now=>{'));assert(tick.indexOf('camera.lookAt(look)')<tick.indexOf('staticCulling.update(camera)'));assert(tick.indexOf('staticCulling.update(camera)')<tick.indexOf('renderer.render(scene,camera)'));
+ assert(source.includes('staticCulling?.dispose();staticCulling=null;'));assert(source.indexOf('staticCulling?.dispose()')<source.indexOf('for(const g of geometries)g.dispose()'));
+});
