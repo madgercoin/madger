@@ -9,6 +9,7 @@ on:
       - mobile/scripts/android-preview-suite.py
       - mobile/scripts/android-world-journey-smoke.py
       - mobile/scripts/test_android_world_journey_smoke.py
+      - mobile/scripts/test_world_journey_workflows.py
       - mobile/scripts/verify-expedition-apk.py
       - mobile/scripts/android_build_tools.py
       - mobile/scripts/test_android_build_tools.py
@@ -59,6 +60,7 @@ jobs:
           python3 -m unittest discover -s mobile/scripts -p 'test_android_foreground_observation.py' -v
           python3 -m unittest discover -s mobile/scripts -p 'test_android_openways_smoke.py' -v
           python3 -m unittest discover -s mobile/scripts -p 'test_android_world_journey_smoke.py' -v
+          python3 -m unittest discover -s mobile/scripts -p 'test_world_journey_workflows.py' -v
           python3 mobile/scripts/android-expedition-smoke.py --self-test-frame-observer
 
       - name: Validate the selected build source
@@ -126,7 +128,7 @@ jobs:
             adb shell wm size 480x960
             adb shell wm density 160
             "$RUNNER_TEMP/expedition-qa-venv/bin/python" mobile/scripts/android-preview-suite.py
-            MADGER_ANDROID_EVIDENCE_DIR="$MADGER_ANDROID_EVIDENCE_DIR/world-journey" MADGER_ANDROID_RESET=1 "$RUNNER_TEMP/expedition-qa-venv/bin/python" mobile/scripts/android-world-journey-smoke.py
+            MADGER_ANDROID_EVIDENCE_DIR="$MADGER_ANDROID_EVIDENCE_DIR/world-journey" MADGER_ANDROID_RESET=1 MADGER_ANDROID_WAY02=1 "$RUNNER_TEMP/expedition-qa-venv/bin/python" mobile/scripts/android-world-journey-smoke.py
 
       - name: Restore the inspected original emulator launcher
         if: always()
