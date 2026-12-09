@@ -158,10 +158,11 @@ async function installJourneyObserver(page){
   mutations.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-label']});
   const onKey=event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.code))return;
    const at=performance.now();
-   // Observe cancellation after all synchronous game listeners have run. The
-   // keyboard event itself and its default behavior are never changed here.
-   queueMicrotask(()=>{if(stopped)return;inputs.push({sequence:++sequence,type:event.type,key:event.key,code:event.code,trusted:event.isTrusted,prevented:event.defaultPrevented,repeat:event.repeat,at});
-    if(inputs.length>64)inputs.shift();});};
+   // A trusted browser event can run microtasks between native listeners.
+   // Keep the bounded event reference until read(), after dispatch completes,
+   // so listener registration order cannot falsify defaultPrevented.
+   if(stopped)return;inputs.push({sequence:++sequence,event,at});
+   if(inputs.length>64)inputs.shift();};
   window.addEventListener('keydown',onKey);window.addEventListener('keyup',onKey);tick();
   const identity=()=>{
    const raw=localStorage.getItem('madger-expedition-3d-v1');
@@ -193,7 +194,7 @@ async function installJourneyObserver(page){
     focused:document.hasFocus(),hidden:document.hidden,renderer:window.madgerActiveRenderer,
     graphics:lastGraphics?{route:lastGraphics.route,biome:lastGraphics.biome,drawCalls:lastGraphics.drawCalls,triangles:lastGraphics.triangles,
      scanCpuMs:lastGraphics.scanCpuMs,webglSubmitMs:lastGraphics.webglSubmitMs,resolutionScale:lastGraphics.resolutionScale}:null,
-    inputs:[...inputs],inputSequence:sequence,
+    inputs:inputs.filter(({event})=>event.eventPhase===0).map(({sequence,event,at})=>({sequence,type:event.type,key:event.key,code:event.code,trusted:event.isTrusted,prevented:event.defaultPrevented,repeat:event.repeat,at})),inputSequence:sequence,
     error:/The 3D view (did not start|needs a restart)|Progress is in memory only|Saved expedition could not be loaded|Save needs attention\./.test(text)};
   };
   return {read,dispose(){stopped=true;cancelAnimationFrame(raf);mutations.disconnect();window.removeEventListener('keydown',onKey);window.removeEventListener('keyup',onKey);}};

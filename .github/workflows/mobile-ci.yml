@@ -234,6 +234,8 @@ jobs:
         run: node --test scripts/test-visible-road-input.cjs scripts/test-latchford-arrival-browser.cjs scripts/test-way02-browser-continuation.cjs scripts/test-reedbank-browser-inputs.cjs
       - name: Install headless Chromium for the complete journey
         run: npx playwright install --with-deps chromium
+      - name: Verify trusted Chromium input receipts independent of listener order
+        run: node scripts/test-visible-road-input-chromium.cjs
       - name: Win both linked journeys, restore Latchford and recover the causeway
         run: node scripts/world-journey-browser-smoke.cjs
         env:

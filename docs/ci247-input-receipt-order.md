@@ -1,0 +1,8 @@
+# CI247 browser receipt ordering regression
+The preserved Windows browser attempt at QA 1f8311a failed on the first post-reload JUMP on WAY-02 at displayed 404 m. The prior jump and exact cold restore passed. The original report omitted the failed input's individual receipts; therefore the precise cause of that specific failure remains unproven.
+
+A separate real host Chromium experiment with the original observer and a later synchronous keydown listener that calls preventDefault reproduced a false prevented=false receipt for a trusted ArrowUp. Chromium runs microtasks between native listeners. This is directly relevant because the cold-reload driver intentionally installs its observer before waiting for the game.
+
+The observer now retains at most 64 keyboard event references, timestamps and sequences, then copies primitives only after dispatch has completed. No input dispatch, game code, save state, 2-second freshness threshold, one-input rule or actual HUD/post-draw proof is altered. The regression runs with real Playwright keypresses before the existing world journey in CI. Both listener orders and a deliberately uncancelled input passed on Windows host Chrome, alongside synthetic-event identity, bounded history and disposal checks. All 149 existing focused contract tests passed.
+
+Parent QA a30913b preserves the existing native acceptance checkout and earlier review work. This change is QA-only and does not certify the failed browser attempt or the interrupted Reedbank Android acceptance. The existing source-matched APK is unchanged. Full world acceptance remains required.
