@@ -162,6 +162,15 @@ def require_way02_bank(before, earned, after, restored=None):
         raise AssertionError("Cold Reedbank return changed or duplicated the banked journal inventory")
 
 
+class SettlementFirstDrawPending(AssertionError):
+    """A fully validated first completed draw is not yet live-frame acceptance."""
+
+    def __init__(self, state):
+        super().__init__("Settlement entry has only its first completed draw")
+        self.state = copy.deepcopy(state)
+        self.observation = None
+
+
 def validate_settlement_frame(proof, android_now_high, expected_session=None):
     """Reject a stale/different scene rather than falling back to an older draw."""
     if not isinstance(proof, dict):
@@ -198,7 +207,7 @@ def validate_settlement_frame(proof, android_now_high, expected_session=None):
     if (current["floor"] != 0 or current["position"][2] != 0
             or abs(current["position"][0]) > 810 or abs(current["position"][1]) > 640):
         raise AssertionError("Settlement position is outside its measured ground floor")
-    if (current["stage"] not in range(5) or current["renderedFrames"] < 2
+    if (current["stage"] not in range(5) or current["renderedFrames"] < 1
             or current["footprints"] != 49 or current["measuredDoors"] != 98
             or current["drawCalls"] <= 0 or current["triangles"] <= 0):
         raise AssertionError("Settlement objective or authored geometry proof is invalid")
@@ -211,6 +220,10 @@ def validate_settlement_frame(proof, android_now_high, expected_session=None):
         raise AssertionError("Settlement room and space disagree")
     if current["station"] not in (None, "arrival", "list", "guide", "dispatch"):
         raise AssertionError("Unknown settlement station")
+    # The first draw remains invalid for normal observations. Classify it only
+    # after every other strict invariant has been checked.
+    if current["renderedFrames"] == 1:
+        raise SettlementFirstDrawPending(current)
     return dict(current)
 
 
@@ -438,18 +451,54 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
                 and proof["current"].get("sessionId") == excluded_session):
             return None
         now = self.android_upper()
-        state = validate_settlement_frame(proof, now, session)
+        try:
+            state = validate_settlement_frame(proof, now, session)
+        except SettlementFirstDrawPending as pending:
+            pending.observation = {"pid": pid, "proof": copy.deepcopy(proof),
+                                   "age_upper_ms": now - proof["observedAt"]}
+            raise
         self.last_settlement_observation = {"pid": pid, "proof": proof, "age_upper_ms": now - proof["observedAt"]}
         if state["room"] is not None and state["room"] not in self.report["settlement_rooms"]:
             self.report["settlement_rooms"].append(state["room"])
         return state
 
-    def wait_settlement(self, predicate, description, timeout=20, session=None, excluded_session=None):
+    def wait_settlement(self, predicate, description, timeout=20, session=None, excluded_session=None,
+                        *, initial_entry=False):
+        if initial_entry and session is not None:
+            raise AssertionError("First-draw waiting is limited to a new Latchford entry")
         deadline = time.monotonic() + timeout
-        last = None
+        last, entry = None, None
+        pids = frozenset(self.current_pids) if initial_entry else None
+        expected_session = session
         while time.monotonic() < deadline:
-            last = self.read_settlement_frame(session, excluded_session)
+            if initial_entry and frozenset(self.current_pids) != pids:
+                raise AssertionError("Current app PID set changed during Latchford entry")
+            try:
+                last = self.read_settlement_frame(expected_session, excluded_session if entry is None else None)
+            except SettlementFirstDrawPending as pending:
+                if not initial_entry:
+                    raise
+                observation = pending.observation
+                if entry is None:
+                    expected_session = pending.state["sessionId"]
+                    entry = {"description": description, "pending": copy.deepcopy(observation)}
+                    self.report.setdefault("settlement_entry_readiness", []).append(entry)
+                elif (observation["pid"] != entry["pending"]["pid"]
+                        or observation["proof"]["rendered"] != entry["pending"]["proof"]["rendered"]
+                        or observation["proof"]["current"] != entry["pending"]["proof"]["current"]):
+                    raise AssertionError("Latchford first completed draw changed while entry was pending")
+                last = None
+            if initial_entry and frozenset(self.current_pids) != pids:
+                raise AssertionError("Current app PID set changed during Latchford entry")
             if last is not None and predicate(last):
+                if initial_entry and time.monotonic() >= deadline:
+                    break
+                if entry is not None:
+                    if (self.last_settlement_observation["pid"] != entry["pending"]["pid"]
+                            or self.last_settlement_observation["proof"]["rendered"]["at"]
+                            <= entry["pending"]["proof"]["rendered"]["at"]):
+                        raise AssertionError("Latchford entry lacks a newer draw from its same app PID")
+                    entry["ready"] = copy.deepcopy(self.last_settlement_observation)
                 return last
             time.sleep(.06)
         raise AssertionError("Fresh settlement frame did not show " + description + "; last=" + str(last))
@@ -502,7 +551,8 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
         outgoing = (self.last_settlement_observation or {}).get("proof", {}).get("current", {}).get("sessionId")
         self.tap("Enter Latchford", timeout=90)
         self.wait_label("360 degree movement joystick", timeout=90)
-        frame = self.wait_settlement(lambda state: True, "initial Latchford frame", timeout=90, excluded_session=outgoing)
+        frame = self.wait_settlement(lambda state: True, "initial Latchford frame", timeout=90,
+                                     excluded_session=outgoing, initial_entry=True)
         return self.visible_settlement(name, frame["sessionId"])
 
     def walk_settlement(self, target, session, *, room=None, space=None):

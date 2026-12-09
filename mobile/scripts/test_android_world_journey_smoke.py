@@ -839,6 +839,91 @@ class SettlementProofTests(unittest.TestCase):
                 smoke.read_settlement_frame(excluded_session="latchford-test-scene")
 
 
+
+class SettlementEntryReadinessTests(unittest.TestCase):
+    def exercise(self, mutate=None, *, initial_entry=True, later=True, pid_change=False):
+        fixture = json.loads(Path(__file__).with_name("fixtures").joinpath(
+            "latchford-ci247-first-entry-draw.json").read_text(encoding="utf-8"))
+        first, second = [json.loads(raw.split(journey.SETTLEMENT_MARKER, 1)[1])
+                         for raw in fixture["lines"]]
+        if mutate:
+            mutate(first, second)
+        smoke = journey.WorldJourneySmoke()
+        smoke.current_pids = {fixture["pid"]}
+        smoke.clock_calibration = {"android_ms": first["observedAt"]+1, "host_mid_s": 0, "rtt_ms": 0}
+        smoke.last_settlement_observation = {"pid": "9423", "proof": proof()}
+        clock = [0.0]
+        with tempfile.TemporaryDirectory() as folder, patch.object(native, "OUT", Path(folder)):
+            path = Path(folder) / "logcat.txt"
+            path.write_text(line(first, fixture["pid"]), encoding="utf-8")
+            def sleep(duration):
+                self.assertEqual(smoke.last_settlement_observation["proof"], proof())
+                clock[0] += duration
+                if clock[0] >= .06:
+                    if pid_change:
+                        smoke.current_pids = {"100"}
+                    elif later:
+                        path.write_text(line(second, fixture["pid"]), encoding="utf-8")
+            with patch.object(journey.time, "monotonic", side_effect=lambda: clock[0]), \
+                    patch.object(journey.time, "sleep", side_effect=sleep):
+                result = smoke.wait_settlement(lambda state: True, "initial Latchford frame",
+                    timeout=.2, excluded_session="latchford-test-scene", **(
+                        {"initial_entry": True} if initial_entry else {}))
+            return smoke, result, first, second
+
+    def test_actual_one_draw_then_five_requires_newer_valid_same_pid_frame(self):
+        smoke, state, first, second = self.exercise()
+        self.assertEqual(state, second["current"])
+        self.assertEqual(smoke.last_settlement_observation["proof"], second)
+        entry, = smoke.report["settlement_entry_readiness"]
+        self.assertEqual(entry["pending"]["proof"], first)
+        self.assertEqual(entry["ready"]["proof"], second)
+
+    def test_nonentry_still_rejects_first_completed_draw(self):
+        with self.assertRaises(AssertionError):
+            self.exercise(initial_entry=False)
+
+    def test_entry_timeout_does_not_accept_first_draw(self):
+        with self.assertRaisesRegex(AssertionError, "Fresh settlement frame"):
+            self.exercise(later=False)
+
+    def test_entry_rejects_pid_replacement(self):
+        with self.assertRaisesRegex(AssertionError, "PID set changed"):
+            self.exercise(pid_change=True)
+
+    def test_entry_rejects_invalid_first_draw_even_when_frame_count_is_one(self):
+        for key, value in (("stage", 5), ("footprints", 48), ("drawCalls", 0),
+                           ("room", "Invented"), ("station", "teleport"), ("frameMs", -1)):
+            def corrupt(first, second):
+                first["current"][key] = first["rendered"][key] = value
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                self.exercise(corrupt)
+
+    def test_stale_first_or_second_draw_and_changed_repeat_are_rejected(self):
+        def stale_first(first, second):
+            first["rendered"]["at"] -= 2001
+        with self.assertRaisesRegex(AssertionError, "stale"):
+            self.exercise(stale_first)
+        def stale_second(first, second):
+            second["rendered"]["at"] -= 2001
+        with self.assertRaisesRegex(AssertionError, "stale"):
+            self.exercise(stale_second)
+        def changed_repeat(first, second):
+            second["current"]["renderedFrames"] = second["rendered"]["renderedFrames"] = 1
+        with self.assertRaisesRegex(AssertionError, "first completed draw changed"):
+            self.exercise(changed_repeat)
+
+    def test_entry_rejects_wrong_new_session_or_non_newer_draw(self):
+        for key, value in (("sessionId", "latchford-other-scene"),):
+            def corrupt(first, second):
+                second["current"][key] = second["rendered"][key] = value
+            with self.subTest(key=key), self.assertRaises(AssertionError):
+                self.exercise(corrupt)
+        def same_timestamp(first, second):
+            second["rendered"]["at"] = first["rendered"]["at"]
+        with self.assertRaises(AssertionError):
+            self.exercise(same_timestamp)
+
 class PhysicalControlTests(unittest.TestCase):
     def test_loading_layer_cannot_be_captured_as_visible_playable_town(self):
         smoke = journey.WorldJourneySmoke()
