@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09 - Canonical river route checkpoint
+
+- Recover and verify the complete Journey Bible 3.4 and World Atlas 3.0 source bytes, then retain the exact Reedbank to Millmere route card and both community records for the next river increment. Preserve the 58 km outward route, two-day current/docking allowance, separate reverse assessment, and physical-arrival requirement; WAY03 remains unavailable until its gameplay and runtime acceptance are implemented.
+
 ## 2026-12-09 - Camera-aware Latchford interior visibility
 
 - Keep the Accord arrival name clear of the restored roof overhang without changing the measured building, label height, depth testing or viewport width cap.
