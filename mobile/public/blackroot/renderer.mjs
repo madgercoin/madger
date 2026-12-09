@@ -457,6 +457,20 @@ class ForestRenderer {
     this.gpu.toneMappingExposure=atmosphere.exposure;
     this.stats.atmosphereProfileLoaded=Boolean(this.worldPresets?.atmosphereProfiles?.[s.route]);
     const start=Math.floor(travel/12)*12;
+    // Bank routing and bounded authoring profiles are identical for every
+    // scan material in this frame. Reuse only until the next draw; never
+    // carry a route selection, world preset or wind state across frames.
+    const bankRows=new Map(),bankProfiles=new Map();
+    const describeBank=bank=>{
+      let profile=bankProfiles.get(bank.route);
+      if(!profile){profile={scenery:sceneryProfile(this.worldPresets,bank.route),biome:terrainBiome(this.worldPresets,bank.route)};bankProfiles.set(bank.route,profile);}
+      return {bank,...profile};
+    };
+    const bankAt=(d,side)=>{
+      let row=bankRows.get(d);
+      if(!row){const roads=roadsAt(d);row=[describeBank(roads[0]),describeBank(roads[roads.length-1])];bankRows.set(d,row);}
+      return row[side<0?0:1];
+    };
     // A scanned asset's material meshes share placement. Reuse only within
     // this frame, so route, wind, terrain and quality changes remain immediate.
     const placements=new Map();
@@ -476,9 +490,7 @@ class ForestRenderer {
         if(z>24)continue;
         // A bank belongs to an absolute course segment, never the current
         // selection. Crossing a fork cannot relocate or recolor its trees.
-        const roads=roadsAt(d),bank=side<0?roads[0]:roads[roads.length-1];
-        const scenery=sceneryProfile(this.worldPresets,bank.route);
-        const bankBiome=terrainBiome(this.worldPresets,bank.route);
+        const {bank,scenery,biome:bankBiome}=bankAt(d,side);
         const underground=bankBiome==='cavern',ruins=bankBiome==='ruins';
         const bankCentre=bank.centre,r=hash(n*19+side+scenery.seed*7);
         // Keep alternate trails unobscured. Scans belong to a bank, never the
