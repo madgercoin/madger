@@ -718,7 +718,9 @@ class NavigationTapTransportTests(unittest.TestCase):
         smoke = self.smoke()
         smoke.tap("LEAVE HUB")
         smoke.wait_label.assert_called_once_with("LEAVE HUB", 20, clickable=True)
-        smoke.adb.assert_called_once_with("shell", "input", "touchscreen", "tap", "400", "864", timeout=10)
+        record = smoke.report["navigation_inputs"][0]
+        smoke.adb.assert_called_once_with("shell", "input", "touchscreen", "tap", "400", "864",
+                                          timeout=10, result_record=record)
         smoke.device.click.assert_not_called()
         self.assertEqual(smoke.report["navigation_inputs"][0]["point"], [400, 864])
         self.assertEqual(smoke.report["automation_calls"][0]["name"], "adb-tap:LEAVE HUB")
@@ -738,6 +740,93 @@ class NavigationTapTransportTests(unittest.TestCase):
             smoke.tap("LEAVE HUB")
         smoke.adb.assert_not_called()
         smoke.device.click.assert_not_called()
+
+    def entry_smoke(self):
+        smoke = self.smoke()
+        smoke.serial = "emulator-5554"
+        smoke.adb = self.harness.Smoke.adb.__get__(smoke)
+        # Actual CI244 observed entry bounds, distinct from the hub-exit bounds.
+        smoke.wait_label.return_value = ((22, 589, 458, 634), None)
+        return smoke
+
+    def test_hub_entry_issues_one_os_touch_at_current_observed_bounds_and_records_exit(self):
+        smoke = self.entry_smoke()
+        smoke.control_bounds = {"Enter the 3D Burrow": (1, 2, 3, 4)}
+        completed = self.harness.subprocess.CompletedProcess([], 0, "", "")
+        with patch.dict(self.harness.os.environ, {"ADB": "adb-test"}), \
+                patch.object(self.harness.subprocess, "run", return_value=completed) as process:
+            smoke.tap("Enter the 3D Burrow", timeout=90)
+        smoke.wait_label.assert_called_once_with("Enter the 3D Burrow", 90, clickable=True)
+        process.assert_called_once_with(
+            ["adb-test", "-s", "emulator-5554", "shell", "input", "touchscreen", "tap", "240", "611"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        smoke.device.click.assert_not_called()
+        smoke.device.jsonrpc.click.assert_not_called()
+        self.assertEqual(len(smoke.report["navigation_inputs"]), 1)
+        record = smoke.report["navigation_inputs"][0]
+        self.assertEqual(record["bounds"], [22, 589, 458, 634])
+        self.assertEqual(record["point"], [240, 611])
+        self.assertEqual(record["command"], ["shell", "input", "touchscreen", "tap", "240", "611"])
+        self.assertEqual((record["attempt"], record["exit_code"], record["outcome"]), (1, 0, "completed"))
+        self.assertGreaterEqual(record["started_s"], 0)
+        self.assertGreaterEqual(record["finished_s"], record["started_s"])
+        self.assertIn("not proof", record["interpretation"])
+        self.assertEqual(smoke.report["steps"], [])
+
+    def test_hub_entry_records_nonzero_process_exit_and_fails_without_replay(self):
+        smoke = self.entry_smoke()
+        completed = self.harness.subprocess.CompletedProcess([], 19, "", "input rejected")
+        with patch.object(self.harness.subprocess, "run", return_value=completed) as process:
+            with self.assertRaisesRegex(AssertionError, "input rejected"):
+                smoke.tap("Enter the 3D Burrow", timeout=90)
+        self.assertEqual(process.call_count, 1)
+        smoke.device.click.assert_not_called()
+        record = smoke.report["navigation_inputs"][0]
+        self.assertEqual((record["exit_code"], record["outcome"], record["error_type"]),
+                         (19, "failed", "AssertionError"))
+        self.assertGreaterEqual(record["finished_s"], record["started_s"])
+
+    def test_hub_entry_timeout_retains_unknown_exit_and_never_retries_or_falls_back(self):
+        smoke = self.entry_smoke()
+        timeout = self.harness.subprocess.TimeoutExpired("adb", 10)
+        with patch.object(self.harness.subprocess, "run", side_effect=timeout) as process:
+            with self.assertRaises(self.harness.subprocess.TimeoutExpired):
+                smoke.tap("Enter the 3D Burrow", timeout=90)
+        self.assertEqual(process.call_count, 1)
+        smoke.device.click.assert_not_called()
+        smoke.device.jsonrpc.click.assert_not_called()
+        record = smoke.report["navigation_inputs"][0]
+        self.assertEqual((record["exit_code"], record["outcome"], record["error_type"]),
+                         (None, "failed", "TimeoutExpired"))
+        self.assertGreaterEqual(record["finished_s"], record["started_s"])
+
+    def test_hub_entry_requires_new_visible_enabled_bounds_before_any_os_input(self):
+        smoke = self.entry_smoke()
+        smoke.wait_label.side_effect = AssertionError("visible enabled label missing")
+        with patch.object(self.harness.subprocess, "run") as process:
+            with self.assertRaisesRegex(AssertionError, "visible enabled label missing"):
+                smoke.tap("Enter the 3D Burrow", timeout=90)
+        process.assert_not_called()
+        smoke.device.click.assert_not_called()
+        self.assertNotIn("navigation_inputs", smoke.report)
+
+    def test_successful_entry_command_cannot_replace_the_original_activation_deadline(self):
+        smoke = self.entry_smoke()
+        smoke.wait_label.side_effect = [((22, 589, 458, 634), None),
+                                       AssertionError("joystick did not appear")]
+        smoke.wait_hub_frame = Mock()
+        completed = self.harness.subprocess.CompletedProcess([], 0, "", "")
+        with patch.object(self.harness.subprocess, "run", return_value=completed) as process:
+            with self.assertRaisesRegex(AssertionError, "joystick did not appear"):
+                smoke.hub_prelude()
+        self.assertEqual(process.call_count, 1)
+        self.assertEqual(smoke.wait_label.call_args_list[0].args, ("Enter the 3D Burrow", 90))
+        self.assertEqual(smoke.wait_label.call_args_list[1].args, ("360 degree movement joystick",))
+        self.assertEqual(smoke.wait_label.call_args_list[1].kwargs, {"timeout": 90})
+        smoke.wait_hub_frame.assert_not_called()
+        smoke.device.click.assert_not_called()
+        self.assertEqual(smoke.report["steps"], [])
+        self.assertEqual(smoke.report["navigation_inputs"][0]["exit_code"], 0)
 
     def test_other_menu_labels_retain_the_existing_transport(self):
         smoke = self.smoke()

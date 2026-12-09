@@ -87,12 +87,14 @@ class Smoke:
         phase = "paused" if "Your run is safe." in labels else "countdown" if "FOLLOW THE GOLD" in labels else "running" if self.label_node(nodes, "Pause expedition", clickable=True) else "other"
         return {"phase": phase, "hud": hud, "elapsed_s": round(time.monotonic() - self.started, 3)}
 
-    def adb(self, *args, timeout=40, check=True):
+    def adb(self, *args, timeout=40, check=True, result_record=None):
         command = [os.environ.get("ADB", "adb")]
         if self.serial:
             command += ["-s", self.serial]
         result = subprocess.run(command + list(args), capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", timeout=timeout)
+        if result_record is not None:
+            result_record["exit_code"] = result.returncode
         if check and result.returncode:
             raise AssertionError(f"adb {' '.join(args[:4])} failed: {result.stderr or result.stdout}")
         return result.stdout.strip()
@@ -561,15 +563,29 @@ class Smoke:
             return
         bounds, _ = self.wait_label(label, timeout, clickable=True)
         x1, y1, x2, y2 = bounds
-        if label == "LEAVE HUB":
+        if label in ("LEAVE HUB", "Enter the 3D Burrow"):
             # One OS touchscreen tap at the same observed bounds. Keep the
             # destination assertion; injection completion is not activation proof.
+            # UIAutomator2's click discards its injection result and its RPC
+            # client may reconnect/reissue. This path never retries a gesture.
             point = [(x1+x2)//2, (y1+y2)//2]
-            self.report.setdefault("navigation_inputs", []).append({
+            command = ["shell", "input", "touchscreen", "tap", str(point[0]), str(point[1])]
+            record = {
                 "label": label, "transport": "adb input touchscreen tap",
-                "bounds": list(bounds), "point": point, "attempt": 1})
-            self.timed("adb-tap:" + label, lambda: self.adb(
-                "shell", "input", "touchscreen", "tap", str(point[0]), str(point[1]), timeout=10))
+                "bounds": list(bounds), "point": point, "attempt": 1,
+                "command": command, "timeout_s": 10, "exit_code": None,
+                "started_s": time.monotonic() - self.started, "outcome": "invoking",
+                "interpretation": "Command completion is not proof of visible activation."}
+            self.report.setdefault("navigation_inputs", []).append(record)
+            try:
+                self.timed("adb-tap:" + label,
+                           lambda: self.adb(*command, timeout=10, result_record=record))
+                record["outcome"] = "completed"
+            except Exception as error:
+                record.update(outcome="failed", error_type=type(error).__name__)
+                raise
+            finally:
+                record["finished_s"] = time.monotonic() - self.started
         else:
             self.timed("click:" + label, lambda: self.device.click((x1+x2)//2, (y1+y2)//2))
 
