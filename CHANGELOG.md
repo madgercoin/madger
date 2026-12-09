@@ -2,6 +2,7 @@
 
 ## 2026-12-09 - Camera-aware Latchford interior visibility
 
+- Keep the Accord arrival name clear of the restored roof overhang without changing the measured building, label height, depth testing or viewport width cap.
 - Preserve the Accord refuge's far and side walls while fading only upper wall segments that obstruct the camera's view of Madger. Fade the existing roof at either measured doorway and indoors, with independent smooth transitions and correct first-frame cold reentry.
 - Retain all measured geometry, texture coordinates, wall collisions, doorway clearances, hero assets, static culling, graphics budgets and save behavior. Add source regressions for the production wall geometry and camera visibility; browser/native visual acceptance remains a separate gate.
 

@@ -194,7 +194,14 @@ function buildSettlement(scene,layout,m,textures){
   const [x,n]=station.at,ring=new T.Mesh(new T.TorusGeometry(.55,.035,8,32),m.marker.clone());ring.rotation.x=Math.PI/2;ring.position.set(x,.07,-n);scene.add(ring);
   const notice=new T.Mesh(new T.OctahedronGeometry(.19),m.marker.clone());notice.position.set(x,2.25,-n);scene.add(notice);markers.push({id:station.id,ring,notice});
  }
- const signs=[];for(const b of layout.source.settlement.signature_buildings){const [x,n]=b.center_m;signs.push(labelSprite(scene,b.name,x,3,n-b.depth_m/2-.14,textures,b.id===layout.accord.id?7:8));}
+ const signs=[];for(const b of layout.source.settlement.signature_buildings){
+  const [x,n]=b.center_m,accord=b.id===layout.accord.id,scale=accord?7:8;
+  // The billboard's upper edge tilts toward the front gable when looking down.
+  // Keep the arrival name ahead of the actual roof overhang at every pitch,
+  // reserving its uncapped vertical half-height without disabling depth tests.
+  const clearance=accord?(accordRoof.scale.z-b.depth_m)/2+scale*96/512/2+.05:.14;
+  signs.push(labelSprite(scene,b.name,x,3,n-b.depth_m/2-clearance,textures,scale));
+ }
  return {upper,accordRoof,markers,signs,roads,staticCulling:createLatchfordStaticCulling(scene.children.filter(o=>o.isInstancedMesh))};
 }
 function drawMap(canvas,state,stage,layout,roads){

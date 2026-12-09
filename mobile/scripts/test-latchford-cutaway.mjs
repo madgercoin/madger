@@ -56,6 +56,35 @@ test('courtyard arrival retains the complete exterior; both measured doorway app
  opaque(f.town,f.layout.wallSegments.map((_,i)=>i));
 });
 
+test('the arrival name clears the unchanged roof at frontal courtyard and approach pitch extremes',t=>{
+ const f=fixture(t),sign=f.town.signs[0],roof=f.town.accordRoof;
+ assert.equal(sign.material.depthTest,true);near(sign.position.y,3);near(sign.scale.x,7);near(sign.scale.y,7*96/512);
+ assert.equal(sign.userData.labelWidth,7);
+ const ray=new T.Raycaster(),right=new T.Vector3(),up=new T.Vector3();
+ const blocked=(camera,center,u,v)=>{
+  right.setFromMatrixColumn(camera.matrixWorld,0);up.setFromMatrixColumn(camera.matrixWorld,1);
+  const point=center.clone().addScaledVector(right,u*sign.scale.x).addScaledVector(up,v*sign.scale.y),direction=point.clone().sub(camera.position);
+  ray.set(camera.position,direction.clone().normalize());ray.near=0;ray.far=direction.length()-1e-6;
+  return ray.intersectObject(roof,false).length>0;
+ };
+ let samples=0;
+ for(const n of [-11,-10,-9,-8.2])for(const height of [3.2,5.2,10])for(const arm of [7.5,10.4,18]){
+  const camera=cameraFor({x:-120,n},0,height,arm);
+  // The actual screen cap only shrinks the billboard. Checking its full world
+  // size conservatively proves clearance independently of the sizing formula.
+  for(const u of [-.5,0,.5])for(const v of [-.5,0,.5]){
+   assert.equal(blocked(camera,sign.position,u,v),false,'roof clipped arrival name '+JSON.stringify({n,height,arm,u,v}));samples++;
+  }
+ }
+ assert.equal(samples,324);
+ const arrival=cameraFor({x:-120,n:-11},0,5.2,10.4),oldCenter=new T.Vector3(-120,3,8.14);
+ assert(blocked(arrival,oldCenter,0,.5),'regression must expose the original opaque-gable overlap');
+ for(let i=1;i<f.town.signs.length;i++){
+  const b=f.layout.source.settlement.signature_buildings[i],other=f.town.signs[i];
+  assert.deepEqual(other.position.toArray(),[b.center_m[0],3,-b.center_m[1]+b.depth_m/2+.14]);
+ }
+});
+
 test('opposite camera orbits reveal different near walls and preserve far and side room volume',t=>{
  const state={x:-126,n:4};
  const south=fixture(t);south.cutaway.update(cameraFor(state),state,0);
