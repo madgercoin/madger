@@ -14,6 +14,7 @@ teleports, artificial time, retries of lost journeys, or rendering gate changes.
 from __future__ import annotations
 
 import importlib.util
+import copy
 import json
 import math
 import os
@@ -135,8 +136,52 @@ def require_reentry(before, after, previous_pids, current_pids, cold=False):
         raise AssertionError("Cold settlement reentry requires a new app PID")
     if (after["stage"] != before["stage"] or after["space"] != before["space"]
             or after["room"] != before["room"] or after["floor"] != before["floor"]
-            or math.dist(after["position"], before["position"]) >= .06):
+            or after["position"] != before["position"]):
         raise AssertionError("Settlement reentry changed the saved objective, room or exact position")
+
+
+class StationarySettlementObserver:
+    """Observe actual rest across distinct draws, never alter motion or saves."""
+    def __init__(self, session, current_pids):
+        if not current_pids:
+            raise AssertionError("Stationary observation requires a current app PID")
+        self.session, self.current_pids = session, frozenset(current_pids)
+        self.previous, self.first, self.draw_count = None, None, 0
+
+    def observe(self, observation, android_now_high):
+        if not isinstance(observation, dict) or observation.get("pid") not in self.current_pids:
+            raise AssertionError("Stationary observation is not from the current app PID")
+        proof = observation.get("proof")
+        state = validate_settlement_frame(proof, android_now_high, self.session)
+        at = proof["rendered"]["at"]
+        if self.previous is not None:
+            prior = self.previous["proof"]["current"]
+            prior_at = self.previous["proof"]["rendered"]["at"]
+            if observation["pid"] != self.previous["pid"]:
+                raise AssertionError("App PID changed during stationary observation")
+            if state["renderedFrames"] < prior["renderedFrames"] or at < prior_at:
+                raise AssertionError("Stationary observation moved backwards")
+            if state["renderedFrames"] == prior["renderedFrames"]:
+                if state != prior or at != prior_at:
+                    raise AssertionError("A repeated draw changed its rendered contents")
+                return None
+            if at <= prior_at:
+                raise AssertionError("A distinct draw needs a later rendered timestamp")
+        self.previous = copy.deepcopy(observation)
+        if any(value != 0 for value in state["input"]) or math.hypot(*state["velocity"]) > 1e-9:
+            self.first, self.draw_count = None, 0
+            return None
+        stable_fields = ("position", "space", "room", "floor", "stage")
+        if self.first is None or any(state[key] != self.first["proof"]["current"][key]
+                                     for key in stable_fields):
+            self.first, self.draw_count = self.previous, 1
+        else:
+            self.draw_count += 1
+        span = at - self.first["proof"]["rendered"]["at"]
+        if self.draw_count >= 3 and span >= 250:
+            return {"first": self.first, "last": self.previous,
+                    "draw_count": self.draw_count, "span_ms": span}
+        return None
 
 
 def settlement_pulse(remaining, frame_ms, learned_gain, bounds, delta):
@@ -257,6 +302,27 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
             time.sleep(.06)
         raise AssertionError("Fresh settlement frame did not show " + description + "; last=" + str(last))
 
+    def stationary_settlement(self, session, description, timeout=8):
+        """Read until braking truly settles; keep every existing freshness gate."""
+        deadline = time.monotonic() + timeout
+        self.foreground()
+        pids = frozenset(self.current_pids)
+        observer = StationarySettlementObserver(session, pids)
+        while time.monotonic() < deadline:
+            if frozenset(self.current_pids) != pids:
+                raise AssertionError("Current app PID set changed while observing rest")
+            state = self.read_settlement_frame(session)
+            if state is not None:
+                rest = observer.observe(self.last_settlement_observation, self.android_upper())
+                if rest is not None:
+                    if time.monotonic() >= deadline:
+                        raise AssertionError("Stationary proof completed after its bounded deadline")
+                    self.report.setdefault("settlement_stationary_observations", []).append(
+                        {"description": description, **rest})
+                    return copy.deepcopy(rest["last"]["proof"]["current"])
+            time.sleep(.06)
+        raise AssertionError("Settlement did not reach an exactly stationary rendered pose: " + description)
+
     def visible_settlement(self, name, session, timeout=90):
         deadline = time.monotonic() + timeout
         loading = {"Entering Latchford", "Preparing the civic settlement and the Accord Convoy House.",
@@ -342,7 +408,7 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
                 touch("up", centre)
 
     def settlement_interact(self, label, stage, reply, session):
-        before = self.wait_settlement(lambda value: True, "interaction start", session=session)
+        before = self.stationary_settlement(session, "before interaction with " + label)
         self.foreground()
         self.tap("Interact with " + label)
         deadline = time.monotonic() + 20
@@ -354,6 +420,9 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
                     and value["renderedFrames"] > before["renderedFrames"]
                     and self.last_settlement_observation["proof"]["rendered"]["at"] > boundary,
                     "post-input objective and visible dialogue", max(.01, deadline - time.monotonic()), session)
+                if (after["position"] != before["position"] or any(value != 0 for value in after["input"])
+                        or math.hypot(*after["velocity"]) > 1e-9):
+                    raise AssertionError("Stationary character moved during the physical interaction")
                 self.report.setdefault("settlement_interactions", []).append({"label": label, "reply": reply,
                     "before": before, "after": after, "proof": self.last_settlement_observation})
                 return after
@@ -381,6 +450,10 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
 
     def cold_settlement(self, before, coins, name):
         """Force-stop while still inside the room; do not save via an exit UI."""
+        resting = self.stationary_settlement(before["sessionId"], "before direct inside-room cold stop")
+        if any(resting[key] != before[key] for key in ("position", "stage", "space", "room", "floor")):
+            raise AssertionError("The observed resting objective or pose changed before cold stop")
+        before = resting
         previous_pids = set(self.current_pids)
         self.launch(cold=True)
         self.wait_label(native.ENTRY, timeout=90, clickable=True)
@@ -392,6 +465,13 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
             "previous_pids": sorted(previous_pids), "current_pids": sorted(self.current_pids),
             "handoff": "force-stop directly from the rendered inside-room scene; no leave/save navigation"})
         return restored
+
+    def settlement_departures(self, session):
+        before = self.stationary_settlement(session, "before registered departures")
+        self.foreground()
+        self.tap("Interact with Registered departures")
+        self.assert_latchford_atlas("latchford-07-departures", open_map=False)
+        return before
 
     def assert_latchford_atlas(self, name, open_map=True):
         if open_map:
@@ -532,9 +612,8 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
         session = restored["sessionId"]
         self.settlement_interact("Arrival desk", 4, "Your arrival round is already recorded.", session)
         self.checked("arrival_reward_once", "Arrival round earns exactly 10 coins once; completion persists across native scene reentry")
-        before_atlas = self.walk_settlement([-120, 5.2], session, room="Passage")
-        self.tap("Interact with Registered departures")
-        self.assert_latchford_atlas("latchford-07-departures", open_map=False)
+        self.walk_settlement([-120, 5.2], session, room="Passage")
+        before_atlas = self.settlement_departures(session)
         reentered = self.enter_settlement("latchford-08-atlas-reentry")
         require_reentry(before_atlas, reentered, self.current_pids, self.current_pids)
         self.leave_settlement(coins + 10)

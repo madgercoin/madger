@@ -30,6 +30,153 @@ def line(value, pid="42", marker=journey.SETTLEMENT_MARKER):
     return f"12-09 05:00:00.000 {pid} 8 I MadgerOfflineGame: {marker}{json.dumps(value)}\n"
 
 
+def stationary_observation(frame=24, at=1000, pid="42", **updates):
+    value = proof()
+    value["current"].update(renderedFrames=frame, **updates)
+    value["rendered"] = {"at": at, **copy.deepcopy(value["current"])}
+    value["observedAt"] = at + 1
+    return {"pid": pid, "proof": value, "age_upper_ms": 1}
+
+
+class StationarySettlementTests(unittest.TestCase):
+    def observer(self, pids=frozenset({"42"})):
+        return journey.StationarySettlementObserver("latchford-test-scene", pids)
+
+    def sample(self, observer, frame, at, **updates):
+        return observer.observe(stationary_observation(frame, at, **updates), at + 2)
+
+    def test_rest_needs_three_distinct_fresh_draws_and_250ms_of_exact_pose(self):
+        observer = self.observer()
+        self.assertIsNone(self.sample(observer, 24, 1000))
+        self.assertIsNone(self.sample(observer, 25, 1100))
+        self.assertIsNone(self.sample(observer, 26, 1249))
+        result = self.sample(observer, 27, 1250)
+        self.assertEqual((result["draw_count"], result["span_ms"]), (4, 250))
+        self.assertEqual(result["first"]["proof"]["current"]["position"],
+                         result["last"]["proof"]["current"]["position"])
+
+    def test_duplicate_frames_do_not_count_and_changed_duplicates_fail(self):
+        observer = self.observer()
+        initial = stationary_observation()
+        self.assertIsNone(observer.observe(initial, 1002))
+        self.assertIsNone(observer.observe(initial, 1252))
+        self.assertIsNone(self.sample(observer, 25, 1250))
+        self.assertEqual(self.sample(observer, 26, 1260)["draw_count"], 3)
+        for override in ({"position": [-126.000000000001, -3, 0]}, {"velocity": [1e-12, 0]}):
+            observer = self.observer()
+            self.sample(observer, 24, 1000)
+            with self.subTest(override=override), self.assertRaisesRegex(AssertionError, "repeated draw"):
+                self.sample(observer, 24, 1000, **override)
+
+    def test_reversed_counters_or_reused_timestamps_cannot_attest_rest(self):
+        for frame, at in ((23, 1100), (25, 999), (25, 1000)):
+            observer = self.observer()
+            self.sample(observer, 24, 1000)
+            with self.subTest(frame=frame, at=at), self.assertRaises(AssertionError):
+                self.sample(observer, frame, at)
+
+    def test_nonstationary_input_velocity_or_tiny_pose_drift_resets_the_window(self):
+        for override in ({"input": [1e-12, 0]}, {"velocity": [2e-9, 0]},
+                         {"position": [-126.000000000001, -3, 0]}, {"stage": 3}):
+            observer = self.observer()
+            self.sample(observer, 24, 1000)
+            self.sample(observer, 25, 1125)
+            self.assertIsNone(self.sample(observer, 26, 1250, **override))
+            self.assertIsNone(self.sample(observer, 27, 1375))
+            self.assertIsNone(self.sample(observer, 28, 1500))
+            self.assertEqual(self.sample(observer, 29, 1625)["draw_count"], 3)
+
+    def test_invalid_stale_foreign_pid_or_scene_proofs_fail_closed(self):
+        for override, now in (({}, 3002), ({"pid": "99"}, 1002),
+                              ({"sessionId": "latchford-other-scene"}, 1002),
+                              ({"active": False}, 1002)):
+            with self.subTest(override=override), self.assertRaises(AssertionError):
+                self.observer().observe(stationary_observation(**override), now)
+        candidate = stationary_observation()
+        candidate["proof"]["rendered"]["position"][0] += .001
+        with self.assertRaisesRegex(AssertionError, "actually rendered"):
+            self.observer().observe(candidate, 1002)
+        with self.assertRaisesRegex(AssertionError, "current app PID"):
+            self.observer(set())
+        observer = self.observer({"42", "43"})
+        self.sample(observer, 24, 1000)
+        with self.assertRaisesRegex(AssertionError, "PID changed"):
+            self.sample(observer, 25, 1125, pid="43")
+
+    def test_retained_proof_is_not_changed_by_later_caller_mutation(self):
+        observer = self.observer()
+        initial = stationary_observation()
+        observer.observe(initial, 1002)
+        initial["proof"]["current"]["position"][0] = -120
+        self.assertIsNone(self.sample(observer, 25, 1125))
+        result = self.sample(observer, 26, 1250)
+        self.assertEqual(result["first"]["proof"]["current"]["position"], [-126, -3, 0])
+
+    def test_runtime_wait_is_bounded_without_input_or_a_fabricated_rest_pose(self):
+        smoke = journey.WorldJourneySmoke()
+        smoke.current_pids = {"42"}
+        smoke.foreground, smoke.read_settlement_frame = Mock(), Mock(return_value=None)
+        smoke.tap, smoke.launch = Mock(), Mock()
+        with patch.object(journey.time, "monotonic", side_effect=[0, 0, 1, 8]), \
+                patch.object(journey.time, "sleep"):
+            with self.assertRaisesRegex(AssertionError, "exactly stationary"):
+                smoke.stationary_settlement("latchford-test-scene", "cold stop")
+        self.assertEqual(smoke.read_settlement_frame.call_count, 2)
+        smoke.tap.assert_not_called()
+        smoke.launch.assert_not_called()
+        self.assertNotIn("settlement_stationary_observations", smoke.report)
+
+    def test_runtime_wait_retains_actual_pid_scoped_proofs_and_propagates_staleness(self):
+        smoke = journey.WorldJourneySmoke()
+        smoke.current_pids = {"42"}
+        smoke.foreground = Mock()
+        samples = iter(stationary_observation(frame, at) for frame, at in ((24, 1000), (25, 1125), (26, 1250)))
+        def read(session):
+            self.assertEqual(session, "latchford-test-scene")
+            smoke.last_settlement_observation = next(samples)
+            return smoke.last_settlement_observation["proof"]["current"]
+        smoke.read_settlement_frame = read
+        smoke.android_upper = lambda: smoke.last_settlement_observation["proof"]["observedAt"] + 1
+        with patch.object(journey.time, "sleep"):
+            rest = smoke.stationary_settlement("latchford-test-scene", "interaction")
+        evidence = smoke.report["settlement_stationary_observations"][0]
+        self.assertEqual((rest["renderedFrames"], evidence["draw_count"], evidence["span_ms"]), (26, 3, 250))
+        self.assertEqual(evidence["first"]["pid"], "42")
+        smoke.read_settlement_frame = Mock(side_effect=AssertionError("Settlement frame is stale"))
+        with self.assertRaisesRegex(AssertionError, "stale"):
+            smoke.stationary_settlement("latchford-test-scene", "another interaction")
+        self.assertEqual(smoke.read_settlement_frame.call_count, 1)
+
+    def test_valid_rest_finishing_after_the_deadline_cannot_be_accepted(self):
+        smoke = journey.WorldJourneySmoke()
+        smoke.current_pids = {"42"}
+        smoke.foreground = Mock()
+        samples = iter(stationary_observation(frame, at) for frame, at in ((24, 1000), (25, 1125), (26, 1250)))
+        def read(_):
+            smoke.last_settlement_observation = next(samples)
+            return smoke.last_settlement_observation["proof"]["current"]
+        smoke.read_settlement_frame = read
+        smoke.android_upper = lambda: smoke.last_settlement_observation["proof"]["observedAt"] + 1
+        with patch.object(journey.time, "monotonic", side_effect=[0, 0, .1, .2, 8]), \
+                patch.object(journey.time, "sleep"):
+            with self.assertRaisesRegex(AssertionError, "bounded deadline"):
+                smoke.stationary_settlement("latchford-test-scene", "late observation")
+        self.assertNotIn("settlement_stationary_observations", smoke.report)
+
+    def test_current_pid_set_change_cannot_extend_the_same_stationary_observation(self):
+        smoke = journey.WorldJourneySmoke()
+        smoke.current_pids = {"42"}
+        smoke.foreground = Mock()
+        def changed(_):
+            smoke.current_pids = {"43"}
+            return None
+        smoke.read_settlement_frame = Mock(side_effect=changed)
+        with patch.object(journey.time, "sleep"):
+            with self.assertRaisesRegex(AssertionError, "PID set changed"):
+                smoke.stationary_settlement("latchford-test-scene", "changed app")
+        self.assertEqual(smoke.read_settlement_frame.call_count, 1)
+
+
 class SettlementProofTests(unittest.TestCase):
     def test_real_post_draw_shape_accepts_only_its_expected_scene(self):
         accepted = journey.validate_settlement_frame(proof(), 1001, "latchford-test-scene")
@@ -208,14 +355,10 @@ class PhysicalControlTests(unittest.TestCase):
         after = {**before, "renderedFrames": 25}
         smoke.clock_calibration = {"android_ms": 1000, "host_mid_s": 10, "rtt_ms": 2}
         smoke.foreground, smoke.tap = Mock(), Mock()
+        smoke.stationary_settlement = Mock(return_value=before)
         smoke.tree = Mock(side_effect=[("", [], ["ARRIVAL RECORDED."]),
                                        ("", [], ["Your arrival round is already recorded."])])
-        seen = []
-
         def observe(predicate, *_, **__):
-            if not seen:
-                seen.append(before)
-                return before
             smoke.last_settlement_observation = {"proof": {"rendered": {"at": 1002}}}
             self.assertFalse(predicate(before))
             self.assertTrue(predicate(after))
@@ -229,6 +372,49 @@ class PhysicalControlTests(unittest.TestCase):
         self.assertEqual(actual, after)
         smoke.tap.assert_called_once_with("Interact with Arrival desk")
         self.assertEqual(smoke.tree.call_count, 2)
+        smoke.stationary_settlement.assert_called_once_with(before["sessionId"], "before interaction with Arrival desk")
+
+    def test_interaction_cannot_accept_position_drift_or_restarted_motion_after_rest(self):
+        for override in ({"position": [-126.000000000001, -3, 0]},
+                         {"input": [1e-12, 0]}, {"velocity": [2e-9, 0]}):
+            smoke = journey.WorldJourneySmoke()
+            before = {**proof()["current"], "stage": 4}
+            after = {**before, "renderedFrames": 25, **override}
+            smoke.stationary_settlement = Mock(return_value=before)
+            smoke.foreground, smoke.tap = Mock(), Mock()
+            smoke.tree = Mock(return_value=("", [], ["Your arrival round is already recorded."]))
+            smoke.android_upper = Mock(return_value=1001)
+            def observed(predicate, *args):
+                smoke.last_settlement_observation = {"proof": {"rendered": {"at": 1002}}}
+                self.assertTrue(predicate(after))
+                return after
+            smoke.wait_settlement = observed
+            with self.subTest(override=override), self.assertRaisesRegex(AssertionError, "moved during"):
+                smoke.settlement_interact("Arrival desk", 4, "Your arrival round is already recorded.", before["sessionId"])
+            smoke.tap.assert_called_once_with("Interact with Arrival desk")
+            self.assertNotIn("settlement_interactions", smoke.report)
+
+    def test_departure_observes_rest_before_one_real_input_and_keeps_the_visible_atlas_gate(self):
+        smoke = journey.WorldJourneySmoke()
+        before = proof()["current"]
+        calls = []
+        smoke.stationary_settlement = Mock(side_effect=lambda *args: (calls.append("rest"), before)[1])
+        smoke.foreground = Mock(side_effect=lambda: calls.append("foreground"))
+        smoke.tap = Mock(side_effect=lambda label: calls.append(("input", label)))
+        smoke.assert_latchford_atlas = Mock(side_effect=lambda *args, **kwargs: calls.append("observed atlas"))
+        self.assertEqual(smoke.settlement_departures(before["sessionId"]), before)
+        self.assertEqual(calls, ["rest", "foreground", ("input", "Interact with Registered departures"), "observed atlas"])
+        smoke.tap.assert_called_once_with("Interact with Registered departures")
+        smoke.assert_latchford_atlas.assert_called_once_with("latchford-07-departures", open_map=False)
+
+    def test_missing_stationary_departure_proof_cannot_send_any_map_input(self):
+        smoke = journey.WorldJourneySmoke()
+        smoke.stationary_settlement = Mock(side_effect=AssertionError("No stationary proof"))
+        smoke.tap, smoke.assert_latchford_atlas = Mock(), Mock()
+        with self.assertRaisesRegex(AssertionError, "stationary"):
+            smoke.settlement_departures("latchford-test-scene")
+        smoke.tap.assert_not_called()
+        smoke.assert_latchford_atlas.assert_not_called()
 
 
 class JourneyIdentityTests(unittest.TestCase):
@@ -250,7 +436,8 @@ class JourneyIdentityTests(unittest.TestCase):
         journey.require_reentry(before, after, {"42"}, {"43"}, cold=True)
         journey.require_reentry(before, after, {"42"}, {"42"}, cold=False)
         for override in ({"sessionId": before["sessionId"]}, {"stage": 0}, {"space": "civic"},
-                         {"room": "Passage"}, {"floor": 1}, {"position": [-125.8, -3, 0]}):
+                         {"room": "Passage"}, {"floor": 1}, {"position": [-125.8, -3, 0]},
+                         {"position": [-126.000000000001, -3, 0]}):
             with self.subTest(override=override), self.assertRaises(AssertionError):
                 journey.require_reentry(before, {**after, **override}, {"42"}, {"43"}, cold=True)
         for current_pids in (set(), {"42"}, {"42", "43"}):
@@ -263,6 +450,8 @@ class JourneyIdentityTests(unittest.TestCase):
         after = {**before, "sessionId": "latchford-new-scene"}
         smoke.current_pids = {"42"}
         calls = []
+        smoke.stationary_settlement = Mock(side_effect=lambda *args:
+                                            (calls.append("observed-rest"), before)[1])
         smoke.leave_settlement = Mock(side_effect=AssertionError("An ordinary leave would mask cold recovery"))
         smoke.tap = Mock(side_effect=AssertionError("No UI exit may precede the direct cold stop"))
 
@@ -276,9 +465,34 @@ class JourneyIdentityTests(unittest.TestCase):
         smoke.coin_balance = Mock(side_effect=lambda expected: calls.append(("coins", expected)))
         smoke.enter_settlement = Mock(side_effect=lambda name: (calls.append(("reenter", name)), after)[1])
         self.assertEqual(smoke.cold_settlement(before, 41, "restored-inside"), after)
-        self.assertEqual(calls, ["cold-launch", "ready-lobby", ("coins", 41), ("reenter", "restored-inside")])
+        self.assertEqual(calls, ["observed-rest", "cold-launch", "ready-lobby", ("coins", 41), ("reenter", "restored-inside")])
         smoke.leave_settlement.assert_not_called()
         self.assertEqual(smoke.report["settlement_cold_recoveries"][0]["previous_pids"], ["42"])
+
+    def test_actual_ci244_reentry_deltas_cannot_pass_as_exact_coordinates(self):
+        for before_position, restored_position in (
+                ([-125.92341422958692, -3.0532059241144407, 0],
+                 [-125.92341418367606, -3.0532059241144407, 0]),
+                ([-119.9515655468742, 5.119059642423513, 0],
+                 [-119.9515655468742, 5.12430680236778, 0])):
+            before = {**proof()["current"], "position": before_position}
+            after = {**before, "sessionId": "latchford-new-scene", "position": restored_position}
+            self.assertLess(journey.math.dist(before_position, restored_position), .06)
+            with self.assertRaisesRegex(AssertionError, "exact position"):
+                journey.require_reentry(before, after, {"42"}, {"43"}, cold=True)
+
+    def test_cold_stop_cannot_follow_missing_rest_or_an_unexplained_pose_change(self):
+        before = proof()["current"]
+        for result in (AssertionError("No stationary proof"),
+                       {**before, "position": [-126.000000000001, -3, 0]}):
+            smoke = journey.WorldJourneySmoke()
+            smoke.launch, smoke.leave_settlement = Mock(), Mock()
+            smoke.stationary_settlement = (Mock(side_effect=result) if isinstance(result, Exception)
+                                           else Mock(return_value=result))
+            with self.subTest(result=result), self.assertRaises(AssertionError):
+                smoke.cold_settlement(before, 41, "inside")
+            smoke.launch.assert_not_called()
+            smoke.leave_settlement.assert_not_called()
 
 
 class IndependentScopeTests(unittest.TestCase):
