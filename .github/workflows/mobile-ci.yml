@@ -138,6 +138,50 @@ jobs:
           node scripts/overgrown-biome-browser-smoke.cjs
       - name: Exercise each hidden chamber through real input and checkpoint reloads
         run: node scripts/test-chambers-browser.cjs
+      - name: Retain all screenshots and route performance diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: madger-overgrown-scene-qa
+          path: |
+            mobile/expedition-evidence/native-realism/
+            mobile/expedition-evidence/overgrown-routes/
+            mobile/expedition-evidence/overgrown-board/
+            mobile/expedition-evidence/biome-browser/
+            mobile/expedition-evidence/secret-chambers/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Retain actual hero model review images
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: madger-model-visual-review
+          path: reports/game-expedition/visual-review-20261104/
+          retention-days: 14
+          if-no-files-found: warn
+
+  settlement-browser:
+    name: Walk settlement quests and restore transit
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: madger-web-preview
+          path: mobile/dist
+      - run: npm ci
+      - name: Install headless Chromium for settlement gameplay
+        run: npx playwright install --with-deps chromium
       - name: Validate spatial hub rendering and complete a real-input settlement quest and transit recovery
         run: |
           node --test scripts/test-hub-scan-spatial.mjs scripts/test-hub-joystick-pulse.cjs
@@ -153,27 +197,14 @@ jobs:
         env:
           MADGER_HUB_TERRACE_QUEST: '1'
           MADGER_HUB_EVIDENCE_DIR: expedition-evidence/terrace-provisions
-      - name: Retain all screenshots and route performance diagnostics
+      - name: Retain settlement inputs, screenshots and recovery evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: madger-overgrown-scene-qa
+          name: madger-settlement-browser-qa
           path: |
-            mobile/expedition-evidence/native-realism/
-            mobile/expedition-evidence/overgrown-routes/
-            mobile/expedition-evidence/overgrown-board/
-            mobile/expedition-evidence/biome-browser/
-            mobile/expedition-evidence/secret-chambers/
             mobile/expedition-evidence/openways-hub/
             mobile/expedition-evidence/terrace-provisions/
-          retention-days: 14
-          if-no-files-found: warn
-      - name: Retain actual hero model review images
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: madger-model-visual-review
-          path: reports/game-expedition/visual-review-20261104/
           retention-days: 14
           if-no-files-found: warn
 
@@ -380,7 +411,7 @@ jobs:
   publish-preview:
     name: Publish tested Android preview
     if: github.event_name == 'push'
-    needs: [android-runtime, browser-runtime, overgrown-scenes]
+    needs: [android-runtime, browser-runtime, overgrown-scenes, settlement-browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write
