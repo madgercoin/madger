@@ -30,7 +30,35 @@ function validateLocalSave(saved,runId,stage,coins){
 function validateReentry(before,after,saved){
  assert.notEqual(after.sessionId,before.sessionId,'Reentry reused the previous settlement renderer');
  assert.equal(after.stage,saved.stage,'Objective changed during reentry');assert.equal(after.space,saved.space,'Saved space was not restored');
- assert.equal(after.floor,saved.floor,'Saved floor was not restored');assert(distance(after.position,saved.position)<.06,'Settlement reentry moved the saved character');
+ assert.equal(after.floor,saved.floor,'Saved floor was not restored');assert.deepEqual(after.position,saved.position,'Settlement reentry moved the saved character');
+}
+const samePosition=(a,b)=>Array.isArray(a)&&Array.isArray(b)&&a.length===3&&b.length===3&&a.every((value,index)=>value===b[index]);
+/** A waypoint can be reached while the released joystick still has a small
+ * physical braking tail. Observe its actual resting pose before asking an
+ * interaction to save it; never pause, snap or otherwise alter the character. */
+function createStationaryObserver(sessionId){
+ let previous=null,first=null,drawCount=0;
+ return current=>{
+  const d=validateSettlement(current,sessionId);
+  assert(Number.isSafeInteger(d.renderedFrames),'Invalid rendered frame count');
+  if(previous){
+   assert(d.renderedFrames>=previous.draw.renderedFrames&&d.frameAt>=previous.draw.frameAt,'Stationary observation moved backwards');
+   if(d.renderedFrames===previous.draw.renderedFrames){
+    assert.deepEqual(d,previous.draw,'A repeated frame changed its rendered contents');return null;
+   }
+   assert(d.frameAt>previous.draw.frameAt,'A new draw must have a later frame timestamp');
+  }
+  previous=structuredClone(current);
+  if(d.input.some(value=>value!==0)||Math.hypot(...d.velocity)>1e-9){first=null;drawCount=0;return null;}
+  if(!first||!samePosition(first.draw.position,d.position)||first.draw.space!==d.space||first.draw.room!==d.room||first.draw.floor!==d.floor||first.draw.stage!==d.stage){first=previous;drawCount=1;}
+  else drawCount++;
+  return drawCount>=3&&d.frameAt-first.draw.frameAt>=250?{first,last:previous,drawCount,spanMs:d.frameAt-first.draw.frameAt}:null;
+ };
+}
+function validateRestingSave(saved,runId,draw,coins){
+ const local=validateLocalSave(saved,runId,draw.stage,coins);
+ assert.deepEqual(local.position,draw.position,'Interaction did not persist the exact resting position');
+ assert.equal(local.space,draw.space,'Saved resting space changed');assert.equal(local.floor,draw.floor,'Saved resting floor changed');return local;
 }
 function precisePulse(remaining,frameMs,learnedGain){
  const p=planPulse(remaining,frameMs,false,learnedGain);
@@ -45,7 +73,7 @@ function joystickCoordinates(cx,cy,input){
 }
 async function verifyLatchfordArrival({page,report,record,click,shot,runId}){
  assert(typeof runId==='string'&&runId,'The completed journey ID is required');
- const result=report.latchford={status:'FAIL',scope:'Supplemental real-input Latchford exploration after a won WAY-01',runId,startedAt:new Date().toISOString(),checks:[],waypoints:[],interactions:[],reentries:[],inputs:[]};record();
+ const result=report.latchford={status:'FAIL',scope:'Supplemental real-input Latchford exploration after a won WAY-01',runId,startedAt:new Date().toISOString(),checks:[],waypoints:[],interactions:[],reentries:[],inputs:[],rests:[]};record();
  let observer=null,held=false,sessionId=null;
  const saveRead=()=>observeWithDeadline(()=>page.evaluate(id=>{
   const p=JSON.parse(localStorage.getItem('madger-expedition-3d-v1')||'null'),history=p?.history||[],r=history.find(item=>item.id===id),w=p?.world;
@@ -90,15 +118,25 @@ async function verifyLatchfordArrival({page,report,record,click,shot,runId}){
   current=await sample();assert(distance(current.position,[...target,0])<.10,'Physical joystick did not align to the measured waypoint '+target);assert(Math.hypot(...current.velocity)<.08,'Character did not settle at measured doorway');
   if(room)assert.equal(current.room,room);if(space)assert.equal(current.space,space);Object.assign(waypoint,{position:current.position,room:current.room,space:current.space,frames:current.renderedFrames,status:'PASS'});record();return current;
  };
- const waitSave=async(stage,coins)=>{
+ const rest=async(label)=>{
+  const entry={label,status:'FAIL',observations:[]},observe=createStationaryObserver(sessionId),deadline=performance.now()+10000;result.rests.push(entry);record();
+  try{while(performance.now()<deadline){
+   const current=await read(),proof=observe(current);assert(performance.now()<deadline,'Character did not reach an observed stationary pose within ten seconds');
+   if(current.draw.renderedFrames!==entry.observations.at(-1)?.draw.renderedFrames){entry.observations.push(current);if(entry.observations.length>24)entry.observations.shift();}
+   if(proof){entry.proof=proof;entry.status='PASS';return proof.last.draw;}
+   await page.waitForTimeout(Math.min(25,Math.max(1,deadline-performance.now())));
+  }throw Error('Character did not reach an observed stationary pose within ten seconds');}
+  finally{record();}
+ };
+ const waitSave=async(stage,coins,draw)=>{
   const deadline=Date.now()+10000;let saved;
-  while(Date.now()<deadline){saved=await saveRead();if(saved.local?.stage===stage&&(coins===undefined||saved.coins===coins))return validateLocalSave(saved,runId,stage,coins);await page.waitForTimeout(25);}
-  validateLocalSave(saved,runId,stage,coins);return saved.local;
+  while(Date.now()<deadline){saved=await saveRead();if(saved.local?.stage===stage&&(coins===undefined||saved.coins===coins)&&(!draw||samePosition(saved.local.position,draw.position)))return draw?validateRestingSave(saved,runId,draw,coins):validateLocalSave(saved,runId,stage,coins);await page.waitForTimeout(25);}
+  return draw?validateRestingSave(saved,runId,draw,coins):validateLocalSave(saved,runId,stage,coins);
  };
  const interact=async(label,stage,coins)=>{
-  const before=await sample(),entry={label,beforeStage:before.stage,position:before.position,status:'FAIL'};result.interactions.push(entry);record();
-  await click(label);if(label==='Interact with Arrival desk'&&before.stage===4)await page.getByRole('status').filter({hasText:'Your arrival round is already recorded.'}).waitFor({timeout:10000});await page.waitForFunction(({expected,frame,id})=>{const d=window.madgerSettlementDiagnostics;return d?.sessionId===id&&d.stage===expected&&d.renderedFrames>frame;},{expected:stage,frame:before.renderedFrames,id:sessionId},{timeout:10000});const after=await sample();await waitSave(stage,coins);
-  const visible=await page.getByLabel('Latchford arrival objective',{exact:true}).getAttribute('data-stage');assert.equal(visible,String(stage));Object.assign(entry,{afterStage:after.stage,room:after.room,status:'PASS'});record();return after;
+  const before=await rest(label),entry={label,beforeStage:before.stage,position:before.position,before,status:'FAIL'};result.interactions.push(entry);record();
+  await click(label);if(label==='Interact with Arrival desk'&&before.stage===4)await page.getByRole('status').filter({hasText:'Your arrival round is already recorded.'}).waitFor({timeout:10000});await page.waitForFunction(({expected,frame,id})=>{const d=window.madgerSettlementDiagnostics;return d?.sessionId===id&&d.stage===expected&&d.renderedFrames>frame;},{expected:stage,frame:before.renderedFrames,id:sessionId},{timeout:10000});const after=await sample();assert.deepEqual(after.position,before.position,'The stationary character moved during interaction');const saved=await waitSave(stage,coins,after);
+  const visible=await page.getByLabel('Latchford arrival objective',{exact:true}).getAttribute('data-stage');assert.equal(visible,String(stage));Object.assign(entry,{afterStage:after.stage,room:after.room,after,saved,status:'PASS'});record();return after;
  };
  try{
   const baseline=await saveRead();validateLocalSave(baseline,runId,0);result.baseline=baseline;const coins=baseline.coins;assert(Number.isSafeInteger(coins)&&coins>=0&&coins<999990,'Invalid baseline earned currency');
@@ -106,9 +144,10 @@ async function verifyLatchfordArrival({page,report,record,click,shot,runId}){
   const initial=await enter();assert(distance(initial.position,[-120,-11,0])<.06,'First arrival did not use its disclosed staging position');assert.equal(initial.stage,0);result.initial=initial;await shot('06-latchford-courtyard');
   await walk([-120,-5.2],{room:'Passage',space:'accord'});await interact('Interact with Arrival desk',1,coins);
   await walk([-120,-3],{room:'Passage'});await walk([-126,-3],{room:'Shelter west'});await interact('Interact with Traveler list',2,coins);await shot('07-latchford-west-shelter');
-  const preReload=await sample(),savedInside=await waitSave(2,coins);assert(distance(savedInside.position,preReload.position)<.06,'Mid-quest position was not persisted');assert.equal(savedInside.space,'accord');
+  const preReload=await rest('Before cold page reload'),savedInside=await waitSave(2,coins,preReload);assert.equal(savedInside.space,'accord');
+  result.reloadCheckpoint={status:'FAIL',before:preReload,saved:savedInside};record();
   await removeObserver();await page.reload({waitUntil:'networkidle',timeout:90000});await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});
-  const restoredSave=await saveRead();validateLocalSave(restoredSave,runId,2,coins);assert.deepEqual(restoredSave.local,savedInside,'Saved quest or room position changed during cold page reload');const restored=await enter();validateReentry(preReload,restored,savedInside);assert.equal(restored.room,'Shelter west');result.reentries.push({kind:'cold-page-reload',before:preReload,after:restored,saved:savedInside});await shot('08-latchford-restored-inside');
+  const restoredSave=await saveRead();result.reloadCheckpoint.restoredSave=restoredSave;record();validateLocalSave(restoredSave,runId,2,coins);assert.deepEqual(restoredSave.local,savedInside,'Saved quest or room position changed during cold page reload');const restored=await enter();result.reloadCheckpoint.after=restored;record();validateReentry(preReload,restored,savedInside);assert.equal(restored.room,'Shelter west');result.reloadCheckpoint.status='PASS';result.reentries.push({kind:'cold-page-reload',before:preReload,after:restored,saved:savedInside});await shot('08-latchford-restored-inside');
   result.checks.push('Real full-page reload creates a new scene and restores the exact inside-room position, stage 2, floor and earned currency');record();
   await walk([-120,-3],{room:'Passage'});await walk([-114,-3],{room:'Shelter east'});await shot('09-latchford-east-shelter');
   await walk([-120,-3],{room:'Passage'});await walk([-120,5],{room:'Passage'});await walk([-126,5],{room:'Dry store'});await shot('10-latchford-dry-store');
@@ -116,11 +155,11 @@ async function verifyLatchfordArrival({page,report,record,click,shot,runId}){
   await walk([-120,5],{room:'Passage'});await walk([-120,11],{space:'civic'});await shot('12-latchford-north-exit');result.checks.push('Physical directional input enters through the measured south door, visits all five rooms through their actual internal doors, and exits through the north door');
   await walk([-120,5],{room:'Passage'});await walk([-120,-5.2],{room:'Passage'});await interact('Interact with Arrival desk',4,coins+10);await shot('13-latchford-arrival-complete');
   await interact('Interact with Arrival desk',4,coins+10);const completed=await saveRead();validateLocalSave(completed,runId,4,coins+10);assert.deepEqual([...new Set(completed.local.visitedRooms)].sort(),[...ROOMS].sort());result.completed=completed;result.checks.push('Contextual arrival round grants exactly 10 gameplay coins once, retains all five room visits, and preserves the original successful WAY-01 result');
-  await walk([-120,5.2],{room:'Passage'});const preAtlas=await sample();await click('Interact with Registered departures');await page.getByText('Departures from Latchford',{exact:true}).waitFor({timeout:10000});await removeObserver();
-  const atlasSave=await saveRead();validateLocalSave(atlasSave,runId,4,coins+10);assert(distance(atlasSave.local.position,preAtlas.position)<.06,'Atlas exit did not retain the final room position');await shot('14-latchford-departures');await click('Close world map');
+  await walk([-120,5.2],{room:'Passage'});const preAtlas=await rest('Interact with Registered departures');await click('Interact with Registered departures');await page.getByText('Departures from Latchford',{exact:true}).waitFor({timeout:10000});await removeObserver();
+  const atlasSave=await saveRead();validateRestingSave(atlasSave,runId,preAtlas,coins+10);await shot('14-latchford-departures');await click('Close world map');
   const reentered=await enter();validateReentry(preAtlas,reentered,atlasSave.local);result.reentries.push({kind:'departures-atlas',before:preAtlas,after:reentered,saved:atlasSave.local});await shot('15-latchford-atlas-reentry');result.checks.push('Registered departures opens the existing Latchford atlas; UI reentry creates a fresh scene at the exact saved position with completed quest and unchanged reward');
   await click('LEAVE LATCHFORD');await page.getByRole('button',{name:'Enter Latchford',exact:true}).waitFor({timeout:90000});await removeObserver();const final=await saveRead();validateLocalSave(final,runId,4,coins+10);result.final=final;result.status='PASS';result.completedAt=new Date().toISOString();record();return result;
  }catch(error){result.failure=String(error.stack||error);record();throw error;}
  finally{if(held)await page.mouse.up().catch(()=>{});if(observer){try{await removeObserver();}catch(error){result.cleanupError=String(error);record();}}}
 }
-module.exports={verifyLatchfordArrival,validateSettlement,validateLocalSave,validateReentry,precisePulse,joystickCoordinates};
+module.exports={verifyLatchfordArrival,validateSettlement,validateLocalSave,validateReentry,createStationaryObserver,validateRestingSave,precisePulse,joystickCoordinates};
