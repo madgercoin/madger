@@ -1,0 +1,157 @@
+{
+  "sourceReportSha256": "bef269f87c60ddb8a60f5fabb57c428f082fd05007129620f2bc73e4a40fb062",
+  "failure": "AssertionError [ERR_ASSERTION]: Actual completed draw is stale\n    at validateWay02Observation (/home/runner/work/madger/madger/mobile/scripts/way02-journey-browser.cjs:53:2)\n    at phase (/home/runner/work/madger/madger/mobile/scripts/way02-journey-browser.cjs:175:304)\n    at async verifyWay02Journey (/home/runner/work/madger/madger/mobile/scripts/way02-journey-browser.cjs:206:20)\n    at async /home/runner/work/madger/madger/mobile/scripts/world-journey-browser-smoke.cjs:235:4",
+  "pausedBefore": {
+    "at": 268060.4,
+    "receivedAt": 579645.927843,
+    "roundTripMs": 4.161592000047676,
+    "documentAt": 1796799008912.4,
+    "runId": "expedition-1796799237573-399975986",
+    "mode": "paused",
+    "hud": {
+      "distance": 383,
+      "lane": -1,
+      "action": "running",
+      "route": "main",
+      "score": 1150
+    },
+    "focused": true,
+    "hidden": false,
+    "draw": {
+      "at": 1796799276885,
+      "runId": "expedition-1796799237573-399975986",
+      "mode": "paused",
+      "distance_m": 383,
+      "lane": -1,
+      "action": "running",
+      "route": "main",
+      "score": 1150,
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "transitProgress": {
+        "distance": 383.5200018267857,
+        "x": -2.1499999999999972,
+        "y": 0,
+        "time": 36.80833333333189,
+        "coins": 14,
+        "gems": 0,
+        "hp": 3,
+        "lives": 0,
+        "shields": 0,
+        "keys": 0,
+        "usedCount": 34,
+        "used": [
+          20000,
+          20001,
+          20002,
+          20003,
+          20004,
+          20005,
+          20006,
+          20007,
+          20008,
+          20011,
+          20012,
+          20009,
+          20010,
+          20013,
+          20015,
+          20016,
+          20014,
+          20017,
+          20020,
+          20021,
+          20018,
+          20019,
+          20022,
+          20023,
+          20092,
+          20026,
+          20027,
+          20025,
+          20024,
+          20028,
+          20030,
+          20031,
+          20029,
+          20032
+        ],
+        "heroShards": {
+          "snow": 0,
+          "gorilla": 0,
+          "bot": 0
+        }
+      },
+      "jumpAt": 34.558333333332016,
+      "hint": "HIGH ROUTE \u00b7 FOLLOW THE OPEN LANE \u00b7 GOLD GLINTS REWARD A JUMP",
+      "frameAt": 267972.69999999995,
+      "renderedFrames": 477,
+      "contextGeneration": 5
+    },
+    "drawAgePlusTransportMs": 91.86159200011753
+  },
+  "restoredLastObservation": {
+    "at": 4567.099999999977,
+    "receivedAt": 584324.371876,
+    "roundTripMs": 2.3463869999395683,
+    "documentAt": 1796799277085.6,
+    "runId": "expedition-1796799237573-399975986",
+    "mode": "paused",
+    "hud": {
+      "distance": 383,
+      "lane": -1,
+      "action": "running",
+      "route": "main",
+      "score": 1150
+    },
+    "hint": "",
+    "draw": {
+      "runId": "expedition-1796799237573-399975986",
+      "mode": "paused",
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "frameAt": 2290.5999999999767,
+      "renderedFrames": 1,
+      "contextGeneration": 1,
+      "distance_m": 383,
+      "action": "running",
+      "lane": -1,
+      "score": 1150
+    },
+    "focused": true,
+    "hidden": false,
+    "graphics": {
+      "route": "main",
+      "biome": "river",
+      "drawCalls": 45,
+      "triangles": 65682,
+      "scanCpuMs": 0.1,
+      "webglSubmitMs": 1.8,
+      "resolutionScale": 0.5184
+    },
+    "renderInfo": {
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "route": "main",
+      "biome": "river",
+      "terrainMaterial": "causeway-stone",
+      "madgerRig": "authored-3d",
+      "causeway": {
+        "surfaceRects": 420,
+        "pavementTriangles": 840,
+        "stagedReedbankHouses": 0,
+        "riverTriangles": 2128,
+        "instances": 336
+      }
+    }
+  },
+  "restoredDrawAgePlusTransportMs": 2278.8463869999396,
+  "freshnessLimitMs": 2000,
+  "scope": "Original retained failure is a brief observation: restored exact transitProgress and saved checkpoint digest were not serialized because phase validation failed first. No missing values have been reconstructed."
+}

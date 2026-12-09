@@ -198,11 +198,13 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
    if(!result.reload&&riverCaptured&&current.hud.distance>=350&&current.hud.distance<800&&current.hud.action==='running'&&current.draw.action==='running'&&!parseRoadCue(current.hint)){
     validateWay02Observation(current,runId,{hostNow:performance.now()});result.reload={status:'FAIL',pauseInput:{label:'Pause expedition',attempt:1,before:brief(current)}};record();await click('Pause expedition');
     const paused=await phase('paused'),saved=validatePausedSave(paused,await save(),baseline);result.reload.before={observation:paused,saved};record();
-    await shot('19-way02-paused-recovery');await remove();await page.reload({waitUntil:'networkidle',timeout:90000});await page.getByText('Your run is safe.',{exact:true}).waitFor({timeout:90000});
-    // Startup may load the authored world after the paused dialog appears.
-    // Its first real draw gets the existing startup budget; once available,
-    // the independent two-second completed-draw freshness gate still applies.
-    await page.waitForFunction(id=>{const d=window.madgerRenderedExpedition;return d?.runId===id&&d.mode==='paused'&&window.madgerActiveRenderer==='pbr';},runId,{timeout:90000});await install();
+    await shot('19-way02-paused-recovery');await remove();await page.reload({waitUntil:'domcontentloaded',timeout:90000});await install();
+    // Paused geometry intentionally draws once. Attach read-only observers
+    // before that draw instead of waiting for unrelated network quiescence
+    // and then installing them after it. Keep the original startup limits
+    // and require the actual completed draw to be fresh within two seconds.
+    await page.getByText('Your run is safe.',{exact:true}).waitFor({timeout:90000});
+    await page.waitForFunction(id=>{const d=window.madgerRenderedExpedition;return d?.runId===id&&d.mode==='paused'&&window.madgerActiveRenderer==='pbr';},runId,{timeout:90000});
     const restored=await phase('paused'),restoredSave=await save();result.reload.after={observation:restored,saved:restoredSave};validateColdRestore(result.reload.before,result.reload.after,baseline);result.reload.status='PASS';record();await shot('20-way02-cold-restored');
     result.reload.resumeInput={label:'Resume expedition',attempt:1};await page.getByRole('button',{name:'Resume expedition',exact:true}).last().click({timeout:10000});const resumed=await phase('running');
     assert(resumed.hud.distance>=restored.hud.distance,'Resume moved backwards');result.reload.resumed=brief(resumed);planner=createRoadPlanner();lastLogged=-Infinity;

@@ -3,6 +3,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path');
 const W=require('./way02-journey-browser.cjs');
 const departureRace=require('./fixtures/way02-departure-ui-race.json');
+const pausedReloadRace=require('./fixtures/ci246-way02-paused-reload.json');
 const clone=value=>structuredClone(value),board=()=>({...W.BOARD});
 const progress=()=>({distance:410.25,x:-2.15,y:0,time:34.75,coins:5,gems:2,hp:2,lives:0,shields:0,keys:0,usedCount:3,used:[20001,20004,20012],heroShards:{snow:1,gorilla:0,bot:0}});
 const baseline=()=>({checkpoint:null,checkpointSha256:null,journey:null,world:{at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2},
@@ -140,4 +141,49 @@ test('the opt-in driver retains original scopes and proof order before it can re
  const original=source.indexOf("'No visible road hazard input was actually exercised'"),helper=source.indexOf('await verifyWay02Journey('),gate=source.indexOf("assert.equal(report.way02?.status,'PASS'"),pass=source.indexOf("report.status='PASS'");
  assert(original>0&&helper>original&&gate>helper&&pass>gate,'Optional continuation bypassed original or supplemental required proofs');
  assert(source.includes('journeyDeadline=journeyBegan+180000'),'Original WAY-01 deadline changed');
+});
+
+/** Execute the production reload sequence with a one-shot paused draw. Only
+ * the recorded draw/sampling/RPC times are CI evidence. DOM/dialog scheduling
+ * here is a synthetic startup model, not a reconstruction of unlogged timings.
+ */
+async function exercisePausedReload({lateReadyMs=0}={}){
+ const vm=require('node:vm'),ts=require('typescript');
+ const source=fs.readFileSync(path.join(__dirname,'way02-journey-browser.cjs'),'utf8'),parsed=ts.createSourceFile('helper.cjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
+ let statements;
+ const visit=node=>{if(ts.isBlock(node)&&node.statements.some(s=>ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>d.name.getText(parsed)==='restored'))){
+  const rows=[...node.statements],start=rows.findIndex(s=>s.getText(parsed).includes('await page.reload(')),end=rows.findIndex(s=>ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>d.name.getText(parsed)==='restored'));
+  assert(start>=0&&end>start);statements=rows.slice(start,end+1).map(s=>s.getText(parsed)).join('\n');
+ }ts.forEachChild(node,visit);};visit(parsed);assert(statements,'Missing actual cold-reload sequence');
+ const trace=pausedReloadRace.restoredLastObservation,drawAt=trace.draw.frameAt,events=[];
+ let now=0,installedAt=null,draw=null;
+ const env={runId:'fresh-way02',window:{},page:{
+  async reload(options){assert.equal(options.timeout,90000);events.push('reload:'+options.waitUntil);
+   // An unrelated network tail may outlast the sole completed paused draw.
+   now=options.waitUntil==='networkidle'?trace.at:100;
+   assert(['networkidle','domcontentloaded'].includes(options.waitUntil));
+  },
+  getByText(text,options){assert.equal(text,'Your run is safe.');assert.equal(options.exact,true);return {async waitFor(options){assert.equal(options.timeout,90000);events.push('dialog');now=Math.max(now,drawAt-200);}};},
+  async waitForFunction(predicate,id,options){assert.equal(id,'fresh-way02');assert.equal(options.timeout,90000);events.push('draw-ready');now=Math.max(now,drawAt)+lateReadyMs;
+   draw=Object.freeze({...observation('paused').draw,frameAt:drawAt,renderedFrames:1,contextGeneration:1});env.window.madgerRenderedExpedition=draw;env.window.madgerActiveRenderer='pbr';assert.equal(predicate(id),true);
+  },
+ },async install(){events.push('install');installedAt=now;},
+ async phase(expected){assert.equal(expected,'paused');events.push('phase');assert.notEqual(installedAt,null);
+  const o={...observation('paused'),at:now,hudAt:now,drawAt:now,receivedAt:trace.receivedAt,roundTripMs:trace.roundTripMs,documentAt:trace.documentAt,draw};
+  // The same production validator must reject stale one-shot evidence.
+  W.validateWay02Observation(o,'fresh-way02',{phase:'paused'});return o;
+ },async save(){events.push('save');return pausedSave();}};
+ const outcome=await vm.runInNewContext('(async()=>{'+statements+';return {restored,restoredSave};})()',env);
+ return {events,installedAt,drawAt,...outcome};
+}
+test('cold reload observes the one-shot paused draw before an unrelated network tail can age it out',async()=>{
+ const result=await exercisePausedReload();assert(result.installedAt<result.drawAt,'Read-only observers must be ready before the sole draw');
+ assert.deepEqual(result.events,['reload:domcontentloaded','install','dialog','draw-ready','phase','save']);
+ assert.equal(result.restored.draw.frameAt,pausedReloadRace.restoredLastObservation.draw.frameAt,'Observation must not refresh the production timestamp');
+ assert.equal(result.restored.draw.renderedFrames,1,'A forced replacement draw cannot substitute for prompt observation');
+ assert.equal(pausedReloadRace.restoredDrawAgePlusTransportMs,pausedReloadRace.restoredLastObservation.at-pausedReloadRace.restoredLastObservation.draw.frameAt+pausedReloadRace.restoredLastObservation.roundTripMs);
+ assert(pausedReloadRace.restoredDrawAgePlusTransportMs>2000);
+});
+test('prompt observer setup still rejects a completed paused draw that actually becomes stale',async()=>{
+ await assert.rejects(exercisePausedReload({lateReadyMs:2001}),/Actual completed draw is stale/);
 });
