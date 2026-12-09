@@ -6,8 +6,8 @@ import * as T from './vendor/build/three.module.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure } from './hub-layout.mjs';
-const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure } from './hub-layout.mjs';
+const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
 const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssText=style;if(text)e.textContent=text;return e;};
@@ -165,15 +165,17 @@ function resident(scene,station,index,m){
  const marker=new T.Mesh(new T.OctahedronGeometry(.24,0),m.lantern);marker.position.y=2.25;group.add(marker);
  return {arm,marker,index};
 }
-function drawMap(canvas,state,stage){
+function drawMap(canvas,state,stage,terraceErrand){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-18)/600,(h-12)/440),p=(x,n)=>[w/2+x*k,h/2-n*k];
  g.fillStyle='#102b26';g.fillRect(0,0,w,h);g.strokeStyle='#436b5c';g.beginPath();g.ellipse(w/2,h/2,300*k,220*k,0,0,Math.PI*2);g.stroke();
  g.strokeStyle='#477fa0';g.lineWidth=2;g.beginPath();CANON.water.forEach(([x,n],i)=>{if(i)g.lineTo(...p(x,n));else g.moveTo(...p(x,n));});g.stroke();
  g.strokeStyle='#b69b62';g.lineWidth=1;for(const r of CANON.routes){const a=CANON.nodes[r.a],b=CANON.nodes[r.b];g.beginPath();g.moveTo(...p(a[0],a[1]));g.lineTo(...p(b[0],b[1]));g.stroke();}
  for(const st of STATIONS){g.fillStyle=st.id===objectiveFor(stage)?GOLD:MINT;g.beginPath();g.arc(...p(st.at[0],st.at[1]),st.id===objectiveFor(stage)?4:2,0,Math.PI*2);g.fill();}
+ const optional=STATIONS.find(st=>st.id===terraceObjectiveFor(terraceErrand).station);
+ if(optional){g.strokeStyle=BLUE;g.lineWidth=2;g.beginPath();g.arc(...p(optional.at[0],optional.at[1]),6,0,Math.PI*2);g.stroke();}
  g.fillStyle='#fff3c3';g.strokeStyle='#14291d';g.beginPath();g.arc(...p(state.x,state.n),5,0,Math.PI*2);g.fill();g.stroke();g.fillStyle=CREAM;g.font='bold 15px system-ui';g.fillText('N ↑',5,17);
 }
-function refreshHubHud(view,state,stage,lastMap){
+function refreshHubHud(view,state,stage,lastMap,terraceErrand=0){
  const {interact,location,minimap}=view;
  const st=nearestStation(state),goal=STATIONS.find(s=>s.id===objectiveFor(stage));
  const disabled=!st,opacity=st?'1':'0.45',label=st?'TALK / USE':'INTERACT';
@@ -188,9 +190,9 @@ function refreshHubHud(view,state,stage,lastMap){
  // accumulate until it crosses half a backing-store pixel. Quest changes
  // and canvas resizing always invalidate the map.
  const w=minimap.width,h=minimap.height,k=Math.min((w-18)/600,(h-12)/440);
- if(!lastMap||lastMap.stage!==stage||lastMap.w!==w||lastMap.h!==h||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)*k>=.5){
-  drawMap(minimap,state,stage);
-  return {x:state.x,n:state.n,stage,w,h};
+ if(!lastMap||lastMap.stage!==stage||lastMap.terraceErrand!==terraceErrand||lastMap.w!==w||lastMap.h!==h||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)*k>=.5){
+  drawMap(minimap,state,stage,terraceErrand);
+  return {x:state.x,n:state.n,stage,terraceErrand,w,h};
  }
  return lastMap;
 }
@@ -205,7 +207,7 @@ export async function mountBurrowHub(host,options,signal){
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
  const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);let nativeHubAt=-Infinity;
- let stage=options.progress?.stage??0,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},joyId=null,dragId=null,dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=pos(state),uiAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
+ let stage=options.progress?.stage??0,terraceErrand=options.progress?.terraceErrand??0,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},joyId=null,dragId=null,dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=pos(state),uiAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
  const audio={step:null,pickup:null,ambience:null};
  if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.26;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.36;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.15;audio.ambience.loop=true;}
  const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
@@ -244,12 +246,14 @@ export async function mountBurrowHub(host,options,signal){
  }
  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Hub loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.62;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_HUB_HDR_FALLBACK',String(e));}
  hero=new MadgerHero(scene,()=>0,null,()=>0);
- const header=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;gap:8px;justify-content:space-between;align-items:flex-start;pointer-events:none;');
- const title=el('div','max-width:calc(100% - 142px);padding:9px 11px;border:1px solid #748b72;border-radius:11px;background:#0c261deb;box-shadow:0 3px 14px #0005;');
+ const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;');
+ const header=el('div','display:flex;gap:8px;justify-content:space-between;align-items:flex-start;');
+ const title=el('div','flex:1;min-width:0;padding:9px 11px;border:1px solid #748b72;border-radius:11px;background:#0c261deb;box-shadow:0 3px 14px #0005;');
  const quest=el('div','font-size:14px;line-height:1.35;font-weight:800;margin-top:3px;',objectives[stage]),location=el('div','font-size:11px;color:'+MINT+';margin-top:4px;','Public surface');
- title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,location);
- const minimap=el('canvas','width:130px;height:100px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');header.append(title,minimap);root.append(header);
- const msg=el('div','position:absolute;top:128px;left:12px;right:12px;max-width:510px;padding:9px 12px;margin:auto;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;pointer-events:none;','Drag the control to walk. Drag the scene to orbit the camera. Approach a resident to interact.');msg.setAttribute('role','status');root.append(msg);
+ const errand=el('div','font-size:11px;line-height:1.35;font-weight:650;color:'+BLUE+';margin-top:5px;',terraceObjectiveFor(terraceErrand).text);errand.setAttribute('aria-label','Optional quest');errand.dataset.stage=String(terraceErrand);
+ title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,errand,location);
+ const minimap=el('canvas','flex:none;width:130px;height:100px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');header.append(title,minimap);top.append(header);root.append(top);
+ const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Drag the control to walk. Drag the scene to orbit the camera. Gold marks your main objective; blue marks optional work. Approach a resident to interact.');msg.setAttribute('role','status');top.append(msg);
  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#0c221f9e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');
  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#b9cb9d,#607a57);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
  const actions=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:132px;pointer-events:none;');
@@ -259,7 +263,7 @@ export async function mountBurrowHub(host,options,signal){
  // Keep action buttons on their normal click/keyboard path, including disabled state.
  for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
  root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;','WASD / arrows · E interact · Shift sprint'));
- const doInteract=()=>{const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;msg.textContent=reply.message;quest.textContent=objectives[stage]??objectives[3];play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
+ const doInteract=()=>{const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
  const clearJoy=()=>{joyId=null;joy={x:0,n:0};knob.style.transform='';};
  listen(joystick,'pointerdown',e=>{if(joyId!==null)return;joyId=e.pointerId;joystick.setPointerCapture(joyId);updateJoy(e);wake();});
@@ -308,14 +312,14 @@ export async function mountBurrowHub(host,options,signal){
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
   renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
-  if(now-uiAt>150){uiAt=now;lastMap=refreshHubHud(hud,state,stage,lastMap);}
+  if(now-uiAt>150){uiAt=now;lastMap=refreshHubHud(hud,state,stage,lastMap,terraceErrand);}
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
-  window.madgerHubDiagnostics={position:pos(state),heading:state.heading,velocity:[state.vx,state.vn],distance:state.distance,stage,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameAt:performance.now(),frameMs:raw,simulationSeconds:dt,input:[ix,yn],pixelRatio:renderer.getPixelRatio(),landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+  window.madgerHubDiagnostics={position:pos(state),heading:state.heading,velocity:[state.vx,state.vn],distance:state.distance,stage,terraceErrand,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameAt:performance.now(),frameMs:raw,simulationSeconds:dt,input:[ix,yn],pixelRatio:renderer.getPixelRatio(),landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
   // Native QA observes the same completed draw through the existing console
   // bridge. It receives snapshots only; no commands or state setters exist.
   if(window.MadgerNative&&now-nativeHubAt>=(moving||Math.hypot(ix,yn)>.01?120:500)){
    nativeHubAt=now;
-   const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+   const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
    console.info('MADGER_OFFLINE_HUB_FRAME',JSON.stringify({observedAt:Date.now(),rendered:{at:renderedAt,...snapshot},current:snapshot}));
   }
   if(now-saveAt>10000){saveAt=now;save();}

@@ -266,16 +266,17 @@ export function travelSeed(seed:number,id:RouteId):number {
 export type HubPosition=[number,number,number];
 export const HUB_STATIONS=['market','workshop','records','training','care','tables','garden','store','makers','arrival','gate'] as const;
 export type HubStation=typeof HUB_STATIONS[number];
-export type HubProgress={position:HubPosition;stage:0|1|2|3;visited:HubStation[]};
-export type HubReply={message:string;stage:HubProgress['stage'];open?:'map'|'shop'};
+export type HubProgress={position:HubPosition;stage:0|1|2|3;terraceErrand:0|1|2|3;visited:HubStation[]};
+export type HubReply={message:string;stage:HubProgress['stage'];terraceErrand?:HubProgress['terraceErrand'];open?:'map'|'shop'};
 export function normalizeHub(input:unknown):HubProgress {
  const p=input&&typeof input==='object'?input as Partial<HubProgress>:{};
  const v=p.position;
  const position:HubPosition=Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&Math.abs(v[0])<=293&&Math.abs(v[1])<=220&&v[2]>=0&&v[2]<=18
   ?[v[0],v[1],v[2]]:[0,-9,0];
  const stage=([0,1,2,3].includes(p.stage??-1)?p.stage:0) as HubProgress['stage'];
+ const terraceErrand=([0,1,2,3].includes(p.terraceErrand??-1)?p.terraceErrand:0) as HubProgress['terraceErrand'];
  const visited=[...new Set(Array.isArray(p.visited)?p.visited.filter((s):s is HubStation=>(HUB_STATIONS as readonly unknown[]).includes(s)):[])];
- return {position,stage,visited};
+ return {position,stage,terraceErrand,visited};
 }
 // Deliberately explicit proximity checks for local quest interactions. They
 // mirror the fixed, public station anchors in the hub layout.
@@ -286,7 +287,7 @@ function nearHubStation(station:HubStation,position:HubPosition):boolean {
 }
 export function hubInteraction(profile:ExpeditionProfile,station:HubStation,position:HubPosition):{profile:ExpeditionProfile;reply:HubReply}{
  const world=profile.world??freshWorld(),hub=normalizeHub(world.hub);
- const deny=(message:string)=>({profile,reply:{message,stage:hub.stage}});
+ const deny=(message:string)=>({profile,reply:{message,stage:hub.stage,terraceErrand:hub.terraceErrand}});
  if(world.at!=='burrow'||world.journey||profile.checkpoint||!HUB_STATIONS.includes(station))return deny('Finish the current journey first.');
  if(!nearHubStation(station,position))return deny('Move closer to interact.');
  const next=normalizeHub({...hub,position,visited:[...hub.visited,station]});
@@ -303,13 +304,20 @@ export function hubInteraction(profile:ExpeditionProfile,station:HubStation,posi
    if(next.stage===2){next.stage=3;reward=18;message='SUPPLY RUN COMPLETE. Earned 18 gameplay coins. The East Gate is your next objective.';}
    else message='Records House compares physical receipts and local records.';break;
   case 'training':message='Practice route timing in Expedition. Steer early, leap onto raised trails, and burrow only through open soil.';break;
-  case 'care':message='The Care House serves travelers and neighbors. Rest before a difficult route.';break;
+  case 'care':
+   if(next.terraceErrand===0){next.terraceErrand=1;message='TERRACE PROVISIONS: Collect the prepared bundle from the Garden Terraces, then bring it here. Follow the blue optional objective across the north footbridge and up the public terrace path.';}
+   else if(next.terraceErrand===1)message='The garden bundle is waiting on the middle terrace, 12 m above the Sunwell. Stay on the public paths; the spring inspection is closed.';
+   else if(next.terraceErrand===2){next.terraceErrand=3;reward=12;message='TERRACE PROVISIONS COMPLETE. The Care House has its supplies. Earned 12 gameplay coins.';}
+   else message='Your terrace delivery is recorded. Thank you for helping our travelers and neighbors.';break;
   case 'tables':message='The Common House shares meals with visitors.';break;
-  case 'garden':message='The north terraces supply the market; stay on marked paths and protect the planted beds.';break;
+  case 'garden':
+   if(next.terraceErrand===1){next.terraceErrand=2;message='BUNDLE COLLECTED. Bring the terrace provisions to the Care House. The supplies will stay with you if you leave and return.';}
+   else if(next.terraceErrand===2)message='You already have the prepared bundle. Return it to the Care House.';
+   else message='The north terraces supply the market; stay on marked paths and protect the planted beds.'+(next.terraceErrand===0?' The Care House has an optional delivery request.':' Your Care House delivery is complete.');break;
   case 'store':message='Supplies and earned coins support travel. Equipment upgrades are available at the workshop.';break;
   case 'makers':message='The archive preserves discoveries and credited work.';break;
   case 'arrival':message='The east vestibule is ahead. Only the public gate leads to the regional journeys.';break;
   case 'gate':message='Choose a registered journey. The closed gate does not create an uncharted path.';open='map';break;
  }
- return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,hub:next}},reply:{message,stage:next.stage,...(open?{open}:{})}};
+ return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,hub:next}},reply:{message,stage:next.stage,terraceErrand:next.terraceErrand,...(open?{open}:{})}};
 }

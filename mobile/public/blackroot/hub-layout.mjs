@@ -878,6 +878,16 @@ export function nearestStation(s,radius=7){
 }
 export const objectiveFor=stage=>['market','workshop','records'][stage]??'gate';
 
+// Optional local gameplay uses the established public approaches; it neither
+// changes the measured settlement nor adds a prerequisite to world travel.
+export const TERRACE_ERRAND=Object.freeze([
+ Object.freeze({station:'care',text:'Optional work: visit the Care House'}),
+ Object.freeze({station:'garden',text:'Terrace provisions: collect the garden bundle (+12 m)'}),
+ Object.freeze({station:'care',text:'Terrace provisions: return the bundle to the Care House'}),
+ Object.freeze({station:null,text:'Terrace provisions complete · 12 coins earned'}),
+]);
+export const terraceObjectiveFor=stage=>TERRACE_ERRAND[stage]??TERRACE_ERRAND[0];
+
 // A sustained very slow renderer must not wait for twelve expensive frames
 // before lowering its raster budget. A lone hitch is not sustained pressure.
 export function hubRenderPressure(samples,rawMs){

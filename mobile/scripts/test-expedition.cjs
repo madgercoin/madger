@@ -178,3 +178,61 @@ test('Burrow departures require current gate interaction, not just a saved visit
  const next=G.freshOvergrownExpedition(43,'gate-retry');G.begin(next);
  assert.equal(store.depart(next,'WAY-05'),false);store.dispose();
 });
+
+test('old hub saves gain an unstarted optional errand without changing their main quest or visits',()=>{
+ const old={position:[62,28,0],stage:3,visited:['market','workshop','records']};
+ const migrated=P.normalizeHub(old);
+ assert.equal(migrated.terraceErrand,0);assert.equal(migrated.stage,3);
+ assert.deepEqual(migrated.position,old.position);assert.deepEqual(migrated.visited,old.visited);
+ for(const invalid of [-1,4,1.5,'2',null,{},Infinity])assert.equal(P.normalizeHub({...old,terraceErrand:invalid}).terraceErrand,0);
+});
+
+test('optional terrace provisions require accepted work and the correct elevation, survive reload, and reward once',async()=>{
+ let raw=null;const storage={getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;}};
+ let store=P.createExpeditionStore(storage);await store.init();
+ const use=async(station,position)=>{const reply=store.interactHub(station,position);await store.flush();return reply;};
+ assert.equal((await use('garden',[0,135,12])).terraceErrand,0,'A garden visit before acceptance is not a pickup');
+ assert.equal((await use('care',[-86,-56,0])).terraceErrand,1);
+ assert.equal((await use('care',[-86,-56,0])).terraceErrand,1,'The return requires the actual bundle');
+ assert.equal((await use('garden',[0,135,0])).terraceErrand,1,'A lower path cannot reach the terrace resident');
+ assert.equal((await use('garden',[8,135,12])).terraceErrand,1,'Proximity is still required at the correct elevation');
+ assert.equal((await use('garden',[0,135,12])).terraceErrand,2);
+ assert.equal(JSON.parse(raw).coins,0);assert.equal(JSON.parse(raw).world.hub.stage,0);
+ store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ assert.deepEqual(store.getSnapshot().profile.world.hub.position,[0,135,12]);
+ assert.equal(store.getSnapshot().profile.world.hub.terraceErrand,2);
+ assert.equal((await use('garden',[0,135,12])).terraceErrand,2);
+ assert.equal((await use('care',[-86,-56,0])).terraceErrand,3);
+ assert.equal(JSON.parse(raw).coins,12);
+ await use('care',[-86,-56,0]);assert.equal(JSON.parse(raw).coins,12);
+ await use('market',[10,0,0]);await use('workshop',[-163,18,0]);await use('records',[62,28,0]);
+ assert.equal(JSON.parse(raw).world.hub.stage,3);assert.equal(JSON.parse(raw).world.hub.terraceErrand,3);
+ assert.equal(JSON.parse(raw).coins,30,'Both independent one-time rewards remain available');
+ assert.equal(await store.buy('armor'),true);assert.equal(JSON.parse(raw).coins,12,'The earned reward remains usable by the established workshop');
+ store.dispose();
+});
+
+test('a failed optional delivery save cannot double-pay and retries the completed transaction',async()=>{
+ let raw=JSON.stringify({...P.emptyExpeditionProfile(),world:{...P.freshWorld(),hub:{position:[-86,-56,0],stage:1,terraceErrand:2,visited:['care','garden']}}}),fail=true;
+ const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{if(fail)throw Error('device storage unavailable');raw=value;}});
+ await store.init();
+ assert.equal(store.interactHub('care',[-86,-56,0]).terraceErrand,3);
+ store.interactHub('care',[-86,-56,0]);await store.flush();
+ assert.equal(store.getSnapshot().profile.coins,12);assert(store.getSnapshot().error);
+ assert.equal(JSON.parse(raw).world.hub.terraceErrand,2,'Failed persistence does not claim durable completion');
+ store.interactHub('care',[-86,-56,0]);assert.equal(store.getSnapshot().profile.coins,12);
+ fail=false;await store.retry();
+ assert.equal(JSON.parse(raw).world.hub.terraceErrand,3);assert.equal(JSON.parse(raw).coins,12);
+ store.interactHub('care',[-86,-56,0]);await store.flush();assert.equal(JSON.parse(raw).coins,12);
+ store.dispose();
+});
+
+test('optional settlement work cannot run during transit or in another canonical location',()=>{
+ const base={...P.emptyExpeditionProfile(),world:{...P.freshWorld(),hub:{position:[-86,-56,0],stage:0,terraceErrand:2,visited:['care','garden']}}};
+ const elsewhere={...base,world:{...base.world,at:'latchford'}};
+ assert.equal(P.hubInteraction(elsewhere,'care',[-86,-56,0]).profile,elsewhere);
+ const pending={...base,world:P.beginJourney(base.world,'WAY-01','trip')};
+ assert.equal(P.hubInteraction(pending,'care',[-86,-56,0]).profile,pending);
+ const checkpoint={...base,checkpoint:running()};
+ assert.equal(P.hubInteraction(checkpoint,'care',[-86,-56,0]).profile,checkpoint);
+});

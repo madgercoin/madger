@@ -28,6 +28,8 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+      - name: Check cross-platform APK inspection tools
+        run: python3 -m unittest discover -s scripts -p 'test_android_build_tools.py' -v
       - run: npm ci
       - run: npm run release:check
       - run: npx expo-doctor
@@ -146,6 +148,11 @@ jobs:
               tail -n 60 expedition-evidence/openways-hub/input-protocol.log
               exit "$madger_hub_exit"
             }
+      - name: Complete optional terrace provisions through real movement and saved reentry
+        run: node scripts/openways-hub-browser-smoke.cjs
+        env:
+          MADGER_HUB_TERRACE_QUEST: '1'
+          MADGER_HUB_EVIDENCE_DIR: expedition-evidence/terrace-provisions
       - name: Retain all screenshots and route performance diagnostics
         if: always()
         uses: actions/upload-artifact@v4
@@ -158,6 +165,7 @@ jobs:
             mobile/expedition-evidence/biome-browser/
             mobile/expedition-evidence/secret-chambers/
             mobile/expedition-evidence/openways-hub/
+            mobile/expedition-evidence/terrace-provisions/
           retention-days: 14
           if-no-files-found: warn
       - name: Retain actual hero model review images

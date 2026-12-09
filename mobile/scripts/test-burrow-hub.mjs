@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure} from '../public/blackroot/hub-layout.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -41,6 +41,29 @@ test('stations are public-reachable and only nearby, matching elevations can int
  for(const st of STATIONS){assert.notEqual(groundAt(...st.at),null,st.id);assert.equal(nearestStation(spawnAt(st.at))?.id,st.id);}
  assert.equal(nearestStation(spawnAt([132,0,0])),null);
  assert.deepEqual([0,1,2,3].map(objectiveFor),['market','workshop','records','gate']);
+});
+test('optional provision objectives use the existing Care House and elevated garden approach',()=>{
+ assert.deepEqual([0,1,2,3].map(stage=>terraceObjectiveFor(stage).station),['care','garden','care',null]);
+ const garden=STATIONS.find(station=>station.id===terraceObjectiveFor(1).station);
+ assert.deepEqual(garden.at,[0,135,12]);assert.equal(groundAt(...garden.at),12);
+ assert.equal(nearestStation({x:0,n:135,h:0}),null,'The ground below cannot reach the upper garden');
+ assert.equal(terraceObjectiveFor(99),terraceObjectiveFor(0));
+ assert.deepEqual([0,1,2,3].map(objectiveFor),['market','workshop','records','gate'],'Optional guidance must not replace the main objective');
+});
+test('the provision route is traversable continuously across the north bridge and terrace elevations',()=>{
+ const state=spawnAt(SPAWN),targets=[[-5,-58],[-86,-56],[-5,-58],[0,-9],[-10,-9],[-10,10],[0,10],[0,55],[0,62],[0,80],[0,105],[0,135],[0,105],[0,80],[0,62],[0,55],[0,10],[-10,10],[-10,-9],[0,-9],[-5,-58],[-86,-56]];
+ let visitedTerrace=false;
+ for(const target of targets){
+  let reached=false;
+  for(let frame=0;frame<12000;frame++){
+   const dx=target[0]-state.x,dn=target[1]-state.n,d=Math.hypot(dx,dn),strength=d<.15?0:Math.min(1,d*.2);
+   stepHub(state,{x:d?dx/d*strength:0,n:d?dn/d*strength:0,sprint:true},1/60);
+   if(d<.2&&Math.hypot(state.vx,state.vn)<.1){reached=true;break;}
+  }
+  assert(reached,'Public path could not reach '+target);
+  if(target[1]===135){assert.equal(state.h,12);assert.equal(nearestStation(state)?.id,'garden');visitedTerrace=true;}
+ }
+ assert(visitedTerrace);assert.equal(state.h,0);assert.equal(nearestStation(state)?.id,'care');
 });
 test('fixed substeps make the same input consistent on different displays',()=>{
  const a=spawnAt(SPAWN),b=spawnAt(SPAWN);

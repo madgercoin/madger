@@ -5,7 +5,8 @@ const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
 const {verifyHubActionInput}=require('./hub-action-input.cjs');
 const {boundedDiagnostic,observeHubInput}=require('./hub-input-observation.cjs');
 const dist=path.resolve(__dirname,'../dist'),out=path.resolve(process.env.MADGER_HUB_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/openways-hub'));
-const software=process.env.MADGER_SOFTWARE_GL==='1',probe=process.env.MADGER_HUB_CONTROLLER_PROBE==='1';
+const software=process.env.MADGER_SOFTWARE_GL==='1',probe=process.env.MADGER_HUB_CONTROLLER_PROBE==='1',terraceQuest=process.env.MADGER_HUB_TERRACE_QUEST==='1';
+assert(!(probe&&terraceQuest),'Select either the controller probe or the terrace quest playthrough');
 const cpuRate=Number(process.env.MADGER_HUB_CPU_THROTTLE||1);
 assert(Number.isFinite(cpuRate)&&cpuRate>=1&&cpuRate<=20,'CPU throttle must be between 1 and 20');
 fs.mkdirSync(out,{recursive:true});
@@ -21,7 +22,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});
   page=await context.newPage();page.on('pageerror',e=>report.errors.push(String(e)));page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.badRequests.push({url:r.url(),status:r.status()});});
   if(cpuRate>1){const session=await context.newCDPSession(page);await session.send('Emulation.setCPUThrottlingRate',{rate:cpuRate});}
-  report.controller={software,cpuRate,probe};
+  report.controller={software,cpuRate,probe,terraceQuest};
   const shot=name=>page.screenshot({path:path.join(out,name+'.png')});
   const click=(name,timeout=90000)=>page.getByRole('button',{name,exact:true}).click({timeout});
   const diag=()=>page.evaluate(()=>window.madgerHubDiagnostics);
@@ -94,6 +95,52 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   if(probe){
    await walk([10,-9]);assert.deepEqual(report.errors,[]);assert.deepEqual(report.badRequests,[]);
    report.activeTarget=null;report.status='CONTROLLER_PROBE_PASS';record();console.log('OPENWAYS_CONTROLLER_PROBE_PASS',JSON.stringify(report));return;
+  }
+  if(terraceQuest){
+   const optional=page.getByLabel('Optional quest',{exact:true});
+   const expectErrand=async(value)=>{
+    await page.waitForFunction(value=>window.madgerHubDiagnostics?.terraceErrand===value,value,{timeout:10000});
+    assert.equal(await optional.getAttribute('data-stage'),String(value));
+    assert.equal((await diag()).stage,1,'Optional work must not advance or replace the market supply quest');
+   };
+   const checkQuestLayout=async()=>{
+    const bounds=await page.evaluate(()=>{
+     const rect=selector=>{const r=document.querySelector(selector)?.getBoundingClientRect();return r?{x:r.x,y:r.y,width:r.width,height:r.height}:null;};
+     return {width:innerWidth,height:innerHeight,quest:rect('[aria-label="Optional quest"]'),message:rect('[role="status"]'),joystick:rect('[aria-label="360 degree movement joystick"]'),interact:rect('button[aria-label^="Interact with"]')};
+    });
+    for(const name of ['quest','message','joystick','interact']){const r=bounds[name];assert(r&&r.width>0&&r.height>0,'Missing visible '+name);assert(r.x>=0&&r.y>=0&&r.x+r.width<=bounds.width&&r.y+r.height<=bounds.height,name+' outside viewport');}
+    assert(bounds.quest.y+bounds.quest.height<=bounds.message.y,'Quest and dialogue overlap');
+    assert(bounds.message.y+bounds.message.height<Math.min(bounds.joystick.y,bounds.interact.y),'Dialogue covers the movement or interaction controls');
+    (report.questLayouts??=[]).push({stage:(await diag()).terraceErrand,...bounds});record();
+   };
+   await walkAll([[10,-9],[0,-9],[-5,-58],[-86,-56]]);
+   await interact('Care House',1,'TERRACE PROVISIONS:');await expectErrand(1);await checkQuestLayout();
+   await shot('04-care-house-request');report.checks.push('Care House accepts an independent optional provision request');
+   await walkAll([[-5,-58],[0,-9],[-10,-9],[-10,10],[0,10],[0,55],[0,62],[0,80],[0,105],[0,135]]);
+   assert(Math.abs((await diag()).position[2]-12)<.4,'Garden pickup must be on the public middle terrace');
+   await interact('Garden Terraces',1,'BUNDLE COLLECTED.');await expectErrand(2);await checkQuestLayout();
+   await shot('05-garden-bundle');
+   await click('LEAVE HUB');await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});
+   await page.reload({waitUntil:'networkidle',timeout:90000});
+   const carrying=await enter();await expectErrand(2);
+   assert(Math.hypot(carrying.position[0],carrying.position[1]-135)<1.5&&Math.abs(carrying.position[2]-12)<.4,'Terrace position must survive a real reload');
+   assert.match(await optional.innerText(),/return the bundle to the Care House/);
+   await shot('06-restored-bundle');report.checks.push('Actual north footbridge and elevated public path traversed; carried bundle and 12 m terrace position survive reload');
+   await click('SPRINT');
+   await walkAll([[0,105],[0,80],[0,62],[0,55],[0,10],[-10,10],[-10,-9],[0,-9],[-5,-58],[-86,-56]]);
+   await interact('Care House',1,'TERRACE PROVISIONS COMPLETE.');await expectErrand(3);await checkQuestLayout();
+   await shot('07-care-house-delivery');
+   await page.waitForTimeout(500);
+   await interact('Care House',1,'Your terrace delivery is recorded.');await expectErrand(3);
+   await click('LEAVE HUB');await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});
+   await page.getByText('COINS 12',{exact:true}).waitFor({timeout:10000});
+   await page.reload({waitUntil:'networkidle',timeout:90000});
+   await page.getByText('COINS 12',{exact:true}).waitFor({timeout:90000});
+   await enter();await expectErrand(3);
+   assert.match(await optional.innerText(),/complete/);
+   await shot('08-restored-completion');report.checks.push('Delivery pays exactly 12 earned coins once, persists completion and leaves the main supply quest at stage 1');
+   assert.deepEqual(report.errors,[]);assert.deepEqual(report.badRequests,[]);
+   report.activeTarget=null;report.status='TERRACE_QUEST_PASS';record();console.log('OPENWAYS_TERRACE_QUEST_PASS',JSON.stringify(report));return;
   }
   await walkAll([[10,-9],[-10,-9],[-10,0],[-39,0],[-120,0],[-163,18]]);
   await interact('Gorilla White’s Workshop',2,'Repair supplies checked');
