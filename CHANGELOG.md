@@ -10,6 +10,12 @@
 
 - Carry the saved reduced-effects preference into the WAY03 presentation. Freeze cosmetic water motion and boat bobbing while preserving actual navigation, moving hazards, current, collision, docking and save state. The normal visual mode is unchanged.
 
+## 2026-12-10 - Earned native river and Millmere verification
+
+- Add a separately bounded physical Android continuation after the unchanged WAY01, Latchford, WAY02 and Kitchen gates. Require actual proportional helm inputs, exact current-PID cold voyage recovery, earned docking and explicit confirmation, measured Millmere public-room movement and durable task recovery. Preserve source, freshness, original deadlines and prior evidence; no runtime acceptance is claimed until the frozen run finishes.
+- Require every river, Millmere and native receipt resource explicitly when packaging a preview, including the reviewed material module. Reject consistent-but-incomplete manifests as well as empty or altered files. See docs/native-way03-millmere-acceptance.md.
+
+
 ## 2026-12-09 - Validated Latchford entry readiness
 
 - During new Android settlement entry, wait for a later completed draw after a fully validated first draw while pinning the app process and renderer session. Preserve normal two-frame acceptance, all source/geometry/freshness checks and the visible post-overlay draw. Retain the original failure and independent replay, plus CI248 browser/native outcomes, in docs/ci248-continuation-review.md.
