@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {createHash} from 'node:crypto';
+import * as T from '../public/blackroot/vendor/build/three.module.js';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,stepMillmere} from '../public/blackroot/millmere-layout.mjs';
+import {buildMillmereRecords} from '../public/blackroot/millmere-scene.mjs';
+const bytes=fs.readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url)),source=JSON.parse(bytes);
+const layout=createMillmereLayout(source);
+test('measured source subset is byte pinned and retains all registered buildings, doors and plans',()=>{
+ assert.equal(createHash('sha256').update(bytes).digest('hex'),'81bdba2be3b308fa9f20e2531c891530ebd7572b9b02a86f244ca9966a76f432');
+ const ids=new Set(source.buildings.map(b=>b.id));assert.equal(ids.size,59);
+ assert.equal(new Set(source.doors.map(d=>d.id)).size,118);
+ assert(source.doors.every(d=>ids.has(d.building)));
+ assert(source.buildings.every(b=>source.doors.filter(d=>d.building===b.id).length===2));
+ assert.deepEqual(source.plans.map(p=>p.name),['Varr Workshop','Canal Records House','Wheelstill Market']);
+ assert.equal(layout.plan.center_m[2],1.2);
+});
+test('invalid source, altered door or room cannot silently create new access',()=>{
+ for(const mutate of [
+  s=>s.source.blueprint.sha256='x',s=>s.buildings.pop(),
+  s=>s.plans[1].floors[0].internal_doors[0].width_m=2,
+  s=>s.plans[1].floors[0].rooms[0].w=12,
+  s=>s.doors.find(d=>d.id==='EXT-04-B02-entry').center_m[2]=0,
+ ]){const copy=structuredClone(source);mutate(copy);assert.throws(()=>createMillmereLayout(copy));}
+});
+test('measured public opening is passable while dispatch, archives, exterior and upper floor are inaccessible',()=>{
+ for(const p of [[0,-7,1.2],[-2,-5,1.2],[-8,-6,1.2],[0,7,1.2]])assert.equal(layout.groundAt(...p),1.2);
+ for(const p of [[2,-5,1.2],[-2,4,1.2],[2,4,1.2],[-8,4,1.2],[8,-5,1.2],[0,-9,1.2],[0,9,1.2],[0,0,4.4],[0,0,0],[NaN,0,1.2]])assert.equal(layout.groundAt(...p),null);
+ assert.equal(layout.closedDoors.length,5);
+ assert.deepEqual(layout.closedDoors.map(d=>d.id),['Dispatch','Archive A','Archive B','EXT-04-B02-entry','EXT-04-B02-secondary']);
+ assert.equal(layout.traceClear([0,-5,1.2],[-8,-5,1.2]),true);
+ assert.equal(layout.traceClear([0,-7,1.2],[-8,-7,1.2]),false);
+ assert.equal(layout.traceClear([0,4,1.2],[-8,4,1.2]),false);
+});
+test('continuous walker travels through actual opening to public notices and returns to exit; no teleport',()=>{
+ const s=layout.spawnAt();
+ function walkTo(x,n){
+  for(let i=0;i<1200;i++){
+   const dx=x-s.x,dn=n-s.n,d=Math.hypot(dx,dn);
+   if(d<.04){for(let j=0;j<60;j++)stepMillmere(s,{x:0,n:0},1/120,layout);return;}
+   const gain=Math.min(1,d/1.2);
+   stepMillmere(s,{x:dx/d*gain,n:dn/d*gain},1/120,layout);
+   assert.equal(layout.groundAt(s.x,s.n,s.h),1.2);
+  }
+  assert.fail('unreachable waypoint '+x+','+n);
+ }
+ walkTo(0,-5);walkTo(-4,-5);walkTo(-8,-6);
+ assert.equal(layout.nearestStation(s)?.id,'public-records');
+ assert(s.distance>8);
+ const saved=[s.x,s.n,s.h];assert.deepEqual([layout.spawnAt(saved).x,layout.spawnAt(saved).n,layout.spawnAt(saved).h],saved);
+ walkTo(-4,-5);walkTo(0,-5);walkTo(0,-7);assert.equal(layout.nearestStation(s)?.id,'departure');
+ assert(s.distance>16);
+});
+test('sprinting cannot tunnel through closed doors, exterior or archive partition',()=>{
+ for(const [p,input] of [[[0,-5,1.2],{x:1,n:0}],[[0,4,1.2],{x:-1,n:0}],[[0,4,1.2],{x:1,n:0}],[[0,-7,1.2],{x:0,n:-1}],[[0,7,1.2],{x:0,n:1}]]){
+  const s=layout.spawnAt(p);
+  for(let i=0;i<180;i++){stepMillmere(s,{...input,sprint:true},1/30,layout);assert.equal(layout.groundAt(s.x,s.n,s.h),1.2);}
+  assert.equal(layout.roomAt(s.x,s.n),'Passage/stairs');
+ }
+});
+test('unsafe recovery falls back to staged public spawn; station interaction requires range and clear line',()=>{
+ for(const p of [[-8,4,1.2],[0,-9,1.2],[0,-7,4.4],[Infinity,0,1.2],null]){
+  const s=layout.spawnAt(p);assert.deepEqual([s.x,s.n,s.h],MILLMERE_SPAWN);
+ }
+ assert.equal(layout.nearestStation({x:0,n:-5,h:1.2},20)?.id,'departure');
+ assert.equal(layout.nearestStation({x:-8,n:4,h:1.2},20),null);
+ assert.equal(layout.nearestStation({x:-8,n:-6,h:1.2})?.id,'public-records');
+ assert.equal(layout.nearestStation({x:-8,n:-6,h:4.4}),null);
+ assert.equal(layout.nearestStation({x:-8,n:-6,h:1.2},NaN),null);
+});
+test('3D geometry follows measured datum and exact closed openings with bounded draw inventory',()=>{
+ const scene=new T.Scene(),m=Object.fromEntries(['floor','closedFloor','brick','cutaway','door','marker'].map(k=>[k,new T.MeshStandardMaterial({transparent:k==='cutaway',opacity:k==='cutaway'?.15:1})]));
+ try{
+  const {root,panels,markers}=buildMillmereRecords(scene,layout,m);assert.equal(root.parent,scene);assert.equal(panels.length,5);assert.equal(markers.length,2);
+  for(const [i,panel] of panels.entries()){
+   const [x,n,w,d]=layout.closedDoors[i].box,b=new T.Box3().setFromObject(panel);
+   assert(Math.abs(b.min.x-(x-w/2))<1e-6);assert(Math.abs(b.max.z-(-n+d/2))<1e-6);assert(Math.abs(b.min.y-MILLMERE_FLOOR)<1e-6);
+  }
+  for(const [i,marker] of markers.entries())assert.deepEqual(marker.position.toArray(),[MILLMERE_STATIONS[i].at[0],MILLMERE_FLOOR+.025,-MILLMERE_STATIONS[i].at[1]]);
+  let draws=0,triangles=0;root.traverseVisible(o=>{if(o.isMesh){draws++;triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;}});
+  assert(draws<=12);assert(triangles<2000);
+  const floor=new T.Box3().setFromObject(root.getObjectByName('millmere-floor'));assert(Math.abs(floor.max.y-MILLMERE_FLOOR)<1e-6);
+ }finally{scene.traverse(o=>o.geometry?.dispose());Object.values(m).forEach(v=>v.dispose());}
+});

@@ -15,3 +15,6 @@ mobile/src/game/expedition/animation.ts text eol=lf
 mobile/src/game/expedition/companion-models.ts text eol=lf
 mobile/src/game/expedition/scene.ts text eol=lf
 mobile/src/game/expedition/gl.ts text eol=lf
+
+# Measured Millmere subset has a cross-platform byte integrity contract.
+mobile/public/blackroot/canon/millmere-3.0.json text eol=lf
