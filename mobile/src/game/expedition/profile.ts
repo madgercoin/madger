@@ -233,6 +233,21 @@ export function createExpeditionStore(storage:StorageAdapter) {
       const result=reedbankInteraction(p,station,position);
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
+    saveMillmerePosition:(position:HubPosition)=>{
+      const p=snapshot.profile;
+      if(!snapshot.ready||snapshot.error||!millmereEligible(p)||!millmerePositionAllowed(position))return Promise.resolve();
+      const world=p.world!,local=normalizeMillmere(world.settlements?.millmere);
+      const next=normalizeMillmere({...local,position,visitedRooms:[...local.visitedRooms,millmereRoomAt(position)!]});
+      if(JSON.stringify(next)===JSON.stringify(local))return Promise.resolve();
+      snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,millmere:next}}}};return persist();
+    },
+    interactMillmere:(station:MillmereStation,position:HubPosition):MillmereReply=>{
+      const p=snapshot.profile,local=normalizeMillmere(p.world?.settlements?.millmere);
+      if(!snapshot.ready||snapshot.error||snapshot.saving)return {message:'Progress is saving. Try again shortly.',stage:local.stage};
+      const result=millmereInteraction(p,station,position);
+      if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
+      return result.reply;
+    },
     finish:(run:Expedition)=>{if(!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
     preferences:(settings:Partial<ExpeditionProfile['settings']>)=>{if(!snapshot.ready)return Promise.resolve();snapshot={...snapshot,profile:{...snapshot.profile,settings:{...snapshot.profile.settings,...settings}}};return persist();},
     buy:(id:MetaUpgrade)=>{if(!snapshot.ready||snapshot.error)return Promise.resolve(false);
@@ -286,7 +301,7 @@ export const WORLD_ROUTES=[
 export type RouteId=typeof WORLD_ROUTES[number]['id'];
 export type WorldRoute=typeof WORLD_ROUTES[number];
 export type Journey={runId:string;routeId:RouteId;from:PlaceId;to:PlaceId;transitBoard?:TransitBoard};
-export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress;settlements?:{latchford?:LatchfordProgress;reedbank?:ReedbankProgress}};
+export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress;settlements?:{latchford?:LatchfordProgress;reedbank?:ReedbankProgress;millmere?:MillmereProgress}};
 export const WORLD_START:PlaceId='burrow';
 export const freshWorld=():WorldProgress=>({version:1,at:WORLD_START,visited:[WORLD_START],completed:[],gameDays:0,journey:null});
 export const routeById=(id:unknown)=>WORLD_ROUTES.find(route=>route.id===id);
@@ -318,7 +333,7 @@ export function normalizeWorld(input:unknown,checkpointId?:string,checkpointBoar
   const compatible=j?.transitBoard===undefined?checkpointBoard===undefined:Boolean(board&&j&&transitBoardMatchesJourney(board,j)&&sameTransitBoard(board,checkpointBoard));
   const journey:Journey|null=compatible&&j&&typeof j.runId==='string'&&j.runId===checkpointId&&j.runId.length<=100&&route?.playable&&j.from===at&&j.to===destination(at,route)
    ?{runId:j.runId,routeId:route.id,from:at,to:j.to,...(board?{transitBoard:board}:{})}:null;
- const settlements={...(raw.settlements?.latchford?{latchford:normalizeLatchford(raw.settlements.latchford)}:{}),...(raw.settlements?.reedbank?{reedbank:normalizeReedbank(raw.settlements.reedbank)}:{})};
+ const settlements={...(raw.settlements?.latchford?{latchford:normalizeLatchford(raw.settlements.latchford)}:{}),...(raw.settlements?.reedbank?{reedbank:normalizeReedbank(raw.settlements.reedbank)}:{}),...(raw.settlements?.millmere&&completed.includes('WAY-03')&&visited.includes('millmere')?{millmere:normalizeMillmere(raw.settlements.millmere)}:{})};
  return {version:1,at,visited,completed,gameDays,journey,...(raw.hub?{hub:normalizeHub(raw.hub)}:{}),...(Object.keys(settlements).length?{settlements}:{})};
 }
 export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string,board?:TransitBoard):WorldProgress|null {
@@ -565,4 +580,69 @@ export function reedbankInteraction(profile:ExpeditionProfile,station:ReedbankSt
  if(!reedbankPositionAllowed(position,stage))return deny(station==='basket'&&stage===4?'Step clear of the basket’s original place before returning it.':'Step away from the nearby wall or furnishing to make room for the basket.');
  const next=normalizeReedbank({...local,position,stage,visited:[...local.visited,station],visitedRooms:[...local.visitedRooms,REEDBANK_POINTS[station].room]});
  return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,settlements:{...world.settlements,reedbank:next}}},reply:{message,stage:next.stage,...(open?{open}:{})}};
+}
+
+/** Public Records House visit: measured EXT-04-B02 floor, provisional notice task.
+ * An informational boat report alone is never permission to enter. No route,
+ * currency, calendar, private archive permission or story event is awarded. */
+export const MILLMERE_SPAWN:HubPosition=[0,-7,1.2];
+export const MILLMERE_ROOMS=['Public reading','Passage/stairs'] as const;
+export type MillmereRoom=typeof MILLMERE_ROOMS[number];
+export const MILLMERE_POINTS={
+ 'public-records':{at:[-8,-6,1.2] as HubPosition,room:'Public reading' as MillmereRoom},
+ departure:{at:[0,-7,1.2] as HubPosition,room:'Passage/stairs' as MillmereRoom},
+};
+export type MillmereStation=keyof typeof MILLMERE_POINTS;
+export type MillmereStage=0|1|2;
+export type MillmereProgress={version:1;position:HubPosition;space:'records';floor:0;stage:MillmereStage;visitedRooms:MillmereRoom[]};
+export type MillmereReply={message:string;stage:MillmereStage;open?:'map'};
+export const MILLMERE_WALL_BOXES:readonly (readonly number[])[]=[[-12,0,.25,18],[-2,-7.3,.25,3.4],[-2,-.5,.25,7.800000000000001],[-2,6.800000000000001,.25,4.4],[-6.6,-9,10.8,.25],[6.600000000000001,-9,10.8,.25],[-7,-1,10,.25],[7,-1,10,.25],[2,-7.3,.25,3.4],[2,-.5,.25,7.800000000000001],[2,6.800000000000001,.25,4.4],[12,0,.25,18],[-6.45,9,11.1,.25],[6.449999999999999,9,11.1,.25]];
+export const MILLMERE_CLOSED_DOORS:readonly (readonly number[])[]=[[2,-5,.12,1.2],[-2,4,.12,1.2],[2,4,.12,1.2],[0,-9,2.4,.12],[0,9,1.8,.12]];
+export function millmereRoomAt([x,n,h]:HubPosition):MillmereRoom|null {
+ if(h!==1.2||n< -9||n>=9)return null;
+ if(x>=-2&&x<2)return 'Passage/stairs';
+ if(x>=-12&&x< -2&&n< -1)return 'Public reading';
+ return null;
+}
+export function millmerePositionAllowed(p:unknown,radius=.37):p is HubPosition {
+ if(!Array.isArray(p)||p.length!==3||!p.every(Number.isFinite)||!Number.isFinite(radius)||radius<0)return false;
+ const [x,n,h]=p;if(h!==1.2||Math.abs(x)>12-radius||Math.abs(n)>9-radius||!millmereRoomAt(p as HubPosition))return false;
+ const overlap=([cx,cn,w,d]:readonly number[])=>(x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)||Math.hypot(x-Math.max(cx-w/2,Math.min(cx+w/2,x)),n-Math.max(cn-d/2,Math.min(cn+d/2,n)))<radius-1e-8;
+ return !MILLMERE_WALL_BOXES.some(overlap)&&!MILLMERE_CLOSED_DOORS.some(overlap);
+}
+export function nearMillmereStation(station:MillmereStation,p:HubPosition){
+ if(!Object.prototype.hasOwnProperty.call(MILLMERE_POINTS,station)||!millmerePositionAllowed(p))return false;
+ const point=MILLMERE_POINTS[station],d=Math.hypot(p[0]-point.at[0],p[1]-point.at[1]);
+ if(millmereRoomAt(p)!==point.room||d>2.2)return false;
+ const steps=Math.max(1,Math.ceil(d/.05));
+ for(let i=0;i<=steps;i++)if(!millmerePositionAllowed([p[0]+(point.at[0]-p[0])*i/steps,p[1]+(point.at[1]-p[1])*i/steps,1.2],.05))return false;
+ return true;
+}
+export function normalizeMillmere(input:unknown):MillmereProgress{
+ const raw=input&&typeof input==='object'?input as Partial<MillmereProgress>:{};
+ const position=raw.version===1&&millmerePositionAllowed(raw.position)?raw.position:MILLMERE_SPAWN;
+ const stage=(raw.version===1&&[0,1,2].includes(raw.stage??-1)?raw.stage:0) as MillmereStage;
+ const visitedRooms=[...new Set(raw.version===1&&Array.isArray(raw.visitedRooms)?raw.visitedRooms.filter((room):room is MillmereRoom=>(MILLMERE_ROOMS as readonly unknown[]).includes(room)):[])];
+ return {version:1,position:[...position],space:'records',floor:0,stage,visitedRooms};
+}
+export function millmereEligible(p:ExpeditionProfile){
+ const w=p.world;
+ return Boolean(w?.at==='millmere'&&w.visited.includes('millmere')&&w.completed.includes('WAY-03')&&!w.journey&&!p.checkpoint&&!p.riverJourney&&normalizeRiverArrival(p,p.riverArrival));
+}
+export function millmereInteraction(profile:ExpeditionProfile,station:MillmereStation,position:HubPosition):{profile:ExpeditionProfile;reply:MillmereReply}{
+ const world=profile.world??freshWorld(),local=normalizeMillmere(world.settlements?.millmere);
+ const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
+ if(!millmereEligible(profile))return deny('Complete the outward river arrival before visiting the Records House.');
+ if(!nearMillmereStation(station,position))return deny('Move closer in the public room to use this station.');
+ let stage=local.stage,message:string,open:MillmereReply['open'];
+ if(station==='public-records'){
+  if(stage===0)stage=1;
+  message='Public notices checked. Wheel pits and locked sluice works are hazardous. Return to the exit when ready.';
+ }else{
+  if(stage===1)stage=2;
+  message=stage===2?'Records visit complete. Return to the atlas.':'Return to the atlas; the public notices can be checked on another visit.';
+  open='map';
+ }
+ const next=normalizeMillmere({...local,stage,position,visitedRooms:[...local.visitedRooms,MILLMERE_POINTS[station].room]});
+ return {profile:JSON.stringify(next)===JSON.stringify(local)?profile:{...profile,world:{...world,settlements:{...world.settlements,millmere:next}}},reply:{message,stage,...(open?{open}:{})}};
 }
