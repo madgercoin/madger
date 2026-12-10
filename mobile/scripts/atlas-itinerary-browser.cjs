@@ -33,13 +33,25 @@ const server=http.createServer((req,res)=>{try{
    const button=name=>page.getByRole('button',{name,exact:true});
    const tap=async name=>{await button(name).scrollIntoViewIfNeeded();await button(name).tap();result.inputs.push({type:'touch',label:name});};
    const profile=()=>page.evaluate(k=>localStorage.getItem(k),key);
+   const layout=async selection=>{
+    const value=await button('Close world map').evaluate(close=>{
+     const panel=close.parentElement?.parentElement;
+     if(!panel?.querySelector('[aria-label="Select Millmere"]'))throw Error('Source-observed atlas panel is missing');
+     const nodes=[panel,...panel.querySelectorAll('*')].filter(n=>{const s=getComputedStyle(n);return n.clientWidth>0&&n.getClientRects().length>0&&s.position!=='absolute'&&s.transform==='none';});
+     return {documentWidth:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth,panelWidth:panel.clientWidth,panelScrollWidth:panel.scrollWidth,inspectedNodes:nodes.length,
+      internalOverflow:nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>({tag:n.tagName,label:(n.getAttribute('aria-label')||n.textContent||'').slice(0,90),width:n.clientWidth,scrollWidth:n.scrollWidth}))};
+    });
+    result.layouts??=[];result.layouts.push({selection,...value});
+    assert(value.documentWidth<=value.viewport+1&&value.panelScrollWidth<=value.panelWidth+1,'Atlas must fit the viewport and its internal panel');
+    assert.deepEqual(value.internalOverflow,[],'Atlas normal-flow content must not be horizontally clipped or scrollable');
+   };
    try{
     await page.goto(base+'/expedition');await button('Start expedition').waitFor({timeout:90000});
     const before=await profile();assert.equal(before,null,'A fresh context must have no seeded profile');
     await tap('Explore the world map');
     const chips=page.getByRole('button',{name:/^Select /});assert.equal(await chips.count(),15);
-    result.targets=await chips.evaluateAll(nodes=>nodes.map(n=>({name:n.getAttribute('aria-label'),height:n.getBoundingClientRect().height})));
-    assert(result.targets.every(t=>t.height>=44),'Location legend targets must be at least44 CSS pixels high');
+    result.targets=await chips.evaluateAll(nodes=>nodes.map(n=>({name:n.getAttribute('aria-label'),width:n.getBoundingClientRect().width,height:n.getBoundingClientRect().height})));
+    assert(result.targets.every(t=>t.width>=44&&t.height>=44),'Location legend targets must be at least44 by44 CSS pixels');
     await tap('Select Millmere');
     await page.getByText('Route plan · Millmere',{exact:true}).waitFor();
     assert.equal(await button('Select Millmere').getAttribute('aria-selected'),'true');
@@ -49,15 +61,15 @@ const server=http.createServer((req,res)=>{try{
     await page.getByText('Reach Millmere by river to unlock the Records House visit.',{exact:true}).waitFor();
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true','Planning must not bypass the East Gate');
     await page.getByText('Route plan · Millmere',{exact:true}).scrollIntoViewIfNeeded();
+    await layout('Millmere');
     await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-millmere.png')});
     await tap('Select Lumen Tide');
     await page.getByText('No playable route to this destination is available yet.',{exact:true}).waitFor();
     assert.equal(await button('Travel to Latchford').count(),1,'An unreachable selection must retain the current departure list');
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true');
     await page.getByText('Route plan · Lumen Tide',{exact:true}).scrollIntoViewIfNeeded();
+    await layout('Lumen Tide');
     await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-unavailable.png')});
-    result.layout=await page.evaluate(()=>({width:document.documentElement.scrollWidth,viewport:document.documentElement.clientWidth}));
-    assert(result.layout.width<=result.layout.viewport,'Atlas must not overflow the viewport horizontally');
     assert.equal(await profile(),before,'Planning changed persistent progression');
     await tap('Close world map');await button('Start expedition').waitFor();
     await page.reload();await button('Start expedition').waitFor({timeout:90000});assert.equal(await profile(),before);

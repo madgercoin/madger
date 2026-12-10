@@ -66,4 +66,3 @@ Audit evidence SHA256:
 - After: `5037d568f30b3144347038cc074746f006d4536b521b0b382c2c99a64956e0e6`.
 
 Full source export, build, fingerprint/signing and actual browser/native gameplay gates remain required for the next APK. This dependency review is not an APK or physical-device release result.
-
