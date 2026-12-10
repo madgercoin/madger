@@ -36,5 +36,19 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
    await observer.dispose();await page.close();
    console.log('PASS trusted receipt: '+order+'; synthetic rejection, bounded history, disposal');
   }
+  // The actual WAY-04 running hint includes a countdown phrase but is not a countdown.
+  const page=await browser.newPage();
+  await page.route('http://madger-input.test/**',r=>r.fulfill({contentType:'text/html',body:'<html><body><div id="hint">WAY-04 &#183; CANAL SERVICE ROAD &#183; FOLLOW THE GOLD PATH</div><button aria-label="Pause expedition">Pause</button><div id="banner"></div></body></html>'}));
+  await page.goto('http://madger-input.test/');
+  const observer=await installJourneyObserver(page);
+  assert.equal(await observer.evaluate(o=>o.read().mode),'running');
+  for(const caption of ['GO! FOLLOW THE GOLD','FOLLOW THE GOLD']){
+   await page.locator('#banner').evaluate((e,t)=>e.textContent=t,caption);
+   assert.equal(await observer.evaluate(o=>o.read().mode),'countdown');
+   await page.locator('#banner').evaluate(e=>e.textContent='');
+   assert.equal(await observer.evaluate(o=>o.read().mode),'running');
+  }
+  await observer.evaluate(o=>o.dispose());await observer.dispose();await page.close();
+  console.log('PASS real Chromium DOM fixture: canal guidance and countdown remain distinct');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

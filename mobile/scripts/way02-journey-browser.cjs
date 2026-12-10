@@ -242,7 +242,7 @@ async function resumeWay02Journey({page,sample,paused,entry,record,clock=perform
 async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunId,assertHealthy},spec=WAY02){
  assert.equal(report.latchford?.status,'PASS',spec.id+' cannot bypass the original physical Latchford acceptance');
  const result=report[spec.key]={status:'FAIL',scope:'Optional single real-input outward '+spec.id+' after actual WAY-01 and five-room Latchford completion; no physical-device claim',attempts:1,source:report.source,startedAt:new Date().toISOString(),checks:[],inputs:[],observations:[],screenshots:[],performanceSessions:[]};record();
- const telemetry=createObserverTelemetry(page,result);
+ const telemetry=createObserverTelemetry(page,result,spec.id);
  let observer=null,metrics=null,runId=null,last=null;
  const save=()=>observeWithDeadline(()=>page.evaluate(readWay02SavedProof,{priorRunId,runId}));
  const sample=async()=>{const began=performance.now(),raw=await telemetry.observe(spec.key+'.journey-observer.read',()=>observer.evaluate(readWay02Page,spec)),receivedAt=performance.now();last={...raw,receivedAt,roundTripMs:receivedAt-began,hud:raw.hudLabel?parseHud(raw.hudLabel,raw.scoreLabel):null};assert(!last.error,'Visible save/render recovery error');assertHealthy();return last;};

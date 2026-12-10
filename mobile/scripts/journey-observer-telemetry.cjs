@@ -4,9 +4,9 @@ const {performance}=require('node:perf_hooks');
 const {observeWithDeadline}=require('./visible-road-input.cjs');
 const OPERATION_LIMIT=128,LIFECYCLE_LIMIT=32,ERROR_LIMIT=8;
 
-function createObserverTelemetry(page,result){
+function createObserverTelemetry(page,result,route='WAY-02'){
  const trace=result.observerTelemetry={
-  scope:'WAY-02 journey/performance observer RPC timings and observed page lifecycle; no inferred browser execution or runtime cause',
+  scope:route+' journey/performance observer RPC timings and observed page lifecycle; no inferred browser execution or runtime cause',
   operationLimit:OPERATION_LIMIT,lifecycleLimit:LIFECYCLE_LIMIT,
   operationCount:0,operationsDiscarded:0,operations:[],lifecycleCount:0,lifecycleDiscarded:0,lifecycle:[],diagnosticErrors:[],
  };
