@@ -74,6 +74,11 @@ export function mountRiverVoyage(host,options,signal){
   const releaseStick=e=>{if(e.pointerId===stickId){resetStick();controls();}};
   for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(helm,event,releaseStick);
   const toggle=el('button',controlCSS+'grid-column:span 4;background:linear-gradient(#d7ac60,#a87c36);color:#172a31;','Begin voyage');toggle.type='button';panel.append(toggle);root.append(panel);
+  // Completed-render telemetry is observational only. It never drives physics,
+  // authorizes an arrival, or replaces the durable profile checkpoint.
+  const observeDraw=s=>{
+   renderer.domElement.dataset.riverDraw=JSON.stringify({mode:s.mode,tick:s.tick,distance:s.distance,x:s.x,vx:s.vx,speed:s.speed,heading:s.heading,hull:s.hull,berthTicks:s.berthTicks,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles});
+  };
   const updateHud=s=>{
    status.textContent='Channel '+Math.floor(s.distance)+' / '+physics.WAY03_RIVER.length+' m  |  Hull '+s.hull+'/3  |  Cargo '+s.cargo+'  |  Speed '+s.speed.toFixed(1)+' m/s';
    const h=riverHelmReadout(physics,s),remain=physics.WAY03_RIVER.berthStart-s.distance;
@@ -110,11 +115,11 @@ export function mountRiverVoyage(host,options,signal){
    if(s.mode==='running'&&now-saveAt>=2500){saveAt=now;checkpoint();}
    river.update(s,Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));
    renderer.render(scene,river.camera);rendered++;frameAt=performance.now();
-   updateHud(s);mode=s.mode;
+   observeDraw(s);updateHud(s);mode=s.mode;
   };
   // Initial actual draw precedes any user input. No hidden time advance.
   river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;frameAt=performance.now();
-  updateHud(session.snapshot());raf=requestAnimationFrame(tick);
+  observeDraw(session.snapshot());updateHud(session.snapshot());raf=requestAnimationFrame(tick);
   return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;stop('background');dispose();}};
  }catch(error){dispose();throw error;}
 }

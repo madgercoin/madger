@@ -1,13 +1,14 @@
 'use strict';
-// Actual source-matched offline Expo app, starting from an explicitly seeded
-// pending-voyage fixture. NOT a public departure, full journey or Android gate.
+// Actual source-matched offline Expo app. Test fixtures are declared in each
+// scope; this is browser input evidence, not Android or physical-phone acceptance.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),os=require('node:os'),assert=require('node:assert/strict'),crypto=require('node:crypto'),cp=require('node:child_process');
 const ts=require('typescript'),{chromium}=require('playwright');
 const mobile=path.resolve(__dirname,'..'),dist=path.join(mobile,'.offline-game'),out=process.env.MADGER_RIVER_APP_EVIDENCE_DIR;
 assert(out,'Set a new MADGER_RIVER_APP_EVIDENCE_DIR');fs.mkdirSync(out,{recursive:false});
-const analog=process.env.MADGER_RIVER_APP_HELM==='1',departure=process.env.MADGER_RIVER_APP_DEPARTURE==='1'||analog;
+const journey=process.env.MADGER_RIVER_APP_HELM==='journey',analog=process.env.MADGER_RIVER_APP_HELM==='1',departure=process.env.MADGER_RIVER_APP_DEPARTURE==='1'||analog||journey;
 const report={status:'FAIL',scope:departure?'Verified offline Expo draft atlas departure from seeded earned Reedbank history, real input and lost voyage return; not complete docking or Android':'Verified offline Expo app, test-only seeded pending WAY03 voyage; actual input and cold recovery, not public map departure, docking, Android or sustained performance',checks:[],errors:[],inputs:[]};
 if(analog)report.scope='Verified offline Expo atlas departure from seeded earned Reedbank history; real mobile touch helm, pause, exit and exact reentry; not full docking or Android';
+if(journey)report.scope='Verified offline Expo atlas departure from seeded earned Reedbank history, actual touch voyage, durable earned docking and cold Millmere atlas recovery; not Android or full Burrow chain';
 const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'madger-river-app-'));
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
@@ -51,6 +52,57 @@ const server=http.createServer((req,res)=>{try{
    assert.equal(j.state.mode,'paused');assert.equal(initial.profile.checkpoint,null);
    assert.deepEqual(initial.profile.world,fixture.world);
    await page.screenshot({path:path.join(out,'02-departed.png')});
+   if(journey){
+    const physics=require(path.join(tmp,'river.js')),W=physics.WAY03_RIVER;
+    const helm=page.getByRole('group',{name:'Proportional river helm'}),b=await helm.boundingBox();
+    assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920);
+    const cdp=await context.newCDPSession(page);
+    const raw=v=>v===0?0:Math.sign(v)*(.08+.92*Math.min(1,Math.abs(v)));
+    const touch=(type,steer=0,throttle=0)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:b.x+Math.max(1,Math.min(b.width-1,b.width*(.5+.5*raw(steer)))),y:b.y+Math.max(1,Math.min(b.height-1,b.height*(.5-.5*raw(throttle)))),id:1}]});
+    const draw=()=>page.locator('canvas[aria-label="3D WAY03 river voyage"]').evaluate(e=>JSON.parse(e.dataset.riverDraw));
+    await button('Resume voyage').click();await touch('touchStart',0,.8);
+    const start=Date.now();let commands=0,lastSample=0;report.samples=[];
+    report.inputs.push('trusted touchStart inside app helm');
+    try{
+     await page.waitForFunction(()=>JSON.parse(document.querySelector('canvas[aria-label="3D WAY03 river voyage"]').dataset.riverDraw).speed>.5,null,{timeout:4000});
+     while(Date.now()-start<180000){
+      const s=await draw(),c=physics.riverChannel(s.distance);
+      if(Date.now()-start-lastSample>=10000){lastSample=Date.now()-start;report.samples.push({elapsedMs:lastSample,draw:s,commands});record();}
+      if(s.mode!=='running'){report.terminalDraw=s;break;}
+      const target=s.distance>670?W.berthX:c.centre;
+      const stable=s.distance>=W.berthStart&&Math.abs(s.x-W.berthX)<.35&&Math.abs(s.vx)<.2;
+      const steer=stable?0:Math.max(-1,Math.min(1,(target-s.x)*.7-s.vx*.35-c.crossCurrent*.22));
+      const throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+      await touch('touchMove',steer,throttle);commands++;await page.waitForTimeout(60);
+     }
+    }finally{await touch('touchEnd');}
+    report.commands=commands;report.elapsedMs=Date.now()-start;report.inputs.push('trusted touchMove: '+commands,'trusted touchEnd');record();
+    const terminal=await draw();assert.equal(terminal.mode,'docked');assert.equal(terminal.berthTicks,W.dwellTicks);assert(terminal.hull>0&&commands>100&&terminal.drawCalls>0&&terminal.triangles>0);
+    await button('Confirm Millmere arrival').waitFor({timeout:15000});
+    await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'null')?.riverJourney?.state?.mode==='docked',P.EXPEDITION_KEY);
+    const docked=await read();report.docked=docked;report.terminalDraw=terminal;
+    const s=docked.profile.riverJourney.state;
+    for(const k of ['mode','tick','distance','x','vx','speed','heading','hull','berthTicks'])assert.equal(s[k],terminal[k],k);
+    assert.deepEqual(docked.profile.world,fixture.world);
+    await page.screenshot({path:path.join(out,'03-docked.png')});
+    // Cold terminal reentry must not award days until the real confirm input.
+    await page.reload();await button('Confirm Millmere arrival').waitFor({timeout:25000});
+    const cold=await read();assert(cold.documentAt>docked.documentAt);assert.deepEqual(cold.profile,docked.profile);report.coldDocked=cold;
+    await button('Confirm Millmere arrival').click();report.inputs.push('Confirm Millmere arrival click');
+    await page.getByText('Departures from Millmere',{exact:true}).waitFor({timeout:25000});
+    const arrived=await read();report.arrived=arrived;assert.equal(arrived.canvas,false);assert.equal(arrived.profile.riverJourney,undefined);
+    assert.deepEqual(arrived.profile.world,{...fixture.world,at:'millmere',visited:[...fixture.world.visited,'millmere'],completed:[...fixture.world.completed,'WAY-03'],gameDays:7});
+    assert.equal(arrived.profile.coins,fixture.coins);assert.equal(arrived.profile.gems,fixture.gems);
+    assert.deepEqual(arrived.profile.completedIds,[j.runId]);
+    assert.deepEqual(arrived.profile.riverArrival,{runId:j.runId,report:{direction:'reedbank-to-millmere',waterMark:{datum:'staged-channel',surfaceY:0},passengers:['MADGER'],berth:{courseId:W.id,x:s.x,distance:s.distance,dwellTicks:W.dwellTicks}}});
+    assert.equal(await button('Travel to Reedbank').count(),0,'reverse river not authorized');
+    await page.screenshot({path:path.join(out,'04-arrived.png')});
+    await page.reload();await button('Explore the world map').waitFor({timeout:90000});await button('Explore the world map').click();
+    await page.getByText('Departures from Millmere',{exact:true}).waitFor({timeout:20000});
+    const recovered=await read();assert(recovered.documentAt>arrived.documentAt);assert.deepEqual(recovered.profile,arrived.profile);report.recovered=recovered;
+    await page.screenshot({path:path.join(out,'05-recovered.png')});
+    assert.deepEqual(report.errors,[]);report.checks=['Actual atlas departure and trusted touch voyage','Exact rendered terminal matches durable checkpoint','Cold terminal reload awards nothing until explicit confirmation','Earned Millmere arrival credits exactly two days once and preserves prior progress','Cold atlas recovery retains exact arrival and report'];report.status='PASS';return;
+   }
    if(analog){
     const helm=page.getByRole('group',{name:'Proportional river helm'}),b=await helm.boundingBox();
     assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920);
