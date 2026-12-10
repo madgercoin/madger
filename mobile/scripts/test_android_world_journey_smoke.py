@@ -1,6 +1,7 @@
 """Adversarial contracts for the supplemental real Android destination scope."""
 
 import copy
+from contextlib import contextmanager
 import importlib.util
 import json
 from pathlib import Path
@@ -923,6 +924,155 @@ class SettlementEntryReadinessTests(unittest.TestCase):
             second["rendered"]["at"] = first["rendered"]["at"]
         with self.assertRaises(AssertionError):
             self.exercise(same_timestamp)
+
+class SettlementEntryReceiptTests(unittest.TestCase):
+    @staticmethod
+    def actual():
+        fixture = Path(__file__).with_name("fixtures") / "latchford-ci247-first-entry-draw.json"
+        records = json.loads(fixture.read_text(encoding="utf-8"))["lines"]
+        return [json.loads(item.split(journey.SETTLEMENT_MARKER, 1)[1]) for item in records]
+
+    @contextmanager
+    def replay(self, first, second=None, *, offset=0, pids=("9423",), second_pid="9423"):
+        smoke = journey.WorldJourneySmoke()
+        smoke.current_pids = set(pids)
+        smoke.clock_calibration = {"android_ms": first["observedAt"] + offset, "host_mid_s": 0, "rtt_ms": 0}
+        clock, emitted = [0.0], [False]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "logcat.txt"
+            path.write_text(line(first, "9423"), encoding="utf-8")
+            def sleep(duration):
+                clock[0] += duration
+                if second is not None and not emitted[0]:
+                    with path.open("a", encoding="utf-8") as stream:
+                        stream.write(line(second, second_pid))
+                    emitted[0] = True
+            with patch.object(native, "OUT", Path(folder)), patch.object(journey.time, "monotonic", side_effect=lambda: clock[0]), patch.object(journey.time, "sleep", side_effect=sleep):
+                yield smoke, clock, path
+
+    def test_actual_entry_waits_for_the_retained_later_completed_draw_without_repeating_input(self):
+        first, second = self.actual()
+        with self.replay(first, second) as (smoke, clock, _):
+            smoke.tap, smoke.wait_label = Mock(), Mock()
+            smoke.visible_settlement = Mock(side_effect=lambda name, session: smoke.last_settlement_observation["proof"]["current"])
+            result = smoke.enter_settlement("retained-native-reentry")
+            self.assertEqual(result, second["current"])
+            self.assertGreater(clock[0], 0)
+            smoke.tap.assert_called_once_with("Enter Latchford", timeout=90)
+            smoke.visible_settlement.assert_called_once_with("retained-native-reentry", second["current"]["sessionId"])
+            record, = smoke.report["settlement_entry_readiness"]
+            self.assertEqual(record["pending"]["proof"], first)
+            self.assertEqual(record["ready"]["proof"], second)
+            self.assertEqual(record["pending"]["pid"], record["ready"]["pid"])
+
+    def test_normal_validator_and_live_wait_still_reject_the_first_completed_draw(self):
+        first, second = self.actual()
+        with self.assertRaises(journey.SettlementFirstDrawPending):
+            journey.validate_settlement_frame(first, first["observedAt"])
+        self.assertEqual(journey.validate_settlement_frame(second, second["observedAt"]), second["current"])
+        with self.replay(first) as (smoke, _, _), self.assertRaises(journey.SettlementFirstDrawPending):
+            smoke.wait_settlement(lambda state: True, "ordinary live observation", timeout=.2)
+        self.assertEqual(smoke.report["settlement_validation_observation"]["proof"], first)
+        self.assertIsNone(smoke.last_settlement_observation)
+
+    def test_every_other_first_draw_guard_fails_before_pending_classification(self):
+        first, _ = self.actual()
+        cases = [("renderedFrames", 0), ("renderedFrames", True), ("renderedFrames", -1),
+                 ("stage", 5), ("stage", False), ("footprints", 48), ("measuredDoors", 97),
+                 ("drawCalls", 0), ("triangles", 0), ("floor", 1), ("position", [-120, -5, 1]),
+                 ("room", "Private room"), ("station", "unknown"), ("space", "unknown"),
+                 ("active", False), ("frameMs", -1), ("distance", -1)]
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                bad = copy.deepcopy(first)
+                bad["current"][field] = bad["rendered"][field] = value
+                with self.replay(bad) as (smoke, _, _), self.assertRaises(AssertionError) as error:
+                    smoke.wait_settlement(lambda state: True, "new scene", timeout=.2, initial_entry=True)
+                self.assertNotIsInstance(error.exception, journey.SettlementFirstDrawPending)
+                self.assertEqual(smoke.report["settlement_validation_observation"]["proof"], bad)
+                self.assertFalse(smoke.report.get("settlement_entry_readiness"))
+
+    def test_stale_future_and_mismatched_first_draws_never_gain_entry_grace(self):
+        first, _ = self.actual()
+        variants = [(copy.deepcopy(first), 2001), (copy.deepcopy(first), -1)]
+        mismatch = copy.deepcopy(first)
+        mismatch["current"]["stage"] = 3
+        variants.append((mismatch, 0))
+        for candidate, offset in variants:
+            with self.subTest(offset=offset), self.replay(candidate, offset=offset) as (smoke, _, _), self.assertRaises(AssertionError) as error:
+                smoke.wait_settlement(lambda state: True, "new scene", timeout=.2, initial_entry=True)
+            self.assertNotIsInstance(error.exception, journey.SettlementFirstDrawPending)
+            self.assertEqual(smoke.report["settlement_validation_observation"]["proof"], candidate)
+            self.assertEqual(smoke.report["settlement_validation_observation"]["android_now_high"], candidate["observedAt"] + offset)
+
+    def test_pending_entry_requires_same_scene_and_same_observed_pid(self):
+        first, second = self.actual()
+        changed = copy.deepcopy(second)
+        changed["current"]["sessionId"] = changed["rendered"]["sessionId"] = "latchford-another-scene"
+        with self.replay(first, changed) as (smoke, _, _), self.assertRaisesRegex(AssertionError, "scene changed"):
+            smoke.wait_settlement(lambda state: True, "new scene", timeout=.2, initial_entry=True)
+        with self.replay(first, second, pids=("9423", "9999"), second_pid="9999") as (smoke, _, _), self.assertRaisesRegex(AssertionError, "same app PID"):
+            smoke.wait_settlement(lambda state: True, "new scene", timeout=.2, initial_entry=True)
+
+
+    def test_foreign_process_record_cannot_replace_the_pending_current_process(self):
+        first, second = self.actual()
+        with self.replay(first, second, second_pid="9999") as (smoke, _, _), self.assertRaisesRegex(AssertionError, "Fresh settlement frame"):
+            smoke.wait_settlement(lambda state: True, "new scene", timeout=.2, initial_entry=True)
+        self.assertNotIn("ready", smoke.report["settlement_entry_readiness"][0])
+
+    def test_bad_later_geometry_and_nonadvancing_draw_timestamp_are_terminal(self):
+        first, second = self.actual()
+        geometry = copy.deepcopy(second)
+        geometry["current"]["measuredDoors"] = geometry["rendered"]["measuredDoors"] = 97
+        repeated_at = copy.deepcopy(second)
+        repeated_at["rendered"]["at"] = first["rendered"]["at"]
+        for candidate in (geometry, repeated_at):
+            with self.replay(first, candidate) as (smoke, _, _), self.assertRaises(AssertionError):
+                smoke.wait_settlement(lambda state: True, "new scene", timeout=.2, initial_entry=True)
+            self.assertNotIn("ready", smoke.report["settlement_entry_readiness"][0])
+
+
+
+    def test_valid_draw_returning_after_the_entry_deadline_is_not_accepted(self):
+        first, second = self.actual()
+        with self.replay(first, second) as (smoke, clock, _):
+            read = smoke.read_settlement_frame
+            def late(*args):
+                state = read(*args)
+                if state is not None:
+                    clock[0] = 90.001
+                return state
+            smoke.read_settlement_frame = late
+            with self.assertRaisesRegex(AssertionError, "Fresh settlement frame"):
+                smoke.wait_settlement(lambda state: True, "new scene", timeout=90, initial_entry=True)
+            self.assertNotIn("ready", smoke.report["settlement_entry_readiness"][0])
+
+    def test_entry_mode_cannot_be_used_for_an_existing_session(self):
+        first, _ = self.actual()
+        with self.replay(first) as (smoke, _, _), self.assertRaisesRegex(AssertionError, "new Latchford entry"):
+            smoke.wait_settlement(lambda state: True, "live movement", session=first["current"]["sessionId"], initial_entry=True)
+
+
+    def test_known_outgoing_record_is_not_ignored_after_new_session_is_pinned(self):
+        first, second = self.actual()
+        outgoing = "latchford-test-scene"
+        second["current"]["sessionId"] = second["rendered"]["sessionId"] = outgoing
+        with self.replay(first, second) as (smoke, _, _), self.assertRaisesRegex(AssertionError, "scene changed"):
+            smoke.wait_settlement(lambda state: True, "new scene", timeout=.2,
+                                  excluded_session=outgoing, initial_entry=True)
+        self.assertEqual(smoke.report["settlement_validation_observation"]["proof"], second)
+        self.assertNotIn("ready", smoke.report["settlement_entry_readiness"][0])
+
+    def test_raw_and_accepted_receipts_are_detached_from_returned_live_state(self):
+        _, second = self.actual()
+        with self.replay(second) as (smoke, _, _):
+            state = smoke.read_settlement_frame()
+            state["position"][0] += 1
+            self.assertEqual(smoke.last_settlement_observation["proof"], second)
+            self.assertEqual(smoke.report["settlement_validation_observation"]["proof"], second)
+            self.assertEqual(smoke.report["settlement_validation_observation"]["android_now_high"], second["observedAt"])
+
 
 class PhysicalControlTests(unittest.TestCase):
     def test_loading_layer_cannot_be_captured_as_visible_playable_town(self):

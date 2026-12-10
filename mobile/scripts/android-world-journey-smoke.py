@@ -451,13 +451,17 @@ class WorldJourneySmoke(openways.OpenWaysSmoke):
                 and proof["current"].get("sessionId") == excluded_session):
             return None
         now = self.android_upper()
+        # Keep the exact candidate and clock even if an unrelated guard raises.
+        # This diagnostic receipt does not constitute accepted scene evidence.
+        self.report["settlement_validation_observation"] = {
+            "pid": pid, "proof": copy.deepcopy(proof), "android_now_high": now}
         try:
             state = validate_settlement_frame(proof, now, session)
         except SettlementFirstDrawPending as pending:
             pending.observation = {"pid": pid, "proof": copy.deepcopy(proof),
                                    "age_upper_ms": now - proof["observedAt"]}
             raise
-        self.last_settlement_observation = {"pid": pid, "proof": proof, "age_upper_ms": now - proof["observedAt"]}
+        self.last_settlement_observation = {"pid": pid, "proof": copy.deepcopy(proof), "age_upper_ms": now - proof["observedAt"]}
         if state["room"] is not None and state["room"] not in self.report["settlement_rooms"]:
             self.report["settlement_rooms"].append(state["room"])
         return state

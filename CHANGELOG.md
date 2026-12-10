@@ -13,6 +13,9 @@
 - Keep the Accord arrival name clear of the restored roof overhang without changing the measured building, label height, depth testing or viewport width cap.
 - Preserve the Accord refuge's far and side walls while fading only upper wall segments that obstruct the camera's view of Madger. Fade the existing roof at either measured doorway and indoors, with independent smooth transitions and correct first-frame cold reentry.
 - Retain all measured geometry, texture coordinates, wall collisions, doorway clearances, hero assets, static culling, graphics budgets and save behavior. Add source regressions for the production wall geometry and camera visibility; browser/native visual acceptance remains a separate gate.
+## 2026-12-09 - Preserve direct Latchford validation receipts
+
+- Retain each selected Latchford raw candidate and its upper clock before validation can raise; detach accepted receipts from returned live state. Keep the independently reviewed `4f486f9` entry-readiness implementation and all gameplay/freshness/deadline guards unchanged. Eleven supplemental contracts and the combined 192-test native observer suite pass, including the actual failed CI247 draw pair and outgoing-record rejection after the new scene is pinned. The original native attempt3 remains failed; the separately frozen attempt4 uses core `4f486f9` without this follow-up. See [the original evidence and precise scope](docs/ci247-latchford-entry-readiness.md).
 
 ## 2026-12-07 - Responsive settlement rendering and reproducible preview checks
 
