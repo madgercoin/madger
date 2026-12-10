@@ -5,7 +5,8 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),
 const ts=require('typescript'),{chromium}=require('playwright');
 const mobile=path.resolve(__dirname,'..'),dist=path.join(mobile,'.offline-game'),out=process.env.MADGER_RIVER_APP_EVIDENCE_DIR;
 assert(out,'Set a new MADGER_RIVER_APP_EVIDENCE_DIR');fs.mkdirSync(out,{recursive:false});
-const report={status:'FAIL',scope:'Verified offline Expo app, test-only seeded pending WAY03 voyage; actual input and cold recovery, not public map departure, docking, Android or sustained performance',checks:[],errors:[],inputs:[]};
+const departure=process.env.MADGER_RIVER_APP_DEPARTURE==='1';
+const report={status:'FAIL',scope:departure?'Verified offline Expo draft atlas departure from seeded earned Reedbank history, real input and lost voyage return; not complete docking or Android':'Verified offline Expo app, test-only seeded pending WAY03 voyage; actual input and cold recovery, not public map departure, docking, Android or sustained performance',checks:[],errors:[],inputs:[]};
 const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'madger-river-app-'));
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
@@ -23,7 +24,7 @@ const server=http.createServer((req,res)=>{try{
   for(const f of ['river','river-journey','profile','core','companions','transit-boards','math'])fs.writeFileSync(path.join(tmp,f+'.js'),ts.transpileModule(fs.readFileSync(path.join(mobile,'src/game/expedition',f+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
   const P=require(path.join(tmp,'profile.js')),J=require(path.join(tmp,'river-journey.js'));
   const fixture={...P.emptyExpeditionProfile(),coins:67,world:{...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5,settlements:{latchford:P.normalizeLatchford({stage:4}),reedbank:P.normalizeReedbank(null)}}};
-  fixture.riverJourney=J.beginRiverJourney(fixture,'app-recovery-fixture',29);assert(fixture.riverJourney);assert.equal(P.routeById('WAY-03').playable,false);
+  if(!departure){fixture.riverJourney=J.beginRiverJourney(fixture,'app-recovery-fixture',29);assert(fixture.riverJourney);}assert.equal(P.routeById('WAY-03').playable,false);
   report.fixture=fixture;record();
   await new Promise(r=>server.listen(0,'127.0.0.1',r));started=true;
   const base='http://127.0.0.1:'+server.address().port;
@@ -35,6 +36,33 @@ const server=http.createServer((req,res)=>{try{
   const button=name=>page.getByRole('button',{name,exact:true});
   const read=()=>page.evaluate(key=>({profile:JSON.parse(localStorage.getItem(key)||'null'),documentAt:performance.timeOrigin,canvas:!!document.querySelector('canvas[aria-label="3D WAY03 river voyage"]')}),P.EXPEDITION_KEY);
   const waitTick=t=>page.waitForFunction(({key,t})=>JSON.parse(localStorage.getItem(key)||'null')?.riverJourney?.state?.tick>t,{key:P.EXPEDITION_KEY,t},{timeout:15000});
+  if(departure){
+   await page.goto(base+'/expedition');await button('Start expedition').waitFor({timeout:90000});
+   assert.deepEqual((await read()).profile,fixture);
+   await button('Explore the world map').click();const depart=button('Travel to Millmere');
+   await depart.waitFor({timeout:20000});assert(await depart.isEnabled());
+   await page.screenshot({path:path.join(out,'01-atlas.png')});
+   await depart.click();report.inputs.push('atlas Travel to Millmere click');
+   await button('Resume voyage').waitFor({timeout:25000});
+   await page.waitForFunction(key=>Boolean(JSON.parse(localStorage.getItem(key)||'null')?.riverJourney),P.EXPEDITION_KEY);
+   const initial=await read();report.initial=initial;assert(initial.canvas);
+   const j=initial.profile.riverJourney;assert.equal(j.routeId,'WAY-03');assert.equal(j.state.tick,0);
+   assert.equal(j.state.mode,'paused');assert.equal(initial.profile.checkpoint,null);
+   assert.deepEqual(initial.profile.world,fixture.world);
+   await page.screenshot({path:path.join(out,'02-departed.png')});
+   await button('Resume voyage').click();await page.keyboard.down('ArrowUp');await page.keyboard.down('ArrowRight');
+   report.inputs.push('held ArrowUp and ArrowRight to test bank-contact loss');
+   try{await button('Return to Reedbank').waitFor({timeout:30000});}
+   finally{await page.keyboard.up('ArrowRight');await page.keyboard.up('ArrowUp');}
+   const lost=await read();report.lost=lost;assert.equal(lost.profile.riverJourney.state.mode,'lost');assert.equal(lost.profile.riverJourney.state.hull,0);
+   assert.deepEqual(lost.profile.world,fixture.world);await page.screenshot({path:path.join(out,'03-lost.png')});
+   await button('Return to Reedbank').click();await depart.waitFor({timeout:25000});
+   const returned=await read();report.returned=returned;assert.equal(returned.profile.riverJourney,undefined);
+   assert.deepEqual(returned.profile.world,fixture.world);assert.equal(returned.profile.coins,fixture.coins);
+   assert.deepEqual(returned.profile.completedIds,[j.runId]);assert.equal(returned.profile.riverArrival,undefined);
+   await page.screenshot({path:path.join(out,'04-returned.png')});
+   assert.deepEqual(report.errors,[]);report.checks=['Actual atlas departure with no pending fixture','Durable paused river intent at earned Reedbank origin, no road checkpoint','Real keyboard navigation and bank-contact loss','Return to Reedbank without arrival, currency or route-day credit'];report.status='PASS';return;
+  }
   await page.goto(base+'/expedition');await button('Resume voyage').waitFor({timeout:25000});assert((await read()).canvas);
   const start=await read();assert.deepEqual(start.profile,fixture);report.initial=start;await page.screenshot({path:path.join(out,'01-initial.png')});
   for(const label of ['RUDDER LEFT','RUDDER RIGHT','THROTTLE','BRAKE','Resume voyage','Save and exit']){const b=await button(label).boundingBox();assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920,label+' outside viewport');}

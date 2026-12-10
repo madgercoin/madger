@@ -1,0 +1,14 @@
+# WAY03 atlas departure candidate
+
+This local development increment connects the actual Expo atlas to the existing river transaction. It offers an outward river preview from Reedbank only after the stored world records an earned WAY02 arrival. The optional Kitchen task is not a prerequisite. The generic road register's `playable` flag remains false for WAY03; the separate map availability function is explicitly directional, and neither generic road departure nor reverse river travel is enabled. The route has its own boat icon and action, and the initial save must flush before movement. A terminal return resets the old road result rather than presenting it as a river outcome.
+
+The atlas is a provisional departure interface, not a measured exterior wharf approach. No release, production route activation, new canon geometry, dependency pin or security patch change is involved.
+
+## Evidence, December 10, 2026 (UTC)
+
+- `npm.cmd run validate`: 469 passed, 2 pre-existing skips, zero failures; strict TypeScript passed, lint zero errors and one existing ref-cleanup warning. The first PowerShell npm invocation was blocked by the existing script execution policy; used npm.cmd without changing policy. Focused 32 contracts also passed, including non-reverse and road-bypass regression tests.
+- Offline export verified all 184 files; source fingerprint `7b8f0c8d202eeadfb7bd83a21e7f2eaaf096e77a2458567681391272e1650a72`, manifest SHA256 `c6218a207e2c67010127bbf5f8b00ac57f650e3450f9b7aa5790a7ddf2035851`.
+- Actual browser atlas departure and failure-path smoke PASS, Chrome 159.0.8154.58 / Playwright 1.64.1, 430x920. Test seeds only earned Reedbank road history, with no pending voyage, then clicks the actual atlas departure, verifies the exact paused initial river intent at tick 0 (no road checkpoint), and holds real ArrowUp and ArrowRight until bank-contact loss. The actual persisted terminal state is lost at tick 605, hull 0. Clicking Return to Reedbank removes the pending voyage and preserves location, days, currency and absence of an arrival report. Zero browser errors. Report SHA256 `0a669074634e72922d35554b734527d76a1cfe98e8dc9315bb87c24c973c1030`, four screenshots retained at `C:/madger-qa/openways-20261209/way03-atlas-departure-attempt1`. No state injection after initial fixture. Existing seeded recovery test was not rerun.
+- Browser-tested export unchanged; the only post-test addition is this documentation outside the mobile source tree. Local diff review and whitespace gate.
+
+This is not full real-input docking, a complete playthrough from the Burrow, Android acceptance, physical-phone validation or sustained rendering evidence. Millmere exploration, independent integrated review and outstanding CI250/QA145 failures remain open. Do not publish or deliver a new APK on this evidence alone.

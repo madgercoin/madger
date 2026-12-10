@@ -11,7 +11,7 @@ import * as Haptics from 'expo-haptics';
 import { Asset } from 'expo-asset';
 import { nativeTextureSource } from '@/game/expedition/native-asset';
 import { activateHero, advance, availableForks, begin, buildOvergrownCourse, burst, chooseFork, chooseUpgrade, environmentZone, resolveChamber, CHAMBERS, createClock, MAJOR_FORKS, SUB_FORKS, freshOvergrownExpedition, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, jump, nearbyHint, pause, resume, burrow, steer, TRACK_LENGTH, ZONES, type Expedition, type GameEvent, type Route, type Upgrade } from '@/game/expedition/core';
-import { createExpeditionStore, upgradeCost, freshWorld, PLACES, travelSeed, routeById, destination, normalizeHub, normalizeLatchford, normalizeReedbank, type ExpeditionProfile, type MetaUpgrade, type RouteId } from '@/game/expedition/profile';
+import { createExpeditionStore, upgradeCost, freshWorld, PLACES, travelSeed, routeById, destination, riverMapDeparture, normalizeHub, normalizeLatchford, normalizeReedbank, type ExpeditionProfile, type MetaUpgrade, type RouteId } from '@/game/expedition/profile';
 import { buildExpeditionCourse, transitBoardForJourney } from '@/game/expedition/transit-boards';
 import { ExpeditionScene } from '@/game/expedition/scene';
 import { createWebExpeditionScene } from '@/game/expedition/web-renderer';
@@ -276,6 +276,12 @@ export default function ExpeditionScreen(){
   if(riverActive||!saved.ready||saved.error||saved.saving||!ready3d)return;
   if(routeId&&(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate')return;
   const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
+  if(routeId==='WAY-03'){
+   const current=store.getSnapshot(),s=runRef.current;
+   if(Platform.OS!=='web'||!worldMap||!current.profile.world||!riverMapDeparture(current.profile.world)||
+      (s.mode!=='ready'&&!s.finished)||!store.departRiver(id,seed))return;
+   return; // The pending river envelope owns the viewport, not a road runner.
+  }
   const next=freshOvergrownExpedition(seed,id,saved.profile.heroShards,saved.profile.upgrades,saved.profile.heroUnlocks);
   if(routeId){const route=routeById(routeId),from=saved.profile.world?.at??'burrow',to=route?destination(from,route):null;const board=to?transitBoardForJourney(routeId,from,to):undefined;if(board)next.transitBoard=board;}
   begin(next);
@@ -295,8 +301,11 @@ export default function ExpeditionScreen(){
   setRiverScreen(saved.profile.riverJourney);
  },[saved.profile.riverJourney,riverScreen,closeWorldMap]);
  const leaveRiver=useCallback(()=>{
-  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setRiverScreen(null);setWorldMap('atlas');
- },[]);
+  // A previous road victory must not reappear as the result of a river voyage.
+  runRef.current=freshOvergrownExpedition(4242,'lobby');courseRef.current=buildOvergrownCourse(4242);
+  clockRef.current=createClock();lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
+  setBanner(null);publish();setRiverScreen(null);setWorldMap('atlas');
+ },[publish]);
  const exit=useCallback(async()=>{await stopAndSave();await store.flush();if(store.getSnapshot().error)return false;const host=nativeGameHost();if(host)host.postMessage(JSON.stringify({type:'exit'}));else router.replace('/legacy');return true;},[stopAndSave,router,store]);
  useEffect(()=>{
   if(!nativeGameHost())return;
@@ -344,7 +353,7 @@ export default function ExpeditionScreen(){
 
   {crew?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>YOUR BURROW BACKUP</Text><Text style={styles.dialogTitle}>Three allies. Three advantages.</Text><Text style={styles.body}>Earn eight rare hero fragments to permanently unlock each ally. Existing unlocked allies stay yours. Charge the hero meter by collecting treasure, then summon one ally when you need their power. They stay briefly and leave when the timer expires. Each run starts without automatic companions.</Text>{COMPANION_IDS.map(id=><View key={id} style={styles.journalEntry}><MaterialCommunityIcons name={id==='snow'?'paw':id==='gorilla'?'shield-check':'chip'} size={29} color={COMPANIONS[id].color}/><View style={{flex:1,gap:5}}><Text style={[styles.upgradeTitle,{color:COMPANIONS[id].color}]}>{COMPANIONS[id].name} · {COMPANIONS[id].role}</Text><Text style={styles.body}>{COMPANIONS[id].description}</Text><Text style={styles.mini}>{saved.profile.heroShards[id]}/{HERO_SHARD_TARGET} FRAGMENTS BANKED · {(saved.profile.heroUnlocks[id]||saved.profile.heroShards[id]>=HERO_SHARD_TARGET)?'UNLOCKED':HERO_SHARD_TARGET-saved.profile.heroShards[id]+' TO UNLOCK'} · {COMPANIONS[id].duration}s SUPPORT</Text></View></View>)}<Button label="Back to the expedition" onPress={()=>setCrew(false)}/></View></ScrollView></View>:null}
   {journal?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>DISCOVERY JOURNAL</Text><Text style={styles.dialogTitle}>The world remembers.</Text><Text style={styles.body}>{saved.profile.discoveries.length} discoveries · {saved.profile.gems} banked relics · {saved.profile.coins} coins</Text>{JOURNAL.map(entry=>{const found=saved.profile.discoveries.includes(entry.id);return <View key={entry.id} style={styles.journalEntry}><MaterialCommunityIcons name={found?'check-decagram':'map-marker-question-outline'} size={26} color={found?THEME.gold:THEME.muted}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{entry.name}</Text><Text style={styles.body}>{found?entry.reward:entry.hint}</Text></View></View>;})}<Button label="Back to the expedition" onPress={()=>setJournal(false)}/></View></ScrollView></View>:null}
-  {worldMap&&!renderError?<WorldMap world={saved.profile.world??freshWorld()} disabled={!readyToPlay} gateRequired={(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate'} onDepart={startRun} onClose={closeWorldMap}/>:null}
+  {worldMap&&!renderError?<WorldMap world={saved.profile.world??freshWorld()} disabled={!readyToPlay} riverSupported={Platform.OS==='web'} gateRequired={(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate'} onDepart={startRun} onClose={closeWorldMap}/>:null}
   {renderError?<View style={styles.scrim}><View style={styles.dialog}><MaterialCommunityIcons name="image-broken-variant" size={38} color={THEME.gold}/><Text style={styles.dialogTitle}>The 3D view needs a restart.</Text><Text style={styles.body}>Your progress is kept separately from the graphics. Restart the view without deleting game data.</Text><Text style={styles.footnote}>{renderError}</Text><Button label="Restart 3D view" icon="refresh" onPress={retryRender}/><Button label="Return to the Burrow" secondary onPress={exit}/></View></View>:null}
  </View>;
 }

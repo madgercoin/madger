@@ -17,10 +17,12 @@ export type RiverSettlement = { profile: ExpeditionProfile; report: RiverArrival
 const validId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= 100;
 /** Kitchen participation is optional. Actual prior arrival and an idle road
  * checkpoint are required; a map selection or receipt cannot change location. */
-function eligible(profile: ExpeditionProfile): profile is ExpeditionProfile & {world: WorldProgress} {
-  const w=profile.world;
+export function riverWorldEligible(w:WorldProgress|undefined): w is WorldProgress {
   return Boolean(w && w.at===W.from && w.visited.includes(W.from) &&
-    w.completed.includes('WAY-02') && !w.journey && !profile.checkpoint);
+    w.completed.includes('WAY-02') && !w.journey);
+}
+function eligible(profile: ExpeditionProfile): profile is ExpeditionProfile & {world: WorldProgress} {
+  return riverWorldEligible(profile.world) && !profile.checkpoint;
 }
 export function beginRiverJourney(profile: ExpeditionProfile, runId: string, seed: number): RiverJourney | null {
   if (profile.riverJourney || !eligible(profile) || !validId(runId) || profile.completedIds.includes(runId) ||

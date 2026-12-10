@@ -25,13 +25,20 @@ function loadRiver(){
 export function RiverVoyage({journey,store,saveError,onExit,onSettled}:{journey:RiverJourney;store:Store;saveError:string|null;onExit:()=>Promise<boolean>;onSettled:()=>void}){
  const [session]=useState(()=>new RiverSession(journey.state.seed,journey.state));
  const [persistBoundary]=useState(()=>createRiverBoundary(store,journey.runId));
- const [mode,setMode]=useState(session.mode),[ready,setReady]=useState(false),[error,setError]=useState('');
+ const [mode,setMode]=useState(session.mode),[ready,setReady]=useState(false),[error,setError]=useState(''),[initialSaved,setInitialSaved]=useState(false);
  const [attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false),[boundaryError,setBoundaryError]=useState('');
- const live=useRef(false),locked=useRef(false),handlers=useRef({onExit,onSettled});
+ const live=useRef(false),locked=useRef(false),initialBoundary=useRef(false),handlers=useRef({onExit,onSettled});
  useEffect(()=>{handlers.current={onExit,onSettled};},[onExit,onSettled]);
  useEffect(()=>{
   live.current=true;return()=>{live.current=false;};
  },[]);
+ // New atlas departures are not allowed to move before their initial intent
+ // is durably queued and flushed. Subsequent periodic saves do not stall play.
+ useEffect(()=>{
+  let cancelled=false;
+  void store.flush().then(()=>{if(!cancelled){initialBoundary.current=true;setInitialSaved(true);}});
+  return()=>{cancelled=true;};
+ },[store]);
  useEffect(()=>{
   const controller=new AbortController();let surface:Mounted|null=null;
   const showError=(message:string)=>{if(!controller.signal.aborted){setError(message);setReady(false);}};
@@ -46,7 +53,7 @@ export function RiverVoyage({journey,store,saveError,onExit,onSettled}:{journey:
    if(controller.signal.aborted)return;
    const host=document.getElementById('madger-river-host');
    if(!host||!window.madgerMountRiverVoyage)throw Error('The river viewport is unavailable.');
-   surface=window.madgerMountRiverVoyage(host,{physics,session,onCheckpoint:save,onError:showError,isSaveBlocked:()=>locked.current||Boolean(store.getSnapshot().error)},controller.signal);
+   surface=window.madgerMountRiverVoyage(host,{physics,session,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||Boolean(store.getSnapshot().error)},controller.signal);
    setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The river scene could not start.'));
   return()=>{surface?.dispose();controller.abort();};
@@ -76,7 +83,7 @@ export function RiverVoyage({journey,store,saveError,onExit,onSettled}:{journey:
  };
  return <View style={styles.root}>
   <View nativeID="madger-river-host" style={StyleSheet.absoluteFill}/>
-  {!ready||error||terminal||saveError||boundaryError||busy?<View style={styles.overlay}>
+  {!ready||!initialSaved||error||terminal||saveError||boundaryError||busy?<View style={styles.overlay}>
    <Text style={styles.title}>{saveError||boundaryError?'Voyage save needs attention':terminal?(mode==='docked'?'Berth secured':'Voyage interrupted'):error?'River graphics unavailable':'Preparing the river'}</Text>
    <Text style={styles.body}>{saveError||boundaryError||error||(terminal?(mode==='docked'?'Confirm the saved arrival at Millmere.':'Return to Reedbank without an arrival reward.'):'Loading the bundled waterway and your exact recovery point.')}</Text>
    {saveError?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{void retry();}} style={styles.button}><Text style={styles.buttonText}>Retry voyage save</Text></Pressable>:null}

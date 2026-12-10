@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { PLACES, WORLD_ROUTES, availableJourneys, destination, type PlaceId, type RouteId, type WorldProgress } from './profile';
+import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress } from './profile';
 
 const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
 const places=Object.keys(PLACES) as PlaceId[];
@@ -34,8 +34,8 @@ function Atlas({world}:{world:WorldProgress}){
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
-export function WorldMap({world,disabled,gateRequired,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;onClose:()=>void;onDepart:(id:RouteId)=>void}){
- const available=availableJourneys(world.at),departureDisabled=disabled||gateRequired;
+export function WorldMap({world,disabled,gateRequired,riverSupported,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;onClose:()=>void;onDepart:(id:RouteId)=>void}){
+ const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired;
  return <View style={styles.overlay}>
   <ScrollView contentContainerStyle={styles.scroll}>
    <View style={styles.panel}>
@@ -46,19 +46,20 @@ export function WorldMap({world,disabled,gateRequired,onClose,onDepart}:{world:W
     <Atlas world={world}/>
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
     <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its measured Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
+    {riverSupported?<Text style={styles.small}>WAY-03 is an outward river preview from Reedbank after an earned causeway arrival. Steer upstream and secure the Millmere berth; return by the existing roads. Reverse river timing is not authorized.</Text>:null}
     {gateRequired?<Text style={styles.body}>To depart the Burrow, enter the 3D settlement, walk to the East Gate and interact with the gate keeper. The map is available here for planning.</Text>:null}
-    {available.map(route=>{const to=destination(world.at,route)!;const returning=world.at===route.to;
+    {available.map(route=>{const to=destination(world.at,route)!;const returning=world.at===route.to,river=route.id==='WAY-03';
      return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>onDepart(route.id)} style={[styles.route,departureDisabled&&{opacity:.5}]}>
-      <View style={styles.routeTop}><MaterialCommunityIcons name="compass-outline" size={23} color={GOLD}/><Text style={styles.routeName}>{PLACES[to].name}</Text><Text style={styles.small}>{route.id}</Text></View>
+      <View style={styles.routeTop}><MaterialCommunityIcons name={river?'sail-boat':'compass-outline'} size={23} color={GOLD}/><Text style={styles.routeName}>{PLACES[to].name}</Text><Text style={styles.small}>{route.id}</Text></View>
       <Text style={styles.body}>{route.km} km · {route.days} {returning?'prototype return days':'planning days'} · {route.mode}</Text>
-      <Text style={styles.small}>{route.brief}</Text><Text style={styles.action}>{gateRequired?'DEPART AT EAST GATE':'BEGIN TRAVEL CHALLENGE →'}</Text>
+      <Text style={styles.small}>{route.brief}</Text><Text style={styles.action}>{gateRequired?'DEPART AT EAST GATE':river?'BEGIN RIVER VOYAGE':'BEGIN TRAVEL CHALLENGE →'}</Text>
      </Pressable>;
     })}
     {available.length===0?<Text style={styles.body}>No playable departure from this location yet.</Text>:null}
     <Text style={styles.section}>Registered connections</Text>
     {WORLD_ROUTES.map(route=><View key={route.id} style={styles.register}>
       <Text style={styles.routeName}>{route.id} · {PLACES[route.from].name} → {PLACES[route.to].name}</Text>
-      <Text style={styles.small}>{route.mode} · {route.km} km · {route.days} planning days · {world.completed.includes(route.id)?'Travelled':route.playable?'Prototype':'In development'}</Text>
+      <Text style={styles.small}>{route.mode} · {route.km} km · {route.days} planning days · {world.completed.includes(route.id)?'Travelled':route.playable?'Prototype':route.id==='WAY-03'&&riverSupported?'Outward river preview':'In development'}</Text>
     </View>)}
     <Pressable accessibilityRole="button" onPress={onClose} style={styles.close}><Text style={styles.closeText}>Return to Expedition</Text></Pressable>
    </View>

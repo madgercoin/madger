@@ -1,7 +1,7 @@
 import { bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
 import { sanitizeCompanions, type CompanionId } from './companions';
 import { buildExpeditionCourse, parseTransitBoard, sameTransitBoard, transitBoardForJourney, transitBoardMatchesJourney, type TransitBoard } from './transit-boards';
-import { beginRiverJourney, restoreRiverJourney, checkpointRiverJourney, settleRiverJourney, normalizeRiverArrival, type RiverJourney, type RiverArrival } from './river-journey';
+import { beginRiverJourney, restoreRiverJourney, checkpointRiverJourney, settleRiverJourney, normalizeRiverArrival, riverWorldEligible, type RiverJourney, type RiverArrival } from './river-journey';
 export const EXPEDITION_KEY = 'madger-expedition-3d-v1';
 export type ExpeditionResult = {id:string; score:number; coins:number; gems:number; secrets:string[]; distance:number; won:boolean; hits:number; date:string};
 export type MetaUpgrade='armor'|'magnet'|'fortune';
@@ -159,7 +159,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       const journey=snapshot.profile.world?.journey;
       if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return Promise.resolve();
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;snapshot={...snapshot,profile:{...snapshot.profile,checkpoint:copy}};return persist();},
-    // Staged store API only: WAY03 stays unavailable in the public atlas.
+    // Separate river transaction; never route this through the road board.
     departRiver:(runId:string,seed:number)=>{
       const p=snapshot.profile;
       if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney)return false;
@@ -297,6 +297,14 @@ export function destination(at:PlaceId,route:WorldRoute):PlaceId|null {
  return at===route.from?route.to:at===route.to?route.from:null;
 }
 export const availableJourneys=(at:PlaceId)=>WORLD_ROUTES.filter(route=>route.playable&&destination(at,route)!==null);
+// Local draft candidate: the road register's playable flag stays false for WAY03.
+// The atlas can offer the dedicated outward voyage only after an earned WAY02
+// arrival. No generic road board or reverse river timetable is authorized.
+export const riverMapDeparture=(world:WorldProgress)=>riverWorldEligible(world)?routeById('WAY-03'):undefined;
+export const availableMapJourneys=(world:WorldProgress,riverSupported:boolean)=>{
+ const roads=availableJourneys(world.at),river=riverSupported?riverMapDeparture(world):undefined;
+ return river?[...roads,river]:roads;
+};
 export function normalizeWorld(input:unknown,checkpointId?:string,checkpointBoard?:TransitBoard):WorldProgress {
  if(!input||typeof input!=='object')return freshWorld();
  const raw=input as Partial<WorldProgress>;

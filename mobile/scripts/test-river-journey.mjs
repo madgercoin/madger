@@ -17,6 +17,20 @@ test('outward eligibility requires actual prior arrival and idle road state, not
  assert.equal(P.routeById('WAY-03').playable,false);assert.equal(P.beginJourney(p.world,'WAY-03','road'),null);
  assert.equal(J.beginRiverJourney(p,'',29),null);assert.equal(J.beginRiverJourney(p,'voyage1',-1),null);
 });
+test('atlas candidate exposes only earned outward river departure, never the generic road board or reverse timing',()=>{
+ const p=fresh(),world=p.world;
+ const ids=w=>P.availableMapJourneys(w,true).map(r=>r.id);
+ assert.deepEqual(P.availableMapJourneys(world,false),P.availableJourneys(world.at));
+ assert(ids(world).includes('WAY-03'));assert.equal(P.riverMapDeparture(world).mode,'River');
+ assert(!P.availableJourneys('reedbank').some(r=>r.id==='WAY-03'));
+ assert.equal(P.beginJourney(world,'WAY-03','road'),null);
+ for(const blocked of [P.freshWorld(),{...world,at:'millmere',visited:[...world.visited,'millmere']},
+  {...world,visited:['burrow','latchford']},{...world,completed:['WAY-01']},
+  {...world,journey:{runId:'road',routeId:'WAY-02',from:'reedbank',to:'latchford'}}]){
+  assert.equal(P.riverMapDeparture(blocked),undefined);assert(!ids(blocked).includes('WAY-03'));
+ }
+ assert(P.beginJourney({...world,at:'millmere'},'WAY-04','return-road'));
+});
 test('checkpoint binds route, direction, identity and immutable physical state',()=>{
  const p=fresh(),j=J.beginRiverJourney(p,'voyage1',29),s=new RiverSession(29,j.state);s.resume();s.advance(0,{steer:0,throttle:1});s.advance(300,{steer:0,throttle:1});
  const next=J.checkpointRiverJourney(p,j,'voyage1',s.snapshot());assert(next);assert.equal(next.state.tick,36);assert.equal(next.state.mode,'paused');
