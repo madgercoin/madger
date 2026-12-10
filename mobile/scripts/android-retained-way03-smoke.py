@@ -162,6 +162,14 @@ def require_retained_frame(before, after, old_pids, new_pids, observation, bound
             "Retained startup is not a fresh post-launch untouched paused departure")
 
 
+def installed_apk_path(output, package):
+    paths = [line[8:] for line in output.splitlines() if line.startswith("package:")]
+    pattern = r"/data/app/(?:~~[A-Za-z0-9_+=-]+/)?" + re.escape(package) + r"-[A-Za-z0-9_+=-]+/base\.apk"
+    require(len(paths) == 1 and re.fullmatch(pattern, paths[0]),
+            "Installed package must be one actual package-matched base APK")
+    return paths[0]
+
+
 class RetainedContinuation(qa.Continuation):
     def __init__(self, host):
         self.audit = host.audit
@@ -225,15 +233,13 @@ class RetainedSmoke(qa.world.WorldJourneySmoke):
         require(native.APK.is_file() and native.APK.stat().st_size == self.config["apkBytes"]
                 and sha(native.APK) == APK_SHA, "Exact selected APK changed")
         installed = self.adb("shell", "pm", "path", native.PACKAGE)
-        paths = [line[8:] for line in installed.splitlines() if line.startswith("package:")]
-        require(len(paths) == 1 and re.fullmatch(r"/data/app/[A-Za-z0-9_+/=.-]+/base\.apk", paths[0]),
-                "Installed package must be one actual base APK")
-        digest = self.adb("shell", "sha256sum", paths[0], timeout=40)
-        match = re.fullmatch(r"([0-9a-f]{64})\s+" + re.escape(paths[0]), digest)
+        installed_path = installed_apk_path(installed, native.PACKAGE)
+        digest = self.adb("shell", "sha256sum", installed_path, timeout=40)
+        match = re.fullmatch(r"([0-9a-f]{64})\s+" + re.escape(installed_path), digest)
         require(match is not None and match[1] == APK_SHA, "Actually installed APK bytes differ")
         (native.OUT / "installed-apk-path.txt").write_text(installed + "\n", encoding="utf-8")
         (native.OUT / "installed-apk-sha256.txt").write_text(digest + "\n", encoding="utf-8")
-        self.report["installed_apk"] = {"path": paths[0], "sha256": match[1],
+        self.report["installed_apk"] = {"path": installed_path, "sha256": match[1],
             "signer_sha256": self.config["signerSha256"], "signature_binding": "Byte equality to independently verified signed APK",
             "installed_by_this_host": False, "reset_by_this_host": False}
         self.report["android_version"] = self.adb("shell", "getprop", "ro.build.version.release")

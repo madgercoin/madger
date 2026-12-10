@@ -135,6 +135,17 @@ class SameEarnedSaveContracts(unittest.TestCase):
                     retained.RetainedSmoke().prepare()
         fake.connect.assert_not_called()
 
+    def test_actual_android_tilde_path_is_package_matched_monolithic_and_safe(self):
+        package = "com.madgercoin.preview"
+        actual = "/data/app/~~uov9iZh4Hr8vr0mMv07rQA==/com.madgercoin.preview-uaZILWJLpb8F3GUeKkor8g==/base.apk"
+        self.assertEqual(retained.installed_apk_path("package:" + actual, package), actual)
+        for output in ("package:" + actual.replace(package, "other.package"),
+                       "package:" + actual + "\npackage:" + actual.replace("base.apk", "split.apk"),
+                       "package:" + actual.replace("base.apk", "../base.apk"),
+                       "package:" + actual + "; id", "missing package"):
+            with self.subTest(output=output), self.assertRaises(AssertionError):
+                retained.installed_apk_path(output, package)
+
     def test_retained_run_never_calls_original_prefix_run_or_prepare(self):
         host = retained.RetainedSmoke()
         host.prepare = Mock()
