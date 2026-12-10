@@ -22,6 +22,8 @@ import { WorldMap } from '@/game/expedition/world-map';
 import { BurrowHub } from '@/game/expedition/burrow-hub';
 import { LatchfordSettlement } from '@/game/expedition/latchford-settlement';
 import { ReedbankKitchen } from '@/game/expedition/reedbank-kitchen';
+import { RiverVoyage } from '@/game/expedition/river-voyage';
+import type { RiverJourney } from '@/game/expedition/river-journey';
 const WEB_GL_PROPS=Platform.OS==='web'?{webglContextAttributes:{alpha:false,antialias:false,depth:true,stencil:false,preserveDrawingBuffer:false,powerPreference:'high-performance' as const}}:{};
 const THEME={gold:'#FFD078',cream:'#F9EED6',ink:'#071813',muted:'#B8CEC1',mint:'#8AE5C7',red:'#FFAC92'};
 type Icon=React.ComponentProps<typeof MaterialCommunityIcons>['name'];
@@ -80,6 +82,8 @@ export default function ExpeditionScreen(){
  const [ui,setUi]=useState(()=>snapshotRun(runRef.current));
  const [ready3d,setReady3d]=useState(false),[renderError,setRenderError]=useState<string|null>(null),[contextKey,setContextKey]=useState(0),[journal,setJournal]=useState(false),[crew,setCrew]=useState(false),[shop,setShop]=useState(false);
  const [worldMap,setWorldMap]=useState<false|'atlas'|'gate'>(false),[hubOpen,setHubOpen]=useState(false),[latchfordOpen,setLatchfordOpen]=useState(false),[reedbankOpen,setReedbankOpen]=useState(false);
+ const [riverScreen,setRiverScreen]=useState<RiverJourney|null>(null);
+ const riverActive=riverScreen??saved.profile.riverJourney;
  const [uiHint,setUiHint]=useState('');
  const [banner,setBanner]=useState<{text:string;kind:GameEvent['kind'];at:number}|null>(null);
  const bannerTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -119,9 +123,9 @@ export default function ExpeditionScreen(){
  },[stopAndSave]);
  useEffect(()=>{
   if(Platform.OS!=='web'||typeof window==='undefined')return;
-  const onKey=(event:KeyboardEvent)=>{const target=event.target as HTMLElement|null;if(target&&(['INPUT','TEXTAREA'].includes(target.tagName)||(event.key===' '&&target.closest('button,[role=button]'))))return;if(['ready','upgrade','fork','chamber','won','lost'].includes(runRef.current.mode))return;const map:Record<string,Command>={ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right',ArrowUp:'jump',w:'jump',' ':'jump',ArrowDown:'burrow',s:'burrow',b:'burst',p:'pause',Escape:'pause'};const a=map[event.key];if(!a||event.repeat)return;event.preventDefault();command(a);};
+  const onKey=(event:KeyboardEvent)=>{if(riverActive)return;const target=event.target as HTMLElement|null;if(target&&(['INPUT','TEXTAREA'].includes(target.tagName)||(event.key===' '&&target.closest('button,[role=button]'))))return;if(['ready','upgrade','fork','chamber','won','lost'].includes(runRef.current.mode))return;const map:Record<string,Command>={ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right',ArrowUp:'jump',w:'jump',' ':'jump',ArrowDown:'burrow',s:'burrow',b:'burst',p:'pause',Escape:'pause'};const a=map[event.key];if(!a||event.repeat)return;event.preventDefault();command(a);};
   window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
- },[command]);
+ },[command,riverActive]);
  const commandRef=useRef(command);useEffect(()=>{commandRef.current=command;},[command]);
  // Horizontal drags steer as the finger moves; the fixed-step simulation still
  // owns lateral acceleration and collision. Release never duplicates a move.
@@ -231,7 +235,7 @@ export default function ExpeditionScreen(){
    scene?.dispose();
   }
  },[frame]);
- useEffect(()=>{if(hubOpen||latchfordOpen||reedbankOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen,latchfordOpen,reedbankOpen]);
+ useEffect(()=>{if(riverActive||hubOpen||latchfordOpen||reedbankOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen,latchfordOpen,reedbankOpen,riverActive]);
  // Only one heavy 3D scene is alive. Android uses this bundled web
  // screen inside its offline native host, not a remote page.
  const closeWorldMap=useCallback(()=>{store.cancelGateDeparture();setWorldMap(false);},[store]);
@@ -269,7 +273,7 @@ export default function ExpeditionScreen(){
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
  },[closeWorldMap]);
  const startRun=(routeId?:RouteId)=>{
-  if(!saved.ready||saved.error||saved.saving||!ready3d)return;
+  if(riverActive||!saved.ready||saved.error||saved.saving||!ready3d)return;
   if(routeId&&(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate')return;
   const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
   const next=freshOvergrownExpedition(seed,id,saved.profile.heroShards,saved.profile.upgrades,saved.profile.heroUnlocks);
@@ -280,15 +284,28 @@ export default function ExpeditionScreen(){
  };
  const start=()=>startRun();
  const continueRun=()=>{if(!ready3d||!saved.ready||saved.error)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
- const exit=useCallback(async()=>{await stopAndSave();await store.flush();if(store.getSnapshot().error)return;const host=nativeGameHost();if(host)host.postMessage(JSON.stringify({type:'exit'}));else router.replace('/legacy');},[stopAndSave,router,store]);
+ // A restored voyage owns the viewport before any hub or road UI. Retain
+ // its screen until terminal storage has been confirmed, even when the
+ // store has already cleared the in-memory intent.
+ useEffect(()=>{
+  if(!saved.profile.riverJourney||riverScreen)return;
+  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);setRenderError(null);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(false);setLatchfordOpen(false);setReedbankOpen(false);
+  setRiverScreen(saved.profile.riverJourney);
+ },[saved.profile.riverJourney,riverScreen,closeWorldMap]);
+ const leaveRiver=useCallback(()=>{
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setRiverScreen(null);setWorldMap('atlas');
+ },[]);
+ const exit=useCallback(async()=>{await stopAndSave();await store.flush();if(store.getSnapshot().error)return false;const host=nativeGameHost();if(host)host.postMessage(JSON.stringify({type:'exit'}));else router.replace('/legacy');return true;},[stopAndSave,router,store]);
  useEffect(()=>{
   if(!nativeGameHost())return;
   const lifecycle=(event:Event)=>{const active=(event as CustomEvent<{active:boolean}>).detail.active;foreground.current=active;lastFrame.current=null;needsDraw.current=true;if(!active)stopAndSave();};
-  const back=()=>{if(hubOpen){leaveHub();return;}if(latchfordOpen){leaveLatchford();return;}if(reedbankOpen){leaveReedbank();return;}if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return;}if(worldMap){closeWorldMap();return;}if(journal){setJournal(false);return;}if(crew){setCrew(false);return;}if(shop){setShop(false);return;}exit();};
+  const back=()=>{if(riverActive)return;if(hubOpen){leaveHub();return;}if(latchfordOpen){leaveLatchford();return;}if(reedbankOpen){leaveReedbank();return;}if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return;}if(worldMap){closeWorldMap();return;}if(journal){setJournal(false);return;}if(crew){setCrew(false);return;}if(shop){setShop(false);return;}exit();};
   window.addEventListener('madger-native-lifecycle',lifecycle);window.addEventListener('madger-native-back',back);
   if(window.__madgerNativeActive===false){foreground.current=false;stopAndSave();}
   return()=>{window.removeEventListener('madger-native-lifecycle',lifecycle);window.removeEventListener('madger-native-back',back);};
- },[stopAndSave,journal,crew,shop,worldMap,hubOpen,latchfordOpen,reedbankOpen,leaveHub,leaveLatchford,leaveReedbank,exit,closeWorldMap]);
+ },[stopAndSave,journal,crew,shop,worldMap,hubOpen,latchfordOpen,reedbankOpen,leaveHub,leaveLatchford,leaveReedbank,exit,closeWorldMap,riverActive]);
  const upgrade=(choice:Upgrade)=>{const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();};
  const fork=(choice:Route)=>{const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();}};
  const claimChamber=(choice:'fragment'|'supplies')=>{const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;onEvents(events);checkpoint();publish();}};
@@ -299,6 +316,7 @@ export default function ExpeditionScreen(){
  const hint=active?uiHint:'';
  const compactHud=phase==='running'||phase==='countdown';
  const retryRender=()=>{contextGeneration.current++;stopAndSave();if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
+ if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} saveError={saved.error} onExit={exit} onSettled={leaveRiver}/>;
  if(hubOpen)return <BurrowHub progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveHubPosition(p);}} onInteract={store.interactHub} onExit={leaveHub}/>;
  if(latchfordOpen)return <LatchfordSettlement progress={normalizeLatchford(saved.profile.world?.settlements?.latchford)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveLatchfordPosition(p);}} onInteract={store.interactLatchford} onExit={leaveLatchford} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
  if(reedbankOpen)return <ReedbankKitchen progress={normalizeReedbank(saved.profile.world?.settlements?.reedbank)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveReedbankPosition(p);}} onInteract={store.interactReedbank} onExit={leaveReedbank} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;

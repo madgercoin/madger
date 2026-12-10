@@ -6,9 +6,9 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-world-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
-for(const f of ['river','river-session','river-journey','profile','core','companions','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+for(const f of ['river','river-session','river-journey','river-boundary','profile','core','companions','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const R=require(join(dir,'river.js')),J=require(join(dir,'river-journey.js')),P=require(join(dir,'profile.js')),G=require(join(dir,'core.js'));
-const {RiverSession}=require(join(dir,'river-session.js'));
+const {RiverSession}=require(join(dir,'river-session.js'));const B=require(join(dir,'river-boundary.js'));
 const fresh=()=>({...P.emptyExpeditionProfile(),coins:67,world:{...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5,settlements:{latchford:P.normalizeLatchford({stage:4}),reedbank:P.normalizeReedbank(null)}}});
 const round=x=>JSON.parse(JSON.stringify(x));
 test('outward eligibility requires actual prior arrival and idle road state, not optional Kitchen completion',()=>{
@@ -118,4 +118,38 @@ test('loss clears the pending record without moving or paying the traveler',asyn
  for(let i=0;i<2000&&session.mode==='running';i++){now+=1000/60;session.advance(now,{steer:1,throttle:1});}
  assert.equal(session.mode,'lost');await store.saveRiverCheckpoint('river-lost',session.snapshot());await store.finishRiver('river-lost');
  const p=JSON.parse(text);assert.deepEqual(p,{...fresh(),completedIds:['river-lost']});assert(store.departRiver('river-retry',2));await store.flush();
+});
+
+test('screen boundary waits for the exact checkpoint write before allowing exit',async()=>{
+ let text=JSON.stringify(fresh()),release=null,block=false;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{if(block)await new Promise(resolve=>{release=resolve;});text=v;}});
+ await store.init();assert(store.departRiver('screen-exit',29));await store.flush();
+ const session=new RiverSession(29,store.getSnapshot().profile.riverJourney.state),boundary=B.createRiverBoundary(store,'screen-exit');
+ session.resume();session.advance(0,{steer:0,throttle:1});session.advance(300,{steer:0,throttle:1});
+ assert.equal(await boundary(session.snapshot(),false),false,'running must pause first');
+ session.pause();const state=session.snapshot();assert.equal(await boundary(state,true),false,'paused is not terminal');
+ block=true;let done=false;
+ const exit=boundary(state,false).then(result=>{done=true;return result;});
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(done,false);assert.equal(typeof release,'function');
+ assert.equal(JSON.parse(text).riverJourney.state.tick,0);
+ release();assert.equal(await exit,true);assert.deepEqual(JSON.parse(text).riverJourney.state,state);
+ block=false;assert.equal(await boundary({...state,x:state.x+.1},false),false,'same tick mutation is not durable');
+ assert.equal(await B.createRiverBoundary(store,'wrong')(state,false),false);
+});
+test('screen boundary retries only its own verified terminal write, not a generic completed id',async()=>{
+ let text=JSON.stringify(fresh()),failTerminal=false;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{if(failTerminal&&!JSON.parse(v).riverJourney)throw Error('disk');text=v;}});
+ await store.init();assert(store.departRiver('screen-lost',2));await store.flush();
+ const session=new RiverSession(2,store.getSnapshot().profile.riverJourney.state),boundary=B.createRiverBoundary(store,'screen-lost');
+ session.resume();let now=0;session.advance(now,{steer:1,throttle:1});
+ for(let i=0;i<2000&&session.mode==='running';i++){now+=1000/60;session.advance(now,{steer:1,throttle:1});}
+ assert.equal(session.mode,'lost');const state=session.snapshot();
+ failTerminal=true;assert.equal(await boundary(state,true),false);assert(store.getSnapshot().error);
+ assert.deepEqual(JSON.parse(text).riverJourney.state,state);assert.equal(store.getSnapshot().profile.riverJourney,undefined);
+ assert.equal(await boundary(state,true),false,'retry cannot bypass the write failure');
+ failTerminal=false;await store.retry();await store.flush();
+ assert.equal(await B.createRiverBoundary(store,'screen-lost')(state,true),false,'a new boundary has no verified attempt');
+ assert.equal(await boundary({...state,tick:state.tick+1},true),false,'exact terminal identity required');
+ assert.equal(await boundary(state,true),true);assert.equal(await boundary(state,true),true);
+ assert.deepEqual(JSON.parse(text),{...fresh(),completedIds:['screen-lost']});
 });
