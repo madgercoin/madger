@@ -5,7 +5,7 @@ import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { expeditionStorage, installNativeGameStorage, nativeGameHost } from '@/game/expedition/native-host';
-import { renderObservationInterval, renderSnapshot, type RenderedSnapshot } from '@/game/expedition/render-observation';
+import { pausedCausewayDrawDue, renderObservationInterval, renderSnapshot, type RenderedSnapshot } from '@/game/expedition/render-observation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Asset } from 'expo-asset';
@@ -76,7 +76,7 @@ export default function ExpeditionScreen(){
  const booted=useRef(false),mounted=useRef(true),foreground=useRef(AppState.currentState==='active'),focused=useRef(true);
  const preferences=useRef({sound:true,calm:false,music:true});
  const visualTime=useRef(0),lastFrame=useRef<number|null>(null),raf=useRef<number|null>(null),lastSnapshot=useRef(0),lastSave=useRef(0),lastFinish=useRef(-10000),finishedBanked=useRef('');
- const needsDraw=useRef(true),lastDrawn=useRef<{id:string;mode:Expedition['mode']|null;calm:boolean}>({id:'',mode:null,calm:false});
+ const needsDraw=useRef(true),lastDrawn=useRef<{id:string;mode:Expedition['mode']|null;calm:boolean;at:number}>({id:'',mode:null,calm:false,at:0});
  const lastDrawMs=useRef(0),rendererEvidence=useRef('');
  const renderedSnapshot=useRef<RenderedSnapshot|null>(null),renderedFrames=useRef(0),lastObservation=useRef(0),lastObservedAction=useRef('');
  const [ui,setUi]=useState(()=>snapshotRun(runRef.current));
@@ -175,19 +175,19 @@ export default function ExpeditionScreen(){
    if(s.mode==='paused'&&was!=='paused'){audioRef.current?.active(false);checkpoint();}
    if(((s.mode==='running'||s.mode==='countdown')&&timestamp-lastSnapshot.current>80)||was!==s.mode){lastSnapshot.current=timestamp;publish();}
    // A paused run has no changing geometry. Redraw once for state, settings,
-   // layout, or lifecycle changes instead of continually rebuilding the scene.
+   // layout, or lifecycle changes. WAY02 additionally refreshes the actual frozen viewport at a bounded cadence.
    const calm=preferences.current.calm,previous=lastDrawn.current;
-   if((s.mode!=='paused'&&s.mode!=='upgrade'&&s.mode!=='fork'&&s.mode!=='chamber')||needsDraw.current||previous.id!==s.id||previous.mode!==s.mode||previous.calm!==calm){
-    try{const started=performance.now();sceneRef.current.draw(s,visualTime.current,calm);renderedSnapshot.current={at:Date.now(),...renderSnapshot(s,nearbyHint(s,courseRef.current))};
+   if((s.mode!=='paused'&&s.mode!=='upgrade'&&s.mode!=='fork'&&s.mode!=='chamber')||needsDraw.current||previous.id!==s.id||previous.mode!==s.mode||previous.calm!==calm||pausedCausewayDrawDue(s,previous.at,performance.now())){
+    try{const started=performance.now();sceneRef.current.draw(s,visualTime.current,calm);const completedAt=performance.now();renderedSnapshot.current={at:Date.now(),...renderSnapshot(s,nearbyHint(s,courseRef.current))};
      // Observe this completed draw, never a future simulation state. The
      // detached snapshot has no input, save setter or concealed course data.
-     if(typeof window!=='undefined')(window as Window&{madgerRenderedExpedition?:RenderedSnapshot&{frameAt:number;renderedFrames:number;contextGeneration:number}}).madgerRenderedExpedition={...renderedSnapshot.current,frameAt:performance.now(),renderedFrames:++renderedFrames.current,contextGeneration:contextGeneration.current};
-     lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm};const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch(error){console.error('MADGER_RENDER_FRAME_ERROR',error);stopAndSave();setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);return;}
+     if(typeof window!=='undefined')(window as Window&{madgerRenderedExpedition?:RenderedSnapshot&{frameAt:number;renderedFrames:number;contextGeneration:number}}).madgerRenderedExpedition={...renderedSnapshot.current,frameAt:completedAt,renderedFrames:++renderedFrames.current,contextGeneration:contextGeneration.current};
+     lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm,at:completedAt};const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch(error){console.error('MADGER_RENDER_FRAME_ERROR',error);stopAndSave();setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);return;}
    }
    // Observe submitted pixels without querying the expensive WebView accessibility
    // tree. The separate current/rendered snapshots expose stale or mismatched
    // scenes; live acceptance still requires fresh actual draw and pixel evidence.
-   // Paused geometry is intentionally reused, with a fresh read-only heartbeat.
+   // Frozen geometry is reused between actual draws; a heartbeat never claims to be a draw.
    if(nativeGameHost()&&renderedSnapshot.current){const current=renderSnapshot(s,nearbyHint(s,courseRef.current)),key=current.runId+':'+current.mode+':'+current.lane+':'+current.action;
     if(timestamp-lastObservation.current>=renderObservationInterval(s)||key!==lastObservedAction.current){lastObservation.current=timestamp;lastObservedAction.current=key;console.info('MADGER_OFFLINE_FRAME',JSON.stringify({observedAt:Date.now(),rendered:renderedSnapshot.current,current}));}
    }

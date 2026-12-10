@@ -99,3 +99,36 @@ test('replacement cancels the previous frame and retires the previous installed 
  h.loads[1].resolve(fresh);await second;assert.equal(h.env.sceneRef.current,fresh);assert.equal(fresh.disposals,0);
  assert.equal(h.frames.length,2);assert.equal(h.env.raf.current,2);
 });
+
+/** Execute the real frame callback with a controlled clock and fake draw
+ * backend. This is a logic contract, not WebGL or device evidence. */
+test('paused causeway draws refresh without advancing, resaving or inventing frame receipts',()=>{
+ const declaration=screen.body.statements.find(node=>declares(node,'frame'));
+ const code=ts.transpileModule(declaration.getText(parsed)+'\nexports.frame=frame;',{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+ }).outputText;
+ const obs=fs.readFileSync(path.join(__dirname,'../src/game/expedition/render-observation.ts'),'utf8');
+ const obsEnv={exports:{}};
+ vm.runInNewContext(ts.transpileModule(obs,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,obsEnv);
+ const ref=current=>({current}),state=Object.freeze({id:'cold',mode:'paused',board:'overgrown',distance:367.138261,route:'main',transitBoard:{id:'way02-raised-causeway',revision:1}});
+ let now=2289.6,draws=0,advances=0,saves=0,publishes=0,stops=0,fail=false;
+ const env={exports:{},mounted:ref(true),sceneRef:ref({stats:{},draw(s,time){assert.equal(s,state);assert.equal(time,.5);if(fail)throw Error('draw interrupted');draws++;}}),
+ lastFrame:ref(null),runRef:ref(state),courseRef:ref([]),foreground:ref(true),focused:ref(true),visualTime:ref(.5),
+ finishedBanked:ref(''),lastFinish:ref(0),audioRef:ref(null),clockRef:ref({}),lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),
+ lastDrawn:ref({id:'',mode:null,calm:false,at:0}),needsDraw:ref(true),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),rendererEvidence:ref(''),raf:ref(null),
+ window:{},performance:{now:()=>now},Date,Math,console:{warn(){},error(){}},nativeGameHost:()=>false,nearbyHint:()=>undefined,environmentZone:()=>0,
+ renderSnapshot:s=>({runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance)}),pausedCausewayDrawDue:obsEnv.exports.pausedCausewayDrawDue,
+ advance:()=>{advances++;},checkpoint:()=>{saves++;},onEvents:()=>{},publish:()=>{publishes++;},stopAndSave:()=>{stops++;},store:{finish(){throw Error('Unexpected finish');}},
+ setRenderError:()=>{},setReady3d:()=>{},useCallback:fn=>fn,requestAnimationFrame:()=>1};
+ vm.runInNewContext(code,env);
+ const tick=t=>{now=t;env.exports.frame(t);};
+ tick(now);assert.equal(draws,1);assert.equal(env.window.madgerRenderedExpedition.frameAt,2289.6);
+ tick(3000);assert.equal(draws,1);assert.equal(env.window.madgerRenderedExpedition.frameAt,2289.6);
+ tick(3300);assert.equal(draws,2);assert.equal(env.window.madgerRenderedExpedition.frameAt,3300);
+ tick(4400);assert.equal(draws,3);assert.equal(env.window.madgerRenderedExpedition.renderedFrames,3);
+ tick(4534.7);assert.equal(draws,3);assert(4534.7-env.window.madgerRenderedExpedition.frameAt+8.0227<=2000);
+ env.foreground.current=false;tick(6500);assert.equal(draws,3);
+ env.foreground.current=true;env.focused.current=false;tick(7000);assert.equal(draws,3);
+ env.focused.current=true;fail=true;tick(7500);assert.equal(draws,3);assert.equal(env.window.madgerRenderedExpedition.frameAt,4400);assert.equal(stops,1);
+ assert.equal(advances,0);assert.equal(saves,0);assert.equal(publishes,0);assert.equal(env.visualTime.current,.5);
+});

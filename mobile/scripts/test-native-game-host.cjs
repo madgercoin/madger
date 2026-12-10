@@ -197,3 +197,25 @@ test('ordinary rendered frame rates retain entrance samples across heartbeat pha
  assert.ok(source.indexOf('sceneRef.current.draw(s,visualTime.current,calm)')<source.indexOf('>=renderObservationInterval(s)'));
  assert.match(source,/if\(nativeGameHost\(\)&&renderedSnapshot\.current\)/);
 });
+
+test('paused WAY02 refreshes actual pixels on a bounded cadence, not the stale observer clock',()=>{
+ const {pausedCausewayDrawDue}=load('src/game/expedition/render-observation.ts',{});
+ const state=Object.freeze({mode:'paused',transitBoard:Object.freeze({id:'way02-raised-causeway',revision:1})});
+ const completed=2289.6,readAt=4534.7,roundTrip=8.0227;
+ assert(readAt-completed+roundTrip>2000,'retained CI250 failure');
+ assert.equal(pausedCausewayDrawDue(state,completed,completed+999),false);
+ assert.equal(pausedCausewayDrawDue(state,completed,completed+1000),true);
+ assert.equal(pausedCausewayDrawDue(state,completed,readAt),true);
+ for(const bad of [{...state,mode:'running'},{...state,mode:'fork'},{...state,transitBoard:undefined},{...state,transitBoard:{...state.transitBoard,revision:2}}])assert.equal(pausedCausewayDrawDue(bad,completed,readAt),false);
+ for(const time of [NaN,Infinity,-1])assert.equal(pausedCausewayDrawDue(state,completed,time),false);
+ // Illustrate healthy RAF completions, not a runtime GPU guarantee.
+ let last=completed,draws=0;
+ for(let now=2300;now<=readAt;now+=16){if(pausedCausewayDrawDue(state,last,now)){last=now+100;draws++;}}
+ assert(draws>0&&draws<=2);assert(readAt-last+roundTrip<=2000);
+ const source=fs.readFileSync(path.join(root,'src/app/expedition.tsx'),'utf8');
+ assert.match(source,/if\(foreground.current&&focused.current\)/);
+ assert.match(source,/pausedCausewayDrawDue\(s,previous.at,performance.now\(\)\)/);
+ assert(source.indexOf('sceneRef.current.draw(s,visualTime.current,calm)')<source.indexOf('const completedAt=performance.now()'));
+ assert.match(source,/frameAt:completedAt,renderedFrames:\+\+renderedFrames.current/);
+ assert.match(source,/lastDrawn.current=\{id:s.id,mode:s.mode,calm,at:completedAt\}/);
+});

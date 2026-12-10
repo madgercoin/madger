@@ -24,3 +24,11 @@ export function renderObservationInterval(s: Pick<Expedition,'board'|'mode'|'dis
   const nearEntrance=(s.distance>=120&&s.distance<141)||(s.distance>=435&&s.distance<456);
   return s.board==='overgrown'&&s.mode==='running'&&nearEntrance?80:500;
 }
+
+/** A paused WAY02 still presents a live physical viewport. Refresh the actual
+ * draw at most once per second of completed-frame age; do not advance physics,
+ * mint a heartbeat as a draw, or wake an inactive renderer. */
+export function pausedCausewayDrawDue(s: Pick<Expedition,'mode'|'transitBoard'>, completedAt:number, now:number) {
+  return s.mode==='paused'&&s.transitBoard?.id==='way02-raised-causeway'&&s.transitBoard.revision===1&&
+    Number.isFinite(completedAt)&&Number.isFinite(now)&&now-completedAt>=1000;
+}
