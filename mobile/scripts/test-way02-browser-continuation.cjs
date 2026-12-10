@@ -129,7 +129,7 @@ test('actual metrics cleanup bounds a non-returning handle disposal and retains 
  const fn=parsed.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='verifyWay02Journey');
  const declaration=fn.body.statements.filter(ts.isVariableStatement).flatMap(n=>[...n.declarationList.declarations]).find(d=>d.name.getText(parsed)==='remove');assert(declaration);
  let reads=0,disposals=0;const stats={observedSamples:123},labels=[];
- const env={exports:{},metrics:{async evaluate(){reads++;return stats;},dispose(){disposals++;return new Promise(()=>{});}},observer:null,result:{performanceSessions:[]},record(){},telemetry:{observe(label,operation){labels.push(label);return observeWithDeadline(operation,20);}}};
+ const env={exports:{},spec:W.WAY02,metrics:{async evaluate(){reads++;return stats;},dispose(){disposals++;return new Promise(()=>{});}},observer:null,result:{performanceSessions:[]},record(){},telemetry:{observe(label,operation){labels.push(label);return observeWithDeadline(operation,20);}}};
  vm.runInNewContext('exports.remove='+declaration.initializer.getText(parsed),env);
  const outcome=await Promise.race([env.exports.remove().then(()=>({done:true}),error=>({error})),new Promise(resolve=>setTimeout(()=>resolve({stranded:true}),100))]);
  assert.equal(outcome.stranded,undefined,'A handle disposal stranded outer failure/browser cleanup');assert.match(String(outcome.error),/did not return within 20 ms/);
@@ -225,7 +225,7 @@ async function exerciseResumeHandshake({neverAdvance=false,extraReceipt=false,la
   getByRole(role,options){assert.equal(role,'button');assert.deepEqual({...options},{name:'Resume expedition',exact:true});return {last(){return {async click(options){assert.equal(options.timeout,10000);clicks++;clickAt=now+=60;events.push('trusted-click');if(clickFailure)throw Error('Synthetic original click failure');}};}};},
   async waitForTimeout(ms){assert(ms>=0&&ms<=20);now+=ms;}
  };
- const env={performance:clock,sample,assert,validateWay02Observation:W.validateWay02Observation,page,runId,restored:paused,
+ const env={performance:clock,spec:W.WAY02,sample,assert,validateWay02Observation:W.validateWay02Observation,page,runId,restored:paused,
   result:{reload:{}},record(){},resumeWay02Journey:options=>W.resumeWay02Journey({...options,clock})};
  env.phase=vm.runInNewContext(phaseDeclaration.initializer.getText(parsed),env);
  let resumed;try{resumed=await vm.runInNewContext('(async()=>{'+statements+';return resumed;})()',env);}
@@ -308,4 +308,45 @@ test('capture-phase resume observer copies bounded primitive receipts without mu
   for(let i=0;i<100;i++)dispatch()(event('Resume expedition',true));assert.equal(observer.read().count,3);assert.equal(observer.read().clicks.length,2);
   assert.equal(window.madgerRenderedExpedition,draw);observer.dispose();observer.dispose();assert.deepEqual(events,['listen','remove']);assert.equal(listeners.size,0);
  }finally{if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window;}
+});
+
+// WAY04 extends the existing proof contract, not a synthetic gameplay pass.
+const canalObservation=(phase='running')=>{
+ const o=observation(phase),board=()=>({...W.WAY04_BOARD});
+ o.draw.transitBoard=board();o.binding.checkpoint.transitBoard=board();
+ o.binding.journey={...o.binding.journey,routeId:'WAY-04',to:'millmere',transitBoard:board()};
+ o.renderInfo={...o.renderInfo,transitBoard:board(),biome:'service-road',terrainMaterial:'canal-earth-gravel',causeway:null,canalRoad:{roadTriangles:200,surfaceRects:100,roadDrawGroups:2}};
+ return o;
+};
+test('WAY04 is distinguished from the causeway and rejects foreign geometry or saved route bindings',()=>{
+ const o=canalObservation();W.validateWay02Observation(o,'fresh-way02',{spec:W.WAY04});
+ assert.throws(()=>W.validateWay02Observation(o,'fresh-way02'));
+ for(const mutate of [x=>x.binding.journey.to='reedbank',x=>x.binding.journey.routeId='WAY-02',x=>x.binding.checkpoint.transitBoard.revision=2,x=>x.renderInfo.canalRoad.roadTriangles=0,x=>x.renderInfo.canalRoad.surfaceRects=0,x=>x.renderInfo.canalRoad.roadDrawGroups=3,x=>x.renderInfo.causeway={},x=>x.renderInfo.biome='river',x=>x.draw.frameAt=0]){
+  const bad=clone(o);mutate(bad);assert.throws(()=>W.validateWay02Observation(bad,'fresh-way02',{spec:W.WAY04}));
+ }
+});
+test('WAY04 arrival banks exactly once with only its own route and three outward days',()=>{
+ const b=baseline(),a=arrival();a.world={at:'millmere',gameDays:5,visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04']};
+ W.validateWay02Arrival(a,'fresh-way02',b,{...progress(),distance:1080},W.WAY04);
+ for(const mutate of [x=>x.world.completed.push('WAY-03'),x=>x.world.at='reedbank',x=>x.world.gameDays=6,x=>x.coins++,x=>x.resultCopies=2]){
+  const bad=clone(a);mutate(bad);assert.throws(()=>W.validateWay02Arrival(bad,'fresh-way02',b,{...progress(),distance:1080},W.WAY04));
+ }
+});
+test('WAY04 recovery requires exact actual draw, descriptor and checkpoint digest',()=>{
+ const o=canalObservation('paused'),s={...pausedSave(),checkpoint:o.binding.checkpoint,journey:o.binding.journey};
+ const before={observation:o,saved:s},after=clone(before);after.observation.documentAt+=1000;
+ W.validateColdRestore(before,after,baseline(),W.WAY04);
+ after.saved.checkpointSha256='b'.repeat(64);
+ assert.throws(()=>W.validateColdRestore(before,after,baseline(),W.WAY04));
+});
+test('WAY04 ordinary road guidance cannot impersonate the actual countdown',()=>{
+ const priorWindow=Object.getOwnPropertyDescriptor(globalThis,'window'),priorDocument=Object.getOwnPropertyDescriptor(globalThis,'document');
+ try{
+  globalThis.window={madgerRenderedExpedition:{mode:'running',transitBoard:W.WAY04_BOARD}};
+  globalThis.document={body:{innerText:'MADGER / WAY-04 CANAL ROAD\nWAY-04 / CANAL SERVICE ROAD / FOLLOW THE GOLD PATH'}};
+  assert(W.way02DepartureReady(W.WAY04));assert(!W.way02DepartureReady());
+  for(const text of ['FOLLOW THE GOLD','GO! FOLLOW THE GOLD','3\nFOLLOW THE GOLD\nWAY-04 / CANAL SERVICE ROAD / FOLLOW THE GOLD PATH']){
+   document.body.innerText=text;assert(!W.way02DepartureReady(W.WAY04));
+  }
+ }finally{for(const [name,prior]of [['window',priorWindow],['document',priorDocument]]){if(prior)Object.defineProperty(globalThis,name,prior);else delete globalThis[name];}}
 });

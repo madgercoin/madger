@@ -194,7 +194,7 @@ async function installJourneyObserver(page){
    const mode=text.includes('Expedition complete.')?'won':text.includes('Every run teaches you.')?'lost':
     text.includes('Your run is safe.')?'paused':text.includes('SECRET CHAMBER DISCOVERED')?'chamber':
     text.includes('HIDDEN WORKSHOP DISCOVERED')?'upgrade':text.includes('Choose your destiny.')||text.includes('Where will you dig next?')?'fork':
-    text.includes('FOLLOW THE GOLD')?'countdown':has('Pause expedition')?'running':has('Start expedition')?'ready':'other';
+    /(?:^|\n)(?:GO! )?FOLLOW THE GOLD\s*$/m.test(text)?'countdown':has('Pause expedition')?'running':has('Start expedition')?'ready':'other';
    const left=document.querySelector('[role="button"][aria-label="LEFT"]');
    const hint=left?.parentElement?.previousElementSibling?.lastElementChild?.textContent?.trim()||'';
    const saved=identity();

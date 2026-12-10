@@ -20,12 +20,15 @@ const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
 const {boundedDiagnostic}=require('./hub-input-observation.cjs');
 const {KEYS,parseHud,validateObservation,createRoadPlanner,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver,observeWithDeadline}=require('./visible-road-input.cjs');
 
-const dist=path.resolve(__dirname,'../dist');
+const offline=process.env.MADGER_JOURNEY_OFFLINE==='1';
+const dist=path.resolve(__dirname,offline?'../.offline-game':'../dist');
 const out=path.resolve(process.env.MADGER_JOURNEY_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/world-journey'));
 const software=process.env.MADGER_SOFTWARE_GL==='1';
 const exploreKitchen=process.env.MADGER_REEDBANK_KITCHEN==='1';
 const continueWay02=process.env.MADGER_WAY02_CONTINUE==='1'||exploreKitchen;
-const exploreLatchford=process.env.MADGER_LATCHFORD_EXPLORE==='1'||continueWay02;
+const continueWay04=process.env.MADGER_WAY04_CONTINUE==='1';
+assert(!(continueWay04&&continueWay02),'Select a single outward Latchford continuation');
+const exploreLatchford=process.env.MADGER_LATCHFORD_EXPLORE==='1'||continueWay02||continueWay04;
 const types={'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ttf':'font/ttf','.woff2':'font/woff2','.wav':'audio/wav','.mp3':'audio/mpeg','.json':'application/json'};
 const server=http.createServer((req,res)=>{
  try{
@@ -46,12 +49,13 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
 (async()=>{
  fs.mkdirSync(out,{recursive:true});
  const report={status:'FAIL',scope:'One real-input browser WAY-01 completion and saved Latchford arrival; no Android or physical-device performance claim',
-  requestedScopes:['way01-arrival',...(exploreLatchford?['latchford-arrival-round']:[]),...(continueWay02?['way02-causeway-reedbank']:[]),...(exploreKitchen?['reedbank-kitchen-carry']:[])],
+  requestedScopes:['way01-arrival',...(exploreLatchford?['latchford-arrival-round']:[]),...(continueWay02?['way02-causeway-reedbank']:[]),...(continueWay04?['way04-canal-road-millmere']:[]),...(exploreKitchen?['reedbank-kitchen-carry']:[])],
   attempts:1,startedAt:new Date().toISOString(),checks:[],waypoints:[],observations:[],inputs:[],choices:[],errors:[],badRequests:[],stallWarnings:[]};
  const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
  let browser,page,observer,runId=null,last=null,serverStarted=false;
  const begun=performance.now();
  try{
+  if(offline)report.offlineVerification=execFileSync(process.execPath,[path.join(__dirname,'prepare-offline-game.mjs'),'--verify'],{cwd:path.resolve(__dirname,'..'),encoding:'utf8'}).trim();
   assert(fs.existsSync(path.join(dist,'expedition.html')),'Export the source under test before running the journey acceptance');
   report.source={checkoutHead:execFileSync('git',['rev-parse','HEAD'],{cwd:path.resolve(__dirname,'../..'),encoding:'utf8'}).trim(),
    exportEntrySha256:crypto.createHash('sha256').update(fs.readFileSync(path.join(dist,'expedition.html'))).digest('hex'),
@@ -237,6 +241,11 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    const {verifyWay02Journey}=require('./way02-journey-browser.cjs');
    await verifyWay02Journey({page,report,record,click,shot,runId,assertHealthy});
    assert.equal(report.way02?.status,'PASS','Requested actual WAY-02 continuation is incomplete');
+  }
+  if(continueWay04){
+   const {verifyWay04Journey}=require('./way02-journey-browser.cjs');
+   await verifyWay04Journey({page,report,record,click,shot,runId,assertHealthy});
+   assert.equal(report.way04?.status,'PASS','Requested actual WAY-04 continuation is incomplete');
   }
   if(exploreKitchen){
    const {verifyReedbankKitchen}=require('./reedbank-kitchen-browser.cjs');
