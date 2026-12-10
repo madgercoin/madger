@@ -253,6 +253,64 @@ def helm_point(bounds, steer, throttle):
     return [round(max(x1 + 1, min(x2 - 1, x))), round(max(y1 + 1, min(y2 - 1, y)))]
 
 
+def validate_helm_acquisitions(report, command_count):
+    """Check capture-only DOWNs separately from actual target MOVE commands.
+    The caller must authenticate report samples against the retained native log.
+    """
+    def require(condition, message):
+        if not condition:
+            raise AssertionError("Native helm acquisition: " + message)
+    inputs = report.get("inputs", [])
+    acquisitions = report.get("river", {}).get("helm_acquisitions", [])
+    require(isinstance(inputs, list) and isinstance(acquisitions, list) and len(acquisitions) == 2,
+            "initial and cold-recovery captures are required")
+    downs = [i for i, item in enumerate(inputs) if item.get("scope") == "river" and item.get("kind") == "touch:down"]
+    moves = [item for item in inputs if item.get("scope") == "river" and item.get("kind") == "touch:move"]
+    require(type(command_count) is int and command_count == len(moves),
+            "capture-only DOWN must not inflate target commands")
+    captured, identities = [], []
+    for item in acquisitions:
+        indices, bounds = item.get("input_indices"), item.get("bounds")
+        require(isinstance(indices, list) and len(indices) == 2 and all(type(i) is int for i in indices)
+                and 0 <= indices[0] < len(inputs) and indices[1] == indices[0] + 1 and indices[1] < len(inputs),
+                "missing adjacent DOWN/MOVE input records")
+        require(isinstance(bounds, list) and len(bounds) == 4 and all(finite(v) for v in bounds)
+                and bounds[0] < bounds[2] and bounds[1] < bounds[3], "invalid visible bounds")
+        before, receipt = item["before"], item["receipt"]
+        # read() refreshes android_now_high even when the exact completed frame
+        # is unchanged. Match its canonical proof, then validate its own clock.
+        def retained(sample):
+            return any(all(sample[key] == saved.get(key) for key in ("kind", "pid", "proof"))
+                       for saved in report.get("samples", []))
+        require(retained(before) and retained(receipt)
+                and before["kind"] == receipt["kind"] == "river" and before["pid"] == receipt["pid"],
+                "acquisition must use authenticated same-PID samples")
+        old = validate_river(before["proof"], before["android_now_high"])
+        state = validate_river(receipt["proof"], receipt["android_now_high"], old["sessionId"], old["runId"])
+        boundary = item.get("move_boundary_android")
+        require(old["mode"] == state["mode"] == "running" and old["input"] == [0, 0]
+                and state["renderedFrames"] > old["renderedFrames"] and finite(boundary)
+                and 0 < before["proof"]["rendered"]["at"] <= boundary < receipt["proof"]["rendered"]["at"]
+                and state["input"][1] > .8, "missing fresh post-MOVE positive held power")
+        centre, target = helm_point(bounds, 0, 0), helm_point(bounds, *helm_command(old))
+        down, move = (inputs[i] for i in indices)
+        require(down.get("kind") == "touch:down" and move.get("kind") == "touch:move"
+                and down.get("scope") == move.get("scope") == "river"
+                and down.get("point") == centre and move.get("point") == target,
+                "expected neutral-centre capture then the computed target")
+        began, elapsed = item.get("started_elapsed_s"), item.get("duration_s")
+        require(finite(began) and began >= 0 and finite(elapsed) and 0 < elapsed < 2
+                and item.get("limit_s") == 2 and finite(down.get("elapsed_s")) and finite(move.get("elapsed_s"))
+                and began <= down["elapsed_s"] <= move["elapsed_s"] <= began + elapsed,
+                "DOWN, MOVE and receipt must fit the original two-second interval")
+        captured.append(indices[0])
+        identities.append((receipt["pid"], state["sessionId"], state["runId"]))
+    require(captured == downs and len(set(captured)) == 2, "unexpected or duplicated helm acquisition")
+    require(identities[0][0] != identities[1][0] and identities[0][1] != identities[1][1]
+            and identities[0][2] == identities[1][2], "cold reacquisition must use the same run in its new PID/scene")
+    return len(moves)
+
+
 def require_cold(before, after, old_pids, new_pids, fields):
     if not new_pids or set(old_pids).intersection(new_pids) or before["sessionId"] == after["sessionId"]:
         raise AssertionError("Cold recovery needs a new app PID and renderer")
@@ -562,6 +620,36 @@ class Continuation:
             self.host.scroll_to_label("Close world map", direction="up")
             self.tap("Close world map")
 
+    def acquire_helm(self, bounds, state):
+        # Native diagnostic 3afccf7c: an edge DOWN produced brake input;
+        # neutral centre DOWN followed by a captured MOVE produced real power.
+        # The caller owns release before DOWN, including uncertain dispatch errors.
+        before = copy.deepcopy(self.last["river"])
+        if before["proof"]["current"] != state or state["input"] != [0, 0]:
+            raise AssertionError("Helm acquisition baseline is not the current neutral native receipt")
+        centre, point = helm_point(bounds, 0, 0), helm_point(bounds, *helm_command(state))
+        index = len(self.report["inputs"])
+        began = time.monotonic()
+        deadline = began + 2
+        self.remaining(deadline=deadline, operation="physical helm acquisition")
+        self.touch("down", centre)
+        self.remaining(deadline=deadline, operation="physical helm acquisition")
+        self.touch("move", point)
+        move_boundary = self.host.android_upper()
+        self.remaining(deadline=deadline, operation="physical helm acquisition")
+        after = self.wait(lambda s: s["renderedFrames"] > state["renderedFrames"] and s["input"][1] > .8
+            and self.last["river"]["proof"]["rendered"]["at"] > move_boundary,
+            "actual held native throttle", timeout=self.remaining(deadline=deadline,
+                operation="physical helm acquisition"), session=state["sessionId"])
+        finished = time.monotonic()
+        self.remaining(deadline=deadline, operation="physical helm acquisition")
+        self.report["river"].setdefault("helm_acquisitions", []).append({
+            "input_indices": [index, index + 1], "bounds": list(bounds),
+            "move_boundary_android": move_boundary,
+            "started_elapsed_s": began - self.started, "duration_s": finished - began, "limit_s": 2,
+            "before": before, "receipt": copy.deepcopy(self.last["river"])})
+        return after
+
     def cold_river(self, state, name):
         before = self.stable(state["sessionId"], RIVER_SAVED, "before direct river cold stop")
         old = set(self.host.current_pids)
@@ -642,15 +730,14 @@ class Continuation:
                     centre = helm_point(bounds, 0, 0)
                     self.foreground()
                     recovered = True
-                steer, throttle = helm_command(state)
-                point = helm_point(bounds, steer, throttle)
-                self.touch("move" if held else "down", point)
-                held = True
-                commands += 1
-                if commands == 1:
-                    old_frame = state["renderedFrames"]
-                    state = self.wait(lambda s: s["renderedFrames"] > old_frame and s["input"][1] > .8,
-                        "actual held native throttle", timeout=2, session=state["sessionId"])
+                if held:
+                    self.touch("move", helm_point(bounds, *helm_command(state)))
+                else:
+                    # Own cleanup before dispatch: DOWN may reach Android before
+                    # a transport or post-dispatch deadline error is reported.
+                    held = True
+                    state = self.acquire_helm(bounds, state)
+                commands += 1  # One computed target; neutral capture is not a command.
                 time.sleep(min(.06, self.remaining()))
         finally:
             if held:
@@ -663,6 +750,7 @@ class Continuation:
         self.capture("river-04-docked", terminal, scene=False)
         if set(self.report["river"]["helm_receipts"]) != {"port", "starboard", "power", "partial_power", "brake"}:
             raise AssertionError("Native helm lacks actual signed steering, full/partial power or brake receipts")
+        validate_helm_acquisitions(self.report, commands)
         self.checked("physical_helm", commands=commands, receipts=self.report["river"]["helm_receipts"])
         self.checked("actual_docking", terminal=terminal, dwell_ticks=240)
         terminal = self.cold_river(terminal, "river-05-cold-docked")
