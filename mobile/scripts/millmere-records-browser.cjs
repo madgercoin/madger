@@ -50,6 +50,21 @@ const server=http.createServer((req,res)=>{try{
    assert.deepEqual((await read()).profile,profileBefore.profile);assert.deepEqual(report.errors,[]);
    await screenshot('03-camera-restored');report.status='PASS';report.checks=['Actual cutaway hides a strict subset','Entry door upper panel yields without opening the door','Reverse orbit restores walls','No movement or saved progression mutation','No browser errors'];record();return;
   }
+  const guidance=async(label,stage)=>{
+   const readGuide=()=>page.evaluate(()=>{
+    const task=document.querySelector('[aria-label="Millmere records objective"]'),map=document.querySelector('[aria-label="Millmere Records House ground floor minimap"]');
+    if(!task||!map)return null;
+    const data=map.getContext('2d').getImageData(0,0,map.width,map.height).data;
+    let gold=0;for(let i=0;i<data.length;i+=4)if(data[i]===255&&data[i+1]===211&&data[i+2]===127&&data[i+3]===255)gold++;
+    const text=task.nextElementSibling.textContent,match=text.match(/(\d+) m walking route/);
+    return {stage:Number(task.dataset.stage),text,metres:match?Number(match[1]):null,gold};
+   });
+   await page.waitForFunction(stage=>Number(document.querySelector('[aria-label="Millmere records objective"]')?.dataset.stage)===stage,stage,{timeout:5000});
+   const g=await readGuide();assert.equal(g.stage,stage);
+   if(stage<2){assert(Number.isInteger(g.metres)&&g.metres>=0,'Missing visible walking distance');assert(g.gold>0,'Missing painted gold route/target');}
+   else{assert(g.text.includes('Free exploration'));assert.equal(g.metres,null);assert.equal(g.gold,0,'Completed minimap retained objective gold');}
+   (report.guidance??=[]).push({label,...g});record();return g;
+  };
   let commands=0;
   const go=async(x,n)=>{
    const box=await joy.boundingBox();assert(box&&box.x>=0&&box.y>=0&&box.x+box.width<=430&&box.y+box.height<=920);
@@ -63,16 +78,35 @@ const server=http.createServer((req,res)=>{try{
     const max=Math.max(1,Math.hypot(dx,dn)*.7);await touch('touchMove',dx*.7/max,dn*.7/max);commands++;await page.waitForTimeout(70);
    }}finally{await touch('touchEnd');}
    assert(reached,'Failed waypoint '+x+','+n+' at '+JSON.stringify(await diag()));
-   await page.waitForFunction(()=>Math.hypot(...window.madgerSettlementDiagnostics.velocity)<.05,null,{timeout:5000});
+   // Braking is asymptotic. Do not interact or capture a durable record
+   // while the visible character still has a residual movement tail.
+   let rest=null,restFrames=0,restStart=0,stable=false;
+   const restDeadline=Date.now()+5000;
+   while(Date.now()<restDeadline){
+    const d=await diag();
+    if(d.input.some(v=>v!==0)||Math.hypot(...d.velocity)>1e-9){rest=null;restFrames=0;}
+    else if(!rest||d.position.some((v,i)=>v!==rest.position[i])){rest=d;restFrames=1;restStart=d.frameAt;}
+    else if(d.renderedFrames>rest.renderedFrames&&d.frameAt>rest.frameAt){
+     rest=d;restFrames++;
+     if(restFrames>=3&&d.frameAt-restStart>=250){stable=true;break;}
+    }
+    await page.waitForTimeout(50);
+   }
+   assert(stable,'Movement did not settle at an exact resting pose within the original 5-second bound');
    const d=await diag();report.waypoints.push({target:[x,n],actual:d.position,room:d.room,distance:d.distance,drawCalls:d.drawCalls,triangles:d.triangles,renderedFrames:d.renderedFrames});record();
   };
+  const initialGuide=await guidance('entrance',0);
   await go(0,-5);await go(-4,-5);await go(-8,-6);
+  const noticesGuide=await guidance('notices',0);assert(noticesGuide.metres<initialGuide.metres,'Walking distance did not decrease during actual travel');
   assert.equal((await diag()).room,'Public reading');await screenshot('02-public-notices');await button('Interact with Public canal notices').click();report.inputs.push('Read public canal notices click');
   await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'null')?.world?.settlements?.millmere?.stage===1,key,{timeout:10000});
   const saved=await read();report.saved=saved;assert.equal(saved.profile.world.settlements.millmere.stage,1);
+  const returnGuide=await guidance('return objective',1);assert(returnGuide.metres>noticesGuide.metres,'New objective did not switch to the exit');
   // Cold reload from the exact durable position, no coordinate injection.
   await page.reload();await enter();report.recovered=await diag();assert.equal(report.recovered.stage,1);assert.deepEqual(report.recovered.position,saved.profile.world.settlements.millmere.position);await screenshot('03-cold-reentry');
+  const restoredGuide=await guidance('cold return objective',1);assert.equal(restoredGuide.metres,returnGuide.metres,'Cold recovery changed walking distance');
   await go(-4,-5);await go(0,-5);await go(0,-7);
+  const exitGuide=await guidance('exit',1);assert(exitGuide.metres<restoredGuide.metres,'Return distance did not decrease during actual travel');
   await button('Interact with Records House exit').click();report.inputs.push('Records House exit click');
   await page.getByText('Departures from Millmere',{exact:true}).waitFor({timeout:30000});
   const arrived=await read();report.completed=arrived;const {millmere,...older}=arrived.profile.world.settlements;
@@ -80,7 +114,7 @@ const server=http.createServer((req,res)=>{try{
   assert.deepEqual({...arrived.profile,world:{...arrived.profile.world,settlements:older}},fixture);
   assert.equal(await button('Travel to Reedbank').count(),0);await screenshot('04-atlas');
   await page.reload();await enter();const final=await diag();assert.equal(final.stage,2);assert.deepEqual(final.position,millmere.position);report.final=final;await screenshot('05-completed-reentry');
-  await button('LEAVE RECORDS HOUSE').click();report.inputs.push('Leave Records House click');await button('Enter Millmere Records House').waitFor({timeout:30000});assert.deepEqual((await read()).profile,arrived.profile);
+  await guidance('completed cold reentry',2);await button('LEAVE RECORDS HOUSE').click();report.inputs.push('Leave Records House click');await button('Enter Millmere Records House').waitFor({timeout:30000});assert.deepEqual((await read()).profile,arrived.profile);
   report.touchMoveCommands=commands;assert(commands>0);assert.deepEqual(report.errors,[]);report.status='PASS';report.checks=['Exact retained earned arrival as sole fixture','Trusted proportional touch through measured public opening','Public notice task persists','Cold reload restores exact saved position and stage','Exit persists completed task and returns to atlas without modifying prior economy, route or arrival','Completed task remains after cold reentry and leave'];record();
  }catch(e){report.failure=String(e.stack||e);if(page)try{report.last=await page.evaluate(()=>window.madgerSettlementDiagnostics);await page.screenshot({path:path.join(out,'failure.png')});}catch{}record();console.error(report.failure);process.exitCode=1;}
  finally{if(browser)await browser.close();if(started)await new Promise(r=>server.close(r));console.log(JSON.stringify({status:report.status,report:path.join(out,'report.json'),errors:report.errors,commands:report.touchMoveCommands}));}
