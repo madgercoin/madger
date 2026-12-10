@@ -54,7 +54,7 @@ const server=http.createServer((req,res)=>{try{
     assert(result.targets.every(t=>t.width>=44&&t.height>=44),'Location legend targets must be at least44 by44 CSS pixels');
     await tap('Select Millmere');
     await page.getByText('Route plan · Millmere',{exact:true}).waitFor();
-    assert.equal(await button('Select Millmere').getAttribute('aria-selected'),'true');
+    assert.equal(await button('Select Millmere').getAttribute('aria-pressed'),'true');
     await page.getByText('5 estimated game days · 78 km · 2 legs',{exact:true}).waitFor();
     await page.getByText('1. The Burrow → Latchford · WAY-01 · 2 planning days',{exact:true}).waitFor();
     await page.getByText('2. Latchford → Millmere · WAY-04 · 3 planning days',{exact:true}).waitFor();
@@ -64,6 +64,8 @@ const server=http.createServer((req,res)=>{try{
     await layout('Millmere');
     await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-millmere.png')});
     await tap('Select Lumen Tide');
+    assert.equal(await button('Select Lumen Tide').getAttribute('aria-pressed'),'true');
+    assert.equal(await button('Select Millmere').getAttribute('aria-pressed'),'false');
     await page.getByText('No playable route to this destination is available yet.',{exact:true}).waitFor();
     assert.equal(await button('Travel to Latchford').count(),1,'An unreachable selection must retain the current departure list');
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true');
@@ -74,6 +76,7 @@ const server=http.createServer((req,res)=>{try{
     await tap('Close world map');await button('Start expedition').waitFor();
     await page.reload();await button('Start expedition').waitFor({timeout:90000});assert.equal(await profile(),before);
     await tap('Explore the world map');await tap('Select Millmere');
+    assert.equal(await button('Select Millmere').getAttribute('aria-pressed'),'true');
     await page.getByText('5 estimated game days · 78 km · 2 legs',{exact:true}).waitFor();
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true');
     assert.equal(await profile(),before);result.status='PASS';record();

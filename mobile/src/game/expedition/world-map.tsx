@@ -25,7 +25,7 @@ function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolea
    {width>0&&places.map((id,i)=>{
     const p=point(id);if(!p)return null;
     const current=id===world.at,chosen=id===selected,seen=world.visited.includes(id);
-    return <Pressable key={id} accessibilityRole="button" accessibilityLabel={PLACES[id].name+(current?', current location':'')} accessibilityState={{selected:chosen}} onPress={()=>setSelected(id)} hitSlop={3} style={[styles.pin,{left:p.x-11,top:p.y-11,borderColor:current?GOLD:chosen?CREAM:seen?MINT:'#597E78',backgroundColor:current?'#F5C669':chosen?'#3D6259':'#17312D'}]}>
+    return <Pressable key={id} accessibilityRole="button" accessibilityLabel={PLACES[id].name+(current?', current location':'')} accessibilityState={{selected:chosen}} aria-pressed={chosen} onPress={()=>setSelected(id)} hitSlop={3} style={[styles.pin,{left:p.x-11,top:p.y-11,borderColor:current?GOLD:chosen?CREAM:seen?MINT:'#597E78',backgroundColor:current?'#F5C669':chosen?'#3D6259':'#17312D'}]}>
      <Text style={[styles.pinNumber,current&&{color:'#15241D'}]}>{i+1}</Text>
     </Pressable>;
    })}
@@ -42,7 +42,7 @@ function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolea
    </>:<Text style={styles.small}>No playable route to this destination is available yet.</Text>}
   </View>:null}
   <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
-  <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
+  <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
 export function WorldMap({world,disabled,gateRequired,riverSupported,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;onClose:()=>void;onDepart:(id:RouteId)=>void}){
