@@ -1,8 +1,10 @@
 # Historical PR149 checkpoint archive
 
-This is a verbatim historical body, captured before the December 10 interactive continuation. Statements about active ownership, missing features or pending runs are historical and must not override the current PR, source or evidence.
+This is a historical body, captured before the December 10 interactive continuation. Statements about active ownership, missing features or pending runs are historical and must not override the current PR, source or evidence.
 
 Original PR updated_at: 2026-12-10T15:35:10Z
+
+Trailing line whitespace is normalized for repository hygiene; the original body hash below identifies the untouched PR snapshot.
 
 Original UTF-8 body SHA-256: edce905d104fb8509c3ad1b280021dc218ea2c258a6595f06cc6777eafe0eddf
 
@@ -80,7 +82,7 @@ Fresh PR, remote ref and actual Actions agree on `591260a9726ec2f465dddb3b71698b
 
 179 focused/regression Node contracts passed; additional 44 scene/observer/selected release checks passed. Targeted strict TS 6.0.3 and diff whitespace checks passed. Final logs at `C:/madger-dev/way03-store-tests-final.log` and `C:/madger-dev/way03-store-extra-tests.log`. Local diff review only; no independent integrated review, actual Expo mount, real-input voyage docking or Android acceptance. Existing fixture import arrays expanded to include actual runtime modules; no new test job started. See local docs/way03-river-store.md.
 
-Next: bind existing river renderer into the actual Expo/offline screen, resume pending voyages before road/hub UI, require durable terminal settlement/exit and actionable retry, then grounded Millmere exploration and real-input browser/native tests. Reconcile local WAY02 paused draw fix separately before new CI; CI250/QA145 failures remain open. No new installer accepted. 
+Next: bind existing river renderer into the actual Expo/offline screen, resume pending voyages before road/hub UI, require durable terminal settlement/exit and actionable retry, then grounded Millmere exploration and real-input browser/native tests. Reconcile local WAY02 paused draw fix separately before new CI; CI250/QA145 failures remain open. No new installer accepted.
 
 ---
 
