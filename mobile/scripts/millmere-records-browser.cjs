@@ -1,0 +1,68 @@
+'use strict';
+// Actual exported application. Seed only the exact earned-arrival profile from
+// an independently retained prior browser voyage; no state injection during play.
+const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict'),crypto=require('node:crypto'),cp=require('node:child_process');
+const {chromium}=require('playwright');
+const mobile=path.resolve(__dirname,'..'),dist=path.join(mobile,'.offline-game'),out=process.env.MADGER_MILLMERE_EVIDENCE_DIR,previous=process.env.MADGER_MILLMERE_ARRIVAL_REPORT;
+assert(out&&previous,'Set new evidence directory and retained arrival report');fs.mkdirSync(out,{recursive:false});
+const key='madger-expedition-3d-v1',sha=b=>crypto.createHash('sha256').update(b).digest('hex'),report={status:'FAIL',scope:'Offline Expo Millmere public visit from hash-pinned earned WAY03 browser arrival; trusted touch movement, quest, cold recovery and atlas reentry; not Android or full Burrow chain',errors:[],inputs:[],waypoints:[]};
+const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
+const types={'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ttf':'font/ttf','.woff2':'font/woff2','.wav':'audio/wav','.mp3':'audio/mpeg','.json':'application/json'};
+const server=http.createServer((req,res)=>{try{
+ const p=decodeURIComponent(new URL(req.url,'http://localhost').pathname);if(p==='/favicon.ico'){res.writeHead(204);return res.end();}
+ let file=path.resolve(dist,'.'+(p==='/'?'/index.html':p));if(!file.startsWith(dist+path.sep)){res.writeHead(403);return res.end();}
+ if(!path.extname(file))file+='.html';if(!fs.existsSync(file)||!fs.statSync(file).isFile()){res.writeHead(404);return res.end();}
+ res.writeHead(200,{'Content-Type':types[path.extname(file)]||'application/octet-stream'});fs.createReadStream(file).pipe(res);
+}catch{res.writeHead(400);res.end();}});
+(async()=>{let browser,page,started=false;
+ try{
+  report.verification=cp.execFileSync(process.execPath,[path.join(mobile,'scripts/prepare-offline-game.mjs'),'--verify'],{cwd:mobile,encoding:'utf8'}).trim();
+  const manifest=fs.readFileSync(path.join(dist,'offline-manifest.json'));report.manifestSha256=sha(manifest);report.sourceFingerprint=JSON.parse(manifest).sourceFingerprint;
+  const old=fs.readFileSync(previous);report.arrivalEvidenceSha256=sha(old);assert.equal(report.arrivalEvidenceSha256,'5f13271ab3ef30ce03b3f8c8aa09b885a407a4d537ef5e1c019bf7c88ab4c925');
+  const arrival=JSON.parse(old);assert.equal(arrival.status,'PASS');const fixture=arrival.recovered.profile;assert.equal(fixture.world.at,'millmere');assert.equal(fixture.world.settlements.millmere,undefined);assert.deepEqual(fixture,arrival.arrived.profile);report.fixture=fixture;record();
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));started=true;const base='http://127.0.0.1:'+server.address().port;
+  browser=await chromium.launch({headless:true,args:process.env.MADGER_SOFTWARE_GL==='1'?['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']:[],executablePath:process.env.CHROMIUM_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':undefined)});
+  const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});
+  await context.addInitScript(({key,value})=>{if(localStorage.getItem(key)===null)localStorage.setItem(key,value);},{key,value:JSON.stringify(fixture)});
+  page=await context.newPage();page.on('pageerror',e=>report.errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')report.errors.push(m.text()+' @ '+JSON.stringify(m.location()));});page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.errors.push(r.status()+' '+r.url());});
+  report.browser={version:browser.version(),playwright:require('playwright/package.json').version,viewport:{width:430,height:920}};
+  const button=name=>page.getByRole('button',{name,exact:true}),read=()=>page.evaluate(key=>({profile:JSON.parse(localStorage.getItem(key)||'null'),documentAt:performance.timeOrigin}),key),diag=()=>page.evaluate(()=>window.madgerSettlementDiagnostics);
+  const enter=async()=>{await button('Enter Millmere Records House').waitFor({timeout:90000});await button('Enter Millmere Records House').click();report.inputs.push('Enter Millmere Records House click');await page.waitForFunction(()=>window.madgerSettlementDiagnostics?.place==='millmere'&&window.madgerSettlementDiagnostics.renderedFrames>=3,null,{timeout:25000});};
+  const screenshot=name=>page.screenshot({path:path.join(out,name+'.png')});
+  await page.goto(base+'/expedition');await enter();report.initial=await diag();assert.deepEqual(report.initial.position,[0,-7,1.2]);assert.equal(report.initial.stage,0);await screenshot('01-public-entry');
+  const cdp=await context.newCDPSession(page),joy=page.getByRole('group',{name:'360 degree movement joystick'});
+  let commands=0;
+  const go=async(x,n)=>{
+   const box=await joy.boundingBox();assert(box&&box.x>=0&&box.y>=0&&box.x+box.width<=430&&box.y+box.height<=920);
+   const touch=(type,dx=0,dn=0)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:box.x+box.width/2+48*dx,y:box.y+box.height/2-48*dn,id:1}]});
+   await touch('touchStart');let reached=false;
+   const start=Date.now();
+   try{while(Date.now()-start<20000){
+    const d=await diag();assert.equal(d.place,'millmere');assert.equal(d.position[2],1.2);
+    const dx=x-d.position[0],dn=n-d.position[1],r=Math.hypot(dx,dn),speed=Math.hypot(...d.velocity);
+    if(r<.10&&speed<.20){reached=true;break;}
+    const max=Math.max(1,Math.hypot(dx,dn)*.7);await touch('touchMove',dx*.7/max,dn*.7/max);commands++;await page.waitForTimeout(70);
+   }}finally{await touch('touchEnd');}
+   assert(reached,'Failed waypoint '+x+','+n+' at '+JSON.stringify(await diag()));
+   await page.waitForFunction(()=>Math.hypot(...window.madgerSettlementDiagnostics.velocity)<.05,null,{timeout:5000});
+   const d=await diag();report.waypoints.push({target:[x,n],actual:d.position,room:d.room,distance:d.distance,drawCalls:d.drawCalls,triangles:d.triangles,renderedFrames:d.renderedFrames});record();
+  };
+  await go(0,-5);await go(-4,-5);await go(-8,-6);
+  assert.equal((await diag()).room,'Public reading');await screenshot('02-public-notices');await button('Interact with Public canal notices').click();report.inputs.push('Read public canal notices click');
+  await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'null')?.world?.settlements?.millmere?.stage===1,key,{timeout:10000});
+  const saved=await read();report.saved=saved;assert.equal(saved.profile.world.settlements.millmere.stage,1);
+  // Cold reload from the exact durable position, no coordinate injection.
+  await page.reload();await enter();report.recovered=await diag();assert.equal(report.recovered.stage,1);assert.deepEqual(report.recovered.position,saved.profile.world.settlements.millmere.position);await screenshot('03-cold-reentry');
+  await go(-4,-5);await go(0,-5);await go(0,-7);
+  await button('Interact with Records House exit').click();report.inputs.push('Records House exit click');
+  await page.getByText('Departures from Millmere',{exact:true}).waitFor({timeout:30000});
+  const arrived=await read();report.completed=arrived;const {millmere,...older}=arrived.profile.world.settlements;
+  assert.equal(millmere.stage,2);assert.equal(millmere.floor,0);assert.deepEqual([...millmere.visitedRooms].sort(),['Passage/stairs','Public reading']);
+  assert.deepEqual({...arrived.profile,world:{...arrived.profile.world,settlements:older}},fixture);
+  assert.equal(await button('Travel to Reedbank').count(),0);await screenshot('04-atlas');
+  await page.reload();await enter();const final=await diag();assert.equal(final.stage,2);assert.deepEqual(final.position,millmere.position);report.final=final;await screenshot('05-completed-reentry');
+  await button('LEAVE RECORDS HOUSE').click();report.inputs.push('Leave Records House click');await button('Enter Millmere Records House').waitFor({timeout:30000});assert.deepEqual((await read()).profile,arrived.profile);
+  report.touchMoveCommands=commands;assert(commands>0);assert.deepEqual(report.errors,[]);report.status='PASS';report.checks=['Exact retained earned arrival as sole fixture','Trusted proportional touch through measured public opening','Public notice task persists','Cold reload restores exact saved position and stage','Exit persists completed task and returns to atlas without modifying prior economy, route or arrival','Completed task remains after cold reentry and leave'];record();
+ }catch(e){report.failure=String(e.stack||e);if(page)try{report.last=await page.evaluate(()=>window.madgerSettlementDiagnostics);await page.screenshot({path:path.join(out,'failure.png')});}catch{}record();console.error(report.failure);process.exitCode=1;}
+ finally{if(browser)await browser.close();if(started)await new Promise(r=>server.close(r));console.log(JSON.stringify({status:report.status,report:path.join(out,'report.json'),errors:report.errors,commands:report.touchMoveCommands}));}
+})();

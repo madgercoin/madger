@@ -25,7 +25,7 @@ function exportFiles() {
     path: relative(dist, path).replaceAll('\\', '/'), sha256: sha(readFileSync(path)), bytes: lstatSync(path).size,
   }));
 }
-const mustHave = ['expedition.html', 'blackroot/renderer.mjs', 'blackroot/forest.pack', 'blackroot/madger-hero.mjs', 'blackroot/river-scene.mjs', 'blackroot/river-voyage.mjs', 'blackroot/vendor/build/three.module.js'];
+const mustHave = ['expedition.html', 'blackroot/renderer.mjs', 'blackroot/forest.pack', 'blackroot/madger-hero.mjs', 'blackroot/river-scene.mjs', 'blackroot/river-voyage.mjs', 'blackroot/millmere-visit.mjs', 'blackroot/millmere-scene.mjs', 'blackroot/millmere-layout.mjs', 'blackroot/canon/millmere-3.0.json', 'blackroot/vendor/build/three.module.js'];
 function validateFiles(files) {
   for (const name of mustHave) if (!files.some(file => file.path === name && file.bytes > 0)) throw Error('Missing authored offline resource: ' + name);
   if (!files.some(file => file.path.startsWith('_expo/static/js/web/') && file.path.endsWith('.js'))) throw Error('Missing exported web application bundle');
