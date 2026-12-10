@@ -100,3 +100,27 @@ test('camera cutaway hides only upper foreground walls and restores exact origin
   assert.equal(layout.groundAt(2,-5,1.2),null);
  }finally{upper.mesh.dispose();upper.mesh.geometry.dispose();mat.dispose();}
 });
+
+test('entry camera reveals the body behind a closed door while the lower panel and collision remain',()=>{
+ const scene=new T.Scene(),m=Object.fromEntries(['floor','closedFloor','brick','cutaway','door','marker'].map(k=>[k,new T.MeshStandardMaterial()]));
+ try{
+  const {panels,upperDoors}=buildMillmereRecords(scene,layout,m),original=upperDoors.mesh.instanceMatrix.array.slice();
+  const state={x:0,n:-7},camera={position:{x:0,y:MILLMERE_FLOOR+5.9,z:13.8}};
+  assert.equal(upperDoors.mesh.count,5);
+  const entry=upperDoors.update(camera,state);
+  assert.equal(entry.hidden,1);assert.equal(entry.total,5);assert.equal(upperDoors.mesh.count,4);
+  const lower=panels.find(p=>p.name==='closed-EXT-04-B02-entry'),box=new T.Box3().setFromObject(lower);
+  assert(lower.visible);assert(Math.abs(box.max.y-(MILLMERE_FLOOR+.72))<1e-6);
+  assert.equal(layout.groundAt(0,-9,MILLMERE_FLOOR),null);
+  assert.equal(upperDoors.update({position:{x:0,y:MILLMERE_FLOOR+5.9,z:.2}},state).hidden,0);
+  assert.equal(upperDoors.mesh.count,5);assert.deepEqual(upperDoors.mesh.instanceMatrix.array,original);
+  const matrix=new T.Matrix4(),pos=new T.Vector3(),rot=new T.Quaternion(),scale=new T.Vector3();
+  for(let i=0;i<layout.closedDoors.length;i++){
+   upperDoors.mesh.getMatrixAt(i,matrix);matrix.decompose(pos,rot,scale);
+   const [x,n,w,d]=layout.closedDoors[i].box;
+   assert(Math.abs(pos.x-x)<1e-6&&Math.abs(pos.z+n)<1e-6);
+   assert(Math.abs(scale.x-w)<1e-6&&Math.abs(scale.z-d)<1e-6);
+   assert(Math.abs(pos.y+scale.y/2-(MILLMERE_FLOOR+2.2))<1e-6);
+  }
+ }finally{scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();o.geometry?.dispose();});Object.values(m).forEach(v=>v.dispose());}
+});

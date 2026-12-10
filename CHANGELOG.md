@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-10 - River and Millmere preview 1.5.2 / build 37
+
+- Integrate persistent outward WAY03 travel, earned Millmere arrival and the measured public records visit, preserving canonical direction, docking and save requirements. Native full-chain acceptance remains a separate delivery gate.
+- Add bounded bundled stone, brick, plaster and painted-wood materials, clearer signs and state-aware touch guidance. Keep the existing hero, movement, layout and physical collision.
+- Reveal the character behind foreground closed doors through a bounded upper-panel camera cutaway, retaining opaque lower panels and closed collision. Actual exported-app materials/quest and focused camera checks passed; see docs/river-millmere-preview-1.5.2.md.
+
 ## 2026-12-10 - Respect reduced effects during river travel
 
 - Carry the saved reduced-effects preference into the WAY03 presentation. Freeze cosmetic water motion and boat bobbing while preserving actual navigation, moving hazards, current, collision, docking and save state. The normal visual mode is unchanged.

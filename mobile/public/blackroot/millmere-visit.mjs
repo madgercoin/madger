@@ -5,6 +5,7 @@ import {MadgerHero} from './madger-hero.mjs';
 import {hubFrameSeconds,hubRenderDensity,hubRenderPressure} from './hub-layout.mjs';
 import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
+import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 
 const GOLD='#ffd37f',CREAM='#f9ecd3';
@@ -23,7 +24,7 @@ function drawMap(canvas,layout,s,stage){
  for(const {box:[x,n,bw,bd]} of [...layout.wallSegments,...layout.closedDoors]){g.fillStyle='#e8debf';g.fillRect(...p(x-bw/2,n+bd/2),Math.max(1,bw*k),Math.max(1,bd*k));}
  const goal=MILLMERE_STATIONS[stage===0?0:1];
  for(const [x,n,color,r] of [[goal.at[0],goal.at[1],GOLD,5],[s.x,s.n,CREAM,4]]){g.fillStyle=color;g.beginPath();g.arc(...p(x,n),r,0,Math.PI*2);g.fill();}
- g.fillStyle=CREAM;g.font='12px system-ui';g.fillText('N ↑  +1.2 m',4,13);
+ g.fillStyle=CREAM;g.font='12px system-ui';g.fillText('N ↑',4,13);
 }
 export async function mountMillmere(host,options,signal){
  const response=await fetch('/blackroot/canon/millmere-3.0.json',{signal});
@@ -48,21 +49,13 @@ export async function mountMillmere(host,options,signal){
  };
  listen(signal,'abort',dispose,{once:true});
  try{
-  const std=p=>{const m=new T.MeshStandardMaterial(p);materials.add(m);return m;};
-  const m={floor:std({color:'#c4b191',roughness:.85}),closedFloor:std({color:'#4b5a60',roughness:1}),brick:std({color:'#8e624b',roughness:.94}),cutaway:std({color:'#b98e76',roughness:.95}),door:std({color:'#355c65',roughness:.78}),marker:std({color:GOLD,emissive:'#996d20',emissiveIntensity:.65})};
+  const m=createMillmereMaterials(renderer,materials,textures);
   scene.add(new T.HemisphereLight('#d6e8ff','#7f6249',2.4));const sun=new T.DirectionalLight('#ffe0ae',2.5);sun.position.set(-10,18,6);scene.add(sun);
   const records=buildMillmereRecords(scene,layout,m);
   for(const marker of records.markers){marker.material=marker.material.clone();materials.add(marker.material);}
   // Readable, provisional wayfinding plaques rather than invented canon fixtures.
   const signs=MILLMERE_STATIONS.map(station=>{
-   const c=document.createElement('canvas');c.width=512;c.height=128;
-   const g=c.getContext('2d');g.fillStyle='#18323b';g.fillRect(0,0,512,128);
-   g.strokeStyle=GOLD;g.lineWidth=5;g.strokeRect(5,5,502,118);
-   g.fillStyle='#b3d9d5';g.font='bold 22px system-ui';g.textAlign='center';g.fillText('MILLMERE / RECORDS HOUSE',256,36);
-   g.fillStyle=CREAM;g.font='bold 32px system-ui';g.fillText(station.name.toUpperCase(),256,86,470);
-   const texture=new T.CanvasTexture(c);texture.colorSpace=T.SRGBColorSpace;textures.add(texture);
-   const material=new T.SpriteMaterial({map:texture,depthTest:true,depthWrite:false});materials.add(material);
-   const sign=new T.Sprite(material);sign.position.set(station.at[0],F+2.65,-station.at[1]);sign.scale.set(2.6,.65,1);scene.add(sign);return sign;
+   const sign=createMillmerePlaque(station,textures,materials);sign.position.set(station.at[0],F+2.65,-station.at[1]);sign.scale.set(2.6,.65,1);scene.add(sign);return sign;
   });
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;gap:8px;align-items:flex-start;'),title=el('div','flex:1;min-width:0;background:#142e39ed;border:1px solid #829b9c;border-radius:11px;padding:10px;');
@@ -70,13 +63,13 @@ export async function mountMillmere(host,options,signal){
   const task=el('div','font-weight:800;font-size:15px;margin-top:4px;');task.setAttribute('aria-label','Millmere records objective');
   const location=el('div','font-size:11px;color:#b3d9d5;margin-top:5px;');title.append(task,location);
   const map=el('canvas','width:122px;height:110px;border:1px solid #829b9c;border-radius:9px;');map.width=244;map.height=220;map.setAttribute('aria-label','Millmere Records House ground floor minimap');
-  const status=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;','Public ground-floor visit. Dispatch, archives, exterior and upper floor remain closed.');status.setAttribute('role','status');header.append(title,map);top.append(header,status);root.append(top);
+  const status=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;',stage>=2?'Canal notices reviewed. Explore the public rooms or return to the atlas.':stage===1?'Notices read. Return to the entrance to finish your visit.':'Read the canal notices, then return to the entrance.');status.setAttribute('role','status');header.append(title,map);top.append(header,status);root.append(top);
   const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#102a369e;touch-action:none;');joystick.setAttribute('role','group');joystick.setAttribute('aria-label','360 degree movement joystick');
   const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;pointer-events:none;');joystick.append(knob);root.append(joystick);
   const controls=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;gap:8px;width:145px;'),interact=button('INTERACT'),run=button('SPRINT'),exit=button('LEAVE RECORDS HOUSE');interact.style.background='linear-gradient(#ffe3a0,#c7953e)';interact.style.color='#16291d';run.setAttribute('aria-pressed','false');controls.append(interact,run,exit);root.append(controls);
-  root.append(el('div','position:absolute;bottom:5px;left:10px;right:10px;text-align:center;font-size:10px;pointer-events:none;','WASD / arrows · E interact · Shift sprint'));
+  root.append(el('div','position:absolute;bottom:5px;left:10px;right:10px;text-align:center;font-size:10px;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Move with the stick · Drag to look around':'WASD / arrows · E interact · Shift sprint'));
   const clearJoy=()=>{joyId=null;joy={x:0,n:0};knob.style.transform='';},clearInput=()=>{keys.clear();clearJoy();dragId=null;s.vx=0;s.vn=0;};
-  const updateHud=()=>{const station=layout.nearestStation(s),goal=MILLMERE_STATIONS[stage===0?0:1];task.textContent=objective(stage);task.dataset.stage=String(stage);location.textContent=layout.roomAt(s.x,s.n)+' · +1.2 m · '+Math.round(Math.hypot(s.x-goal.at[0],s.n-goal.at[1]))+' m to objective';interact.disabled=!station||exiting;interact.setAttribute('aria-label',station?'Interact with '+station.name:'Interact with a nearby station');interact.textContent=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';drawMap(map,layout,s,stage);};
+  const updateHud=()=>{const station=layout.nearestStation(s),goal=MILLMERE_STATIONS[stage===0?0:1];task.textContent=objective(stage);task.dataset.stage=String(stage);location.textContent=layout.roomAt(s.x,s.n)+' · '+Math.round(Math.hypot(s.x-goal.at[0],s.n-goal.at[1]))+' m to objective';interact.disabled=!station||exiting;interact.setAttribute('aria-label',station?'Interact with '+station.name:'Interact with a nearby station');interact.textContent=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';drawMap(map,layout,s,stage);};
   const blocked=()=>exiting||!active||options.isSaveBlocked();
   const leave=async mode=>{if(exiting||options.isSaveBlocked())return;exiting=true;clearInput();try{if(!await options.onExit(mode,position(s))&&!dead){exiting=false;status.textContent='Save not confirmed. Retry before leaving.';}}catch{if(!dead){exiting=false;status.textContent='Save interrupted. Retry before leaving.';}}};
   const doInteract=()=>{if(blocked()||s.clock-lastInteract<.25)return;const station=layout.nearestStation(s);if(!station)return;lastInteract=s.clock;const reply=options.onInteract(station.id,position(s));if(!reply)return;stage=reply.stage;status.textContent=reply.message;updateHud();if(reply.open)void leave(reply.open);};
@@ -103,9 +96,9 @@ export async function mountMillmere(host,options,signal){
    hero.update({id:'millmere',board:'overgrown',route:'main',mode:s.distance-before>.0008?'running':'ready',distance:s.distance,x:0,vx:0,y:0,speed:Math.hypot(s.vx,s.vn),slide:0,slideAge:0,time:s.clock},s.clock,options.calm);
    hero.root.position.set(s.x,F-.125,-s.n);hero.root.rotation.y=s.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(s.x,F+.025,-s.n);
    records.markers.forEach((marker,i)=>{marker.material.color.set(i===(stage===0?0:1)?GOLD:'#7ba5aa');});
-   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(s.x+Math.sin(orbit)*zoom,F+pitch,-s.n+Math.cos(orbit)*zoom);target.set(s.x+s.vx*.12,F+1.25,-s.n-s.vn*.12);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);const cutaway=records.upper.update(camera,s);signs.forEach((sign,i)=>{sign.visible=stage<2&&i===(stage===0?0:1);});renderer.render(scene,camera);frames++;const renderedAt=Date.now();
+   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(s.x+Math.sin(orbit)*zoom,F+pitch,-s.n+Math.cos(orbit)*zoom);target.set(s.x+s.vx*.12,F+1.25,-s.n-s.vn*.12);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);const cutaway=records.upper.update(camera,s);const doorCutaway=records.upperDoors.update(camera,s);signs.forEach((sign,i)=>{sign.visible=stage<2&&i===(stage===0?0:1);});renderer.render(scene,camera);frames++;const renderedAt=Date.now();
    if(now-uiAt>150){uiAt=now;updateHud();}
-   const room=layout.roomAt(s.x,s.n),snapshot={sessionId,mode:'settlement',place:'millmere',space:'records',room,floor:0,active,position:position(s),velocity:[s.vx,s.vn],input:[ix,yn],distance:s.distance,stage,station:layout.nearestStation(s)?.id??null,renderedFrames:frames,frameMs:raw,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,upperWallsHidden:cutaway.hidden,upperWallsTotal:cutaway.total};
+   const room=layout.roomAt(s.x,s.n),snapshot={sessionId,mode:'settlement',place:'millmere',space:'records',room,floor:0,active,position:position(s),velocity:[s.vx,s.vn],input:[ix,yn],distance:s.distance,stage,station:layout.nearestStation(s)?.id??null,renderedFrames:frames,frameMs:raw,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,upperWallsHidden:cutaway.hidden,upperWallsTotal:cutaway.total,upperDoorsHidden:doorCutaway.hidden,upperDoorsTotal:doorCutaway.total};
    window.madgerSettlementDiagnostics={...snapshot,heading:s.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),{...snapshot,active:active&&!document.hidden&&window.__madgerNativeActive!==false},Math.hypot(s.vx,s.vn)>.01||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}

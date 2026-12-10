@@ -6,13 +6,13 @@ import {mergeGeometries} from './vendor/examples/jsm/utils/BufferGeometryUtils.j
 import {MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS} from './millmere-layout.mjs';
 // A finite camera-to-body sight segment, padded only sideways. The wall's
 // measured plane must be on the camera side of Madger. Far walls stay opaque.
-export function millmereUpperOccludes(wall,camera,state){
+export function millmereUpperOccludes(wall,camera,state,bodyHeights=[.85,1.5,2.15]){
  const p=camera?.position,[x,n,w,d]=wall.box,axis=wall.orientation==='V'?0:2;
  if(!p||![p.x,p.y,p.z,state?.x,state?.n].every(Number.isFinite))return false;
  const eye=[p.x,p.y,p.z],body=[state.x,F,-state.n],plane=axis===0?x:-n;
  if((plane-body[axis])*(eye[axis]-body[axis])<=1e-7)return false;
  const pad=.45,b=[x-w/2-pad,F+.72,-n-d/2-pad,x+w/2+pad,F+wall.height,-n+d/2+pad];
- for(const h of [.85,1.5,2.15]){
+ for(const h of bodyHeights){
   body[1]=F+h;let lo=0,hi=1;
   for(let i=0;i<3;i++){
    const delta=body[i]-eye[i];
@@ -24,14 +24,14 @@ export function millmereUpperOccludes(wall,camera,state){
  }
  return false;
 }
-export function createMillmereUpper(root,layout,material){
+export function createMillmereUpper(root,layout,material,bodyHeights){
  const walls=layout.wallSegments,mesh=new T.InstancedMesh(new T.BoxGeometry(1,1,1),material,walls.length);
  mesh.name='millmere-upper-walls';mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);mesh.frustumCulled=false;
  const matrices=walls.map(({box:[x,n,w,d],height})=>new T.Matrix4().makeScale(w,height-.72,d).setPosition(x,F+(height+.72)/2,-n));
  let visible=walls.map((_,i)=>i);
  for(let i=0;i<matrices.length;i++)mesh.setMatrixAt(i,matrices[i]);mesh.instanceMatrix.needsUpdate=true;root.add(mesh);
  return {mesh,update(camera,state){
-  const next=[];for(let i=0;i<walls.length;i++)if(!millmereUpperOccludes(walls[i],camera,state))next.push(i);
+  const next=[];for(let i=0;i<walls.length;i++)if(!millmereUpperOccludes(walls[i],camera,state,bodyHeights))next.push(i);
   if(next.length!==visible.length||next.some((v,i)=>v!==visible[i])){
    for(let i=0;i<next.length;i++)mesh.setMatrixAt(i,matrices[next[i]]);
    mesh.count=next.length;mesh.instanceMatrix.needsUpdate=true;visible=next;
@@ -55,8 +55,8 @@ export function buildMillmereRecords(scene,layout,m){
  }
  for(const door of layout.closedDoors){
   const [x,n,w,d]=door.box;
-  const panel=new T.Mesh(new T.BoxGeometry(w,2.2,d),m.door);
-  panel.name='closed-'+door.id;panel.position.set(x,F+1.1,-n);root.add(panel);panels.push(panel);
+  const panel=new T.Mesh(new T.BoxGeometry(w,.72,d),m.door);
+  panel.name='closed-'+door.id;panel.position.set(x,F+.36,-n);root.add(panel);panels.push(panel);
  }
  // Door lintels remain a separate measured-width visual element.
  for(const door of layout.plan.floors[0].internal_doors)add('brick',door.center_m[0]-12,door.center_m[1]-9,F+2.75,.25,door.width_m,.9);
@@ -70,5 +70,9 @@ export function buildMillmereRecords(scene,layout,m){
   ring.name='station-'+station.id;ring.rotation.x=Math.PI/2;ring.position.set(station.at[0],F+.025,-station.at[1]);root.add(ring);markers.push(ring);
  }
  const upper=createMillmereUpper(root,layout,m.cutaway);
- return {root,panels,markers,upper};
+ // The opaque lower door remains visible and solid; only the upper visual
+ // panel yields when it hides the body or feet from the actual camera.
+ const upperDoors=createMillmereUpper(root,{wallSegments:layout.closedDoors.map(door=>({...door,height:2.2,orientation:door.box[2]<door.box[3]?'V':'H'}))},m.door,[.3,.85,1.5,2.15]);
+ upperDoors.mesh.name='millmere-upper-doors';
+ return {root,panels,markers,upper,upperDoors};
 }

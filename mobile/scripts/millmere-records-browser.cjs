@@ -40,15 +40,15 @@ const server=http.createServer((req,res)=>{try{
     try{for(let i=1;i<=12;i++){const t=i/12;await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(x1+(x2-x1)*t,y1+(y2-y1)*t)]});await page.waitForTimeout(25);}}
     finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
    };
-   assert.equal(before.upperWallsHidden,0);assert.equal(before.upperWallsTotal,14);
+   assert.equal(before.upperWallsHidden,0);assert.equal(before.upperWallsTotal,14);assert.equal(before.upperDoorsHidden,1);assert.equal(before.upperDoorsTotal,5);
    await drag(325,425,101,373);report.inputs.push('Trusted orbit touch drag');
    await page.waitForFunction(()=>{const d=window.madgerSettlementDiagnostics;return d?.upperWallsHidden>0&&d.upperWallsHidden<d.upperWallsTotal;},null,{timeout:5000});
    await page.waitForTimeout(500);report.occluded=await diag();assert.deepEqual(report.occluded.position,before.position);await screenshot('02-camera-cutaway');
    await drag(101,373,325,425);report.inputs.push('Trusted reverse orbit touch drag');
    await page.waitForFunction(()=>window.madgerSettlementDiagnostics?.upperWallsHidden===0,null,{timeout:5000});
-   await page.waitForTimeout(500);report.restored=await diag();assert.deepEqual(report.restored.position,before.position);
+   await page.waitForTimeout(500);report.restored=await diag();assert.deepEqual(report.restored.position,before.position);assert.equal(report.restored.upperDoorsHidden,1);assert.equal(report.restored.upperDoorsTotal,5);
    assert.deepEqual((await read()).profile,profileBefore.profile);assert.deepEqual(report.errors,[]);
-   await screenshot('03-camera-restored');report.status='PASS';report.checks=['Actual cutaway hides a strict subset','Reverse orbit restores walls','No movement or saved progression mutation','No browser errors'];record();return;
+   await screenshot('03-camera-restored');report.status='PASS';report.checks=['Actual cutaway hides a strict subset','Entry door upper panel yields without opening the door','Reverse orbit restores walls','No movement or saved progression mutation','No browser errors'];record();return;
   }
   let commands=0;
   const go=async(x,n)=>{
