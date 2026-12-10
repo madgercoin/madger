@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { selectBuildRevision, verifyBundledBuildRevision } from './offline-revision.mjs';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(root, '.offline-game');
 const manifestName = 'offline-manifest.json';
@@ -31,13 +32,24 @@ function validateFiles(files) {
   if (!files.some(file => file.path.startsWith('_expo/static/js/web/') && file.path.endsWith('.js'))) throw Error('Missing exported web application bundle');
 }
 const verify = process.argv.includes('--verify');
+let gitHead;
+try { gitHead = execFileSync('git', ['rev-parse', '--verify', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch { /* Explicit source selection also supports an unpacked checkout. */ }
+const explicitRevision = process.env.MADGER_BUILD_REVISION;
+const buildRevision = selectBuildRevision(explicitRevision, gitHead);
+const slug = JSON.parse(readFileSync(join(root, 'app.json'), 'utf8')).expo.slug;
+function verifyRuntimeRevision(files) {
+  return verifyBundledBuildRevision(files.filter(file => file.path.startsWith('_expo/static/js/web/') && file.path.endsWith('.js')).map(file => join(dist, file.path)), slug, buildRevision);
+}
+console.log(JSON.stringify({ stage: 'offline-build-revision', MADGER_BUILD_REVISION: explicitRevision ?? null, gitHead: gitHead ?? null, selectedBuildRevision: buildRevision }));
 if (!verify) {
-  const exportEnv = { ...process.env, EXPO_NO_TELEMETRY: '1', MADGER_ANDROID_PREVIEW: '0', MADGER_EXPEDITION_PREVIEW: '0' };
+  const exportEnv = { ...process.env, EXPO_NO_TELEMETRY: '1', MADGER_ANDROID_PREVIEW: '0', MADGER_EXPEDITION_PREVIEW: '0', MADGER_BUILD_REVISION: buildRevision };
   delete exportEnv.EXPO_TOKEN;
-  execFileSync(process.execPath, [join(root, 'node_modules/expo/bin/cli'), 'export', '--platform', 'web', '--output-dir', '.offline-game'], {
+  delete exportEnv.APP_MANIFEST; // Expo's inline-manifest override must not replace the selected app config.
+  execFileSync(process.execPath, [join(root, 'node_modules/expo/bin/cli'), 'export', '--platform', 'web', '--output-dir', '.offline-game', '--clear'], {
     cwd: root, stdio: 'inherit', env: exportEnv,
   });
   const files = exportFiles(); validateFiles(files);
+  verifyRuntimeRevision(files);
   writeFileSync(join(dist, manifestName), JSON.stringify({ version: 1, sourceFingerprint: sourceFingerprint(), files }, null, 2) + '\n');
 }
 if (!existsSync(join(dist, manifestName))) throw Error('Run npm run export:offline before Android prebuild; no reviewed offline export exists');
@@ -45,6 +57,7 @@ const manifest = JSON.parse(readFileSync(join(dist, manifestName), 'utf8'));
 if (manifest.version !== 1 || manifest.sourceFingerprint !== sourceFingerprint()) throw Error('Offline export is stale; rerun npm run export:offline for current source');
 const actual = exportFiles(); validateFiles(actual);
 if (JSON.stringify(actual) !== JSON.stringify(manifest.files)) throw Error('Offline export contents differ from their verified manifest');
+verifyRuntimeRevision(actual);
 const destinationIndex = process.argv.indexOf('--destination');
 if (destinationIndex !== -1) {
   const destination = resolve(process.argv[destinationIndex + 1] || '');
