@@ -299,17 +299,24 @@ def require_prefix(host, elapsed):
 
 class Continuation:
     def __init__(self, host):
+        started = time.monotonic()
+        baseline = require_prefix(host, started - host.started)
+        self.initialize(host, started, baseline, host.report, started - host.started)
+
+    def initialize(self, host, started, baseline, prefix_report, prefix_elapsed):
+        """Shared observations; callers must establish their distinct prefix provenance."""
         self.host = host
-        self.started = time.monotonic()
-        self.baseline = require_prefix(host, self.started - host.started)
-        self.prior = prefix_digest(host.report)
+        self.started = started
+        self.baseline = copy.deepcopy(baseline)
+        self.prefix_report = prefix_report
+        self.prior = prefix_digest(prefix_report)
         self.deadline = self.started + RIVER_SECONDS
         self.kind = "river"
         self.last = {}
         self.run_id = None
         self.report = {"status": "running", "scope": "earned-way03-millmere",
             "apk_sha256": host.report["apk_sha256"], "package": native.PACKAGE,
-            "serial": host.report["serial"], "prefix_elapsed_s": self.started - host.started,
+            "serial": host.report["serial"], "prefix_elapsed_s": prefix_elapsed,
             "prefix_limit_s": PREFIX_SECONDS, "original_prefix_sha256": self.prior,
             "river": {"status": "running", "limit_s": RIVER_SECONDS, "checks": [], "attempts": 0, "helm_receipts": {}},
             "millmere": {"status": "pending", "limit_s": MILLMERE_SECONDS, "checks": []},
@@ -321,10 +328,13 @@ class Continuation:
                 "Host emulator only; not physical-phone or sustained GPU-performance acceptance"]}
         host.report["river_millmere"] = self.report
 
-    def remaining(self, maximum=None, deadline=None):
-        left = min(self.deadline, self.deadline if deadline is None else deadline) - time.monotonic()
-        if left <= 0:
+    def remaining(self, maximum=None, deadline=None, operation="local operation"):
+        now = time.monotonic()
+        if now >= self.deadline:
             raise AssertionError(self.kind + " exceeded its separate 300-second allowance")
+        if deadline is not None and now >= deadline:
+            raise AssertionError(self.kind + " local deadline expired: " + operation)
+        left = min(self.deadline, self.deadline if deadline is None else deadline) - now
         return left if maximum is None else min(maximum, left)
 
     def foreground(self):
@@ -340,21 +350,25 @@ class Continuation:
         self.remaining()
         return result
 
-    def control(self, label, timeout=20, clickable=False):
+    def control(self, label, timeout=20, clickable=False, *, enabled=True):
+        if type(enabled) is not bool or not enabled and clickable:
+            raise ValueError("Disabled-state lookup is for display presence only")
         deadline = time.monotonic() + self.remaining(timeout)
+        operation = f"native control {label!r} (local limit {timeout:g}s)"
         while time.monotonic() < deadline:
             _, nodes, _ = self.tree()
             viewport = self.host.timed("new-world-window", self.host.device.window_size)
-            found = self.host.label_node(nodes, label, clickable=clickable)
+            found = self.host.label_node(nodes, label, enabled=enabled, clickable=clickable)
             if found:
                 bounds, node = found
-                if (node.get("visible-to-user") != "false" and node.get("enabled") != "false"
+                enabled_state = node.get("enabled") != "false" if enabled else node.get("enabled") == "false"
+                if (node.get("visible-to-user") != "false" and enabled_state
                         and node.get("package") == native.PACKAGE
                         and 0 <= bounds[0] < bounds[2] <= viewport[0]
                         and 0 <= bounds[1] < bounds[3] <= viewport[1]):
-                    self.remaining(deadline=deadline)
+                    self.remaining(deadline=deadline, operation=operation)
                     return bounds
-            time.sleep(min(.08, self.remaining(deadline=deadline)))
+            time.sleep(min(.08, self.remaining(deadline=deadline, operation=operation)))
         raise AssertionError("Visible native control not ready: " + label)
 
     def tap(self, label, timeout=20):
@@ -478,16 +492,20 @@ class Continuation:
 
     def capture(self, name, state, *, scene=True):
         if scene:
-            label = "Proportional river helm" if self.kind == "river" else "360 degree movement joystick"
-            self.control(label)
             if self.kind == "millmere":
+                self.control("360 degree movement joystick")
                 self.control("LEAVE RECORDS HOUSE", clickable=True)
             else:
+                if state["mode"] != "paused" or any(state["input"]):
+                    raise AssertionError("River scene capture requires a paused, released helm")
+                self.control("Proportional river helm", enabled=False)
                 self.control("Resume voyage", clickable=True)
             boundary = self.host.android_upper()
             state = self.wait(lambda s: s["renderedFrames"] > state["renderedFrames"]
                 and self.last[self.kind]["proof"]["rendered"]["at"] > boundary,
                 "actual post-overlay draw", session=state["sessionId"])
+            if self.kind == "river" and (state["mode"] != "paused" or any(state["input"])):
+                raise AssertionError("River scene changed from paused, released display before capture")
         before = copy.deepcopy(self.last[self.kind])
         image = self.host.capture(name)
         if scene:
@@ -565,7 +583,7 @@ class Continuation:
             raise AssertionError("Resume changed river identity")
         return state
 
-    def run_river(self):
+    def begin_river(self):
         self.atlas("river-00-earned-reedbank", open_map=True, millmere=False, close=False)
         self.host.scroll_to_label("Travel to Millmere")
         self.report["river"]["attempts"] = 1
@@ -575,6 +593,10 @@ class Continuation:
         if first["tick"] != 0 or first["distance"] != 0 or first["hull"] != 3:
             raise AssertionError("River did not start from a fresh earned departure")
         self.run_id = first["runId"]
+        return first
+
+    def run_river(self):
+        first = self.begin_river()
         self.capture("river-01-departure", first)
         self.checked("earned_departure", frame=first)
         state = self.resume_river(first)
@@ -787,7 +809,7 @@ class Continuation:
         try:
             self.run_river()
             self.run_millmere()
-            if prefix_digest(self.host.report) != self.prior:
+            if prefix_digest(self.prefix_report) != self.prior:
                 raise AssertionError("New continuation altered original world/Kitchen evidence")
             self.report.update(status="passed", duration_s=time.monotonic() - self.started)
         except BaseException as error:

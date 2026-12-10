@@ -5,6 +5,7 @@ import importlib.util
 from pathlib import Path
 import types
 import unittest
+import xml.etree.ElementTree as ET
 from unittest.mock import Mock, patch
 
 
@@ -346,6 +347,94 @@ class EarnedPrefixAndControls(unittest.TestCase):
                                            "departRiver", "finishRiverJourney", "connect"}))
         self.assertNotIn("riverObstacles", source)
         self.assertNotIn("localStorage", source)
+
+
+class PausedDisplayContracts(unittest.TestCase):
+    def controller(self, *, enabled="false", label="Proportional river helm", **attributes):
+        c = object.__new__(qa.Continuation)
+        c.kind, c.deadline, c.started = "river", 300, 0
+        c.report = {"frames": {}, "ui_captures": {}, "inputs": []}
+        c.host = qa.native.Smoke()
+        c.host.device = Mock()
+        c.host.device.window_size.return_value = (480, 960)
+        node = ET.Element("node", {"text": label, "enabled": enabled, "clickable": "true",
+            "visible-to-user": "true", "package": qa.native.PACKAGE, "bounds": "[8,768][472,870]", **attributes})
+        c.tree = Mock(return_value=("", [node], [label]))
+        self.now = 0
+        return c
+
+    def clock(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def test_paused_helm_display_accepts_exact_disabled_visible_node(self):
+        c = self.controller()
+        with patch.object(qa.time, "monotonic", self.clock), patch.object(qa.time, "sleep", self.sleep):
+            self.assertEqual(c.control("Proportional river helm", enabled=False), (8, 768, 472, 870))
+        c.host.device.click.assert_not_called()
+
+    def test_disabled_helm_and_arrival_are_never_input_eligible(self):
+        for label in ("Proportional river helm", "Resume voyage", "Confirm Millmere arrival"):
+            c = self.controller(label=label)
+            with patch.object(qa.time, "monotonic", self.clock), patch.object(qa.time, "sleep", self.sleep):
+                with self.subTest(label=label), self.assertRaisesRegex(AssertionError, "local deadline|control not ready"):
+                    c.tap(label)
+            c.host.device.click.assert_not_called()
+            self.assertEqual(c.report["inputs"], [])
+            self.assertLessEqual(self.now, 20.000001)
+
+    def test_display_lookup_still_requires_disabled_package_viewport_and_visibility(self):
+        for attributes in ({"enabled": "true"}, {"package": "other.app"},
+                           {"visible-to-user": "false"}, {"bounds": "[8,768][472,970]"}):
+            c = self.controller(**attributes)
+            with patch.object(qa.time, "monotonic", self.clock), patch.object(qa.time, "sleep", self.sleep):
+                with self.subTest(attributes=attributes), self.assertRaises(AssertionError):
+                    c.control("Proportional river helm", enabled=False)
+        c = self.controller()
+        with self.assertRaises(ValueError):
+            c.control("Proportional river helm", clickable=True, enabled=False)
+
+    def test_capture_separates_paused_display_enabled_resume_and_terminal_ui(self):
+        for terminal in (False, True):
+            c = self.controller()
+            state = river(mode="docked" if terminal else "paused")["current"]
+            c.last = {"river": {"proof": proof(state)}}
+            c.control = Mock()
+            c.host.android_upper = Mock(return_value=1000)
+            c.host.capture = Mock(return_value="actual image")
+            c.host.rendered = Mock()
+            c.wait = Mock(return_value=state)
+            c.read = Mock(return_value=state)
+            c.capture("scene", state, scene=not terminal)
+            if terminal:
+                c.control.assert_not_called()
+                c.host.rendered.assert_not_called()
+                self.assertIn("scene", c.report["ui_captures"])
+            else:
+                self.assertEqual(c.control.call_args_list, [unittest.mock.call("Proportional river helm", enabled=False),
+                    unittest.mock.call("Resume voyage", clickable=True)])
+                c.host.rendered.assert_called_once()
+                self.assertIn("scene", c.report["frames"])
+
+    def test_paused_capture_rejects_running_or_held_input(self):
+        for change in ({"mode": "running"}, {"input": [.1, 0]}):
+            c = self.controller()
+            c.control = Mock()
+            with self.subTest(change=change), self.assertRaisesRegex(AssertionError, "paused, released"):
+                c.capture("invalid", river(**change)["current"])
+            c.control.assert_not_called()
+
+    def test_local_timeout_diagnostic_does_not_claim_scope_expiry(self):
+        c = self.controller()
+        with patch.object(qa.time, "monotonic", return_value=20):
+            with self.assertRaisesRegex(AssertionError, "local deadline expired: helm display"):
+                c.remaining(deadline=20, operation="helm display")
+        with patch.object(qa.time, "monotonic", return_value=300):
+            with self.assertRaisesRegex(AssertionError, "separate 300-second"):
+                c.remaining(deadline=20, operation="helm display")
+        self.assertEqual(c.deadline, 300)
 
 
 if __name__ == "__main__":
