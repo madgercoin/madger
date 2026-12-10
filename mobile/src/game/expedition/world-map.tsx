@@ -39,7 +39,7 @@ function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolea
     {plan.legs.map((leg,i)=><Text key={i} style={styles.small}>{i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
     <Text style={styles.small}>Complete each journey to reach the next stop. Choose a departure below when you are ready.</Text>
     {selected==='millmere'?<Text style={styles.small}>Reach Millmere by river to unlock the Records House visit.</Text>:null}
-   </>:<Text style={styles.small}>No playable route from your current location is available yet.</Text>}
+   </>:<Text style={styles.small}>No playable route to this destination is available yet.</Text>}
   </View>:null}
   <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
