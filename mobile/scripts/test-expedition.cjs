@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),ts=require('typescript');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-expedition-test-'));test.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-for(const name of ['companions','core','transit-boards','profile','math','animation']){const text=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);}
+for(const name of ['companions','core','transit-boards','profile','river','river-journey','math','animation']){const text=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);}
 const G=require(path.join(dir,'core.js')),P=require(path.join(dir,'profile.js')),M=require(path.join(dir,'math.js')),A=require(path.join(dir,'animation.js'));
 function running(seed=17){const s=G.freshExpedition(seed,'test-'+seed);s.mode='running';return s;}
 function at(kind,opts={}){const s=running();s.distance=99.8;Object.assign(s,opts);const item={id:1,d:100,lane:0,kind,route:'main',phase:0};return {s,course:[item],events:[]};}

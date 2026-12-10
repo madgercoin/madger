@@ -1,10 +1,11 @@
 import { bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
 import { sanitizeCompanions, type CompanionId } from './companions';
 import { buildExpeditionCourse, parseTransitBoard, sameTransitBoard, transitBoardForJourney, transitBoardMatchesJourney, type TransitBoard } from './transit-boards';
+import { beginRiverJourney, restoreRiverJourney, checkpointRiverJourney, settleRiverJourney, normalizeRiverArrival, type RiverJourney, type RiverArrival } from './river-journey';
 export const EXPEDITION_KEY = 'madger-expedition-3d-v1';
 export type ExpeditionResult = {id:string; score:number; coins:number; gems:number; secrets:string[]; distance:number; won:boolean; hits:number; date:string};
 export type MetaUpgrade='armor'|'magnet'|'fortune';
-export type ExpeditionProfile = {version:1; best:number; runs:number; gems:number; coins:number; heroShards:Record<CompanionId,number>; heroUnlocks:Record<CompanionId,boolean>; upgrades:Record<MetaUpgrade,number>; discoveries:string[]; history:ExpeditionResult[]; completedIds:string[]; checkpoint:Expedition|null; settings:{sound:boolean;calm:boolean;music:boolean};world?:WorldProgress;};
+export type ExpeditionProfile = {version:1; best:number; runs:number; gems:number; coins:number; heroShards:Record<CompanionId,number>; heroUnlocks:Record<CompanionId,boolean>; upgrades:Record<MetaUpgrade,number>; discoveries:string[]; history:ExpeditionResult[]; completedIds:string[]; checkpoint:Expedition|null; settings:{sound:boolean;calm:boolean;music:boolean};world?:WorldProgress;riverJourney?:RiverJourney;riverArrival?:RiverArrival;};
 export type StorageAdapter = {getItem:(key:string)=>Promise<string|null>;setItem:(key:string,value:string)=>Promise<void>};
 const int=(value:unknown,max=100000000)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?Math.min(value,max):0;
 const finite=(value:unknown,lo:number,hi:number,fallback=0)=>typeof value==='number'&&Number.isFinite(value)?clamp(value,lo,hi):fallback;
@@ -108,10 +109,13 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
   // its paired journey is absent, damaged, or describes another board.
   if(d.checkpoint?.transitBoard&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
   if(p.world?.journey?.transitBoard!==undefined&&d.checkpoint&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
+  // A malformed competing road record must not become a river departure.
+  if(!p.checkpoint&&!p.world?.journey){const river=restoreRiverJourney(d,p.riverJourney);if(river)d.riverJourney=river;}
+  const arrival=normalizeRiverArrival(d,p.riverArrival);if(arrival)d.riverArrival=arrival;
   d.settings={sound:p.settings?.sound!==false,calm:p.settings?.calm===true,music:p.settings?.music!==false};return d;
 }
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
-  if(!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;
+  if(profile.riverJourney||!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;
   const journey=profile.world?.journey;
   if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return profile;
   const result:ExpeditionResult={id:run.id,score:run.score,coins:run.coins,gems:run.gems,secrets:[...run.secrets],distance:run.distance,won:run.mode==='won',hits:run.hits,date};
@@ -151,12 +155,38 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
   return {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
-    checkpoint:(run:Expedition)=>{if(!snapshot.ready||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run))return Promise.resolve();
+    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run))return Promise.resolve();
       const journey=snapshot.profile.world?.journey;
       if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return Promise.resolve();
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;snapshot={...snapshot,profile:{...snapshot.profile,checkpoint:copy}};return persist();},
+    // Staged store API only: WAY03 stays unavailable in the public atlas.
+    departRiver:(runId:string,seed:number)=>{
+      const p=snapshot.profile;
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney)return false;
+      const journey=beginRiverJourney(p,runId,seed);if(!journey)return false;
+      gateDeparture=false;
+      snapshot={...snapshot,profile:{...p,riverJourney:journey}};void persist();return true;
+    },
+    saveRiverCheckpoint:(runId:string,state:unknown)=>{
+      const p=snapshot.profile;
+      if(!snapshot.ready||!p.riverJourney)return Promise.resolve();
+      const journey=checkpointRiverJourney(p,p.riverJourney,runId,state);
+      if(!journey)return Promise.resolve();
+      snapshot={...snapshot,profile:{...p,riverJourney:journey}};return persist();
+    },
+    // Only a terminal checkpoint already bound to this store can settle.
+    // One serialized profile write removes intent and records the outcome.
+    finishRiver:(runId:string)=>{
+      const p=snapshot.profile;
+      if(!snapshot.ready||!p.riverJourney)return Promise.resolve();
+      const result=settleRiverJourney(p,p.riverJourney,runId);if(!result)return Promise.resolve();
+      const {riverJourney:completed,...profile}=result.profile;
+      void completed;
+      snapshot={...snapshot,profile:{...profile,...(result.report?{riverArrival:{runId,report:result.report}}:{})}};
+      return persist();
+    },
     cancelGateDeparture:()=>{gateDeparture=false;},
-    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run))return false;
+    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run))return false;
       const origin=snapshot.profile.world??freshWorld();
       if(origin.at==='burrow'&&(!gateDeparture||!nearHubStation('gate',normalizeHub(origin.hub).position)))return false;
       const route=routeById(routeId),to=route?destination(origin.at,route):null;
@@ -168,38 +198,38 @@ export function createExpeditionStore(storage:StorageAdapter) {
       snapshot={...snapshot,profile:{...snapshot.profile,world,checkpoint:copy}};void persist();return true;},
     saveHubPosition:(position:HubPosition)=>{
       const p=snapshot.profile,world=p.world??freshWorld();
-      if(!snapshot.ready||snapshot.error||p.checkpoint||world.at!=='burrow'||world.journey)return Promise.resolve();
+      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey)return Promise.resolve();
       const hub=normalizeHub({...normalizeHub(world.hub),position});
       if(!nearHubStation('gate',hub.position))gateDeparture=false;
       snapshot={...snapshot,profile:{...p,world:{...world,hub}}};return persist();},
     interactHub:(station:HubStation,position:HubPosition):HubReply=>{
       const p=snapshot.profile,world=p.world??freshWorld();
-      if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||world.at!=='burrow'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:normalizeHub(world.hub).stage};
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:normalizeHub(world.hub).stage};
       const result=hubInteraction(p,station,position);
       gateDeparture=result.reply.open==='map';
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
     saveLatchfordPosition:(position:HubPosition)=>{
       const p=snapshot.profile,world=p.world??freshWorld();
-      if(!snapshot.ready||snapshot.error||p.checkpoint||world.at!=='latchford'||world.journey||!latchfordPositionAllowed(position))return Promise.resolve();
+      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey||!latchfordPositionAllowed(position))return Promise.resolve();
       const local=normalizeLatchford(world.settlements?.latchford),room=latchfordRoomAt(position);
       const next=normalizeLatchford({...local,position,visitedRooms:room?[...local.visitedRooms,room]:local.visitedRooms});
       snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,latchford:next}}}};return persist();},
     interactLatchford:(station:LatchfordStation,position:HubPosition):LatchfordReply=>{
       const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford);
-      if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||world.at!=='latchford'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
       const result=latchfordInteraction(p,station,position);
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
     saveReedbankPosition:(position:HubPosition)=>{
       const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
-      if(!snapshot.ready||snapshot.error||p.checkpoint||world.at!=='reedbank'||world.journey||!reedbankPositionAllowed(position,local.stage))return Promise.resolve();
+      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey||!reedbankPositionAllowed(position,local.stage))return Promise.resolve();
       const room=reedbankRoomAt(position)!;
       const next=normalizeReedbank({...local,position,visitedRooms:[...local.visitedRooms,room]});
       snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,reedbank:next}}}};return persist();},
     interactReedbank:(station:ReedbankStation,position:HubPosition):ReedbankReply=>{
       const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
-      if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||world.at!=='reedbank'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
       const result=reedbankInteraction(p,station,position);
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
@@ -337,7 +367,7 @@ function nearHubStation(station:HubStation,position:HubPosition):boolean {
 export function hubInteraction(profile:ExpeditionProfile,station:HubStation,position:HubPosition):{profile:ExpeditionProfile;reply:HubReply}{
  const world=profile.world??freshWorld(),hub=normalizeHub(world.hub);
  const deny=(message:string)=>({profile,reply:{message,stage:hub.stage,terraceErrand:hub.terraceErrand}});
- if(world.at!=='burrow'||world.journey||profile.checkpoint||!HUB_STATIONS.includes(station))return deny('Finish the current journey first.');
+ if(world.at!=='burrow'||world.journey||profile.riverJourney||profile.checkpoint||!HUB_STATIONS.includes(station))return deny('Finish the current journey first.');
  if(!nearHubStation(station,position))return deny('Move closer to interact.');
  const next=normalizeHub({...hub,position,visited:[...hub.visited,station]});
  let message='Welcome to the Burrow.',open:HubReply['open'],reward=0;
@@ -416,7 +446,7 @@ export function normalizeLatchford(input:unknown):LatchfordProgress {
 export function latchfordInteraction(profile:ExpeditionProfile,station:LatchfordStation,position:HubPosition):{profile:ExpeditionProfile;reply:LatchfordReply}{
  const world=profile.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford),point=LATCHFORD_POINTS[station];
  const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
- if(world.at!=='latchford'||world.journey||profile.checkpoint||!Object.prototype.hasOwnProperty.call(LATCHFORD_POINTS,station))return deny('Finish the current journey before exploring Latchford.');
+ if(world.at!=='latchford'||world.journey||profile.riverJourney||profile.checkpoint||!Object.prototype.hasOwnProperty.call(LATCHFORD_POINTS,station))return deny('Finish the current journey before exploring Latchford.');
  // Each task station occupies one convex measured room. Requiring that room
  // prevents talking through its walls, even when a nearby doorway is open.
  if(!latchfordPositionAllowed(position)||latchfordRoomAt(position)!==point.room||Math.hypot(position[0]-point.at[0],position[1]-point.at[1])>2.45)return deny('Enter the indicated room and move closer to interact.');
@@ -504,7 +534,7 @@ export function normalizeReedbank(input:unknown):ReedbankProgress {
 export function reedbankInteraction(profile:ExpeditionProfile,station:ReedbankStation,position:HubPosition):{profile:ExpeditionProfile;reply:ReedbankReply}{
  const world=profile.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
  const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
- if(world.at!=='reedbank'||world.journey||profile.checkpoint||!Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,station))return deny('Finish the current journey before entering Reedbank Kitchen.');
+ if(world.at!=='reedbank'||world.journey||profile.riverJourney||profile.checkpoint||!Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,station))return deny('Finish the current journey before entering Reedbank Kitchen.');
  if(!nearReedbankStation(station,position,local.stage))return deny('Enter the indicated room and move closer to use this furnishing.');
  let stage=local.stage,message='',reward=0,open:ReedbankReply['open'];
  if(station==='serving'){

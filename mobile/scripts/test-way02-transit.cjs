@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),ts=require('typescript');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-way02-'));test.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-for(const name of ['companions','core','transit-boards','profile','render-observation'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+for(const name of ['companions','core','transit-boards','profile','river','river-journey','render-observation'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const G=require(path.join(dir,'core.js')),B=require(path.join(dir,'transit-boards.js')),P=require(path.join(dir,'profile.js')),O=require(path.join(dir,'render-observation.js'));
 const descriptor=()=>({id:'way02-raised-causeway',revision:1});
 const run=(seed=17,id='way02-'+seed)=>Object.assign(G.freshOvergrownExpedition(seed,id),{transitBoard:descriptor(),mode:'running'});
