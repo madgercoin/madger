@@ -23,7 +23,7 @@ const server=http.createServer((req,res)=>{try{
  try{
   report.verification=cp.execFileSync(process.execPath,[path.join(mobile,'scripts/prepare-offline-game.mjs'),'--verify'],{cwd:mobile,encoding:'utf8'}).trim();
   const manifest=fs.readFileSync(path.join(dist,'offline-manifest.json'));report.manifestSha256=sha(manifest);report.sourceFingerprint=JSON.parse(manifest).sourceFingerprint;
-  for(const f of ['river','river-journey','profile','core','companions','transit-boards','math'])fs.writeFileSync(path.join(tmp,f+'.js'),ts.transpileModule(fs.readFileSync(path.join(mobile,'src/game/expedition',f+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+  for(const f of ['river','river-journey','profile','core','companions','canal-road-course','transit-boards','math'])fs.writeFileSync(path.join(tmp,f+'.js'),ts.transpileModule(fs.readFileSync(path.join(mobile,'src/game/expedition',f+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
   const P=require(path.join(tmp,'profile.js')),J=require(path.join(tmp,'river-journey.js'));
   const fixture={...P.emptyExpeditionProfile(),coins:67,world:{...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5,settlements:{latchford:P.normalizeLatchford({stage:4}),reedbank:P.normalizeReedbank(null)}}};
   if(!departure){fixture.riverJourney=J.beginRiverJourney(fixture,'app-recovery-fixture',29);assert(fixture.riverJourney);}assert.equal(P.routeById('WAY-03').playable,false);

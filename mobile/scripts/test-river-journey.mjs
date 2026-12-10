@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-world-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
-for(const f of ['native-save-protocol','river','river-session','river-journey','river-boundary','profile','core','companions','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+for(const f of ['native-save-protocol','river','river-session','river-journey','river-boundary','profile','core','companions','canal-road-course','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const R=require(join(dir,'river.js')),J=require(join(dir,'river-journey.js')),P=require(join(dir,'profile.js')),G=require(join(dir,'core.js'));
 const {RiverSession}=require(join(dir,'river-session.js'));const B=require(join(dir,'river-boundary.js'));
 const fresh=()=>({...P.emptyExpeditionProfile(),coins:67,world:{...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5,settlements:{latchford:P.normalizeLatchford({stage:4}),reedbank:P.normalizeReedbank(null)}}});

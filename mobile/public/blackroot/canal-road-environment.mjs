@@ -1,0 +1,103 @@
+/** WAY04 arcade staging. No surveyed canal crossing, building or overnight
+ * destination is introduced; the versioned planner owns all playable cuts. */
+import * as T from './vendor/build/three.module.js';
+
+export const CANAL_ROAD_VERTEX_LIMIT=4096;
+export const CANAL_ROAD_VIEW_LENGTH=120;
+const curve=d=>Math.sin(d/76)*.8+Math.sin(d/185)*1.1;
+export const canalRoadFloor=d=>Math.sin(d/34)*.12;
+
+export class CanalRoadEnvironment {
+ constructor(scene,stonePbr,woodPbr,plan,palette){
+  this.root=new T.Group();this.root.name='WAY04_CANAL_SERVICE_ROAD';this.root.visible=false;scene.add(this.root);
+  this.plan=plan;this.palette=palette;this.dead=false;this.anchor=null;this.stats={};
+  this.materials=new Set();this.geometries=new Set();this.batches=[];
+  this.matrix=new T.Matrix4();this.position=new T.Vector3();this.scale=new T.Vector3();this.rotation=new T.Quaternion();this.tint=new T.Color();
+  const material=values=>{const m=new T.MeshStandardMaterial(values);this.materials.add(m);return m;};
+  const gravel=material({...stonePbr,color:'#ffffff',vertexColors:true,roughness:.96,normalScale:new T.Vector2(.18,.18)});
+  const earth=material({...stonePbr,color:'#ffffff',vertexColors:true,roughness:1,normalScale:new T.Vector2(.10,.10)});
+  const bank=material({...stonePbr,color:'#ffffff',roughness:1,normalScale:new T.Vector2(.12,.12)});
+  const wood=material({...woodPbr,color:'#ffffff',roughness:.96,normalScale:new T.Vector2(.12,.12)});
+  const stone=material({...stonePbr,color:'#7f796d',roughness:1,normalScale:new T.Vector2(.15,.15)});
+  const box=new T.BoxGeometry(1,1,1);this.geometries.add(box);
+  const batch=(name,mat,capacity)=>{
+   const mesh=new T.InstancedMesh(box,mat,capacity);mesh.name=name;mesh.count=0;mesh.frustumCulled=false;
+   mesh.castShadow=false;mesh.receiveShadow=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);this.root.add(mesh);
+   const b={mesh,count:0,capacity};this.batches.push(b);return b;
+  };
+  this.banks=batch('CANAL_ROAD_OFF_TRACK_VERGES',bank,44);
+  this.posts=batch('CANAL_ROAD_AND_STAGING_MARKERS',wood,24);
+  this.stones=batch('CANAL_ROAD_OPTIONAL_VERGE_STONES',stone,24);
+  this.roadGeometry=new T.BufferGeometry();this.geometries.add(this.roadGeometry);
+  for(const [name,size] of [['position',3],['normal',3],['uv',2],['color',3]])
+   this.roadGeometry.setAttribute(name,new T.BufferAttribute(new Float32Array(CANAL_ROAD_VERTEX_LIMIT*size),size).setUsage(T.DynamicDrawUsage));
+  this.roadGeometry.setDrawRange(0,0);
+  this.road=new T.Mesh(this.roadGeometry,[gravel,earth]);this.road.name='CANAL_ROAD_WITH_PHYSICAL_GAPS';this.road.frustumCulled=false;this.root.add(this.road);
+  const bedMaterial=material({color:'#4c4438',roughness:1});
+  this.bed=new T.Mesh(box,bedMaterial);this.bed.name='CANAL_ROAD_GAP_BED_BELOW_TRAIL';this.bed.frustumCulled=false;this.root.add(this.bed);
+ }
+ add(batch,x,y,z,width,height,length,tint){
+  if(batch.count>=batch.capacity)throw Error('Canal road instance budget exceeded: '+batch.mesh.name);
+  this.position.set(x,y,z);this.scale.set(width,height,length);this.matrix.compose(this.position,this.rotation,this.scale);
+  batch.mesh.setMatrixAt(batch.count,this.matrix);
+  if(tint)batch.mesh.setColorAt(batch.count,this.tint.set(tint));
+  batch.count++;
+ }
+ rebuild(run,anchor,tier){
+  const from=anchor-18,to=from+CANAL_ROAD_VIEW_LENGTH,planned=this.plan(run.seed,run.transitBoard,from,to,tier?'full':'reduced');
+  if(planned.surface.length*6>CANAL_ROAD_VERTEX_LIMIT)throw Error('Canal road vertex budget exceeded.');
+  const {position:p,normal:n,uv,color}=this.roadGeometry.attributes;let vertex=0,groupStart=0,groupMaterial=-1;
+  this.roadGeometry.clearGroups();
+  for(const r of planned.surface){
+   const material=r.material==='compacted-gravel'?0:1;
+   if(groupMaterial!==material){
+    if(vertex>groupStart)this.roadGeometry.addGroup(groupStart,vertex-groupStart,groupMaterial);
+    groupStart=vertex;groupMaterial=material;
+   }
+   this.tint.set(this.palette[r.section].road);
+   const corners=[[r.minX,r.from],[r.maxX,r.from],[r.maxX,r.to],[r.minX,r.to]];
+   for(const index of [0,1,2,0,2,3]){
+    const [x,d]=corners[index],slope=.12/34*Math.cos(d/34),ny=1/Math.hypot(1,slope);
+    p.setXYZ(vertex,x+curve(d),canalRoadFloor(d),anchor-d);n.setXYZ(vertex,0,ny,slope*ny);
+    uv.setXY(vertex,x*.4,d*.4);color.setXYZ(vertex,this.tint.r,this.tint.g,this.tint.b);vertex++;
+   }
+  }
+  if(vertex>groupStart)this.roadGeometry.addGroup(groupStart,vertex-groupStart,groupMaterial);
+  this.roadGeometry.setDrawRange(0,vertex);
+  for(const a of [p,n,uv,color]){a.clearUpdateRanges();if(vertex){a.addUpdateRange(0,vertex*a.itemSize);a.needsUpdate=true;}}
+  for(const b of this.batches)b.count=0;
+  for(const detail of planned.details){
+   const batch=detail.kind==='verge-stone'?this.stones:this.posts;
+   this.add(batch,curve(detail.distance)+detail.x,canalRoadFloor(detail.distance)+detail.height/2,anchor-detail.distance,
+    detail.width,detail.height,detail.length,detail.kind==='staging-marker'?'#e2bd76':detail.kind==='roadside-post'?'#837456':undefined);
+  }
+  // The shoulder stays beyond the 6.5-unit playable corridor. The visible
+  // bottom of each hole remains over two units below the physical road.
+  const lo=Math.max(0,from),hi=Math.min(1080,to);
+  for(let a=lo;a<hi;a+=6){
+   const b=Math.min(hi,a+6),d=(a+b)/2,section=planned.surface.find(r=>r.from<=d&&r.to>d)?.section;
+   const tint=this.palette[section??'arrival'].verge;
+   for(const side of [-1,1])this.add(this.banks,curve(d)+side*5.4,canalRoadFloor(d)-.65,anchor-d,4,1.2,b-a+.02,tint);
+  }
+  this.bed.visible=hi>lo;
+  if(hi>lo){const d=(lo+hi)/2;this.bed.position.set(curve(d),canalRoadFloor(d)-2.5,anchor-d);this.bed.scale.set(6.5,.12,hi-lo);}
+  for(const b of this.batches){
+   b.mesh.count=b.count;b.mesh.instanceMatrix.clearUpdateRanges();
+   if(b.count){b.mesh.instanceMatrix.addUpdateRange(0,b.count*16);b.mesh.instanceMatrix.needsUpdate=true;if(b.mesh.instanceColor)b.mesh.instanceColor.needsUpdate=true;}
+  }
+  this.stats={surfaceRects:planned.surface.length,roadTriangles:vertex/3,roadDrawGroups:this.roadGeometry.groups.length,
+   roadsideMarkers:this.posts.count,optionalVergeStones:this.stones.count,instances:this.batches.reduce((sum,b)=>sum+b.count,0)};
+ }
+ update(run,quality=1){
+  if(this.dead)return;
+  const distance=run.distance,anchor=Math.floor(distance/6)*6,tier=quality>.5?1:0;
+  if(!Number.isFinite(distance)||distance<0||distance>1080||run.transitBoard?.id!=='way04-canal-service-road'||run.transitBoard.revision!==1)throw Error('Unsupported canal road viewport.');
+  if(this.anchor!==anchor||this.seed!==run.seed||this.tier!==tier){this.rebuild(run,anchor,tier);this.anchor=anchor;this.seed=run.seed;this.tier=tier;}
+  this.root.position.set(-curve(distance),0,distance-anchor);
+ }
+ dispose(){
+  if(this.dead)return;this.dead=true;this.root.removeFromParent();
+  for(const b of this.batches)b.mesh.dispose();for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
+  this.batches=[];this.plan=null;this.palette=null;
+ }
+}

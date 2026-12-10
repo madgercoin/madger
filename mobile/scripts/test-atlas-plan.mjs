@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-atlas-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
-for(const f of ['atlas-plan','river','river-session','river-journey','river-boundary','profile','core','companions','transit-boards','math']){
+for(const f of ['atlas-plan','river','river-session','river-journey','river-boundary','profile','core','companions','canal-road-course','transit-boards','math']){
  const source=readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8');
  writeFileSync(join(dir,f+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 }

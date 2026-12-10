@@ -940,8 +940,10 @@ function nearbyHint(s, course) {
         const hidden = course.find(i => i.secret && i.route === s.route && !s.used.includes(i.id) && i.d > s.distance && i.d < s.distance + (0, exports.secretRevealDistance)(s));
         if (hidden)
             return hidden.requiredAction === 'burst' ? 'A SEALED CACHE HUMS WITH BURST ENERGY' : hidden.requiredAction === 'burrow' ? 'FRESH CLAW MARKS UNDER THE BANK' : 'A GOLD GLINT ABOVE THE TRAIL';
-        if (s.transitBoard)
+        if (s.transitBoard?.id === 'way02-raised-causeway')
             return s.distance < 180 ? 'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE' : s.distance < 880 ? 'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP' : 'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
+        if (s.transitBoard?.id === 'way04-canal-service-road')
+            return s.distance < 180 ? 'WAY-04 · CANAL SERVICE ROAD · FOLLOW THE GOLD PATH' : s.distance < 590 ? 'CANAL ROAD · KEEP AN OPEN LANE · JUMP HIGH, BURROW LOW' : s.distance < 770 ? 'STAGING STRETCH · COLLECT SUPPLIES BEFORE THE LAST APPROACH' : 'MILLMERE ROAD APPROACH · 1080m CHALLENGE FINISH';
         const chamber = exports.CHAMBERS.find(c => c.route === s.route && c.d > s.distance - 1 && c.d < s.distance + (s.courseRevision === 2 ? 28 : 65));
         if (chamber)
             return s.courseRevision === 2 ? chamber.clue.toUpperCase() : `${chamber.clue.toUpperCase()} · ${['LEFT', 'CENTRE', 'RIGHT'][chamber.lane + 1]} · ${chamber.action === 'burrow' ? 'BURROW' : 'JUMP'} AT ${chamber.d}m`;
@@ -1350,18 +1352,122 @@ function enrichOvergrownCourse(seed, items) {
     }
 }
 };
+factories["canal-road-course"]=function(require,module,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CANAL_ROAD_SECTIONS = exports.WAY04_CANAL_ROAD = void 0;
+exports.canalRoadSection = canalRoadSection;
+exports.parseCanalRoadBoard = parseCanalRoadBoard;
+exports.buildCanalRoadCourse = buildCanalRoadCourse;
+exports.canalRoadHazardRows = canalRoadHazardRows;
+const core_1 = require("./core");
+/** A staged arcade road, not a measured regional road or an approved new
+ * access point. The existing route register supplies the geographic facts. */
+exports.WAY04_CANAL_ROAD = Object.freeze({
+    id: 'way04-canal-service-road', revision: 1, routeId: 'WAY-04', from: 'latchford', to: 'millmere',
+    regionalKm: 44, outwardPlanningDays: 3, gameLength: core_1.TRACK_LENGTH,
+    sourcePath: 'mobile/src/game/expedition/profile.ts', sourceRecord: 'WORLD_ROUTES/WAY-04',
+    sourceRevision: 'e9c880b309a0dee8600614a7154e53618c360597',
+});
+exports.CANAL_ROAD_SECTIONS = Object.freeze([
+    Object.freeze({ id: 'departure', start: 0, end: 180, label: 'Latchford service-road departure' }),
+    Object.freeze({ id: 'service', start: 180, end: 590, label: 'Canal service road' }),
+    Object.freeze({ id: 'staging', start: 590, end: 770, label: 'Overnight staging approach' }),
+    Object.freeze({ id: 'arrival', start: 770, end: core_1.TRACK_LENGTH, label: 'Millmere road approach' }),
+]);
+function canalRoadSection(distance) {
+    if (!Number.isFinite(distance) || distance < 0 || distance > core_1.TRACK_LENGTH)
+        throw Error('Invalid canal road distance.');
+    return exports.CANAL_ROAD_SECTIONS.find(s => distance >= s.start && distance < s.end) ?? exports.CANAL_ROAD_SECTIONS[3];
+}
+function parseCanalRoadBoard(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value))
+        return null;
+    const p = value;
+    if (p.id !== exports.WAY04_CANAL_ROAD.id || p.revision !== 1 || Object.keys(p).length !== 2 || !Object.hasOwn(p, 'id') || !Object.hasOwn(p, 'revision'))
+        return null;
+    return { id: p.id, revision: p.revision };
+}
+const lanes = [-1, 0, 1];
+/** Deliberate 52–62m spacing provides time to steer; staging has an
+ * obstacle-free stretch. Authored obstacles represent generic road gameplay,
+ * not surveyed canals, bridges, buildings or actual overnight stops. */
+const rows = [
+    { distance: 88, safe: 0, hazards: ['crate'] },
+    { distance: 140, safe: 1, hazards: ['mud', 'crate'] },
+    { distance: 202, safe: 0, hazards: ['roots', 'mud'] },
+    { distance: 254, safe: -1, hazards: ['crate', 'gap'] },
+    { distance: 306, safe: 0, hazards: ['mud', 'roots'] },
+    { distance: 358, safe: 1, hazards: ['gap', 'crate'] },
+    { distance: 410, safe: 0, hazards: ['roots', 'mud'] },
+    { distance: 462, safe: -1, hazards: ['crate', 'gap'] },
+    { distance: 514, safe: 0, hazards: ['mud', 'roots'] },
+    { distance: 566, safe: 1, hazards: ['crate', 'mud'] },
+    { distance: 792, safe: 0, hazards: ['crate', 'roots'] },
+    { distance: 844, safe: -1, hazards: ['mud', 'crate'] },
+    { distance: 896, safe: 0, hazards: ['roots', 'crate'] },
+    { distance: 948, safe: 1, hazards: ['mud', 'crate'] },
+    { distance: 1000, safe: 0, hazards: ['crate'] },
+];
+/** A separate deterministic namespace is necessary before this route can
+ * participate in versioned saved-course selection. Never re-use WAY02 IDs. */
+function buildCanalRoadCourse(seed, board) {
+    if (!parseCanalRoadBoard(board) || !Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff)
+        throw Error('Unsupported canal road course.');
+    const random = (0, core_1.randomGenerator)(seed), items = [];
+    const mirror = random() < .5 ? -1 : 1;
+    const side = (lane) => lane === 0 ? 0 : (lane * mirror);
+    const add = (d, lane, kind, extra = {}) => {
+        items.push({ id: 24000 + items.length, d, lane: side(lane), kind, route: 'main', phase: random() * Math.PI * 2, ...extra });
+    };
+    for (const d of [16, 24, 32, 40, 48, 56])
+        add(d, 0, 'coin');
+    for (const row of rows) {
+        const blocked = lanes.filter(lane => lane !== row.safe);
+        for (const [i, kind] of row.hazards.entries())
+            add(row.distance, blocked[i], kind);
+        for (const offset of [-18, -10, -3, 8])
+            add(row.distance + offset, row.safe, 'coin');
+    }
+    // Optional actions are located between rows, not on the required gold path.
+    add(228, 1, 'snow-sigil', { requiredAction: 'jump', elevation: 1.15 });
+    add(384, -1, 'guardian-totem', { requiredAction: 'burrow' });
+    add(540, -1, 'tech-cell', { requiredAction: 'jump', elevation: 1.15 });
+    add(714, -1, 'treasure-cache', { requiredAction: 'burrow', secret: true });
+    // Staging is a genuine recovery interval, not a forced stop or time skip.
+    for (const d of [602, 614, 626, 638, 650, 662, 674, 686, 698, 710, 722, 734, 746, 758])
+        add(d, 0, 'coin');
+    add(634, 0, 'heart');
+    add(682, 0, 'shield');
+    add(736, 0, 'gem');
+    for (const d of [1020, 1030, 1040, 1050, 1060])
+        add(d, 0, d === 1060 ? 'gem' : 'coin');
+    return items.sort((a, b) => a.d - b.d || a.id - b.id);
+}
+function canalRoadHazardRows(course) {
+    const result = new Map();
+    for (const item of course)
+        if (core_1.HAZARDS.has(item.kind)) {
+            const row = result.get(item.d) ?? new Set();
+            row.add(item.lane);
+            result.set(item.d, row);
+        }
+    return result;
+}
+};
 factories["transit-boards"]=function(require,module,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.CAUSEWAY_GAP_HALF_LENGTH = exports.CAUSEWAY_GAP_HALF_WIDTH = exports.CAUSEWAY_ROAD_HALF_WIDTH = exports.WAY02_TRANSIT = void 0;
 exports.parseTransitBoard = parseTransitBoard;
 exports.sameTransitBoard = sameTransitBoard;
 exports.transitBoardForJourney = transitBoardForJourney;
+exports.transitBoardPresentation = transitBoardPresentation;
 exports.transitBoardMatchesJourney = transitBoardMatchesJourney;
 exports.transitSection = transitSection;
 exports.causewaySurfaceRects = causewaySurfaceRects;
 exports.buildTransitCourse = buildTransitCourse;
 exports.buildExpeditionCourse = buildExpeditionCourse;
 const core_1 = require("./core");
+const canal_road_course_1 = require("./canal-road-course");
 exports.WAY02_TRANSIT = Object.freeze({
     id: 'way02-raised-causeway', revision: 1, routeId: 'WAY-02', from: 'latchford', to: 'reedbank',
     name: 'Raised river causeway', regionalKm: 48, outwardPlanningDays: 3, gameLength: 1080,
@@ -1371,6 +1477,8 @@ function parseTransitBoard(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input))
         return null;
     const p = input;
+    if (p.id === canal_road_course_1.WAY04_CANAL_ROAD.id)
+        return (0, canal_road_course_1.parseCanalRoadBoard)(p);
     if (p.id !== exports.WAY02_TRANSIT.id || p.revision !== 1 || Object.keys(p).some(k => k !== 'id' && k !== 'revision'))
         return null;
     return { id: exports.WAY02_TRANSIT.id, revision: 1 };
@@ -1382,9 +1490,21 @@ function sameTransitBoard(a, b) {
     return Boolean(left && right && left.id === right.id && left.revision === right.revision);
 }
 function transitBoardForJourney(routeId, from, to) {
-    // Only the inherited outward itinerary owns this first authored board.
+    // Only these outward itineraries own their independently versioned boards.
     // Reverse prototype travel retains its previous course and timing disclaimer.
-    return routeId === 'WAY-02' && from === 'latchford' && to === 'reedbank' ? { id: exports.WAY02_TRANSIT.id, revision: 1 } : undefined;
+    if (routeId === 'WAY-02' && from === 'latchford' && to === 'reedbank')
+        return { id: exports.WAY02_TRANSIT.id, revision: 1 };
+    if (routeId === 'WAY-04' && from === 'latchford' && to === 'millmere')
+        return { id: canal_road_course_1.WAY04_CANAL_ROAD.id, revision: 1 };
+    return undefined;
+}
+function transitBoardPresentation(input) {
+    const board = parseTransitBoard(input);
+    if (board?.id === exports.WAY02_TRANSIT.id)
+        return { brand: 'MADGER / WAY-02 HIGH ROUTE', name: 'RAISED RIVER CAUSEWAY', challenge: 'HIGH ROUTE CHALLENGE', arrival: 'REEDBANK REACHED', km: exports.WAY02_TRANSIT.regionalKm, days: exports.WAY02_TRANSIT.outwardPlanningDays };
+    if (board?.id === canal_road_course_1.WAY04_CANAL_ROAD.id)
+        return { brand: 'MADGER / WAY-04 CANAL ROAD', name: 'CANAL SERVICE ROAD', challenge: 'CANAL ROAD CHALLENGE', arrival: 'MILLMERE REACHED', km: canal_road_course_1.WAY04_CANAL_ROAD.regionalKm, days: canal_road_course_1.WAY04_CANAL_ROAD.outwardPlanningDays };
+    return undefined;
 }
 function transitBoardMatchesJourney(board, journey) {
     return board !== undefined && sameTransitBoard(board, transitBoardForJourney(journey.routeId, journey.from, journey.to));
@@ -1422,7 +1542,7 @@ function causewaySurfaceRects(course, from, to) {
  * closed lower river branch. Positions are authored arcade metres, not an
  * asserted survey, a new road, or the measured SITE-01 Floodglass Ford. */
 function buildTransitCourse(seed, board) {
-    if (!parseTransitBoard(board) || !Number.isSafeInteger(seed) || seed < 0)
+    if (parseTransitBoard(board)?.id !== exports.WAY02_TRANSIT.id || !Number.isSafeInteger(seed) || seed < 0)
         throw Error('Unsupported transit course.');
     const random = (0, core_1.randomGenerator)(seed), items = [];
     const add = (d, lane, kind, extra = {}) => items.push({ id: 20000 + items.length, d, lane, kind, route: 'main', phase: random() * Math.PI * 2, ...extra });
@@ -1466,10 +1586,73 @@ function buildExpeditionCourse(s) {
         const board = parseTransitBoard(s.transitBoard);
         if (!board || s.board !== 'overgrown' || s.courseRevision !== 2)
             throw Error('Unsupported saved transit board.');
-        return buildTransitCourse(s.seed, board);
+        return board.id === canal_road_course_1.WAY04_CANAL_ROAD.id ? (0, canal_road_course_1.buildCanalRoadCourse)(s.seed, board) : buildTransitCourse(s.seed, board);
     }
     return s.board === 'overgrown' ? (0, core_1.buildOvergrownCourse)(s.seed, s.courseRevision ?? 1) : (0, core_1.buildCourse)(s.seed);
 }
+};
+factories["canal-road-visual-plan"]=function(require,module,exports){"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.CANAL_ROAD_LANE_CENTRES = exports.CANAL_ROAD_PALETTE = exports.CANAL_ROAD_VIEW_LIMIT = void 0;
+exports.planCanalRoadVisuals = planCanalRoadVisuals;
+const core_1 = require("./core");
+const canal_road_course_1 = require("./canal-road-course");
+const transit_boards_1 = require("./transit-boards");
+exports.CANAL_ROAD_VIEW_LIMIT = 120;
+exports.CANAL_ROAD_PALETTE = Object.freeze({
+    departure: Object.freeze({ road: '#97816a', verge: '#7e805e' }),
+    service: Object.freeze({ road: '#ae9775', verge: '#78855c' }),
+    staging: Object.freeze({ road: '#b5a18a', verge: '#93916b' }),
+    arrival: Object.freeze({ road: '#9c907c', verge: '#6e836d' }),
+});
+/** Unmounted, renderer-independent visual geometry. Coordinates are in the
+ * existing arcade track frame, not a geographic or architectural survey.
+ * Reuse the verified exact gap cutter; never cap a hole with decorative road.
+ * Bounds describe a half-open viewport so adjoining plans do not double props. */
+function planCanalRoadVisuals(seed, board, from, to, detail = 'full') {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from || to - from > exports.CANAL_ROAD_VIEW_LIMIT)
+        throw Error('Invalid canal road view extent.');
+    if (detail !== 'full' && detail !== 'reduced')
+        throw Error('Invalid canal road detail.');
+    const course = (0, canal_road_course_1.buildCanalRoadCourse)(seed, board);
+    const lo = Math.max(0, from), hi = Math.min(core_1.TRACK_LENGTH, to);
+    const surface = [], details = [];
+    if (lo >= hi)
+        return { surface, details };
+    // Split at section boundaries before tessellation to prevent a staging
+    // material from leaking onto the previous or following road section.
+    for (const section of canal_road_course_1.CANAL_ROAD_SECTIONS) {
+        const a = Math.max(lo, section.start), b = Math.min(hi, section.end);
+        if (a >= b)
+            continue;
+        for (const r of (0, transit_boards_1.causewaySurfaceRects)(course, a, b))
+            surface.push({ ...r, section: section.id, material: section.id === 'departure' || section.id === 'arrival' ? 'compacted-gravel' : 'packed-earth' });
+    }
+    // All detail is on the shoulder. Full/reduced only changes optional
+    // off-track stones, never the road, coins, gaps, obstacle cues or physics.
+    const add = (kind, distance, side, width, length, height, offset) => {
+        details.push({ id: kind + ':' + distance + ':' + side, x: side * (transit_boards_1.CAUSEWAY_ROAD_HALF_WIDTH + offset), distance, width, length, height, kind });
+    };
+    for (let d = Math.ceil(lo / 12) * 12; d < hi; d += 12) {
+        if (d === 0 || d === core_1.TRACK_LENGTH)
+            continue;
+        for (const side of [-1, 1]) {
+            add((0, canal_road_course_1.canalRoadSection)(d).id === 'staging' ? 'staging-marker' : 'roadside-post', d, side, .18, .18, .85, .45);
+            if (detail === 'full' && d + 4 < hi && d + 4 < core_1.TRACK_LENGTH)
+                add('verge-stone', d + 4, side, .42, .65, .19, .8);
+        }
+    }
+    // Stones are globally anchored at multiples of 12 plus 4. A clipped
+    // viewport beginning after the post must still contain the same stone.
+    if (detail === 'full') {
+        const d = Math.floor(lo / 12) * 12;
+        if (d > 0 && d < lo && d + 4 >= lo && d + 4 < hi && d + 4 < core_1.TRACK_LENGTH)
+            for (const side of [-1, 1])
+                add('verge-stone', d + 4, side, .42, .65, .19, .8);
+    }
+    return { surface, details };
+}
+exports.CANAL_ROAD_LANE_CENTRES = Object.freeze([-core_1.LANE_WIDTH, 0, core_1.LANE_WIDTH]);
 };
 factories["animation"]=function(require,module,exports){"use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1751,6 +1934,7 @@ const animation_1 = require("./animation");
 const companions_1 = require("./companions");
 const companion_models_1 = require("./companion-models");
 const transit_boards_1 = require("./transit-boards");
+const canal_road_visual_plan_1 = require("./canal-road-visual-plan");
 const C = { fur: (0, gl_1.color)('#24272a', -4), furLight: (0, gl_1.color)('#353237', -4), black: (0, gl_1.color)('#0d1117'), cream: (0, gl_1.color)('#f2d9a2'), pale: (0, gl_1.color)('#fff0c7'), gold: (0, gl_1.color)('#ffcb5a'), goldGlow: (0, gl_1.color)('#ffc765', 1.15), mint: (0, gl_1.color)('#70e4d7', .35), violet: (0, gl_1.color)('#b4a0fa', .45), red: (0, gl_1.color)('#e8795e'), pink: (0, gl_1.color)('#da818b'), stone: (0, gl_1.color)('#758474', -8), stoneDark: (0, gl_1.color)('#425450', -8), wood: (0, gl_1.color)('#6c4b35', -7), woodLight: (0, gl_1.color)('#a47c4b', -7), leaf: (0, gl_1.color)('#427763'), leafLight: (0, gl_1.color)('#75aa63'), iron: (0, gl_1.color)('#657579'), copper: (0, gl_1.color)('#ad8155'), water: (0, gl_1.color)('#254d56', -2), shadow: (0, gl_1.color)('#000000', -3) };
 const TAU = Math.PI * 2;
 const hash = (n) => { const x = Math.sin(n * 127.13 + 91.7) * 43758.5453; return x - Math.floor(x); };
@@ -1768,6 +1952,7 @@ class ExpeditionScene {
     initializedCamera = false;
     disposed = false;
     particleId = 0;
+    canalRoadCache;
     constructor(gl) { this.renderer = new gl_1.ExpeditionRenderer(gl); }
     get stats() { return { ...this.renderer.stats, particles: this.particles.length, nativeWorldReady: this.renderer.worldReady === true }; }
     events(events, s, calm = false) {
@@ -1958,8 +2143,12 @@ class ExpeditionScene {
         }
     }
     scenery(s, time, calm) {
-        if (s.transitBoard) {
+        if (s.transitBoard?.id === 'way02-raised-causeway') {
             this.causewayScenery(s);
+            return;
+        }
+        if (s.transitBoard?.id === 'way04-canal-service-road') {
+            this.canalRoadScenery(s);
             return;
         }
         if (s.board === 'overgrown') {
@@ -2241,6 +2430,28 @@ class ExpeditionScene {
                 for (let mark = 0; mark < 3; mark++)
                     this.shape('box', C.cream, x, y + .18 + mark * .27, z + .073, .15, .055, .02);
             }
+    }
+    canalRoadScenery(s) {
+        if (this.renderer.authoredWorld)
+            return;
+        if (s.transitBoard?.id !== 'way04-canal-service-road')
+            return;
+        const d = s.distance, anchor = Math.floor(d / 6) * 6, base = curve(d), from = anchor - 18, to = from + 120;
+        const detail = this.renderer.sceneryBudget === 2 ? 'full' : 'reduced';
+        if (!this.canalRoadCache || this.canalRoadCache.seed !== s.seed || this.canalRoadCache.anchor !== anchor || this.canalRoadCache.detail !== detail)
+            this.canalRoadCache = { seed: s.seed, anchor, detail, plan: (0, canal_road_visual_plan_1.planCanalRoadVisuals)(s.seed, s.transitBoard, from, to, detail) };
+        const plan = this.canalRoadCache.plan;
+        for (const r of plan.surface) {
+            const wd = (r.from + r.to) / 2, x = (r.minX + r.maxX) / 2 + curve(wd) - base;
+            this.shape('box', (0, gl_1.color)(canal_road_visual_plan_1.CANAL_ROAD_PALETTE[r.section].road, -8), x, floorY(wd) - .16, d - wd, r.maxX - r.minX, .32, r.to - r.from);
+        }
+        for (const item of plan.details)
+            this.shape('box', (0, gl_1.color)(item.kind === 'staging-marker' ? '#e2bd76' : item.kind === 'roadside-post' ? '#837456' : '#7f796d', -8), curve(item.distance) - base + item.x, floorY(item.distance) + item.height / 2, d - item.distance, item.width, item.height, item.length);
+        const lo = Math.max(0, from), hi = Math.min(1080, to);
+        if (hi > lo) {
+            const wd = (lo + hi) / 2;
+            this.shape('box', (0, gl_1.color)('#4c4438', -8), curve(wd) - base, floorY(wd) - 2.5, d - wd, 6.5, .12, hi - lo);
+        }
     }
     overgrownScenery(s, time, calm) {
         const d = s.distance, base = curve(d);
@@ -2835,13 +3046,13 @@ class ExpeditionScene {
         const cavernRoutes = ['deep', 'mudslide', 'crystal-vein', 'ancient-vault', 'hollow', 'grotto'];
         if (s.board === 'overgrown' && !chamber && !cavernRoutes.includes(s.route)) {
             const ruinRoutes = ['ridge', 'causeway', 'watchtower', 'gearworks'];
-            const skyTint = s.transitBoard ? '#b5d3d8' : ruinRoutes.includes(s.route) ? '#bdc4b2' : '#b4cfc8';
+            const skyTint = s.transitBoard?.id === 'way04-canal-service-road' ? '#c7d2c0' : s.transitBoard?.id === 'way02-raised-causeway' ? '#b5d3d8' : ruinRoutes.includes(s.route) ? '#bdc4b2' : '#b4cfc8';
             this.shape('sphere', (0, gl_1.color)(skyTint, -9), eye[0], eye[1], eye[2], 138, 138, 138);
         }
         const lightZone = (0, core_1.environmentZone)(s);
         this.renderer.render(eye, target, visualTime, lightZone, s.distance);
     }
-    dispose() { this.disposed = true; this.particles = []; this.renderer.dispose(); }
+    dispose() { this.disposed = true; this.particles = []; this.canalRoadCache = undefined; this.renderer.dispose(); }
 }
 exports.ExpeditionScene = ExpeditionScene;
 };
@@ -3825,4 +4036,4 @@ class ExpeditionRenderer {
 exports.ExpeditionRenderer = ExpeditionRenderer;
 };
 factories.gl=function(require,module,exports){exports.ExpeditionRenderer=Renderer;exports.color=require("legacy-geometry").color;};
-return {Scene:require("scene").ExpeditionScene,drawCompanion:require("companion-models").drawCompanion,geometry:require("legacy-geometry").geometry,tailGeometry:require("legacy-geometry").tailGeometry,fresh:require("core").freshExpedition,pathHeight:require("core").overgrownPathHeight,pathOffset:require("core").overgrownPathOffset,pathWidth:require("core").overgrownPathWidth,causewaySurfaceRects:require("transit-boards").causewaySurfaceRects};}
+return {Scene:require("scene").ExpeditionScene,drawCompanion:require("companion-models").drawCompanion,geometry:require("legacy-geometry").geometry,tailGeometry:require("legacy-geometry").tailGeometry,fresh:require("core").freshExpedition,pathHeight:require("core").overgrownPathHeight,pathOffset:require("core").overgrownPathOffset,pathWidth:require("core").overgrownPathWidth,causewaySurfaceRects:require("transit-boards").causewaySurfaceRects,planCanalRoadVisuals:require("canal-road-visual-plan").planCanalRoadVisuals,canalRoadPalette:require("canal-road-visual-plan").CANAL_ROAD_PALETTE};}

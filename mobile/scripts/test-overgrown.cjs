@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),ts=require('typescript');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-overgrown-'));test.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-for(const name of ['companions','core','transit-boards','profile','river','river-journey']){const text=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);}
+for(const name of ['companions','core','canal-road-course','transit-boards','profile','river','river-journey']){const text=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);}
 const G=require(path.join(dir,'core.js')),P=require(path.join(dir,'profile.js'));
 const run=(seed=17,profile=P.emptyExpeditionProfile())=>{const s=G.freshOvergrownExpedition(seed,'overgrown-'+seed,profile.heroShards,profile.upgrades,profile.heroUnlocks);s.mode='running';return s;};
 const step=(s,c,e=[])=>G.fixedStep(s,c,e);

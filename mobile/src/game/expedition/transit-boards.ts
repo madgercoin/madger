@@ -1,9 +1,11 @@
 import { buildCourse, buildOvergrownCourse, randomGenerator, type CourseItem, type Expedition, type Kind, type Lane } from './core';
+import { buildCanalRoadCourse, parseCanalRoadBoard, WAY04_CANAL_ROAD, type CanalRoadBoard } from './canal-road-course';
 
 /** A game course is not a regional road survey. This independent identity keeps
  * historical Overgrown revisions (including its unrelated `causeway` fork)
  * recoverable without reinterpreting their item IDs or geometry. */
-export type TransitBoard={id:'way02-raised-causeway';revision:1};
+export type CausewayBoard={id:'way02-raised-causeway';revision:1};
+export type TransitBoard=CausewayBoard|CanalRoadBoard;
 export const WAY02_TRANSIT=Object.freeze({
  id:'way02-raised-causeway' as const,revision:1 as const,routeId:'WAY-02',from:'latchford',to:'reedbank',
  name:'Raised river causeway',regionalKm:48,outwardPlanningDays:3,gameLength:1080,
@@ -12,6 +14,7 @@ export const WAY02_TRANSIT=Object.freeze({
 export function parseTransitBoard(input:unknown):TransitBoard|null {
  if(!input||typeof input!=='object'||Array.isArray(input))return null;
  const p=input as Partial<TransitBoard>;
+ if(p.id===WAY04_CANAL_ROAD.id)return parseCanalRoadBoard(p);
  if(p.id!==WAY02_TRANSIT.id||p.revision!==1||Object.keys(p).some(k=>k!=='id'&&k!=='revision'))return null;
  return {id:WAY02_TRANSIT.id,revision:1};
 }
@@ -21,9 +24,17 @@ export function sameTransitBoard(a:unknown,b:unknown){
  return Boolean(left&&right&&left.id===right.id&&left.revision===right.revision);
 }
 export function transitBoardForJourney(routeId:string,from:string,to:string):TransitBoard|undefined {
- // Only the inherited outward itinerary owns this first authored board.
+ // Only these outward itineraries own their independently versioned boards.
  // Reverse prototype travel retains its previous course and timing disclaimer.
- return routeId==='WAY-02'&&from==='latchford'&&to==='reedbank'?{id:WAY02_TRANSIT.id,revision:1}:undefined;
+ if(routeId==='WAY-02'&&from==='latchford'&&to==='reedbank')return {id:WAY02_TRANSIT.id,revision:1};
+ if(routeId==='WAY-04'&&from==='latchford'&&to==='millmere')return {id:WAY04_CANAL_ROAD.id,revision:1};
+ return undefined;
+}
+export function transitBoardPresentation(input:unknown){
+ const board=parseTransitBoard(input);
+ if(board?.id===WAY02_TRANSIT.id)return {brand:'MADGER / WAY-02 HIGH ROUTE',name:'RAISED RIVER CAUSEWAY',challenge:'HIGH ROUTE CHALLENGE',arrival:'REEDBANK REACHED',km:WAY02_TRANSIT.regionalKm,days:WAY02_TRANSIT.outwardPlanningDays};
+ if(board?.id===WAY04_CANAL_ROAD.id)return {brand:'MADGER / WAY-04 CANAL ROAD',name:'CANAL SERVICE ROAD',challenge:'CANAL ROAD CHALLENGE',arrival:'MILLMERE REACHED',km:WAY04_CANAL_ROAD.regionalKm,days:WAY04_CANAL_ROAD.outwardPlanningDays};
+ return undefined;
 }
 export function transitBoardMatchesJourney(board:unknown,journey:{routeId:string;from:string;to:string}){
  return board!==undefined&&sameTransitBoard(board,transitBoardForJourney(journey.routeId,journey.from,journey.to));
@@ -58,7 +69,7 @@ export function causewaySurfaceRects(course:readonly CourseItem[],from:number,to
  * closed lower river branch. Positions are authored arcade metres, not an
  * asserted survey, a new road, or the measured SITE-01 Floodglass Ford. */
 export function buildTransitCourse(seed:number,board:TransitBoard):CourseItem[]{
- if(!parseTransitBoard(board)||!Number.isSafeInteger(seed)||seed<0)throw Error('Unsupported transit course.');
+ if(parseTransitBoard(board)?.id!==WAY02_TRANSIT.id||!Number.isSafeInteger(seed)||seed<0)throw Error('Unsupported transit course.');
  const random=randomGenerator(seed),items:CourseItem[]=[];
  const add=(d:number,lane:Lane,kind:Kind,extra:Partial<CourseItem>={})=>items.push({id:20000+items.length,d,lane,kind,route:'main',phase:random()*Math.PI*2,...extra});
  for(const d of [16,24,32,40,48])add(d,0,'coin');
@@ -90,7 +101,7 @@ export function buildExpeditionCourse(s:Pick<Expedition,'board'|'seed'|'courseRe
  if(s.transitBoard!==undefined){
   const board=parseTransitBoard(s.transitBoard);
   if(!board||s.board!=='overgrown'||s.courseRevision!==2)throw Error('Unsupported saved transit board.');
-  return buildTransitCourse(s.seed,board);
+  return board.id===WAY04_CANAL_ROAD.id?buildCanalRoadCourse(s.seed,board):buildTransitCourse(s.seed,board);
  }
  return s.board==='overgrown'?buildOvergrownCourse(s.seed,s.courseRevision??1):buildCourse(s.seed);
 }

@@ -214,13 +214,14 @@ test('each optional detour can be taken and rejoined through actual full-course 
  }
 });
 
-test('the candidate remains unsupported by production departure and checkpoint selectors',()=>{
+test('production dispatch admits this exact outward board while untagged and reverse courses stay historical',()=>{
  const board=descriptor(),world={...P.freshWorld(),at:'latchford',visited:['burrow','latchford'],completed:['WAY-01']};
- assert.equal(B.transitBoardForJourney('WAY-04','latchford','millmere'),undefined);
+ assert.deepEqual(B.transitBoardForJourney('WAY-04','latchford','millmere'),board);
  assert.equal(B.transitBoardForJourney('WAY-04','millmere','latchford'),undefined);
- assert.equal(P.beginJourney(world,'WAY-04','unmounted-way04',board),null);
- const tagged={...G.freshOvergrownExpedition(17,'unmounted-way04'),mode:'paused',transitBoard:board};
- assert.equal(P.sanitizeExpedition(tagged),null);assert.throws(()=>B.buildExpeditionCourse(tagged));
+ const tagged={...G.freshOvergrownExpedition(17,'versioned-way04'),mode:'paused',transitBoard:board};
+ const journey=P.beginJourney(world,'WAY-04',tagged.id,board);assert.deepEqual(journey.journey.transitBoard,board);
+ assert(P.sanitizeExpedition(tagged));assert.deepEqual(B.buildExpeditionCourse(tagged),course(17));
+ assert.throws(()=>B.buildExpeditionCourse({...tagged,transitBoard:{...board,revision:2}}));
  assert.deepEqual(B.buildExpeditionCourse(G.freshOvergrownExpedition(17,'existing')),G.buildOvergrownCourse(17,2));
  assert.equal(world.at,'latchford');assert.equal(world.gameDays,0);
 });

@@ -11,7 +11,7 @@ function strip(source){
 let GL,Maths,Scene,Core;
 test.before(async()=>{
  fs.writeFileSync(path.join(temporary,'package.json'),'{"type":"module"}');
- for(const name of ['math','gl','scene','core','transit-boards','animation','companions','companion-models']){
+ for(const name of ['math','gl','scene','core','canal-road-course','transit-boards','canal-road-visual-plan','animation','companions','companion-models']){
   const source=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');
   fs.writeFileSync(path.join(temporary,name+'.js'),strip(source).replace(/(from\s+['"]\.\/[^'"]+)(['"])/g,'$1.js$2'));
  }

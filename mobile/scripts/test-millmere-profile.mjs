@@ -7,7 +7,7 @@ import {join} from 'node:path';
 import {createMillmereLayout,MILLMERE_STATIONS,MILLMERE_SPAWN} from '../public/blackroot/millmere-layout.mjs';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-millmere-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
-for(const f of ['river','river-journey','profile','core','companions','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+for(const f of ['river','river-journey','profile','core','companions','canal-road-course','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const P=require(join(dir,'profile.js')),R=require(join(dir,'river.js')),G=require(join(dir,'core.js'));
 const W=R.WAY03_RIVER;
 const layout=createMillmereLayout(JSON.parse(readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url))));

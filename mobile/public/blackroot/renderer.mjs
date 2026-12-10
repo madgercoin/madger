@@ -4,7 +4,7 @@
 import * as T from './vendor/build/three.module.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
-import { legacyCharacters } from './characters.mjs?v=chambers-20261019-2';
+import { legacyCharacters } from './characters.mjs?v=way04-canal-road-20261210-1';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure, updateDetailTier, adaptMobileSceneBudget, readMobileSceneBudget, rememberMobileSceneBudget } from './quality.mjs';
 import { terrainBiome, terrainProfile, sceneryProfile, atmosphereProfile, foliageSway, visibleRoads, nearestRoad, roadSurfaceHeight } from './terrain.mjs';
@@ -13,6 +13,7 @@ import { CavernVault } from './cavern-vault.mjs';
 import { RuinLandmarks } from './ruin-landmarks.mjs';
 import { LivingBackdrop, canopyFade, canopyWind } from './living-backdrop.mjs';
 import { CausewayEnvironment, causewayFloor } from './causeway-environment.mjs';
+import { CanalRoadEnvironment, canalRoadFloor } from './canal-road-environment.mjs';
 
 const ASSETS = '/blackroot/assets/';
 async function loadForestPack(){
@@ -217,9 +218,11 @@ export class ForestRenderer {
     // The original mascot image is included in the same prepacked asset request.
     this.buildLandscape();
     this.causeway=new CausewayEnvironment(this.scene,this.stone,this.bark,bridge.causewaySurfaceRects);
+    this.canalRoad=new CanalRoadEnvironment(this.scene,this.stone,this.bark,bridge.planCanalRoadVisuals,bridge.canalRoadPalette);
     // Compile river, pavement and destination materials during loading, before
     // a timed journey can encounter their first shader/texture upload.
     this.causeway.update({distance:1000,time:0},[],1);this.causeway.root.visible=true;
+    this.canalRoad.update({distance:150,seed:0,transitBoard:{id:'way04-canal-service-road',revision:1}},1);this.canalRoad.root.visible=true;
     // Gameplay masonry uses a *different* triplanar stone shader from terrain
     // and the architectural meshes. Prepare the real instanced stone variants
     // before players branch into Ruined Watchridge, not on its first running
@@ -269,7 +272,7 @@ export class ForestRenderer {
     }
     catch(error) { console.warn('MADGER_CAVERN_PREWARM_FAILED',String(error)); }
     finally {
-      this.causeway.root.visible=false;
+      this.causeway.root.visible=false;this.canalRoad.root.visible=false;
       vault.visible=wasVisible;
       for(const {mesh,visible,count} of oldFormationStates){mesh.visible=visible;mesh.count=count;}
       for(const batch of this.batches.values()){batch.mesh.count=0;batch.count=0;}
@@ -413,9 +416,13 @@ export class ForestRenderer {
     for(let i=0,j=0;i<raw.length;i+=6,j+=3){p.array[j]=raw[i];p.array[j+1]=raw[i+1];p.array[j+2]=raw[i+2];n.array[j]=raw[i+3];n.array[j+1]=raw[i+4];n.array[j+2]=raw[i+5];}p.needsUpdate=n.needsUpdate=true;}
   scans(travel) {
     const s=this.run;if(!s)return;
-    if(this.causeway)this.causeway.root.visible=Boolean(s.transitBoard);
-    if(s.transitBoard){
-      if(!this.causeway)throw Error('The causeway environment is not ready.');
+    const causeway=s.transitBoard?.id==='way02-raised-causeway'&&s.transitBoard.revision===1;
+    const canalRoad=s.transitBoard?.id==='way04-canal-service-road'&&s.transitBoard.revision===1;
+    if(s.transitBoard&&!causeway&&!canalRoad)throw Error('Unsupported transit environment.');
+    if(this.causeway)this.causeway.root.visible=causeway;
+    if(this.canalRoad)this.canalRoad.root.visible=canalRoad;
+    if(causeway||canalRoad){
+      if((causeway&&!this.causeway)||(canalRoad&&!this.canalRoad))throw Error('The transit environment is not ready.');
       // Keep the old forest and its twelve fork surfaces intact but hidden on
       // this independently versioned, main-only regional transit challenge.
       this.terrain.visible=false;this.trees.count=0;this.shafts.count=0;
@@ -423,14 +430,16 @@ export class ForestRenderer {
       this.cavernVault.update(s,travel,road,curve);this.ruins.update(s,travel,road,curve,()=>0,s.time||0,this.sceneryQuality);
       this.backdrop.update({biome:'ruins',travel,time:s.time||0,quality:this.sceneryQuality,chamber:false,centre:d=>curve(d)-curve(travel),banks:()=>[-8,8]});
       this.backdrop.hills.count=0;this.backdrop.stats.landforms=0;
-      this.causeway.update(s,this.course||[],this.sceneryQuality);
-      this.scene.fog.color.set('#b6cdd0');this.scene.background.set('#b6cdd0');this.scene.fog.density=.0085;
+      if(causeway)this.causeway.update(s,this.course||[],this.sceneryQuality);
+      else this.canalRoad.update(s,this.sceneryQuality);
+      const sky=canalRoad?'#c7d2c0':'#b6cdd0';
+      this.scene.fog.color.set(sky);this.scene.background.set(sky);this.scene.fog.density=.0085;
       this.hemi.intensity=2.15;this.sun.intensity=3.0;this.scene.environmentIntensity=.42;this.gpu.toneMappingExposure=1.12;
       this.sun.position.set(-14,22,12);this.sun.target.position.set(0,0,-18);this.fill.position.set(0,3,-3);this.fill.color.set('#f0c98c');this.fill.intensity=8;
-      Object.assign(this.stats,{biome:'river',route:s.route,terrainMaterial:'causeway-stone',terrainProfileLoaded:false,sceneryProfileLoaded:false,atmosphereProfileLoaded:false,groundedSceneryInstances:0,transitBoard:{...s.transitBoard},causeway:this.causeway.stats});
+      Object.assign(this.stats,{biome:canalRoad?'service-road':'river',route:s.route,terrainMaterial:canalRoad?'canal-earth-gravel':'causeway-stone',terrainProfileLoaded:false,sceneryProfileLoaded:false,atmosphereProfileLoaded:false,groundedSceneryInstances:0,transitBoard:{...s.transitBoard},causeway:causeway?this.causeway.stats:null,canalRoad:canalRoad?this.canalRoad.stats:null});
       return;
     }
-    this.stats.transitBoard=null;this.stats.causeway=null;
+    this.stats.transitBoard=null;this.stats.causeway=null;this.stats.canalRoad=null;
     const biome=terrainBiome(this.worldPresets,s.route);
     let anchored=0;
     const roadRows=new Map();
@@ -733,7 +742,7 @@ export class ForestRenderer {
     this.stats.photoscannedTrees=instancesFor('island_tree_02');
     this.stats.photoscannedRoots=instancesFor('root_cluster_01');
     this.stats.photoscannedGrasses=instancesFor('grass_medium_02');
-    this.stats.terrainVertices=this.run?.transitBoard?this.causeway.roadGeometry.drawRange.count:this.terrain.geometry.attributes.position.count;
+    this.stats.terrainVertices=this.run?.transitBoard?.id==='way04-canal-service-road'?this.canalRoad.roadGeometry.drawRange.count:this.run?.transitBoard?.id==='way02-raised-causeway'?this.causeway.roadGeometry.drawRange.count:this.terrain.geometry.attributes.position.count;
     this.stats.cavernVaultTriangles=this.cavernVault.mesh.visible?this.cavernVault.triangles:0;
     this.stats.cavernFormationInstances=this.cavernVault.mesh.visible?this.cavernVault.formations.stoneCount:0;
     this.stats.cavernMineralInstances=this.cavernVault.mesh.visible?this.cavernVault.formations.quartzCount:0;
@@ -747,7 +756,7 @@ export class ForestRenderer {
     this.stats.backgroundLandforms=this.backdrop.stats.landforms;
     this.stats.animatedSky=this.backdrop.stats.skyAnimated;
     this.stats.skyVisible=this.backdrop.stats.skyVisible;
-    if(typeof window!=='undefined')window.madgerForestDiagnostics={transitBoard:this.stats.transitBoard,causeway:this.stats.causeway,compactScanBatches:this.stats.compactScanBatches,culledScanInstances:this.stats.culledScanInstances,culledScanTriangles:this.stats.culledScanTriangles,photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.stats.resolutionScale,baseResolutionScale:this.quality,pressureScale:this.stats.pressureScale,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.stats.terrainMaterial,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
+    if(typeof window!=='undefined')window.madgerForestDiagnostics={transitBoard:this.stats.transitBoard,causeway:this.stats.causeway,canalRoad:this.stats.canalRoad,compactScanBatches:this.stats.compactScanBatches,culledScanInstances:this.stats.culledScanInstances,culledScanTriangles:this.stats.culledScanTriangles,photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.stats.resolutionScale,baseResolutionScale:this.quality,pressureScale:this.stats.pressureScale,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.stats.terrainMaterial,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
     if(!this.logged){this.logged=true;console.info('MADGER_FOREST_RENDER',JSON.stringify(this.stats));}
   }
   cullOffscreenScans(){
@@ -778,7 +787,7 @@ export class ForestRenderer {
     }
     this.stats.culledScanInstances=culled;this.stats.culledScanTriangles=triangles;
   }
-  dispose(){if(this.dead)return;this.dead=true;this.causeway?.dispose();this.cavernVault?.dispose();this.ruins?.dispose();this.backdrop?.dispose();for(const b of this.batches.values())b.mesh.dispose();for(const {mesh,fullGeometry,compactGeometry} of this.scanBatches){fullGeometry.dispose();compactGeometry?.dispose();for(const value of Object.values(mesh.material))if(value?.isTexture)value.dispose();mesh.material.dispose();mesh.dispose();}for(const object of [this.terrain,this.trees,this.shafts]){object?.geometry.dispose();object?.material.dispose();}for(const g of this.geometries.values())g.dispose();for(const m of this.materials.values())m.dispose();for(const t of this.textures)t.dispose();for(const url of this.assetUrls?.values()||[])URL.revokeObjectURL(url);this.environment?.dispose();this.gpu.dispose();}
+  dispose(){if(this.dead)return;this.dead=true;this.causeway?.dispose();this.canalRoad?.dispose();this.cavernVault?.dispose();this.ruins?.dispose();this.backdrop?.dispose();for(const b of this.batches.values())b.mesh.dispose();for(const {mesh,fullGeometry,compactGeometry} of this.scanBatches){fullGeometry.dispose();compactGeometry?.dispose();for(const value of Object.values(mesh.material))if(value?.isTexture)value.dispose();mesh.material.dispose();mesh.dispose();}for(const object of [this.terrain,this.trees,this.shafts]){object?.geometry.dispose();object?.material.dispose();}for(const g of this.geometries.values())g.dispose();for(const m of this.materials.values())m.dispose();for(const t of this.textures)t.dispose();for(const url of this.assetUrls?.values()||[])URL.revokeObjectURL(url);this.environment?.dispose();this.gpu.dispose();}
 }
 bridge=legacyCharacters(ForestRenderer);
 window.madgerOvergrownScene=async gl=> {
@@ -787,7 +796,7 @@ window.madgerOvergrownScene=async gl=> {
   // The original renderer had only primitive spheres for the playable badger.
   // Replace ONLY the visible Overgrown hero, not deterministic movement,
   // companion logic, saved records, UI controls or legacy fallback gameplay.
-  const hero=new MadgerHero(scene.renderer.scene,road,null,(s,d)=>s.transitBoard?causewayFloor(d)+.33:bridge.pathHeight(s.route,d));
+  const hero=new MadgerHero(scene.renderer.scene,road,null,(s,d)=>s.transitBoard?.id==='way04-canal-service-road'?canalRoadFloor(d)+.33:s.transitBoard?.id==='way02-raised-causeway'?causewayFloor(d)+.33:bridge.pathHeight(s.route,d));
   const previousMadger=scene.madger.bind(scene);
   scene.madger=(s,time,calm)=>{
     if(s?.board!=='overgrown')return previousMadger(s,time,calm);

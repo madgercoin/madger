@@ -1,5 +1,7 @@
 # WAY04 road visual plan (unmounted)
 
+Historical foundation record: the status and test result below describe its original isolated commit. The later source-only integration and additional read canonical excerpts are documented in [way04-integration.md](way04-integration.md); neither checkpoint is in delivered build38.
+
 Independent local increment above 19cc2d82a20378c6cf98af3cd7e39fe6974d2032.
 The parent course is still under independent review. This change does not
 modify it, select a departure, grant arrival, change saves, or mount a scene.

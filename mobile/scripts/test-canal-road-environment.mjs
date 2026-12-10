@@ -1,0 +1,110 @@
+import test,{after} from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import {createRequire} from 'node:module';
+import ts from 'typescript';
+import * as T from '../public/blackroot/vendor/build/three.module.js';
+import {CanalRoadEnvironment,CANAL_ROAD_VERTEX_LIMIT,canalRoadFloor} from '../public/blackroot/canal-road-environment.mjs';
+import {CausewayEnvironment} from '../public/blackroot/causeway-environment.mjs';
+import {MadgerHero,sampleFootGait} from '../public/blackroot/madger-hero.mjs';
+import {legacyCharacters} from '../public/blackroot/characters.mjs';
+const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-way04-environment-'));after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+for(const name of ['companions','core','canal-road-course','transit-boards','canal-road-visual-plan'])
+ fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(new URL('../src/game/expedition/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+const require=createRequire(import.meta.url),G=require(path.join(dir,'core.js')),B=require(path.join(dir,'transit-boards.js')),V=require(path.join(dir,'canal-road-visual-plan.js'));
+const board={id:'way04-canal-service-road',revision:1},curve=d=>Math.sin(d/76)*.8+Math.sin(d/185)*1.1;
+const run=(distance=100,seed=0)=>({...G.freshOvergrownExpedition(seed,'canal-render'),transitBoard:board,mode:'running',distance});
+const make=(plan=V.planCanalRoadVisuals)=>new CanalRoadEnvironment(new T.Scene(),{},{},plan,V.CANAL_ROAD_PALETTE);
+const positions=env=>Array.from(env.roadGeometry.attributes.position.array.slice(0,env.roadGeometry.drawRange.count*3));
+
+test('actual bounded road buffers match the versioned planner across both layouts and all sections',()=>{
+ const env=make(),attributes={...env.roadGeometry.attributes},geometryCount=env.geometries.size,materialCount=env.materials.size;
+ for(const seed of [0,0x80000000])for(let distance=0;distance<=1080;distance+=12){
+  const s=run(distance,seed),before=JSON.stringify(s),anchor=Math.floor(distance/6)*6;
+  env.update(s,1);assert.equal(JSON.stringify(s),before);
+  const plan=V.planCanalRoadVisuals(seed,board,anchor-18,anchor+102,'full');
+  assert.equal(env.roadGeometry.drawRange.count,plan.surface.length*6);assert(env.roadGeometry.drawRange.count<=CANAL_ROAD_VERTEX_LIMIT);
+  assert(env.roadGeometry.groups.length<=2);assert.equal(env.roadGeometry.groups.reduce((n,g)=>n+g.count,0),env.roadGeometry.drawRange.count);
+  for(const [name,a] of Object.entries(attributes)){assert.equal(env.roadGeometry.attributes[name],a);assert(Array.from(a.array.slice(0,env.roadGeometry.drawRange.count*a.itemSize)).every(Number.isFinite));}
+  assert.equal(env.geometries.size,geometryCount);assert.equal(env.materials.size,materialCount);
+  for(const b of env.batches)assert(b.mesh.count<=b.capacity);
+  assert.equal(env.posts.mesh.count,plan.details.filter(d=>d.kind!=='verge-stone').length);
+  assert.equal(env.stones.mesh.count,plan.details.filter(d=>d.kind==='verge-stone').length);
+ }
+ env.dispose();
+});
+
+test('every actual top triangle leaves the physical gaps open and the hole bed stays below the road',()=>{
+ const env=make();
+ for(const seed of [0,0x80000000]){
+  const course=B.buildExpeditionCourse(run(0,seed));
+  for(const gap of course.filter(i=>i.kind==='gap')){
+   env.update(run(gap.d,seed),1);const p=env.roadGeometry.attributes.position,anchor=env.anchor;
+   for(let i=0;i<env.roadGeometry.drawRange.count;i+=3){
+    const d=(3*anchor-p.getZ(i)-p.getZ(i+1)-p.getZ(i+2))/3;
+    const x=(p.getX(i)-curve(anchor-p.getZ(i))+p.getX(i+1)-curve(anchor-p.getZ(i+1))+p.getX(i+2)-curve(anchor-p.getZ(i+2)))/3;
+    assert(!course.some(item=>item.kind==='gap'&&Math.abs(item.d-d)<1.55-1e-5&&Math.abs(item.lane*2.15-x)<.82-1e-5));
+   }
+   assert(env.bed.position.y+env.bed.scale.y/2<-2.2);
+  }
+ }
+ env.dispose();
+});
+
+test('same-chunk frames reuse the plan and reduced detail preserves surfaces and required markers',()=>{
+ let calls=0;const env=make((...args)=>{calls++;return V.planCanalRoadVisuals(...args);});
+ env.update(run(640),1);const full=positions(env),markers=env.posts.mesh.count,geometries=[...env.geometries];assert.equal(calls,1);
+ env.update({...run(640.5),time:23,lane:1},1);assert.equal(calls,1);assert.deepEqual(positions(env),full);
+ env.update(run(640),.4);assert.equal(calls,2);assert.deepEqual(positions(env),full);assert.equal(env.posts.mesh.count,markers);assert.equal(env.stones.mesh.count,0);assert.deepEqual([...env.geometries],geometries);
+ env.update(run(646),.4);assert.equal(calls,3);env.update(run(646,0x80000000),.4);assert.equal(calls,4);
+ for(const patch of [{distance:-1},{distance:Infinity},{distance:1081},{seed:2**32},{transitBoard:{...board,revision:2}},{transitBoard:{id:'way02-raised-causeway',revision:1}}])assert.throws(()=>env.update({...run(),...patch}));
+ env.dispose();
+});
+
+test('generated bridge and fallback scene use the same geometry without calling the planner every frame',()=>{
+ const bridge=legacyCharacters(class {});
+ assert.deepEqual(bridge.planCanalRoadVisuals(17,board,580,700),V.planCanalRoadVisuals(17,board,580,700));
+ assert.deepEqual(bridge.canalRoadPalette,V.CANAL_ROAD_PALETTE);
+ const scene=Object.create(bridge.Scene.prototype),shapes=[];scene.renderer={authoredWorld:false,sceneryBudget:2};scene.shape=(...args)=>shapes.push(args);
+ const s=run(640,17);scene.canalRoadScenery(s);const cached=scene.canalRoadCache;
+ const road=shapes.filter(a=>a[6]===.32);assert.equal(road.length,cached.plan.surface.length);
+ scene.canalRoadScenery({...s,distance:640.5});assert.equal(scene.canalRoadCache,cached);
+ scene.renderer.sceneryBudget=0;shapes.length=0;scene.canalRoadScenery(s);
+ assert.deepEqual(scene.canalRoadCache.plan.surface,cached.plan.surface);assert(scene.canalRoadCache.plan.details.every(d=>d.kind!=='verge-stone'));
+ scene.renderer.authoredWorld=true;shapes.length=0;scene.canalRoadScenery(s);assert.equal(shapes.length,0,'fallback must not overdraw the authored road');
+});
+
+test('authored Madger feet retain the same main-road height as the canal road and existing physical items',()=>{
+ const hero=new MadgerHero(new T.Scene(),()=>0,null,(s,d)=>canalRoadFloor(d)+.33);
+ for(const distance of [0,180,358,590,640,770,1000,1080]){
+  const s={...run(distance),speed:12,time:distance/12};hero.update(s,s.time,true);
+  assert(Math.abs(hero.root.position.y-canalRoadFloor(distance))<1e-10);
+  for(let i=0;i<2;i++)if(sampleFootGait(distance,i*.5).contact)assert(Math.abs(hero.feet[i].getWorldPosition(new T.Vector3()).y-.125-canalRoadFloor(distance))<.002);
+ }
+ hero.dispose();
+});
+
+test('renderer explicitly switches WAY04 and WAY02 environments without reusing the wrong destination scenery',async()=>{
+ const previous=globalThis.window;globalThis.window={};let ForestRenderer;
+ try{({ForestRenderer}=await import('../public/blackroot/renderer.mjs'));}finally{if(previous===undefined)delete globalThis.window;else globalThis.window=previous;}
+ const scene=new T.Scene();scene.fog=new T.FogExp2('#abc',.01);scene.background=new T.Color('#abc');
+ const canal=new CanalRoadEnvironment(scene,{},{},V.planCanalRoadVisuals,V.CANAL_ROAD_PALETTE),causeway=new CausewayEnvironment(scene,{},{},B.causewaySurfaceRects);
+ const renderer=Object.assign(Object.create(ForestRenderer.prototype),{run:run(640),course:B.buildExpeditionCourse(run(640)),canalRoad:canal,causeway,scene,
+  terrain:{visible:true},trees:{count:12},shafts:{count:3},scanBatches:[{mesh:{count:9}}],sceneryQuality:1,cavernVault:{update(){}},ruins:{update(){}},backdrop:{update(){},hills:{count:10},stats:{landforms:10}},
+  hemi:{},sun:{position:new T.Vector3(),target:{position:new T.Vector3()}},fill:{position:new T.Vector3(),color:new T.Color()},gpu:{},stats:{}});
+ renderer.scans(640);assert(canal.root.visible);assert.equal(causeway.root.visible,false);assert.equal(renderer.terrain.visible,false);assert.equal(renderer.scanBatches[0].mesh.count,0);
+ assert.equal(renderer.stats.biome,'service-road');assert.equal(renderer.stats.terrainMaterial,'canal-earth-gravel');assert.equal(renderer.stats.causeway,null);assert(renderer.stats.canalRoad.roadTriangles>0);
+ renderer.run={...run(640),transitBoard:{id:'way02-raised-causeway',revision:1}};renderer.course=B.buildExpeditionCourse(renderer.run);renderer.scans(640);
+ assert(causeway.root.visible);assert.equal(canal.root.visible,false);assert.equal(renderer.stats.canalRoad,null);assert.equal(renderer.stats.terrainMaterial,'causeway-stone');
+ renderer.run={...run(),transitBoard:{...board,revision:2}};assert.throws(()=>renderer.scans(100));canal.dispose();causeway.dispose();
+});
+
+test('each owned resource is disposed once and borrowed texture lifetimes remain with their owner',()=>{
+ const texture=new T.Texture(),env=new CanalRoadEnvironment(new T.Scene(),{map:texture},{map:texture},V.planCanalRoadVisuals,V.CANAL_ROAD_PALETTE);let textureDisposals=0;
+ texture.addEventListener('dispose',()=>textureDisposals++);env.update(run(640));const counts=new Map();
+ for(const item of [...env.materials,...env.geometries,...env.batches.map(b=>b.mesh)]){counts.set(item,0);item.addEventListener('dispose',()=>counts.set(item,counts.get(item)+1));}
+ env.dispose();env.dispose();assert.equal(env.root.parent,null);assert.equal(env.plan,null);assert.equal(textureDisposals,0);for(const n of counts.values())assert.equal(n,1);
+ texture.dispose();
+});

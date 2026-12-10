@@ -5,6 +5,7 @@ import { gaitPose, burrowPose, reactionEnvelope } from './animation';
 import { companionId, COMPANIONS } from './companions';
 import { drawCompanion, drawTeam } from './companion-models';
 import { causewaySurfaceRects } from './transit-boards';
+import { planCanalRoadVisuals, CANAL_ROAD_PALETTE } from './canal-road-visual-plan';
 const C={fur:color('#24272a',-4),furLight:color('#353237',-4),black:color('#0d1117'),cream:color('#f2d9a2'),pale:color('#fff0c7'),gold:color('#ffcb5a'),goldGlow:color('#ffc765',1.15),mint:color('#70e4d7',.35),violet:color('#b4a0fa',.45),red:color('#e8795e'),pink:color('#da818b'),stone:color('#758474',-8),stoneDark:color('#425450',-8),wood:color('#6c4b35',-7),woodLight:color('#a47c4b',-7),leaf:color('#427763'),leafLight:color('#75aa63'),iron:color('#657579'),copper:color('#ad8155'),water:color('#254d56',-2),shadow:color('#000000',-3)};
 const TAU=Math.PI*2;
 const hash=(n:number)=>{const x=Math.sin(n*127.13+91.7)*43758.5453;return x-Math.floor(x);};
@@ -16,6 +17,7 @@ export class ExpeditionScene {
  renderer:ExpeditionRenderer;private particles:Particle[]=[];private clock=0;private lastTime=0;
  private reaction:{kind:'good'|'hurt'|'revive'|'discovery';at:number}={kind:'good',at:-10};
  private cameraX=0;private cameraY=0;private initializedCamera=false;private disposed=false;private particleId=0;
+ private canalRoadCache?:{seed:number;anchor:number;detail:'full'|'reduced';plan:ReturnType<typeof planCanalRoadVisuals>};
  constructor(gl:GL){this.renderer=new ExpeditionRenderer(gl);}
  get stats(){return {...this.renderer.stats,particles:this.particles.length,nativeWorldReady:this.renderer.worldReady===true};}
  events(events:GameEvent[],s:Expedition,calm=false){
@@ -160,7 +162,8 @@ export class ExpeditionScene {
   for(let i=0;i<10;i++){const a=i/10*TAU+time;this.shape('box',C.iron,x+Math.cos(a)*r,y+Math.sin(a)*r,z,.20,.26,.23,0,0,a);}
  }
  private scenery(s:Expedition,time:number,calm:boolean){
-  if(s.transitBoard){this.causewayScenery(s);return;}
+  if(s.transitBoard?.id==='way02-raised-causeway'){this.causewayScenery(s);return;}
+  if(s.transitBoard?.id==='way04-canal-service-road'){this.canalRoadScenery(s);return;}
   if(s.board==='overgrown'){this.overgrownScenery(s,time,calm);return;}
   const d=s.distance,zone=s.zone,c0=curve(d);const worldX=(wd:number)=>curve(wd)-c0;
   const branchSide=(wd:number,side:number)=>this.burrows.some(g=>g.lane===side&&wd>=g.d-14&&wd<=g.d+103);
@@ -368,6 +371,23 @@ export class ExpeditionScene {
    this.shape('box',C.wood,x,y+.55,z,.13,1.1,.13);
    for(let mark=0;mark<3;mark++)this.shape('box',C.cream,x,y+.18+mark*.27,z+.073,.15,.055,.02);
   }
+ }
+ private canalRoadScenery(s:Expedition){
+  if(this.renderer.authoredWorld)return;
+  if(s.transitBoard?.id!=='way04-canal-service-road')return;
+  const d=s.distance,anchor=Math.floor(d/6)*6,base=curve(d),from=anchor-18,to=from+120;
+  const detail=this.renderer.sceneryBudget===2?'full':'reduced';
+  if(!this.canalRoadCache||this.canalRoadCache.seed!==s.seed||this.canalRoadCache.anchor!==anchor||this.canalRoadCache.detail!==detail)
+   this.canalRoadCache={seed:s.seed,anchor,detail,plan:planCanalRoadVisuals(s.seed,s.transitBoard,from,to,detail)};
+  const plan=this.canalRoadCache.plan;
+  for(const r of plan.surface){
+   const wd=(r.from+r.to)/2,x=(r.minX+r.maxX)/2+curve(wd)-base;
+   this.shape('box',color(CANAL_ROAD_PALETTE[r.section].road,-8),x,floorY(wd)-.16,d-wd,r.maxX-r.minX,.32,r.to-r.from);
+  }
+  for(const item of plan.details)this.shape('box',color(item.kind==='staging-marker'?'#e2bd76':item.kind==='roadside-post'?'#837456':'#7f796d',-8),
+   curve(item.distance)-base+item.x,floorY(item.distance)+item.height/2,d-item.distance,item.width,item.height,item.length);
+  const lo=Math.max(0,from),hi=Math.min(1080,to);
+  if(hi>lo){const wd=(lo+hi)/2;this.shape('box',color('#4c4438',-8),curve(wd)-base,floorY(wd)-2.5,d-wd,6.5,.12,hi-lo);}
  }
  private overgrownScenery(s:Expedition,time:number,calm:boolean){
   const d=s.distance,base=curve(d);
@@ -764,11 +784,11 @@ export class ExpeditionScene {
   const cavernRoutes=['deep','mudslide','crystal-vein','ancient-vault','hollow','grotto'];
   if(s.board==='overgrown'&&!chamber&&!cavernRoutes.includes(s.route)){
    const ruinRoutes=['ridge','causeway','watchtower','gearworks'];
-   const skyTint=s.transitBoard?'#b5d3d8':ruinRoutes.includes(s.route)?'#bdc4b2':'#b4cfc8';
+   const skyTint=s.transitBoard?.id==='way04-canal-service-road'?'#c7d2c0':s.transitBoard?.id==='way02-raised-causeway'?'#b5d3d8':ruinRoutes.includes(s.route)?'#bdc4b2':'#b4cfc8';
    this.shape('sphere',color(skyTint,-9),eye[0],eye[1],eye[2],138,138,138);
   }
   const lightZone=environmentZone(s);
   this.renderer.render(eye,target,visualTime,lightZone,s.distance);
  }
- dispose(){this.disposed=true;this.particles=[];this.renderer.dispose();}
+ dispose(){this.disposed=true;this.particles=[];this.canalRoadCache=undefined;this.renderer.dispose();}
 }

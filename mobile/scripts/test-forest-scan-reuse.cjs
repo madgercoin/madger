@@ -279,7 +279,7 @@ test('frozen authored routes are pixel-identical to the pinned renderer', {
  const assetHashes=new Map();
  let browser,server;
  try {
-  for(const name of ['companions','core','transit-boards'])fs.writeFileSync(path.join(temporary,name+'.js'),ts.transpileModule(
+  for(const name of ['companions','core','canal-road-course','transit-boards'])fs.writeFileSync(path.join(temporary,name+'.js'),ts.transpileModule(
    fs.readFileSync(path.join(mobile,'src/game/expedition',name+'.ts'),'utf8'),
    {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
   const G=require(path.join(temporary,'core.js'));

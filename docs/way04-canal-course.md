@@ -1,5 +1,7 @@
 # WAY-04 canal service road: isolated course foundation
 
+Historical foundation record: the status and test result below describe its original isolated commit. The later source-only integration and additional read canonical excerpts are documented in [way04-integration.md](way04-integration.md); neither checkpoint is in delivered build38.
+
 ## Status and source
 
 **Unmounted candidate. Not in build 37 or any APK.** This change adds a pure course generator, its focused CPU contracts and this review record. It does not change a departure, profile, save admission, renderer, travel transaction, reward banking or access grant. The existing WAY-04 connection continues to use its existing generic course.

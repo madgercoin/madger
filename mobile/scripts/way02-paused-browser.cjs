@@ -24,7 +24,7 @@ const server=http.createServer((req,res)=>{try{
   report.verification=cp.execFileSync(process.execPath,[path.join(mobile,'scripts/prepare-offline-game.mjs'),'--verify'],{cwd:mobile,encoding:'utf8'}).trim();
   const manifest=fs.readFileSync(path.join(dist,'offline-manifest.json'));report.manifestSha256=sha(manifest);report.sourceFingerprint=JSON.parse(manifest).sourceFingerprint;
   report.head=cp.execFileSync('git',['rev-parse','HEAD'],{cwd:mobile,encoding:'utf8'}).trim();
-  for(const f of ['profile','core','companions','transit-boards','river','river-journey','math'])fs.writeFileSync(path.join(tmp,f+'.js'),ts.transpileModule(fs.readFileSync(path.join(mobile,'src/game/expedition',f+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+  for(const f of ['profile','core','companions','canal-road-course','transit-boards','river','river-journey','math'])fs.writeFileSync(path.join(tmp,f+'.js'),ts.transpileModule(fs.readFileSync(path.join(mobile,'src/game/expedition',f+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
   const P=require(path.join(tmp,'profile.js')),G=require(path.join(tmp,'core.js')),B=require(path.join(tmp,'transit-boards.js'));
   const id='qa-paused-way02-midcourse',board={id:'way02-raised-causeway',revision:1};
   const run=Object.assign(G.freshOvergrownExpedition(43,id),{transitBoard:board,mode:'paused',distance:510,time:45});

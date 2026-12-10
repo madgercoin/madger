@@ -53,7 +53,7 @@ function fixture(t) {
   writeFileSync(join(root, 'app.json'), JSON.stringify({ expo: { name: 'MADGER fixture', slug, version: '1.0.0' } }) + '\n');
   writeFileSync(join(root, 'app.config.js'), 'module.exports=({config})=>({...config,extra:{buildRevision:process.env.MADGER_BUILD_REVISION||"local-development"}});\n');
   writeFileSync(join(root, 'tsconfig.json'), '{}\n');
-  const required = ['expedition.html', 'blackroot/renderer.mjs', 'blackroot/forest.pack', 'blackroot/madger-hero.mjs',
+  const required = ['expedition.html', 'blackroot/renderer.mjs', 'blackroot/canal-road-environment.mjs', 'blackroot/forest.pack', 'blackroot/madger-hero.mjs',
     'blackroot/river-scene.mjs', 'blackroot/river-voyage.mjs', 'blackroot/native-world-receipt.mjs',
     'blackroot/millmere-visit.mjs', 'blackroot/millmere-scene.mjs', 'blackroot/millmere-art.mjs',
     'blackroot/millmere-layout.mjs', 'blackroot/canon/millmere-3.0.json', 'blackroot/vendor/build/three.module.js'];

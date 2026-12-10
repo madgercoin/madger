@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto'),ts=require('typescript');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-reedbank-'));test.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-for(const name of ['companions','core','transit-boards','profile','river','river-journey','math']){const source=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);}
+for(const name of ['companions','core','canal-road-course','transit-boards','profile','river','river-journey','math']){const source=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);}
 const P=require(path.join(dir,'profile.js')),G=require(path.join(dir,'core.js')),B=require(path.join(dir,'transit-boards.js'));
 const bytes=fs.readFileSync(path.join(__dirname,'../public/blackroot/canon/reedbank-kitchen-3.1.json')),source=JSON.parse(bytes);let L;
 test.before(async()=>{L=await import('../public/blackroot/reedbank-layout.mjs');});

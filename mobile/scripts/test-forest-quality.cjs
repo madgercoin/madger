@@ -105,7 +105,7 @@ test('cold restored run adapts before repeated safety pauses exhaust real Resume
    'return function(){'+source.slice(start,end)+'}')( {now:()=>now},{visibilityState:'visible'},{info:()=>{}},...Object.values(q));
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-restored-quality-'));
  try{
-   for(const name of ['companions','core','transit-boards'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+   for(const name of ['companions','core','canal-road-course','transit-boards'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
    const G=require(path.join(dir,'core.js')),s=G.freshOvergrownExpedition(23,'cold-quality'),clock=G.createClock();
    Object.assign(s,{mode:'paused',distance:697.6,route:'crystal-vein',majorPath:'deep',subPath:'crystal-vein',forkStage:2});
    const course=G.buildOvergrownCourse(s.seed),renderer={run:s,renderedFrames:0,frameSamples:[],budget:{scenery:1,scale:1,fastFrames:0},quality:1,sceneryQuality:.7};

@@ -462,7 +462,8 @@ export function nearbyHint(s: Expedition, course: CourseItem[]) {
     if(bonus)return 'RAISED TREASURE '+Math.ceil(bonus.d-s.distance)+'m · '+(bonus.lane<0?'LEFT':'RIGHT')+' + JUMP · CENTRE ROAD IS SAFE';
     const hidden=course.find(i=>i.secret&&i.route===s.route&&!s.used.includes(i.id)&&i.d>s.distance&&i.d<s.distance+secretRevealDistance(s));
     if(hidden)return hidden.requiredAction==='burst'?'A SEALED CACHE HUMS WITH BURST ENERGY':hidden.requiredAction==='burrow'?'FRESH CLAW MARKS UNDER THE BANK':'A GOLD GLINT ABOVE THE TRAIL';
-    if(s.transitBoard)return s.distance<180?'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE':s.distance<880?'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP':'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
+    if(s.transitBoard?.id==='way02-raised-causeway')return s.distance<180?'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE':s.distance<880?'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP':'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
+    if(s.transitBoard?.id==='way04-canal-service-road')return s.distance<180?'WAY-04 · CANAL SERVICE ROAD · FOLLOW THE GOLD PATH':s.distance<590?'CANAL ROAD · KEEP AN OPEN LANE · JUMP HIGH, BURROW LOW':s.distance<770?'STAGING STRETCH · COLLECT SUPPLIES BEFORE THE LAST APPROACH':'MILLMERE ROAD APPROACH · 1080m CHALLENGE FINISH';
     const chamber=CHAMBERS.find(c=>c.route===s.route&&c.d>s.distance-1&&c.d<s.distance+(s.courseRevision===2?28:65));
     if(chamber)return s.courseRevision===2?chamber.clue.toUpperCase():`${chamber.clue.toUpperCase()} · ${['LEFT','CENTRE','RIGHT'][chamber.lane+1]} · ${chamber.action==='burrow'?'BURROW':'JUMP'} AT ${chamber.d}m`;
     if(s.forkStage===0)return s.distance>=98

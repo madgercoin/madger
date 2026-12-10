@@ -9,7 +9,7 @@ import * as THREE from '../public/blackroot/vendor/build/three.module.js';
 import {CausewayEnvironment,CAUSEWAY_VERTEX_LIMIT,causewayFloor} from '../public/blackroot/causeway-environment.mjs';
 import {MadgerHero,sampleFootGait} from '../public/blackroot/madger-hero.mjs';
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-causeway-view-'));after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-for(const name of ['companions','core','transit-boards'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(new URL('../src/game/expedition/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+for(const name of ['companions','core','canal-road-course','transit-boards'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(new URL('../src/game/expedition/'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const require=createRequire(import.meta.url),B=require(path.join(dir,'transit-boards.js')),G=require(path.join(dir,'core.js'));
 const board={id:'way02-raised-causeway',revision:1},course=seed=>B.buildTransitCourse(seed,board),make=()=>new CausewayEnvironment(new THREE.Scene(),{},{},B.causewaySurfaceRects);
 

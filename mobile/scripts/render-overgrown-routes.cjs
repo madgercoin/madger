@@ -4,7 +4,7 @@ const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),dist=path.join(root,'dist'),out=path.join(root,'expedition-evidence','overgrown-routes');fs.mkdirSync(out,{recursive:true});
 const worldPresets=JSON.parse(fs.readFileSync(path.join(root,'public','blackroot','world-presets.json'),'utf8'));
 const temporary=fs.mkdtempSync(path.join(os.tmpdir(),'overgrown-render-'));
-for(const name of ['companions','core','transit-boards'])fs.writeFileSync(path.join(temporary,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(root,'src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+for(const name of ['companions','core','canal-road-course','transit-boards'])fs.writeFileSync(path.join(temporary,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(root,'src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const G=require(path.join(temporary,'core.js'));
 const types={'.mjs':'application/javascript','.js':'application/javascript','.html':'text/html','.jpg':'image/jpeg','.png':'image/png','.gltf':'model/gltf+json'};
 const server=http.createServer((req,res)=>{

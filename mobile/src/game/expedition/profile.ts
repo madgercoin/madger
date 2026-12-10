@@ -13,6 +13,10 @@ const discoveries=(value:unknown)=>[...new Set((Array.isArray(value)?value:[]).f
 export const emptyExpeditionProfile=():ExpeditionProfile=>({version:1,best:0,runs:0,gems:0,coins:0,heroShards:{snow:0,gorilla:0,bot:0},heroUnlocks:{snow:false,gorilla:false,bot:false},upgrades:{armor:0,magnet:0,fortune:0},discoveries:[],history:[],completedIds:[],checkpoint:null,settings:{sound:true,calm:false,music:true}});
 export const upgradeCost=(id:MetaUpgrade,level:number)=>({armor:18,magnet:22,fortune:28}[id])*(level+1);
 function supportedTransitState(p:Partial<Expedition>){
+  // WAY04's versioned layout accepts only its original uint32 seed. Reject
+  // corrupt large seeds before freshOvergrownExpedition can truncate them.
+  // Historical untagged and WAY02 seed handling stays unchanged.
+  if(p.transitBoard?.id==='way04-canal-service-road'&&(!Number.isSafeInteger(p.seed)||Number(p.seed)<0||Number(p.seed)>0xffffffff))return false;
   return p.transitBoard===undefined||Boolean(parseTransitBoard(p.transitBoard)&&p.board==='overgrown'&&p.courseRevision===2&&p.route==='main'&&p.forkStage===0&&p.routeStart===0&&p.routeEnd===0&&p.routeSide===0&&p.majorPath===undefined&&p.subPath===undefined&&p.chamber===undefined&&p.mode!=='fork'&&p.mode!=='chamber');
 }
 export function sanitizeExpedition(input:unknown):Expedition|null {
