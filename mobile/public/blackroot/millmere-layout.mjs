@@ -60,3 +60,58 @@ export function createMillmereLayout(source){
  if(groundAt(...MILLMERE_SPAWN)===null||MILLMERE_STATIONS.some(s=>groundAt(...s.at)===null))throw Error('Unsafe Millmere staging');
  return {source,plan,rooms,roomAt,wallSegments,closedDoors,groundAt,traceClear,spawnAt,nearestStation};
 }
+
+/** Advisory route only. Uses the walker's radius, not the much thinner
+ * interaction sightline. No movement, permissions or profile changes. */
+function segmentBoxDistance(a,b,box){
+ const [x,n,w,d]=box,lo=[x-w/2,n-d/2],hi=[x+w/2,n+d/2],delta=[b[0]-a[0],b[1]-a[1]];
+ let enter=0,exit=1;
+ for(let k=0;k<2;k++){
+  if(delta[k]===0){if(a[k]<lo[k]||a[k]>hi[k]){enter=1;exit=0;break;}continue;}
+  const t0=(lo[k]-a[k])/delta[k],t1=(hi[k]-a[k])/delta[k];
+  enter=Math.max(enter,Math.min(t0,t1));exit=Math.min(exit,Math.max(t0,t1));
+ }
+ if(enter<=exit)return 0;
+ const pointBox=p=>Math.hypot(p[0]-Math.max(lo[0],Math.min(hi[0],p[0])),p[1]-Math.max(lo[1],Math.min(hi[1],p[1])));
+ const length2=delta[0]**2+delta[1]**2;
+ const cornerDistance=(x,n)=>{
+  const t=length2===0?0:Math.max(0,Math.min(1,((x-a[0])*delta[0]+(n-a[1])*delta[1])/length2));
+  return Math.hypot(x-a[0]-t*delta[0],n-a[1]-t*delta[1]);
+ };
+ return Math.min(pointBox(a),pointBox(b),cornerDistance(lo[0],lo[1]),cornerDistance(lo[0],hi[1]),cornerDistance(hi[0],lo[1]),cornerDistance(hi[0],hi[1]));
+}
+export function millmereWalkSegment(layout,a,b){
+ if(!finite3(a)||!finite3(b)||layout.groundAt(...a)===null||layout.groundAt(...b)===null)return false;
+ // The public union is L-shaped. A cross-room segment must cross its
+ // shared x=-2 edge inside the reading-room interval, not through archives.
+ if((a[0]<-2)!==(b[0]<-2)){
+  const t=(-2-a[0])/(b[0]-a[0]),n=a[1]+t*(b[1]-a[1]);
+  if(n< -9||n>= -1)return false;
+ }
+ return [...layout.wallSegments,...layout.closedDoors].every(({box})=>segmentBoxDistance(a,b,box)>=MILLMERE_RADIUS-1e-8);
+}
+export function millmereObjectiveRoute(layout,position,stage){
+ if(stage!==0&&stage!==1||!finite3(position)||layout.groundAt(...position)===null)return null;
+ const goal=MILLMERE_STATIONS[stage].at;
+ const door=layout.plan.floors[0].internal_doors.find(d=>d.rooms.every(r=>MILLMERE_ROOMS.includes(r)));
+ // The sole measured public opening. Side approaches are advisory staging.
+ const [x,n]=[door.center_m[0]-12,door.center_m[1]-9];
+ const nodes=[[...position],[...goal],[x+.7,n,MILLMERE_FLOOR],[x-.7,n,MILLMERE_FLOOR],[0,0,MILLMERE_FLOOR],[-7,-5,MILLMERE_FLOOR]];
+ const distance=Array(nodes.length).fill(Infinity),previous=Array(nodes.length).fill(-1),done=new Set();
+ distance[0]=0;
+ while(done.size<nodes.length){
+  let next=-1;
+  for(let i=0;i<nodes.length;i++)if(!done.has(i)&&(next===-1||distance[i]<distance[next]))next=i;
+  if(next===-1||!Number.isFinite(distance[next]))return null;
+  if(next===1){
+   const points=[];for(let i=1;i!==-1;i=previous[i])points.unshift(nodes[i]);
+   return {points,distance:distance[1],station:MILLMERE_STATIONS[stage].id};
+  }
+  done.add(next);
+  for(let i=0;i<nodes.length;i++)if(!done.has(i)&&millmereWalkSegment(layout,nodes[next],nodes[i])){
+   const cost=distance[next]+Math.hypot(nodes[next][0]-nodes[i][0],nodes[next][1]-nodes[i][1]);
+   if(cost<distance[i]){distance[i]=cost;previous[i]=next;}
+  }
+ }
+ return null;
+}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,stepMillmere} from '../public/blackroot/millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,stepMillmere,millmereWalkSegment,millmereObjectiveRoute} from '../public/blackroot/millmere-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper} from '../public/blackroot/millmere-scene.mjs';
 const bytes=fs.readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url)),source=JSON.parse(bytes);
 const layout=createMillmereLayout(source);
@@ -123,4 +123,56 @@ test('entry camera reveals the body behind a closed door while the lower panel a
    assert(Math.abs(pos.y+scale.y/2-(MILLMERE_FLOOR+2.2))<1e-6);
   }
  }finally{scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();o.geometry?.dispose();});Object.values(m).forEach(v=>v.dispose());}
+});
+
+test('wayfinding follows measured public opening, not the misleading straight line through a wall',()=>{
+ const start=[...MILLMERE_SPAWN],route=millmereObjectiveRoute(layout,start,0);
+ assert.equal(millmereWalkSegment(layout,start,MILLMERE_STATIONS[0].at),false);
+ assert(route);assert.equal(route.station,'public-records');assert(route.points.length>2);
+ assert.deepEqual(route.points[0],start);assert.deepEqual(route.points.at(-1),MILLMERE_STATIONS[0].at);
+ assert(route.distance>Math.hypot(8,1));
+ const reverse=millmereObjectiveRoute(layout,MILLMERE_STATIONS[0].at,1);
+ assert(reverse);assert.equal(reverse.station,'departure');assert(Math.abs(reverse.distance-route.distance)<1e-8);
+});
+test('advisory route never uses private rooms, exterior or upper level and disappears on completion',()=>{
+ for(const position of [[8,-5,1.2],[-8,4,1.2],[0,-9,1.2],[0,0,4.4],[NaN,0,1.2],null])assert.equal(millmereObjectiveRoute(layout,position,0),null);
+ for(const stage of [2,-1,3,'0',null])assert.equal(millmereObjectiveRoute(layout,MILLMERE_SPAWN,stage),null);
+ assert.equal(millmereWalkSegment(layout,[0,4,1.2],[-8,-6,1.2]),false);
+ assert.equal(millmereWalkSegment(layout,[0,-5.4,1.2],[-8,-5.4,1.2]),false,'body clearance, not just line of sight');
+});
+test('both objectives have deterministic collision-clear routes from every valid half-metre lattice point',()=>{
+ let points=0;
+ for(let x=-12;x<=2;x+=.5)for(let n=-9;n<=9;n+=.5){
+  const p=[x,n,1.2];if(layout.groundAt(...p)===null)continue;points++;
+  for(const stage of [0,1]){
+   const route=millmereObjectiveRoute(layout,p,stage);assert(route,'no route for '+p+' stage '+stage);
+   assert.deepEqual(route,millmereObjectiveRoute(layout,p,stage));
+   let distance=0;
+   for(let i=1;i<route.points.length;i++){
+    const a=route.points[i-1],b=route.points[i],d=Math.hypot(b[0]-a[0],b[1]-a[1]);distance+=d;
+    const steps=Math.max(1,Math.ceil(d/.04));
+    for(let j=0;j<=steps;j++)assert.equal(layout.groundAt(a[0]+(b[0]-a[0])*j/steps,a[1]+(b[1]-a[1])*j/steps,1.2),1.2);
+   }
+   assert(Math.abs(route.distance-distance)<1e-8);
+  }
+ }
+ assert(points>400);
+});
+test('actual continuous physics can follow the advisory waypoints out and back',()=>{
+ const s=layout.spawnAt();
+ for(const stage of [0,1]){
+  const route=millmereObjectiveRoute(layout,[s.x,s.n,s.h],stage);assert(route);
+  for(const [x,n] of route.points.slice(1)){
+   let arrived=false;
+   for(let i=0;i<1500;i++){
+    const dx=x-s.x,dn=n-s.n,d=Math.hypot(dx,dn);
+    if(d<.025){for(let j=0;j<60;j++)stepMillmere(s,{x:0,n:0},1/120,layout);arrived=true;break;}
+    const gain=Math.min(1,d/1.2);
+    stepMillmere(s,{x:dx/d*gain,n:dn/d*gain},1/120,layout);
+    assert.equal(layout.groundAt(s.x,s.n,s.h),1.2);
+   }
+   assert(arrived,'unreachable waypoint '+x+','+n);
+  }
+  assert.equal(layout.nearestStation(s)?.id,MILLMERE_STATIONS[stage].id);
+ }
 });
