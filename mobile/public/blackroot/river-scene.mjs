@@ -14,24 +14,87 @@ export class RiverScene {
   const box=new T.BoxGeometry(1,1,1),pole=new T.CylinderGeometry(.065,.09,1,8);
   const wood=mat('#805738'),deck=mat('#b99160'),edge=mat('#352b20'),earth=mat('#756b48'),grass=mat('#6f8548');
   const water=mat('#397d85',.28,.23);this.waterTime={value:0};
-  water.onBeforeCompile=s=>{s.uniforms.uRiverTime=this.waterTime;s.vertexShader='uniform float uRiverTime;\n'+s.vertexShader;s.vertexShader=s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntransformed.y+=.035*sin(position.x*1.6+position.z*.65+uRiverTime*1.8);');};
-  water.customProgramCacheKey=()=> 'madger-way03-water-v1';
-  const makeStrip=(name,material,edges)=>{
+  // World-aligned waves and edge foam remain stationary when the camera moves.
+  // The water mesh itself retains its exact physical channel boundary.
+  water.onBeforeCompile=s=>{
+   s.uniforms.uRiverTime=this.waterTime;
+   s.vertexShader='varying vec2 vRiverXZ; varying float vRiverAcross;\n'+s.vertexShader;
+   s.vertexShader=s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvRiverXZ=position.xz; vRiverAcross=uv.x;');
+   s.fragmentShader='uniform float uRiverTime; varying vec2 vRiverXZ; varying float vRiverAcross;\n'+s.fragmentShader;
+   s.fragmentShader=s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    vec2 q=vRiverXZ;
+    float wave=sin(q.y*2.8+q.x*.85+sin(q.x*.65+q.y*.19)*.8-uRiverTime*2.1);
+    float crossWave=sin(q.x*6.4-q.y*1.3-uRiverTime*.9);
+    float broad=sin(q.y*.42+q.x*.7-uRiverTime*.6);
+    float edgeDist=min(vRiverAcross,1.0-vRiverAcross);
+    float foam=(1.0-smoothstep(.012,.065,edgeDist))*(.30+.35*wave+.25*crossWave);
+    float crest=smoothstep(.60,1.0,wave)*(.65+.35*crossWave);
+    diffuseColor.rgb*=.88+.13*broad+.11*wave;
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.57,.76,.70),clamp(foam+crest*.045,0.0,.65));
+   `);
+  };
+  water.customProgramCacheKey=()=> 'madger-way03-water-v2';
+  const makeStrip=(name,material,edges,start=0,end=this.W.length)=>{
    const p=[],uv=[],idx=[];
-   for(let d=0;d<=this.W.length;d++){
+   for(let d=start;d<=end;d++){
     const c=physics.riverChannel(d),e=edges(c,d);
-    for(const [x,y] of e){p.push(x,y,-d);uv.push(x*.18,d*.18);}
-    if(d){const a=2*d-2;idx.push(a,a+1,a+2,a+1,a+3,a+2);}
+    for(let j=0;j<e.length;j++){const [x,y]=e[j];p.push(x,y,-d);uv.push(material===water?j:x*.18,d*.18);}
+    if(d>start){const a=2*(d-start)-2;idx.push(a,a+1,a+2,a+1,a+3,a+2);}
    }
    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
    return mesh(this.root,name,g,material);
   };
   this.channel=makeStrip('WATER_ACTUAL_CHANNEL',water,c=>[[c.centre-c.halfWidth,0],[c.centre+c.halfWidth,0]]);
+  // Cosmetic downstream continuation behind spawn, never navigable.
+  const downstream=physics.riverChannel(0);
+  this.spawnWater=makeStrip('WATER_BEHIND_SPAWN',water,()=>[[downstream.centre-downstream.halfWidth,0],[downstream.centre+downstream.halfWidth,0]],-18,0);
   for(const side of [-1,1]){
    const border=(c,n,y)=>[c.centre+side*(c.halfWidth+n),y];
    const pair=(a,b)=>side===1?[a,b]:[b,a];
    makeStrip('RIVER_BANK_SLOPE_'+side,earth,c=>pair(border(c,0,-.04),border(c,1.6,.85)));
    makeStrip('RIVER_BANK_MEADOW_'+side,grass,c=>pair(border(c,1.6,.85),border(c,17,.85)));
+   makeStrip('SPAWN_BANK_SLOPE_'+side,earth,()=>pair(border(downstream,0,-.04),border(downstream,1.6,.85)),-18,0);
+   makeStrip('SPAWN_BANK_MEADOW_'+side,grass,()=>pair(border(downstream,1.6,.85),border(downstream,17,.85)),-18,0);
+  }
+  // Staged floodplain vegetation, not mapped geography. Separate spatial
+  // batches give Three.js conservative frustum bounds without per-plant draws.
+  // Keep every plant outside the navigable channel and marked wharf.
+  this.bankBatches=[];
+  const reeds=new T.ConeGeometry(.15,1,5),trunk=new T.CylinderGeometry(.10,.16,1,6);
+  const canopy=new T.IcosahedronGeometry(1,1);
+  for(const g of [reeds,trunk,canopy])this.geometries.add(g);
+  const reedMat=mat('#8c9c51'),bark=mat('#594632'),leaf=mat('#536e39');
+  let random=(seed^0x5ca1ab1e)>>>0;
+  const rand=()=>((random=(Math.imul(random,1664525)+1013904223)>>>0)/4294967296);
+  const o=new T.Object3D(),color=new T.Color();
+  const makeBatch=(name,g,m,poses)=>{
+   if(!poses.length)return;
+   const a=new T.InstancedMesh(g,m,poses.length);a.name=name;
+   poses.forEach((p,i)=>{
+    o.position.set(p.x,p.y,-p.d);o.rotation.set(0,p.r,0);o.scale.set(p.sx,p.sy,p.sz);o.updateMatrix();
+    a.setMatrixAt(i,o.matrix);color.setScalar(p.tint);a.setColorAt(i,color);
+   });
+   a.instanceMatrix.needsUpdate=true;a.instanceColor.needsUpdate=true;a.computeBoundingSphere();
+   this.root.add(a);this.bankBatches.push(a);
+  };
+  for(let start=0;start<this.W.length;start+=48){
+   const reedPos=[],trunkPos=[],leafPos=[];
+   for(const side of [-1,1]){
+    for(let d=start+3;d<Math.min(start+48,this.W.berthStart-8);d+=4){
+     const c=physics.riverChannel(d);
+     for(let i=0;i<5;i++){
+      const dd=d+rand()*1.4,channel=physics.riverChannel(dd),h=.5+rand()*.75;
+      reedPos.push({x:channel.centre+side*(channel.halfWidth+1.8+rand()*.9),y:.85+h/2,d:dd,r:rand()*6.28,sx:.7+rand()*.6,sy:h,sz:.7+rand()*.6,tint:.68+rand()*.32});
+     }
+     if(Math.floor(d/4)%3!==0)continue;
+     const x=c.centre+side*(c.halfWidth+5+rand()*6),h=2.4+rand()*2,r=rand()*6.28;
+     trunkPos.push({x,y:.85+h/2,d,r,sx:1,sy:h,sz:1,tint:.75+rand()*.25});
+     leafPos.push({x,y:.85+h,d,r,sx:1.45+rand()*.8,sy:1.3+rand()*.8,sz:1.4+rand()*.7,tint:.65+rand()*.35});
+    }
+   }
+   makeBatch('RIVER_REEDS_'+start,reeds,reedMat,reedPos);
+   makeBatch('RIVER_TRUNKS_'+start,trunk,bark,trunkPos);
+   makeBatch('RIVER_CANOPY_'+start,canopy,leaf,leafPos);
   }
   const addBox=(parent,name,m,x,y,z,sx,sy,sz)=>{const a=mesh(parent,name,box,m);a.position.set(x,y,z);a.scale.set(sx,sy,sz);return a;};
   const markerMats=[mat('#b76436'),mat('#e5d49b')];
@@ -98,7 +161,7 @@ export class RiverScene {
  }
  dispose(){
   if(this.dead)return;this.dead=true;this.hero.dispose();
-  this.scene.remove(this.root);for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
+  this.scene.remove(this.root);for(const a of this.bankBatches)a.dispose();this.bankBatches.length=0;for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
   this.hazards.clear();
  }
 }

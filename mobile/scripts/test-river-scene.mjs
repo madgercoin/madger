@@ -29,3 +29,37 @@ test('scene reuses resources and original hero; all owned resources are disposed
  const counts=new Map(),resources=[...scene.geometries,...scene.materials];for(const r of resources){counts.set(r,0);r.addEventListener('dispose',()=>counts.set(r,counts.get(r)+1));}
  const initial=scene.root.children.length;for(let i=0;i<100;i++)scene.update(s);assert.equal(scene.root.children.length,initial);assert.equal(scene.geometries.size+scene.materials.size,resources.length);scene.dispose();scene.dispose();assert.equal(parent.children.length,0);assert([...counts.values()].every(x=>x===1));
 });
+
+test('bank instances are deterministic, bounded and stay outside the channel and berth',()=>{
+ const a=new RiverScene(new T.Scene(),P,42),b=new RiverScene(new T.Scene(),P,42),c=new RiverScene(new T.Scene(),P,43);
+ assert(a.bankBatches.length>30&&a.bankBatches.length<=45);
+ let different=false,total=0;const m=new T.Matrix4(),position=new T.Vector3(),scale=new T.Vector3(),rotation=new T.Quaternion();
+ for(const [i,batch] of a.bankBatches.entries()){
+  assert(batch.isInstancedMesh&&batch.boundingSphere.radius<32);
+  assert.deepEqual(batch.instanceMatrix.array,b.bankBatches[i].instanceMatrix.array);
+  if(batch.instanceMatrix.array.some((v,j)=>v!==c.bankBatches[i].instanceMatrix.array[j]))different=true;
+  for(let j=0;j<batch.count;j++){
+   batch.getMatrixAt(j,m);m.decompose(position,rotation,scale);const d=-position.z,channel=P.riverChannel(d);
+   assert(d<W.berthStart-6);
+   assert(Math.abs(position.x-channel.centre)>channel.halfWidth+1.5);
+   total++;
+  }
+ }
+ assert(different&&total<2400&&total>1000);
+ const disposed=new Map(a.bankBatches.map(x=>[x,0]));for(const x of disposed.keys())x.addEventListener('dispose',()=>disposed.set(x,disposed.get(x)+1));
+ a.dispose();a.dispose();assert([...disposed.values()].every(x=>x===1));b.dispose();c.dispose();
+});
+test('water shader uses physical bank coordinates and the exact simulation clock',()=>{
+ const scene=new RiverScene(new T.Scene(),P,9),uv=scene.channel.geometry.attributes.uv,s=P.freshRiver(9);
+ for(let d=0;d<=W.length;d++){assert.equal(uv.getX(2*d),0);assert.equal(uv.getX(2*d+1),1);}
+ const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};scene.channel.material.onBeforeCompile(shader);
+ assert.match(shader.vertexShader,/vRiverAcross=uv.x/);assert.match(shader.fragmentShader,/edgeDist/);
+ for(let i=0;i<120;i++)P.stepRiver(s,{steer:0,throttle:1},P.riverObstacles(9));scene.update(s);
+ assert.equal(shader.uniforms.uRiverTime.value,s.tick*W.step);scene.dispose();
+});
+
+test('spawn water continues behind the boat without extending the physical course',()=>{
+ const scene=new RiverScene(new T.Scene(),P,4),p=scene.spawnWater.geometry.attributes.position,main=scene.channel.geometry.attributes.position;
+ assert.equal(p.getZ(0),18);assert.equal(p.getZ(p.count-2),main.getZ(0));assert.equal(p.getX(p.count-2),main.getX(0));assert.equal(p.getX(p.count-1),main.getX(1));
+ assert.equal(P.freshRiver(4).distance,0);assert.equal(main.count,2*(W.length+1));scene.dispose();
+});

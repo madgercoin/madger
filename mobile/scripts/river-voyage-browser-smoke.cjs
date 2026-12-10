@@ -17,6 +17,7 @@ window.riverRead=()=>({state:view.snapshot(),draw:view.observation(),saved:JSON.
 </script>`;
 const server=http.createServer((req,res)=>{try{
  const p=new URL(req.url,'http://localhost').pathname;
+ if(p==='/favicon.ico'){res.writeHead(204);return res.end();}
  if(p==='/'){res.writeHead(200,{'Content-Type':'text/html'});return res.end(html);}
  if(transpiled.has(p)){res.writeHead(200,{'Content-Type':'application/javascript'});return res.end(transpiled.get(p));}
  const f=path.resolve(publicRoot,'.'+p);if(!f.startsWith(publicRoot+path.sep)||!fs.existsSync(f)||!fs.statSync(f).isFile()){res.writeHead(404);return res.end();}
@@ -29,7 +30,7 @@ const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(re
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   browser=await chromium.launch({headless:true,args:process.env.MADGER_SOFTWARE_GL==='1'?['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']:[],executablePath:process.env.CHROMIUM_PATH||undefined});
   const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});page=await context.newPage();
-  page.on('pageerror',e=>report.errors.push(String(e)));page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.errors.push(r.status()+' '+r.url());});
+  page.on('pageerror',e=>report.errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')report.errors.push(m.text()+' @ '+JSON.stringify(m.location()));});page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.errors.push(r.status()+' '+r.url());});
   report.browser={version:browser.version(),playwright:require('playwright/package.json').version,software:process.env.MADGER_SOFTWARE_GL==='1',viewport:{width:430,height:920}};
   await page.goto('http://127.0.0.1:'+server.address().port);const read=()=>page.evaluate(()=>window.riverRead?.());
   await page.waitForFunction(()=>window.riverRead?.().draw.rendered>0,{},{timeout:15000});
