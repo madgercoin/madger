@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-world-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
-for(const f of ['river','river-session','river-journey','river-boundary','profile','core','companions','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+for(const f of ['native-save-protocol','river','river-session','river-journey','river-boundary','profile','core','companions','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 const R=require(join(dir,'river.js')),J=require(join(dir,'river-journey.js')),P=require(join(dir,'profile.js')),G=require(join(dir,'core.js'));
 const {RiverSession}=require(join(dir,'river-session.js'));const B=require(join(dir,'river-boundary.js'));
 const fresh=()=>({...P.emptyExpeditionProfile(),coins:67,world:{...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5,settlements:{latchford:P.normalizeLatchford({stage:4}),reedbank:P.normalizeReedbank(null)}}});
@@ -166,4 +166,44 @@ test('screen boundary retries only its own verified terminal write, not a generi
  assert.equal(await boundary({...state,tick:state.tick+1},true),false,'exact terminal identity required');
  assert.equal(await boundary(state,true),true);assert.equal(await boundary(state,true),true);
  assert.deepEqual(JSON.parse(text),{...fresh(),completedIds:['screen-lost']});
+});
+
+test('river checkpoint result distinguishes rejected admission and failed storage from exact completion',async()=>{
+ let text=JSON.stringify(fresh()),fail=false,writes=0;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{writes++;if(fail)throw Error('disk');text=v;}});
+ assert.equal(await store.saveRiverCheckpoint('unloaded',{}),false);await store.init();assert(store.departRiver('accepted',29));await store.flush();
+ const before=round(store.getSnapshot().profile.riverJourney.state),count=writes;
+ assert.equal(await store.saveRiverCheckpoint('wrong',{...before,tick:328}),false);
+ assert.equal(await store.saveRiverCheckpoint('accepted',{...before,x:1}),false);assert.equal(writes,count);
+ assert.deepEqual(store.getSnapshot().profile.riverJourney.state,before);
+ fail=true;assert.equal(await store.saveRiverCheckpoint('accepted',{...before,tick:328}),false);assert(store.getSnapshot().error);assert.equal(JSON.parse(text).riverJourney.state.tick,0);
+ fail=false;assert.equal(await store.saveRiverCheckpoint('accepted',{...before,tick:328}),true);assert.equal(store.getSnapshot().error,null);assert.equal(JSON.parse(text).riverJourney.state.tick,328);
+});
+test('exact paused tick328 ACK cold-loads from native generation despite stale legacy and local data',async()=>{
+ const N=require(join(dir,'native-save-protocol.js')),legacy=P.EXPEDITION_KEY,key=N.NATIVE_SAVE_KEY;
+ const start=fresh();start.riverJourney=J.beginRiverJourney(start,'exact-paused-run',29);
+ const original=JSON.stringify(start),native=new Map([[legacy,original]]),local=new Map([[legacy,original]]),receipts=[];
+ let pending=[],receive,hold=false;
+ const storage={getItem:async k=>native.get(k)??null,setItem:async(k,v)=>{native.set(k,v);}};
+ const makeClient=(session)=>{
+  let receiver;const initial={ [legacy]:native.get(legacy),[key]:native.get(key)??null,[N.NATIVE_SESSION_KEY]:session};
+  const client=N.createNativeSaveClient({legacyKey:legacy,initial:()=>initial,local:{getItem:k=>local.get(k)??null,setItem:(k,v)=>local.set(k,v)},
+   listen:callback=>{receiver=callback;receive=callback;},post:message=>{const request=N.parseSaveRequest(message);const complete=async()=>{await N.commitNativeSave(storage,request);receiver(N.saveAcknowledgement(request,true));};if(hold)pending.push({request,complete});else void complete();},
+   observe:(request,mirrored)=>receipts.push(N.nativeSaveObservation(request,Date.now(),mirrored))});
+  return {getItem:k=>k===legacy?client.getItem():storage.getItem(k),setItem:(k,v)=>k===legacy?client.setItem(v):storage.setItem(k,v)};
+ };
+ let store=P.createExpeditionStore(makeClient('first-host'));await store.init();assert.equal(store.getSnapshot().ready,true);
+ const expected={...store.getSnapshot().profile.riverJourney.state,tick:328};hold=true;let completed=false;
+ const pause=store.saveRiverCheckpoint('exact-paused-run',expected).then(written=>{completed=true;return written;});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(completed,false);assert.equal(store.getSnapshot().saving,true);assert.equal(receipts.at(-1).river.tick,0);
+ assert.equal(N.parseEnvelope(native.get(key)).payload,original);const priorLocal=local.get(key);
+ await pending.shift().complete();assert.equal(await pause,true);assert.equal(store.getSnapshot().saving,false);
+ assert.equal(receipts.at(-1).river.tick,328);assert.equal('seed' in receipts.at(-1).river,false);
+ assert.equal(native.get(legacy),original);assert.equal(local.get(legacy),original);
+ // Simulate an old WebView mirror surviving a process stop, without changing
+ // the native committed record. This is a CPU regression, not device evidence.
+ local.set(key,priorLocal);hold=false;store.dispose();store=P.createExpeditionStore(makeClient('cold-host'));await store.init();
+ assert.equal(store.getSnapshot().ready,true);assert.deepEqual(store.getSnapshot().profile.riverJourney.state,expected);
+ assert.equal(native.get(legacy),original);assert.equal(local.get(legacy),original);assert.equal(receipts.at(-1).river.tick,328);
+ assert.notEqual(receipts.at(-1).sessionId,receipts.at(-2).sessionId);assert.equal(pending.length,0);assert.equal(typeof receive,'function');
 });

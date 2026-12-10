@@ -5,6 +5,7 @@ const {chromium}=require('playwright');
 const mobile=path.resolve(__dirname,'..'),dist=path.join(mobile,'.offline-game'),out=process.env.MADGER_RECEIPT_EVIDENCE_DIR,previous=process.env.MADGER_MILLMERE_ARRIVAL_REPORT;
 assert(out&&previous);fs.mkdirSync(out,{recursive:false});
 const key='madger-expedition-3d-v1',sha=b=>crypto.createHash('sha256').update(b).digest('hex');
+const ts=require('typescript'),protocolSource=ts.transpileModule(fs.readFileSync(path.join(mobile,'src/game/expedition/native-save-protocol.ts'),'utf8'),{fileName:'native-save-protocol.ts',compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 const report={status:'FAIL',scope:'Verified Expo browser with mock Android bridge; new post-render receipts only, not Android or full journey acceptance',checks:[],errors:[]};
 const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
 const types={'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.jpg':'image/jpeg','.webp':'image/webp','.svg':'image/svg+xml','.ttf':'font/ttf','.woff2':'font/woff2','.wav':'audio/wav','.mp3':'audio/mpeg'};
@@ -37,7 +38,18 @@ function verify(receipts,match){
   report.browser={version:browser.version(),playwright:require('playwright/package.json').version,viewport:{width:430,height:920}};
   async function scope(fixture,marker,play,match){
    const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});
-   await context.addInitScript(({key,value})=>{window.MadgerNative={getInitialStorage:()=>JSON.stringify({[key]:value}),postMessage:m=>{JSON.parse(m);}};},{key,value:JSON.stringify(fixture)});
+   await context.addInitScript(({key,value,protocolSource})=>{
+    // Explicitly mocked native storage, using the real bounded protocol. These
+    // in-memory ACKs are browser fixture setup, never Android durability proof.
+    const api={};new Function('exports',protocolSource)(api);
+    const records=new Map([[key,value]]),session='mock-browser-host';let pending=Promise.resolve();
+    const storage={getItem:async k=>records.get(k)??null,setItem:async(k,v)=>{records.set(k,v);}};
+    window.MadgerNative={getInitialStorage:()=>JSON.stringify({[key]:value,[api.NATIVE_SAVE_KEY]:null,[api.NATIVE_SESSION_KEY]:session}),postMessage:message=>{
+     if(JSON.parse(message).type!=='save-profile')return;
+     const request=api.parseSaveRequest(message);if(request.hostSessionId!==session)throw Error('Mock host session mismatch');
+     pending=pending.then(async()=>{let ok=false;try{await api.commitNativeSave(storage,request);ok=true;}catch{}window.dispatchEvent(new CustomEvent(api.NATIVE_SAVE_EVENT,{detail:api.saveAcknowledgement(request,ok)}));});
+    }};
+   },{key,value:JSON.stringify(fixture),protocolSource});
    const page=await context.newPage(),receipts=[],result={marker,receipts,status:'FAIL'};report.checks.push(result);record();
    page.on('pageerror',e=>report.errors.push(String(e)));page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.errors.push(r.status()+' '+r.url());});
    page.on('console',m=>{const s=m.text();if(m.type()==='error')report.errors.push(s);if(s.startsWith(marker+' ')){try{receipts.push({receivedAt:Date.now(),payload:JSON.parse(s.slice(marker.length+1))});}catch(e){report.errors.push(String(e));}}});

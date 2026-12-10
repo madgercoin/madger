@@ -5,6 +5,7 @@ type HostEvent = { nativeEvent: { message: string } };
 export type MadgerOfflineGameProps = ViewProps & {
   active: boolean;
   initialStorage: string;
+  saveAcknowledgement?: string;
   backRequest?: number;
   onMessage?: (event: HostEvent) => void;
   onError?: (event: HostEvent) => void;

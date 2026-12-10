@@ -144,11 +144,11 @@ export function createExpeditionStore(storage:StorageAdapter) {
       finally{loadPromise=null;emit();}
     })();return loadPromise;
   };
-  const persist=()=>{
+  const persist=(onWritten?:()=>void)=>{
     if(!snapshot.ready)return Promise.resolve();
     const payload=JSON.stringify(snapshot.profile);pending++;snapshot={...snapshot,saving:true};emit();
     queue=queue.then(async()=>{
-      try{await storage.setItem(EXPEDITION_KEY,payload);snapshot={...snapshot,error:null};}
+      try{await storage.setItem(EXPEDITION_KEY,payload);onWritten?.();snapshot={...snapshot,error:null};}
       catch{snapshot={...snapshot,error:'Progress is in memory only. Retry saving before closing the game.'};}
       finally{pending--;snapshot={...snapshot,saving:pending>0};emit();}
     });return queue;
@@ -169,10 +169,12 @@ export function createExpeditionStore(storage:StorageAdapter) {
     },
     saveRiverCheckpoint:(runId:string,state:unknown)=>{
       const p=snapshot.profile;
-      if(!snapshot.ready||!p.riverJourney)return Promise.resolve();
+      if(!snapshot.ready||!p.riverJourney)return Promise.resolve(false);
       const journey=checkpointRiverJourney(p,p.riverJourney,runId,state);
-      if(!journey)return Promise.resolve();
-      snapshot={...snapshot,profile:{...p,riverJourney:journey}};return persist();
+      if(!journey)return Promise.resolve(false);
+      let written=false;
+      snapshot={...snapshot,profile:{...p,riverJourney:journey}};
+      return persist(()=>{written=true;}).then(()=>written);
     },
     // Only a terminal checkpoint already bound to this store can settle.
     // One serialized profile write removes intent and records the outcome.

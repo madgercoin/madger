@@ -10,6 +10,7 @@ class MadgerOfflineGameModule : Module() {
       Events("onMessage", "onError")
       Prop("active") { view: MadgerOfflineGameView, active: Boolean -> view.setGameActive(active) }
       Prop("initialStorage") { view: MadgerOfflineGameView, value: String -> view.setInitialStorage(value) }
+      Prop("saveAcknowledgement") { view: MadgerOfflineGameView, value: String -> view.setSaveAcknowledgement(value) }
       Prop("backRequest") { view: MadgerOfflineGameView, request: Int -> view.setBackRequest(request) }
       OnViewDidUpdateProps { view: MadgerOfflineGameView -> view.startIfReady() }
       AsyncFunction("requestBack") { view: MadgerOfflineGameView -> view.requestBack() }
