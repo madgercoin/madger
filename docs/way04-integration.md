@@ -60,3 +60,7 @@ The four WAY04 suites are wired into test:expedition. Existing small test/browse
 ## Remaining acceptance
 
 Independent source review is required before integrating this branch into a release source. Actual renderer compilation, camera/road readability, touch steering and optional detours, paused/cold recovery, arrival/bank-once behavior, resource measurements and the Records House gate need bounded browser/native acceptance. A later playable release also needs its normal complete source/export/build gates and source-matched APK. No current build or device result is borrowed to claim these new WAY04 scopes passed.
+
+## Follow-up: reject unsupported revisions before cache reuse
+
+Independent review found that the fallback renderer could reuse an already cached revision-one plan when a malformed revision-two descriptor kept the same seed, viewport anchor and detail tier. A focused regression first reproduced that missing rejection on the unchanged integration source. The fallback now rejects the unsupported revision before it can reuse or draw any cached surface. The generated bridge and its source provenance were regenerated with the existing compiler. All eight environment contracts and the full TypeScript check passed after the guard; valid course geometry, saving and progression are unchanged. The original source checkpoint and its complete validation evidence remain preserved. This follow-up has no browser, native or APK acceptance claim.

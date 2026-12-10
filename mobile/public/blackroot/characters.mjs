@@ -2436,6 +2436,8 @@ class ExpeditionScene {
             return;
         if (s.transitBoard?.id !== 'way04-canal-service-road')
             return;
+        if (s.transitBoard.revision !== 1)
+            throw Error('Unsupported canal road revision.');
         const d = s.distance, anchor = Math.floor(d / 6) * 6, base = curve(d), from = anchor - 18, to = from + 120;
         const detail = this.renderer.sceneryBudget === 2 ? 'full' : 'reduced';
         if (!this.canalRoadCache || this.canalRoadCache.seed !== s.seed || this.canalRoadCache.anchor !== anchor || this.canalRoadCache.detail !== detail)

@@ -108,3 +108,12 @@ test('each owned resource is disposed once and borrowed texture lifetimes remain
  env.dispose();env.dispose();assert.equal(env.root.parent,null);assert.equal(env.plan,null);assert.equal(textureDisposals,0);for(const n of counts.values())assert.equal(n,1);
  texture.dispose();
 });
+
+test('fallback cache rejects an unsupported revision before drawing an existing plan',()=>{
+ const bridge=legacyCharacters(class {}),scene=Object.create(bridge.Scene.prototype);
+ let shapes=0;scene.renderer={authoredWorld:false,sceneryBudget:2};scene.shape=()=>shapes++;
+ const s=run(640,17);scene.canalRoadScenery(s);
+ const cache=scene.canalRoadCache,drawn=shapes;assert(cache);assert(drawn>0);
+ assert.throws(()=>scene.canalRoadScenery({...s,transitBoard:{...board,revision:2}}),/Unsupported canal road revision/);
+ assert.equal(scene.canalRoadCache,cache);assert.equal(shapes,drawn,'invalid revision cannot draw cached revision-one surfaces');
+});
