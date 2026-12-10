@@ -7,7 +7,7 @@ import type { RiverJourney } from './river-journey';
 import type { createExpeditionStore } from './profile';
 
 type Store = ReturnType<typeof createExpeditionStore>;
-type MountOptions = {physics:typeof physics;session:RiverSession;onCheckpoint:(state:physics.RiverState)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type MountOptions = {physics:typeof physics;session:RiverSession;runId:string;onCheckpoint:(state:physics.RiverState)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type Mounted = {dispose:()=>void};
 declare global { interface Window { madgerMountRiverVoyage?:(host:HTMLElement,options:MountOptions,signal:AbortSignal)=>Mounted; } }
 let moduleLoad:Promise<void>|null=null;
@@ -53,7 +53,7 @@ export function RiverVoyage({journey,store,saveError,onExit,onSettled}:{journey:
    if(controller.signal.aborted)return;
    const host=document.getElementById('madger-river-host');
    if(!host||!window.madgerMountRiverVoyage)throw Error('The river viewport is unavailable.');
-   surface=window.madgerMountRiverVoyage(host,{physics,session,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||Boolean(store.getSnapshot().error)},controller.signal);
+   surface=window.madgerMountRiverVoyage(host,{physics,session,runId:journey.runId,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||Boolean(store.getSnapshot().error)},controller.signal);
    setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The river scene could not start.'));
   return()=>{surface?.dispose();controller.abort();};

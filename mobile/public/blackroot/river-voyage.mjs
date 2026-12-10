@@ -1,5 +1,6 @@
 import * as T from './vendor/build/three.module.js';
 import {RiverScene} from './river-scene.mjs';
+import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import {hubRenderDensity,hubRenderPressure} from './hub-layout.mjs';
 
 const el=(tag,css,text)=>{const a=document.createElement(tag);a.style.cssText=css;if(text)a.textContent=text;return a;};
@@ -24,6 +25,8 @@ export function mountRiverVoyage(host,options,signal){
  let dead=false,raf=0,resize=null,renderer=null,river=null,root=null,active=!document.hidden&&window.__madgerNativeActive!==false;
  let last=0,saveAt=0,mode=null,rendered=0,density=1.4,pressure=[],frameAt=0;
  const listeners=[],held=new Map(),pressed=new Set(),buttons=new Map();
+ const sessionId='way03-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
+ const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_RIVER_FRAME',(...args)=>console.info(...args));
  let stickId=null,stick={steer:0,throttle:0},helm=null,knob=null;
  const showStick=()=>{if(knob){knob.style.left=(50+stick.steer*44)+'%';knob.style.top=(50-stick.throttle*40)+'%';}};
  const resetStick=()=>{stickId=null;stick={steer:0,throttle:0};showStick();};
@@ -76,8 +79,10 @@ export function mountRiverVoyage(host,options,signal){
   const toggle=el('button',controlCSS+'grid-column:span 4;background:linear-gradient(#d7ac60,#a87c36);color:#172a31;','Begin voyage');toggle.type='button';panel.append(toggle);root.append(panel);
   // Completed-render telemetry is observational only. It never drives physics,
   // authorizes an arrival, or replaces the durable profile checkpoint.
-  const observeDraw=s=>{
-   renderer.domElement.dataset.riverDraw=JSON.stringify({mode:s.mode,tick:s.tick,distance:s.distance,x:s.x,vx:s.vx,speed:s.speed,heading:s.heading,hull:s.hull,berthTicks:s.berthTicks,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles});
+  const observeDraw=(s,renderedAt,input)=>{
+   const draw={mode:s.mode,tick:s.tick,distance:s.distance,x:s.x,vx:s.vx,speed:s.speed,heading:s.heading,hull:s.hull,berthTicks:s.berthTicks,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+   renderer.domElement.dataset.riverDraw=JSON.stringify(draw);
+   if(window.MadgerNative)nativeReceipt(frameAt,renderedAt,Date.now(),{...draw,sessionId,runId:options.runId,revision:s.revision,cargo:s.cargo,contactCooldown:s.contactCooldown,used:[...s.used],routeId:physics.WAY03_RIVER.routeId,courseId:physics.WAY03_RIVER.id,active:active&&!document.hidden&&window.__madgerNativeActive!==false,renderedFrames:rendered,input:[input.steer,input.throttle]},s.mode==='running');
   };
   const updateHud=s=>{
    status.textContent='Channel '+Math.floor(s.distance)+' / '+physics.WAY03_RIVER.length+' m  |  Hull '+s.hull+'/3  |  Cargo '+s.cargo+'  |  Speed '+s.speed.toFixed(1)+' m/s';
@@ -109,17 +114,17 @@ export function mountRiverVoyage(host,options,signal){
    const p=hubRenderPressure(pressure,elapsed);if(p!==null){const next=hubRenderDensity(density,p);if(next!==density){density=next;size();}}
    if(options.isSaveBlocked?.()&&session.mode==='running')stop('save');
    const before=session.mode;
-   session.advance(now,controls());
+   const appliedInput=controls();session.advance(now,appliedInput);
    const s=session.snapshot();
    if(s.mode!==before){clear();checkpoint();}
    if(s.mode==='running'&&now-saveAt>=2500){saveAt=now;checkpoint();}
    river.update(s,Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));
-   renderer.render(scene,river.camera);rendered++;frameAt=performance.now();
-   observeDraw(s);updateHud(s);mode=s.mode;
+   renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
+   observeDraw(s,renderedAt,appliedInput);updateHud(s);mode=s.mode;
   };
   // Initial actual draw precedes any user input. No hidden time advance.
-  river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;frameAt=performance.now();
-  observeDraw(session.snapshot());updateHud(session.snapshot());raf=requestAnimationFrame(tick);
+  river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
+  observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());raf=requestAnimationFrame(tick);
   return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;stop('background');dispose();}};
  }catch(error){dispose();throw error;}
 }
