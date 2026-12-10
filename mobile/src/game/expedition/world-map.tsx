@@ -37,9 +37,9 @@ function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolea
    {world.journey?<Text style={styles.small}>Finish or recover your active journey before planning the next one.</Text>:plan?<>
     <Text style={styles.body}>{plan.days} estimated game days · {plan.km} km · {plan.legs.length} {plan.legs.length===1?'leg':'legs'}</Text>
     {plan.legs.map((leg,i)=><Text key={i} style={styles.small}>{i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
-    <Text style={styles.small}>Planning only. Complete each board and check departure requirements at every stop.</Text>
-    {selected==='millmere'?<Text style={styles.small}>The Records House visit requires an earned outward river arrival, not just arrival by road.</Text>:null}
-   </>:<Text style={styles.small}>No supported itinerary yet. Registered connections do not grant access to unfinished routes.</Text>}
+    <Text style={styles.small}>Complete each journey to reach the next stop. Choose a departure below when you are ready.</Text>
+    {selected==='millmere'?<Text style={styles.small}>Reach Millmere by river to unlock the Records House visit.</Text>:null}
+   </>:<Text style={styles.small}>No playable route from your current location is available yet.</Text>}
   </View>:null}
   <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
@@ -56,8 +56,8 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,onClose,onD
     <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
     <Atlas world={world} riverSupported={riverSupported}/>
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
-    <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its measured Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
-    {riverSupported?<Text style={styles.small}>WAY-03 is an outward river preview from Reedbank after an earned causeway arrival. Steer upstream and secure the Millmere berth; return by the existing roads. Reverse river timing is not authorized.</Text>:null}
+    <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
+    {riverSupported?<Text style={styles.small}>Travel upstream from Reedbank to Millmere after completing the causeway. Secure the berth to arrive. The river currently supports this direction only; use the road connections for a return journey.</Text>:null}
     {gateRequired?<Text style={styles.body}>To depart the Burrow, enter the 3D settlement, walk to the East Gate and interact with the gate keeper. The map is available here for planning.</Text>:null}
     {available.map(route=>{const to=destination(world.at,route)!;const returning=world.at===route.to,river=route.id==='WAY-03';
      return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>onDepart(route.id)} style={[styles.route,departureDisabled&&{opacity:.5}]}>
@@ -88,7 +88,7 @@ const styles=StyleSheet.create({
  north:{position:'absolute',right:10,top:8,color:GOLD,fontWeight:'700',fontSize:12},
  pin:{position:'absolute',width:22,height:22,borderRadius:11,borderWidth:1.5,alignItems:'center',justifyContent:'center'},
  pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},
- topClose:{width:40,height:40,borderRadius:20,alignItems:'center',justifyContent:'center',backgroundColor:'#254B3C'},legend:{flexDirection:'row',flexWrap:'wrap',gap:6},legendChip:{paddingVertical:7,paddingHorizontal:9,borderWidth:1,borderColor:'#416858',borderRadius:8},legendSelected:{borderColor:GOLD,backgroundColor:'#3A4933'},legendText:{color:CREAM,fontSize:11},
+ topClose:{width:40,height:40,borderRadius:20,alignItems:'center',justifyContent:'center',backgroundColor:'#254B3C'},legend:{flexDirection:'row',flexWrap:'wrap',gap:6},legendChip:{minHeight:44,justifyContent:'center',paddingVertical:7,paddingHorizontal:9,borderWidth:1,borderColor:'#416858',borderRadius:8},legendSelected:{borderColor:GOLD,backgroundColor:'#3A4933'},legendText:{color:CREAM,fontSize:11},
  plan:{gap:5,borderWidth:1,borderColor:'#416858',borderRadius:10,padding:10,backgroundColor:'#112F26'},planTitle:{color:GOLD,fontSize:13,fontWeight:'800'},
  section:{fontSize:19,color:CREAM,fontWeight:'800',marginTop:6},
  route:{borderWidth:1,borderColor:'#617E61',borderRadius:12,padding:12,gap:6,backgroundColor:'#16382B'},
