@@ -155,8 +155,19 @@ class WorldWorkflowContracts(unittest.TestCase):
                 result, _ = probe_commands([command.replace("MADGER_ANDROID_REEDBANK=1 ", "") for command in commands])
                 self.assertEqual(result.returncode, 25, result.stderr)
 
+    def test_outer_browser_allowance_does_not_expand_internal_gameplay_deadlines(self):
+        scripts = ROOT / "mobile/scripts"
+        way01 = (scripts / "world-journey-browser-smoke.cjs").read_text()
+        way02 = (scripts / "way02-journey-browser.cjs").read_text()
+        kitchen = (scripts / "reedbank-kitchen-browser.cjs").read_text()
+        self.assertIn("journeyDeadline=journeyBegan+180000", way01)
+        self.assertIn("journeyDeadline=journeyBegan+180000", way02)
+        self.assertIn("SCOPE_MS=360000", kitchen)
+        self.assertIn("deadline=began+SCOPE_MS", kitchen)
+        require_browser_flag(MOBILE)
+
     def test_existing_deadlines_required_jobs_artifacts_and_source_gates_remain(self):
-        for source, name, minutes in ((MOBILE, "world-journey-browser", 15),
+        for source, name, minutes in ((MOBILE, "world-journey-browser", 20),
                                       (MOBILE, "android-runtime", 30), (EXACT, "exact-apk-smoke", 35)):
             body = job(source, name)
             self.assertIn("    timeout-minutes: " + str(minutes) + "\n", body)

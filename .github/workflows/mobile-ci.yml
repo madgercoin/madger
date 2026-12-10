@@ -214,7 +214,9 @@ jobs:
     name: Reach Latchford and explore the Accord refuge
     needs: validate
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Full linked chain includes setup, two road scopes, refuge, and the six-minute Kitchen scope.
+    # CI249 reached Kitchen reward and was cancelled near the 15-minute cap before final reentry.
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: mobile
