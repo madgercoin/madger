@@ -84,7 +84,14 @@ test('all 3,504 static instances retain original geometry/matrix/color bytes and
  assert(batches.every(mesh=>!mesh.material.transparent&&!mesh.castShadow),'Only original opaque non-shadow batches qualify');
  assert.equal(layout.buildings.length,49);assert.equal(layout.doors.length,98);assert.equal(layout.wallSegments.length,14);assert.equal(town.upper.length,14);
  assert.equal(scene.children.filter(mesh=>mesh.isMesh&&!mesh.isInstancedMesh&&mesh.material===materials.plaster).length,14);
- assert.equal(digest(fs.readFileSync(new URL('latchford-layout.mjs',publicRoot))),'b18020744ab472e0ebfadb18e4c2c3270200157ebc313c482cd43f0b8ba43c92');
+ // The exact-rest patch is locomotion-only. Keep the historical whole-file
+ // fixture and require byte identity after removing precisely that reviewed delta.
+ const layoutBytes=fs.readFileSync(new URL('latchford-layout.mjs',publicRoot));
+ const restDelta='  // Released input brakes to exact rest; keep even tiny deliberate analog input.\n  // The omitted exponential tail is less than 0.08 mm at this threshold.\n  if(strength===0&&Math.hypot(s.vx,s.vn)<.001){s.vx=0;s.vn=0;}\n';
+ const layoutText=layoutBytes.toString('utf8');
+ assert.equal(layoutText.split(restDelta).length,2,'Expected exactly one reviewed rest delta');
+ assert.equal(digest(layoutBytes),'6d58f7ef8d3de542ac31a9ea1f4d54590ced763d3df4ea73756ff6d2ac2312bc');
+ assert.equal(digest(layoutText.replace(restDelta,'')),'b18020744ab472e0ebfadb18e4c2c3270200157ebc313c482cd43f0b8ba43c92');
  assert.equal(digest(fs.readFileSync(new URL('canon/latchford-3.0.json',publicRoot))),'5231e758f6fc3fd4975a90c3a35c1491ee55c6b5409b83ebf85b8e332b6eaed5');
 });
 
