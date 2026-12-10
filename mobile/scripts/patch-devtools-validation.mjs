@@ -1,5 +1,7 @@
-// Verified, fail-closed hardening for the exact Expo SDK 57.0.33 development CLI.
+// Verified, fail-closed hardening for the exact Expo SDK 57.0.35 development CLI.
 // Expo 57.0.33 switched plugin validation from Zod to JSON Schema.
+// The 57.0.35 upstream files are byte-identical to the reviewed 57.0.33
+// fixtures (SDK review run 47867646502); retain the original fixture paths.
 // Patch only pinned pristine upstream bytes; never fuzzy-match unknown CLI builds.
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -10,7 +12,7 @@ const require = createRequire(import.meta.url);
 const expoRequire = createRequire(require.resolve('expo/package.json'));
 const cliPackage = expoRequire.resolve('@expo/cli/package.json');
 const metadata = JSON.parse(await readFile(cliPackage, 'utf8'));
-if (metadata.version !== '57.0.33') {
+if (metadata.version !== '57.0.35') {
   throw new Error('Reassess development plugin validation hardening after CLI version update');
 }
 
@@ -64,4 +66,4 @@ for (const [name, originalHash, replacements] of specifications) {
   if (current !== fixture) throw new Error('Unexpected CLI source; refusing to patch ' + name);
   await writeFile(target, patched);
 }
-console.log('Verified bounded Expo 57.0.33 JSON-schema plugin validation, 1 MiB output cap, and source hashes.');
+console.log('Verified bounded Expo 57.0.35 JSON-schema plugin validation, 1 MiB output cap, and source hashes.');

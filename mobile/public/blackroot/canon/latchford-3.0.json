@@ -1,0 +1,2693 @@
+{
+  "schema": 1,
+  "id": "latchford",
+  "canonicalId": "EXT-03",
+  "name": "Latchford",
+  "source": {
+    "blueprintEdition": "3.0.0",
+    "blueprintFile": "Blueprint_Data.json",
+    "blueprintSha256": "fba915b1c13a56caee9b065779ce8446797eb5b8648a18248e6895c08b4c6df8",
+    "blueprintDriveId": "1f2Q6WXIjO61rf3t2T6MyDF0ovmvgtXiy",
+    "livingPlacesEdition": "3.1.0",
+    "livingPlacesSha256": "d75c96d682b335211209c231557d8c681ae61551672acd57afb075d0aa13d627",
+    "livingPlacesDriveId": "1fSqli41UyYUeIKje68ipIFA3jFU0v7YP",
+    "worldAtlasEdition": "3.0.0",
+    "worldAtlasFile": "World_Atlas.json",
+    "worldAtlasSha256": "7350200ca9a5874dca3d77e6608f8ab36cd0233ba888b5cb70ba3f6125950e64",
+    "worldAtlasDriveId": "1-AR-dHfsWF3Gsa6nuMiOC4C_XksIIpqQ",
+    "journeysFile": "Journeys_Bible.json",
+    "journeysSha256": "565e5bffc7b258485280742ef522e9720c697d9187759830faca4f8da4825bde",
+    "journeysDriveId": "1PgC9UW2S1K1OZGgmPUs2ck1Jh-tWm1Ca"
+  },
+  "community": {
+    "id": "EXT-03",
+    "name": "Latchford",
+    "region": "REG-01",
+    "layout": "crossroads",
+    "population": 2880,
+    "appearance": "A bustling junction town of inns, arcades, wagon courts and public dispatch boards.",
+    "government": "Rotating neighborhood council and an independent route tribunal.",
+    "economy": "Transport, repair, lodging and records; reliable information is an export.",
+    "custom": "The Six Roads Supper seats strangers by destination, not rank. Stories are traded before prices.",
+    "safe": "Accord courtyard and staffed arrival houses.",
+    "danger": "An unfamiliar seal is checked against a second source; private rented rooms are not automatic criminal sites.",
+    "history": "Grew around three roads 180 years ago. The Severance made it a transfer hub; relay trade arrived 38 years ago.",
+    "conflict": "Glass Thread rents limited rooms here. Honest dispatchers resent outsiders treating the whole town as a den of criminals.",
+    "buildings": "Accord Convoy House|Six Roads Inn|North Relay Rooms",
+    "position_km": [
+      28,
+      -8
+    ],
+    "datum_z_m": 12
+  },
+  "settlement": {
+    "id": "EXT-03",
+    "name": "Latchford",
+    "bounds_m": [
+      -810,
+      -640,
+      810,
+      640
+    ],
+    "origin": "Civic anchor at (0,0,0); heights are relative to community datum.",
+    "districts": [
+      {
+        "id": "EXT-03-D01",
+        "center_m": [
+          -600,
+          0,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "Southwest homes"
+      },
+      {
+        "id": "EXT-03-D02",
+        "center_m": [
+          -300,
+          -420,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "South homes"
+      },
+      {
+        "id": "EXT-03-D03",
+        "center_m": [
+          300,
+          -420,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "East work"
+      },
+      {
+        "id": "EXT-03-D04",
+        "center_m": [
+          600,
+          0,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "West learning"
+      },
+      {
+        "id": "EXT-03-D05",
+        "center_m": [
+          300,
+          420,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "North gardens"
+      },
+      {
+        "id": "EXT-03-D06",
+        "center_m": [
+          -300,
+          420,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "North homes"
+      }
+    ],
+    "signature_buildings": [
+      {
+        "id": "EXT-03-B01",
+        "name": "Accord Convoy House",
+        "settlement": "EXT-03",
+        "module": "MOD-12",
+        "center_m": [
+          -120,
+          0,
+          0
+        ],
+        "rotation_deg": 0,
+        "width_m": 20,
+        "depth_m": 16,
+        "levels": 1,
+        "roof": "slate blue",
+        "materials": "plaster / timber",
+        "motif": "deep public arcade",
+        "role": "Accord Convoy House",
+        "state": "normal"
+      },
+      {
+        "id": "EXT-03-B02",
+        "name": "Six Roads Inn",
+        "settlement": "EXT-03",
+        "module": "MOD-06",
+        "center_m": [
+          0,
+          0,
+          0
+        ],
+        "rotation_deg": 0,
+        "width_m": 24,
+        "depth_m": 20,
+        "levels": 2,
+        "roof": "slate blue",
+        "materials": "plaster / timber",
+        "motif": "deep public arcade",
+        "role": "Six Roads Inn",
+        "state": "normal"
+      },
+      {
+        "id": "EXT-03-B03",
+        "name": "North Relay Rooms",
+        "settlement": "EXT-03",
+        "module": "MOD-10",
+        "center_m": [
+          120,
+          0,
+          0
+        ],
+        "rotation_deg": 0,
+        "width_m": 24,
+        "depth_m": 18,
+        "levels": 2,
+        "roof": "slate blue",
+        "materials": "plaster / timber",
+        "motif": "deep public arcade",
+        "role": "North Relay Rooms",
+        "state": "normal"
+      }
+    ],
+    "routes": [
+      {
+        "id": "EXT-03-D01-ACCESS",
+        "points_m": [
+          [
+            -600,
+            0,
+            0
+          ],
+          [
+            -600,
+            220,
+            0
+          ],
+          [
+            -200,
+            220,
+            0
+          ],
+          [
+            -200,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-03-D02-ACCESS",
+        "points_m": [
+          [
+            -300,
+            -420,
+            0
+          ],
+          [
+            -300,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-03-D03-ACCESS",
+        "points_m": [
+          [
+            300,
+            -420,
+            0
+          ],
+          [
+            300,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-03-D04-ACCESS",
+        "points_m": [
+          [
+            600,
+            0,
+            0
+          ],
+          [
+            600,
+            220,
+            0
+          ],
+          [
+            200,
+            220,
+            0
+          ],
+          [
+            200,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-03-D05-ACCESS",
+        "points_m": [
+          [
+            300,
+            420,
+            0
+          ],
+          [
+            300,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-03-D06-ACCESS",
+        "points_m": [
+          [
+            -300,
+            420,
+            0
+          ],
+          [
+            -300,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      }
+    ],
+    "environment": "Three main wagon approaches enter west, east and south civic courts.",
+    "population": 2880,
+    "residential_capacity": 2880,
+    "occupied_baseline": 2880,
+    "spare_capacity": 0,
+    "materials": "plaster / timber",
+    "roof": "slate blue",
+    "motif": "deep public arcade",
+    "map_scale": "All SVG coordinates are surveyed metres; PDF scale bar governs printed output."
+  },
+  "buildings": [
+    {
+      "id": "EXT-03-H001",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -705,
+        -140,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H002",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -405,
+        -560,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H003",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D03",
+      "module": "MOD-02",
+      "center_m": [
+        195,
+        -560,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H004",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D04",
+      "module": "MOD-02",
+      "center_m": [
+        495,
+        -140,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H005",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D05",
+      "module": "MOD-02",
+      "center_m": [
+        195,
+        280,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H006",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D06",
+      "module": "MOD-02",
+      "center_m": [
+        -405,
+        280,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H007",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -635,
+        -140,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H008",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -335,
+        -560,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H009",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D03",
+      "module": "MOD-02",
+      "center_m": [
+        265,
+        -560,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H010",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D04",
+      "module": "MOD-02",
+      "center_m": [
+        565,
+        -140,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H011",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D05",
+      "module": "MOD-02",
+      "center_m": [
+        265,
+        280,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H012",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D06",
+      "module": "MOD-02",
+      "center_m": [
+        -335,
+        280,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H013",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -565,
+        -140,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H014",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -265,
+        -560,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H015",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D03",
+      "module": "MOD-02",
+      "center_m": [
+        335,
+        -560,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H016",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D04",
+      "module": "MOD-02",
+      "center_m": [
+        635,
+        -140,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H017",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D05",
+      "module": "MOD-02",
+      "center_m": [
+        335,
+        280,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H018",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D06",
+      "module": "MOD-02",
+      "center_m": [
+        -265,
+        280,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H019",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -495,
+        -140,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H020",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -195,
+        -560,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H021",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D03",
+      "module": "MOD-02",
+      "center_m": [
+        405,
+        -560,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H022",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D04",
+      "module": "MOD-02",
+      "center_m": [
+        705,
+        -140,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H023",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D05",
+      "module": "MOD-02",
+      "center_m": [
+        405,
+        280,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H024",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D06",
+      "module": "MOD-02",
+      "center_m": [
+        -195,
+        280,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H025",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -705,
+        -70,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H026",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -405,
+        -490,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H027",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D03",
+      "module": "MOD-02",
+      "center_m": [
+        195,
+        -490,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H028",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D04",
+      "module": "MOD-02",
+      "center_m": [
+        495,
+        -70,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H029",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D05",
+      "module": "MOD-02",
+      "center_m": [
+        195,
+        350,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H030",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D06",
+      "module": "MOD-02",
+      "center_m": [
+        -405,
+        350,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H031",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -635,
+        -70,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H032",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -335,
+        -490,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H033",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D03",
+      "module": "MOD-02",
+      "center_m": [
+        265,
+        -490,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H034",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D04",
+      "module": "MOD-02",
+      "center_m": [
+        565,
+        -70,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H035",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D05",
+      "module": "MOD-02",
+      "center_m": [
+        265,
+        350,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H036",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D06",
+      "module": "MOD-02",
+      "center_m": [
+        -335,
+        350,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H037",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -565,
+        -70,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H038",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -265,
+        -490,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H039",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D03",
+      "module": "MOD-02",
+      "center_m": [
+        335,
+        -490,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-H040",
+      "settlement": "EXT-03",
+      "district": "EXT-03-D04",
+      "module": "MOD-02",
+      "center_m": [
+        635,
+        -70,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade"
+    },
+    {
+      "id": "EXT-03-B01",
+      "name": "Accord Convoy House",
+      "settlement": "EXT-03",
+      "module": "MOD-12",
+      "center_m": [
+        -120,
+        0,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 20,
+      "depth_m": 16,
+      "levels": 1,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "role": "Accord Convoy House",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-03-B02",
+      "name": "Six Roads Inn",
+      "settlement": "EXT-03",
+      "module": "MOD-06",
+      "center_m": [
+        0,
+        0,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 20,
+      "levels": 2,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "role": "Six Roads Inn",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-03-B03",
+      "name": "North Relay Rooms",
+      "settlement": "EXT-03",
+      "module": "MOD-10",
+      "center_m": [
+        120,
+        0,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 2,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "role": "North Relay Rooms",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-03-U01",
+      "name": "Learning house",
+      "settlement": "EXT-03",
+      "module": "MOD-07",
+      "center_m": [
+        -250,
+        100,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 20,
+      "depth_m": 16,
+      "levels": 1,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-03-U02",
+      "name": "Care house",
+      "settlement": "EXT-03",
+      "module": "MOD-08",
+      "center_m": [
+        -150,
+        100,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 22,
+      "depth_m": 16,
+      "levels": 1,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-03-U03",
+      "name": "Water service house",
+      "settlement": "EXT-03",
+      "module": "MOD-09",
+      "center_m": [
+        -50,
+        100,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 1,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-03-U04",
+      "name": "Travelers inn",
+      "settlement": "EXT-03",
+      "module": "MOD-06",
+      "center_m": [
+        50,
+        100,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 20,
+      "levels": 2,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-03-U05",
+      "name": "Public exchange hall",
+      "settlement": "EXT-03",
+      "module": "MOD-04",
+      "center_m": [
+        150,
+        100,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 18,
+      "levels": 1,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-03-U06",
+      "name": "Covered freight store",
+      "settlement": "EXT-03",
+      "module": "MOD-11",
+      "center_m": [
+        250,
+        100,
+        0
+      ],
+      "rotation_deg": 0,
+      "width_m": 36,
+      "depth_m": 24,
+      "levels": 1,
+      "roof": "slate blue",
+      "materials": "plaster / timber",
+      "motif": "deep public arcade",
+      "state": "normal"
+    }
+  ],
+  "doors": [
+    {
+      "id": "EXT-03-H001-entry",
+      "building": "EXT-03-H001",
+      "side": "S",
+      "center_m": [
+        -693,
+        -150.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H001-secondary",
+      "building": "EXT-03-H001",
+      "side": "N",
+      "center_m": [
+        -693,
+        -130.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H002-entry",
+      "building": "EXT-03-H002",
+      "side": "S",
+      "center_m": [
+        -393,
+        -570.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H002-secondary",
+      "building": "EXT-03-H002",
+      "side": "N",
+      "center_m": [
+        -393,
+        -550.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H003-entry",
+      "building": "EXT-03-H003",
+      "side": "S",
+      "center_m": [
+        207,
+        -570.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H003-secondary",
+      "building": "EXT-03-H003",
+      "side": "N",
+      "center_m": [
+        207,
+        -550.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H004-entry",
+      "building": "EXT-03-H004",
+      "side": "S",
+      "center_m": [
+        507,
+        -150.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H004-secondary",
+      "building": "EXT-03-H004",
+      "side": "N",
+      "center_m": [
+        507,
+        -130.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H005-entry",
+      "building": "EXT-03-H005",
+      "side": "S",
+      "center_m": [
+        207,
+        270.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H005-secondary",
+      "building": "EXT-03-H005",
+      "side": "N",
+      "center_m": [
+        207,
+        290.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H006-entry",
+      "building": "EXT-03-H006",
+      "side": "S",
+      "center_m": [
+        -393,
+        270.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H006-secondary",
+      "building": "EXT-03-H006",
+      "side": "N",
+      "center_m": [
+        -393,
+        290.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H007-entry",
+      "building": "EXT-03-H007",
+      "side": "S",
+      "center_m": [
+        -623,
+        -150.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H007-secondary",
+      "building": "EXT-03-H007",
+      "side": "N",
+      "center_m": [
+        -623,
+        -130.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H008-entry",
+      "building": "EXT-03-H008",
+      "side": "S",
+      "center_m": [
+        -323,
+        -570.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H008-secondary",
+      "building": "EXT-03-H008",
+      "side": "N",
+      "center_m": [
+        -323,
+        -550.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H009-entry",
+      "building": "EXT-03-H009",
+      "side": "S",
+      "center_m": [
+        277,
+        -570.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H009-secondary",
+      "building": "EXT-03-H009",
+      "side": "N",
+      "center_m": [
+        277,
+        -550.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H010-entry",
+      "building": "EXT-03-H010",
+      "side": "S",
+      "center_m": [
+        577,
+        -150.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H010-secondary",
+      "building": "EXT-03-H010",
+      "side": "N",
+      "center_m": [
+        577,
+        -130.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H011-entry",
+      "building": "EXT-03-H011",
+      "side": "S",
+      "center_m": [
+        277,
+        270.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H011-secondary",
+      "building": "EXT-03-H011",
+      "side": "N",
+      "center_m": [
+        277,
+        290.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H012-entry",
+      "building": "EXT-03-H012",
+      "side": "S",
+      "center_m": [
+        -323,
+        270.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H012-secondary",
+      "building": "EXT-03-H012",
+      "side": "N",
+      "center_m": [
+        -323,
+        290.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H013-entry",
+      "building": "EXT-03-H013",
+      "side": "S",
+      "center_m": [
+        -553,
+        -150.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H013-secondary",
+      "building": "EXT-03-H013",
+      "side": "N",
+      "center_m": [
+        -553,
+        -130.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H014-entry",
+      "building": "EXT-03-H014",
+      "side": "S",
+      "center_m": [
+        -253,
+        -570.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H014-secondary",
+      "building": "EXT-03-H014",
+      "side": "N",
+      "center_m": [
+        -253,
+        -550.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H015-entry",
+      "building": "EXT-03-H015",
+      "side": "S",
+      "center_m": [
+        347,
+        -570.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H015-secondary",
+      "building": "EXT-03-H015",
+      "side": "N",
+      "center_m": [
+        347,
+        -550.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H016-entry",
+      "building": "EXT-03-H016",
+      "side": "S",
+      "center_m": [
+        647,
+        -150.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H016-secondary",
+      "building": "EXT-03-H016",
+      "side": "N",
+      "center_m": [
+        647,
+        -130.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H017-entry",
+      "building": "EXT-03-H017",
+      "side": "S",
+      "center_m": [
+        347,
+        270.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H017-secondary",
+      "building": "EXT-03-H017",
+      "side": "N",
+      "center_m": [
+        347,
+        290.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H018-entry",
+      "building": "EXT-03-H018",
+      "side": "S",
+      "center_m": [
+        -253,
+        270.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H018-secondary",
+      "building": "EXT-03-H018",
+      "side": "N",
+      "center_m": [
+        -253,
+        290.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H019-entry",
+      "building": "EXT-03-H019",
+      "side": "S",
+      "center_m": [
+        -483,
+        -150.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H019-secondary",
+      "building": "EXT-03-H019",
+      "side": "N",
+      "center_m": [
+        -483,
+        -130.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H020-entry",
+      "building": "EXT-03-H020",
+      "side": "S",
+      "center_m": [
+        -183,
+        -570.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H020-secondary",
+      "building": "EXT-03-H020",
+      "side": "N",
+      "center_m": [
+        -183,
+        -550.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H021-entry",
+      "building": "EXT-03-H021",
+      "side": "S",
+      "center_m": [
+        417,
+        -570.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H021-secondary",
+      "building": "EXT-03-H021",
+      "side": "N",
+      "center_m": [
+        417,
+        -550.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H022-entry",
+      "building": "EXT-03-H022",
+      "side": "S",
+      "center_m": [
+        717,
+        -150.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H022-secondary",
+      "building": "EXT-03-H022",
+      "side": "N",
+      "center_m": [
+        717,
+        -130.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H023-entry",
+      "building": "EXT-03-H023",
+      "side": "S",
+      "center_m": [
+        417,
+        270.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H023-secondary",
+      "building": "EXT-03-H023",
+      "side": "N",
+      "center_m": [
+        417,
+        290.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H024-entry",
+      "building": "EXT-03-H024",
+      "side": "S",
+      "center_m": [
+        -183,
+        270.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H024-secondary",
+      "building": "EXT-03-H024",
+      "side": "N",
+      "center_m": [
+        -183,
+        290.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H025-entry",
+      "building": "EXT-03-H025",
+      "side": "S",
+      "center_m": [
+        -693,
+        -80.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H025-secondary",
+      "building": "EXT-03-H025",
+      "side": "N",
+      "center_m": [
+        -693,
+        -60.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H026-entry",
+      "building": "EXT-03-H026",
+      "side": "S",
+      "center_m": [
+        -393,
+        -500.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H026-secondary",
+      "building": "EXT-03-H026",
+      "side": "N",
+      "center_m": [
+        -393,
+        -480.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H027-entry",
+      "building": "EXT-03-H027",
+      "side": "S",
+      "center_m": [
+        207,
+        -500.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H027-secondary",
+      "building": "EXT-03-H027",
+      "side": "N",
+      "center_m": [
+        207,
+        -480.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H028-entry",
+      "building": "EXT-03-H028",
+      "side": "S",
+      "center_m": [
+        507,
+        -80.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H028-secondary",
+      "building": "EXT-03-H028",
+      "side": "N",
+      "center_m": [
+        507,
+        -60.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H029-entry",
+      "building": "EXT-03-H029",
+      "side": "S",
+      "center_m": [
+        207,
+        340.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H029-secondary",
+      "building": "EXT-03-H029",
+      "side": "N",
+      "center_m": [
+        207,
+        360.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H030-entry",
+      "building": "EXT-03-H030",
+      "side": "S",
+      "center_m": [
+        -393,
+        340.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H030-secondary",
+      "building": "EXT-03-H030",
+      "side": "N",
+      "center_m": [
+        -393,
+        360.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H031-entry",
+      "building": "EXT-03-H031",
+      "side": "S",
+      "center_m": [
+        -623,
+        -80.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H031-secondary",
+      "building": "EXT-03-H031",
+      "side": "N",
+      "center_m": [
+        -623,
+        -60.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H032-entry",
+      "building": "EXT-03-H032",
+      "side": "S",
+      "center_m": [
+        -323,
+        -500.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H032-secondary",
+      "building": "EXT-03-H032",
+      "side": "N",
+      "center_m": [
+        -323,
+        -480.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H033-entry",
+      "building": "EXT-03-H033",
+      "side": "S",
+      "center_m": [
+        277,
+        -500.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H033-secondary",
+      "building": "EXT-03-H033",
+      "side": "N",
+      "center_m": [
+        277,
+        -480.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H034-entry",
+      "building": "EXT-03-H034",
+      "side": "S",
+      "center_m": [
+        577,
+        -80.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H034-secondary",
+      "building": "EXT-03-H034",
+      "side": "N",
+      "center_m": [
+        577,
+        -60.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H035-entry",
+      "building": "EXT-03-H035",
+      "side": "S",
+      "center_m": [
+        277,
+        340.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H035-secondary",
+      "building": "EXT-03-H035",
+      "side": "N",
+      "center_m": [
+        277,
+        360.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H036-entry",
+      "building": "EXT-03-H036",
+      "side": "S",
+      "center_m": [
+        -323,
+        340.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H036-secondary",
+      "building": "EXT-03-H036",
+      "side": "N",
+      "center_m": [
+        -323,
+        360.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H037-entry",
+      "building": "EXT-03-H037",
+      "side": "S",
+      "center_m": [
+        -553,
+        -80.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H037-secondary",
+      "building": "EXT-03-H037",
+      "side": "N",
+      "center_m": [
+        -553,
+        -60.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H038-entry",
+      "building": "EXT-03-H038",
+      "side": "S",
+      "center_m": [
+        -253,
+        -500.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H038-secondary",
+      "building": "EXT-03-H038",
+      "side": "N",
+      "center_m": [
+        -253,
+        -480.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H039-entry",
+      "building": "EXT-03-H039",
+      "side": "S",
+      "center_m": [
+        347,
+        -500.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H039-secondary",
+      "building": "EXT-03-H039",
+      "side": "N",
+      "center_m": [
+        347,
+        -480.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-H040-entry",
+      "building": "EXT-03-H040",
+      "side": "S",
+      "center_m": [
+        647,
+        -80.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-H040-secondary",
+      "building": "EXT-03-H040",
+      "side": "N",
+      "center_m": [
+        647,
+        -60.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-B01-entry",
+      "building": "EXT-03-B01",
+      "side": "S",
+      "center_m": [
+        -120,
+        -8.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-B01-secondary",
+      "building": "EXT-03-B01",
+      "side": "N",
+      "center_m": [
+        -120,
+        8.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-B02-entry",
+      "building": "EXT-03-B02",
+      "side": "S",
+      "center_m": [
+        0,
+        -10.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-B02-secondary",
+      "building": "EXT-03-B02",
+      "side": "N",
+      "center_m": [
+        0,
+        10.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-B03-entry",
+      "building": "EXT-03-B03",
+      "side": "S",
+      "center_m": [
+        120,
+        -9.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-B03-secondary",
+      "building": "EXT-03-B03",
+      "side": "N",
+      "center_m": [
+        120,
+        9.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-U01-entry",
+      "building": "EXT-03-U01",
+      "side": "S",
+      "center_m": [
+        -250,
+        92.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-U01-secondary",
+      "building": "EXT-03-U01",
+      "side": "N",
+      "center_m": [
+        -250,
+        108.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-U02-entry",
+      "building": "EXT-03-U02",
+      "side": "S",
+      "center_m": [
+        -150,
+        92.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-U02-secondary",
+      "building": "EXT-03-U02",
+      "side": "N",
+      "center_m": [
+        -150,
+        108.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-U03-entry",
+      "building": "EXT-03-U03",
+      "side": "S",
+      "center_m": [
+        -50,
+        91.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-U03-secondary",
+      "building": "EXT-03-U03",
+      "side": "N",
+      "center_m": [
+        -50,
+        109.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-U04-entry",
+      "building": "EXT-03-U04",
+      "side": "S",
+      "center_m": [
+        50,
+        90.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-U04-secondary",
+      "building": "EXT-03-U04",
+      "side": "N",
+      "center_m": [
+        50,
+        110.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-U05-entry",
+      "building": "EXT-03-U05",
+      "side": "S",
+      "center_m": [
+        150,
+        91.0,
+        0
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-03-U05-secondary",
+      "building": "EXT-03-U05",
+      "side": "N",
+      "center_m": [
+        150,
+        109.0,
+        0
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-03-U06-entry",
+      "building": "EXT-03-U06",
+      "side": "S",
+      "center_m": [
+        250,
+        88.0,
+        0
+      ],
+      "width_m": 4.8
+    },
+    {
+      "id": "EXT-03-U06-secondary",
+      "building": "EXT-03-U06",
+      "side": "N",
+      "center_m": [
+        250,
+        112.0,
+        0
+      ],
+      "width_m": 4.8
+    }
+  ],
+  "accord": {
+    "id": "EXT-03-B01",
+    "name": "Accord Convoy House",
+    "settlement": "EXT-03",
+    "module": "MOD-12",
+    "center_m": [
+      -120,
+      0,
+      0
+    ],
+    "rotation_deg": 0,
+    "width_m": 20,
+    "depth_m": 16,
+    "levels": 1,
+    "roof": "slate blue",
+    "materials": "plaster / timber",
+    "motif": "deep public arcade",
+    "role": "Accord Convoy House",
+    "state": "normal",
+    "rooms": [
+      {
+        "name": "Shelter west",
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "d": 10
+      },
+      {
+        "name": "Shelter east",
+        "x": 12,
+        "y": 0,
+        "w": 8,
+        "d": 10
+      },
+      {
+        "name": "Passage",
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "d": 16
+      },
+      {
+        "name": "Dry store",
+        "x": 0,
+        "y": 10,
+        "w": 8,
+        "d": 6
+      },
+      {
+        "name": "Guide/wash",
+        "x": 12,
+        "y": 10,
+        "w": 8,
+        "d": 6
+      }
+    ],
+    "entry": {
+      "side": "S",
+      "offset_m": 0,
+      "width_m": 2.4
+    },
+    "secondary_exit": {
+      "side": "N",
+      "offset_m": 0,
+      "width_m": 1.8
+    },
+    "wall_m": 0.25,
+    "floor_height_m": 3.2,
+    "notes": "24 temporary refuge places with supplies and local guidance. This is a finite overnight refuge, not a permanent population allocation.",
+    "special": "Use the room allocations shown; movable furnishings may vary without shifting walls, doors or stairs.",
+    "floors": [
+      {
+        "level": 0,
+        "z_m": 0.0,
+        "rooms": [
+          {
+            "name": "Shelter west",
+            "x": 0,
+            "y": 0,
+            "w": 8,
+            "d": 10
+          },
+          {
+            "name": "Shelter east",
+            "x": 12,
+            "y": 0,
+            "w": 8,
+            "d": 10
+          },
+          {
+            "name": "Passage",
+            "x": 8,
+            "y": 0,
+            "w": 4,
+            "d": 16
+          },
+          {
+            "name": "Dry store",
+            "x": 0,
+            "y": 10,
+            "w": 8,
+            "d": 6
+          },
+          {
+            "name": "Guide/wash",
+            "x": 12,
+            "y": 10,
+            "w": 8,
+            "d": 6
+          }
+        ],
+        "internal_doors": [
+          {
+            "rooms": [
+              "Passage",
+              "Shelter west"
+            ],
+            "orientation": "V",
+            "center_m": [
+              8,
+              5.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Passage",
+              "Shelter east"
+            ],
+            "orientation": "V",
+            "center_m": [
+              12,
+              5.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Dry store",
+              "Passage"
+            ],
+            "orientation": "V",
+            "center_m": [
+              8,
+              13.0
+            ],
+            "width_m": 1.2
+          },
+          {
+            "rooms": [
+              "Guide/wash",
+              "Passage"
+            ],
+            "orientation": "V",
+            "center_m": [
+              12,
+              13.0
+            ],
+            "width_m": 1.2
+          }
+        ],
+        "circulation_connected": true
+      }
+    ],
+    "front_elevation": {
+      "wall_height_m": 3.2,
+      "ridge_height_m": 7.863076581549986,
+      "window_bays": 4,
+      "entry_width_m": 2.4
+    }
+  },
+  "implementation": {
+    "surface": "Unmeasured civic/courtyard ground is a flat local-datum gameplay surface, not a recovered surveyed courtyard polygon. The six access polylines express district intent; they do not open solid building walls.",
+    "approaches": [
+      "west",
+      "east",
+      "south"
+    ],
+    "furnishings": "Movable furniture, task notices and station positions are game interpretation within unchanged measured rooms.",
+    "access": "Accord is an operating refuge. No staff-only stockroom rule is inferred. Other building interiors are not implemented; private Inn guest rooms remain outside this slice."
+  },
+  "module_exteriors": [
+    {
+      "id": "MOD-02",
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 9.600000000000001,
+        "ridge_height_m": 16.594614872324982,
+        "window_bays": 6,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "MOD-04",
+      "width_m": 30,
+      "depth_m": 18,
+      "levels": 1,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 3.2,
+        "ridge_height_m": 10.19461487232498,
+        "window_bays": 6,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "MOD-06",
+      "width_m": 24,
+      "depth_m": 20,
+      "levels": 2,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 6.4,
+        "ridge_height_m": 11.995691897859984,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "MOD-07",
+      "width_m": 20,
+      "depth_m": 16,
+      "levels": 1,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 3.2,
+        "ridge_height_m": 7.863076581549986,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "MOD-08",
+      "width_m": 22,
+      "depth_m": 16,
+      "levels": 1,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 3.2,
+        "ridge_height_m": 8.329384239704986,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "MOD-09",
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 1,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 3.2,
+        "ridge_height_m": 8.795691897859983,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "MOD-10",
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 2,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 6.4,
+        "ridge_height_m": 11.995691897859984,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "MOD-11",
+      "width_m": 36,
+      "depth_m": 24,
+      "levels": 1,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 6,
+        "ridge_height_m": 14.393537846789975,
+        "window_bays": 7,
+        "entry_width_m": 4.8
+      }
+    },
+    {
+      "id": "MOD-12",
+      "width_m": 20,
+      "depth_m": 16,
+      "levels": 1,
+      "floor_height_m": 3.2,
+      "wall_m": 0.25,
+      "roof": "Pitched timber/truss at 25 degrees unless a regional kit explicitly selects flat insulated or vaulted cover.",
+      "front_elevation": {
+        "wall_height_m": 3.2,
+        "ridge_height_m": 7.863076581549986,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    }
+  ]
+}

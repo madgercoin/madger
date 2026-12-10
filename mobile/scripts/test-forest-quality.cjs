@@ -105,7 +105,7 @@ test('cold restored run adapts before repeated safety pauses exhaust real Resume
    'return function(){'+source.slice(start,end)+'}')( {now:()=>now},{visibilityState:'visible'},{info:()=>{}},...Object.values(q));
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-restored-quality-'));
  try{
-   for(const name of ['companions','core'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+   for(const name of ['companions','core','transit-boards'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
    const G=require(path.join(dir,'core.js')),s=G.freshOvergrownExpedition(23,'cold-quality'),clock=G.createClock();
    Object.assign(s,{mode:'paused',distance:697.6,route:'crystal-vein',majorPath:'deep',subPath:'crystal-vein',forkStage:2});
    const course=G.buildOvergrownCourse(s.seed),renderer={run:s,renderedFrames:0,frameSamples:[],budget:{scenery:1,scale:1,fastFrames:0},quality:1,sceneryQuality:.7};
@@ -133,4 +133,73 @@ test('severe-pressure recovery requires consecutive real safety-level intervals'
  assert(hasSevereScenePressure([550,517]));
  assert.deepEqual(adaptSceneBudget({scenery:0,scale:1,fastFrames:0},[550,517]),
    {scenery:0,scale:.88,fastFrames:0});
+});
+
+test('high-definition buffer is bounded and earned only by a fast lobby',async()=>{
+ const {sceneBufferSize,updateDetailTier}=await quality;
+ let state={high:false,fast:0,slow:0};
+ for(let i=0;i<240;i++)state=updateDetailTier(state,16,'running',true,1,2);
+ assert.equal(state.high,false);
+ for(let i=0;i<180;i++)state=updateDetailTier(state,16,'ready',true,1,2);
+ assert.equal(state.high,true);
+ const base=sceneBufferSize(430,920,3,1),hi=sceneBufferSize(430,920,3,1,true);
+ assert(hi.width*hi.height>base.width*base.height);assert(hi.width*hi.height<1604000);
+ state=updateDetailTier(state,55,'running',true,1,2);state=updateDetailTier(state,55,'running',true,1,2);assert.equal(state.high,false);
+});
+
+test('mobile raster rescue requires sustained pressure after the ordinary floor',async()=>{
+ const {adaptMobileSceneBudget,MIN_MOBILE_PRESSURE_SCALE,sceneBufferSize}=await quality;
+ let s={scenery:1,scale:1,fastFrames:0};
+ // Exact successive quality changes recorded by the native Android runner.
+ for(const group of [[687,175,27],[196,102,172],[237,154,129],[111,164,114]])s=adaptMobileSceneBudget(s,group);
+ assert.equal(s.scenery,0);assert.equal(s.scale,.72);assert.equal(s.pressureScale,1);
+ s=adaptMobileSceneBudget(s,[110,164,114]);assert.equal(s.pressureScale,1);
+ s=adaptMobileSceneBudget(s,[16,450,17]);assert.equal(s.pressureScale,1);
+ s=adaptMobileSceneBudget(s,[111,164,114]);assert.equal(s.pressureScale,1);
+ s=adaptMobileSceneBudget(s,[111,164,114]);assert.equal(s.pressureScale,.84);
+ for(let i=0;i<12;i++)s=adaptMobileSceneBudget(s,[111,164,114]);
+ assert.equal(s.pressureScale,MIN_MOBILE_PRESSURE_SCALE);assert.equal(s.scale,.72);
+ const normal=sceneBufferSize(430,920,3,.72),rescue=sceneBufferSize(430,920,3,.72,false,s.pressureScale);
+ assert(rescue.width*rescue.height<normal.width*normal.height*.54);
+ assert(Math.abs(rescue.width/rescue.height-430/920)<.01);
+ assert.deepEqual(sceneBufferSize(430,920,3,.72,false,NaN),normal);
+});
+
+test('rescue pixel scale recovers slowly before ordinary scenery or pixel promotion',async()=>{
+ const {adaptMobileSceneBudget}=await quality;
+ let s={scenery:0,scale:.72,fastFrames:0,pressureScale:.72,pressureFast:0,pressureGroups:0};
+ for(let i=0;i<49;i++)s=adaptMobileSceneBudget(s,[16,17,18]);
+ assert.equal(s.pressureScale,.72);
+ s=adaptMobileSceneBudget(s,[16,17,18]);assert.equal(s.pressureScale,.76);
+ assert.equal(s.scale,.72);assert.equal(s.scenery,0);
+ for(let i=0;i<300;i++)s=adaptMobileSceneBudget(s,[16,17,18]);
+ assert.equal(s.pressureScale,1);assert.equal(s.scale,.72);
+ for(let i=0;i<50;i++)s=adaptMobileSceneBudget(s,[16,17,18]);
+ assert.equal(s.scale,.76);assert.equal(s.scenery,0);
+});
+
+test('cold renderer restores bounded measured mobile graphics limits, not gameplay or counters',async()=>{
+ const {readMobileSceneBudget,rememberMobileSceneBudget,adaptMobileSceneBudget}=await quality;
+ let raw=null;
+ const store={getItem:()=>raw,setItem:(_,value)=>{raw=value;}};
+ const now=123456789;
+ const measured={scenery:0,scale:.72,pressureScale:.72,fastFrames:91,pressureFast:100,pressureGroups:1,runId:'never persist'};
+ rememberMobileSceneBudget(store,measured,now);
+ let restored=readMobileSceneBudget(store,now+1000);
+ assert.deepEqual(restored,{scenery:0,scale:.72,pressureScale:.72,fastFrames:0,pressureFast:0,pressureGroups:0});
+ assert(!raw.includes('runId'));assert(!raw.includes('pressureFast'));
+ for(let i=0;i<49;i++)restored=adaptMobileSceneBudget(restored,[16,17,18]);
+ assert.equal(restored.pressureScale,.72);
+ restored=adaptMobileSceneBudget(restored,[16,17,18]);assert.equal(restored.pressureScale,.76);
+ assert.equal(readMobileSceneBudget(store,now+86400001),null);
+ assert.equal(readMobileSceneBudget(store,now-1),null);
+});
+test('graphics cache rejects malformed or out-of-range data and storage failures',async()=>{
+ const {readMobileSceneBudget,rememberMobileSceneBudget}=await quality;
+ const now=10000,base={scenery:0,scale:.72,pressureScale:.72,at:now};
+ for(const value of [null,'{',JSON.stringify({...base,scale:.1}),JSON.stringify({...base,scenery:4}),JSON.stringify({...base,pressureScale:1.2}),JSON.stringify({...base,scenery:1}),JSON.stringify({...base,at:'10000'}),'x'.repeat(513)])
+   assert.equal(readMobileSceneBudget({getItem:()=>value},now),null);
+ const denied={getItem(){throw Error('denied');},setItem(){throw Error('denied');}};
+ assert.equal(readMobileSceneBudget(denied,now),null);
+ assert.doesNotThrow(()=>rememberMobileSceneBudget(denied,base,now));
 });

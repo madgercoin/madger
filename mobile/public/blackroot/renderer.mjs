@@ -6,12 +6,13 @@ import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { legacyCharacters } from './characters.mjs?v=chambers-20261019-2';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
-import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure } from './quality.mjs';
+import { adaptSceneBudget, sceneBufferSize, isActiveSceneTimingSample, hasSevereScenePressure, updateDetailTier, adaptMobileSceneBudget, readMobileSceneBudget, rememberMobileSceneBudget } from './quality.mjs';
 import { terrainBiome, terrainProfile, sceneryProfile, atmosphereProfile, foliageSway, visibleRoads, nearestRoad, roadSurfaceHeight } from './terrain.mjs';
 import { MadgerHero } from './madger-hero.mjs';
 import { CavernVault } from './cavern-vault.mjs';
 import { RuinLandmarks } from './ruin-landmarks.mjs';
 import { LivingBackdrop, canopyFade, canopyWind } from './living-backdrop.mjs';
+import { CausewayEnvironment, causewayFloor } from './causeway-environment.mjs';
 
 const ASSETS = '/blackroot/assets/';
 async function loadForestPack(){
@@ -48,11 +49,17 @@ function matrix(x=0,y=0,z=0,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0) {
 /** Cluster dense scans at centimetre-scale in their normalized local space.
  * Retain authored UVs and normal maps; avoid drawing 100k triangles per stump.
  */
-function clusterScan(source,cell) {
+function clusterScan(source,cell,preserveSeams=false) {
   const positions=source.attributes.position,normals=source.attributes.normal,uvs=source.attributes.uv;
   const cells=new Map(),remap=[],p=[],n=[],uv=[];
   for(let i=0;i<positions.count;i++){
-    const key=[positions.getX(i),positions.getY(i),positions.getZ(i)].map(v=>Math.round(v/cell)).join(',');
+    let key=[positions.getX(i),positions.getY(i),positions.getZ(i)].map(v=>Math.round(v/cell)).join(',');
+    // Adaptive solid-scan LOD must not weld opposing surfaces or UV islands.
+    if(preserveSeams)key+=':'+[
+      normals.getX(i),normals.getY(i),normals.getZ(i)
+    ].map(v=>Math.round(v*2)).join(',')+':'+[
+      uvs?.getX(i)||0,uvs?.getY(i)||0
+    ].map(v=>Math.round(v*6)).join(',');
     if(!cells.has(key)){cells.set(key,p.length/3);p.push(positions.getX(i),positions.getY(i),positions.getZ(i));n.push(normals.getX(i),normals.getY(i),normals.getZ(i));uv.push(uvs?.getX(i)||0,uvs?.getY(i)||0);}
     remap[i]=cells.get(key);
   }
@@ -60,8 +67,26 @@ function clusterScan(source,cell) {
   for(let i=0;i<count;i+=3){const a=remap[index?index.getX(i):i],b=remap[index?index.getX(i+1):i+1],c=remap[index?index.getX(i+2):i+2];if(a!==b&&a!==c&&b!==c)indices.push(a,b,c);}
   const result=new T.BufferGeometry();result.setAttribute('position',new T.Float32BufferAttribute(p,3));result.setAttribute('normal',new T.Float32BufferAttribute(n,3));result.setAttribute('uv',new T.Float32BufferAttribute(uv,2));result.setIndex(indices);source.dispose();return result;
 }
+// Preserve the original mesh and its material. Only opaque, static scanned
+// solids are eligible; foliage cards, character rigs and authored landmarks
+// retain their exact geometry. Build both buffers before the player can run.
+function compactSolidScan(id,geometry,material){
+  if(!['root_cluster_01','rock_face_02','rock_moss_set_01','dead_tree_trunk','island_tree_02'].includes(id)
+    ||Array.isArray(material)||material.transparent||material.alphaTest>0
+    ||geometry.groups.length||geometry.drawRange.start!==0||geometry.drawRange.count!==Infinity
+    ||Object.keys(geometry.attributes).some(key=>!['position','normal','uv'].includes(key))
+    ||!geometry.attributes.normal||!geometry.attributes.uv
+    ||Object.keys(geometry.morphAttributes).length)return null;
+  const triangleCount=g=>(g.index?.count??g.attributes.position.count)/3;
+  const original=triangleCount(geometry);
+  if(original<6000)return null;
+  const compact=clusterScan(geometry.clone(),id==='root_cluster_01'?.065:id==='island_tree_02'?.12:.085,true);
+  const reduced=triangleCount(compact);
+  if(reduced<original*.15||reduced>original*.8){compact.dispose();return null;}
+  return compact;
+}
 let bridge;
-class ForestRenderer {
+export class ForestRenderer {
   constructor(gl) {
     this.gl=gl;this.authoredWorld=true; this.scene=new T.Scene(); this.scene.background=new T.Color('#7b9387');
     this.scene.fog=new T.FogExp2('#7b9387',.017);
@@ -85,12 +110,20 @@ class ForestRenderer {
     this.scene.add(this.sun,this.sun.target);
     this.fill=new T.PointLight('#ffb257',13,15,2);this.fill.position.set(0,3,1);this.scene.add(this.fill);
     this.batches=new Map();this.geometries=new Map();this.materials=new Map();this.scanBatches=[];
+    this.scanFrustum=new T.Frustum();this.scanViewProjection=new T.Matrix4();
+    this.scanInstanceMatrix=new T.Matrix4();this.scanWorldSphere=new T.Sphere();
     this.travel={value:0};this.temp=new T.Matrix4();this.tint=new T.Color();this.stats={};
     this.run=null;this.dead=false;this.textures=[];this.quality=1;this.budget={scenery:this.mobileViewport?1:2,scale:1,fastFrames:0};this.sceneryQuality=this.mobileViewport?.7:1;
+    if(this.mobileViewport){
+      try{
+        const remembered=readMobileSceneBudget(window.localStorage);
+        if(remembered){this.budget=remembered;this.quality=remembered.scale;this.sceneryQuality=[.44,.70,1][remembered.scenery];}
+      }catch{/* Rendering is independent of storage availability. */}
+    }
     // Mobile viewport retains native-resolution UI and near-native 3D detail.
     // Avoid late shader recompiles from realtime shadow restoration on phones.
     this.maxSceneScale=1;
-    this.frameSamples=[];this.stableFrames=0;this.renderedFrames=0;
+    this.frameSamples=[];this.stableFrames=0;this.renderedFrames=0;this.detailTier={high:false,fast:0,slow:0};this.lookState=null;this.lightState=null;
     // Narrow/mobile screens keep PBR directional, IBL, normal and roughness
     // lighting but never switch on an extra dynamic-shadow shader mid-run.
     // Turning shadows on after a few fast seconds caused 905ms route-entry
@@ -111,13 +144,13 @@ class ForestRenderer {
     const materialSet=async (folder,name,scale)=> {
       const files=['diff','nor_gl','rough'];
       const textures=await Promise.all(files.map(key=>loader.loadAsync(ASSETS+folder+'/'+name+'_'+key+'_1k.jpg')));
-      textures.forEach((t,i)=>{t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=Math.min(this.mobileViewport?6:8,this.gpu.capabilities.getMaxAnisotropy());if(i===0)t.colorSpace=T.SRGBColorSpace;this.textures.push(t);});
+      textures.forEach((t,i)=>{t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=Math.min(this.mobileViewport?6:(i===2?8:16),this.gpu.capabilities.getMaxAnisotropy());if(i===0)t.colorSpace=T.SRGBColorSpace;this.textures.push(t);});
       return {map:textures[0],normalMap:textures[1],roughnessMap:textures[2],normalScale:new T.Vector2(scale,scale)};
     };
     [this.ground,this.stone,this.bark]=await Promise.all([
-      materialSet('forest_ground_04','forest_ground_04',.7),
-      materialSet('aerial_grass_rock','aerial_grass_rock',.8),
-      materialSet('bark_brown_02','bark_brown_02',.65),
+      materialSet('forest_ground_04','forest_ground_04',.87),
+      materialSet('aerial_grass_rock','aerial_grass_rock',.96),
+      materialSet('bark_brown_02','bark_brown_02',.80),
     ]);
     const hdr=await new RGBELoader(manager).loadAsync(ASSETS+'sunrise.hdr');
     const pmrem=new T.PMREMGenerator(this.gpu);this.environment=pmrem.fromEquirectangular(hdr);
@@ -173,13 +206,20 @@ class ForestRenderer {
         for(const geometry of combined){
           const mesh=new T.InstancedMesh(geometry,material,['fern_02','grass_medium_02'].includes(id)?96:32);mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
           mesh.castShadow=id==='island_tree_02'&&!foliageCutout;mesh.receiveShadow=true;mesh.frustumCulled=false;mesh.count=0;
-          this.scene.add(mesh);this.scanBatches.push({id,mesh,sourceMeshCount:combined.length===1?geometries.length:1});
+          geometry.computeBoundingSphere();
+          this.scene.add(mesh);this.scanBatches.push({id,mesh,fullGeometry:geometry,
+            compactGeometry:compactSolidScan(id,geometry,material),
+            sourceMeshCount:combined.length===1?geometries.length:1});
         }
       }
     }
     // Project unchanged, approved MADGER facial pixels onto the 3D head.
     // The original mascot image is included in the same prepacked asset request.
     this.buildLandscape();
+    this.causeway=new CausewayEnvironment(this.scene,this.stone,this.bark,bridge.causewaySurfaceRects);
+    // Compile river, pavement and destination materials during loading, before
+    // a timed journey can encounter their first shader/texture upload.
+    this.causeway.update({distance:1000,time:0},[],1);this.causeway.root.visible=true;
     // Gameplay masonry uses a *different* triplanar stone shader from terrain
     // and the architectural meshes. Prepare the real instanced stone variants
     // before players branch into Ruined Watchridge, not on its first running
@@ -214,10 +254,22 @@ class ForestRenderer {
       // Warm the PBR shader, colour/normal/roughness samplers, and VAOs during
       // the loading phase; wait for completion *before* enabling gameplay.
       this.gpu.render(this.scene,this.camera);
+      // Pre-upload the compact VAOs too, rather than compiling/uploading them
+      // during a live frame on an already overloaded GPU.
+      const compactBatches=this.scanBatches.filter(batch=>batch.compactGeometry);
+      if(compactBatches.length){
+        try{
+          for(const batch of compactBatches)batch.mesh.geometry=batch.compactGeometry;
+          this.gpu.render(this.scene,this.camera);
+        }finally{
+          for(const batch of compactBatches)batch.mesh.geometry=batch.fullGeometry;
+        }
+      }
       this.gl.finish?.();
     }
     catch(error) { console.warn('MADGER_CAVERN_PREWARM_FAILED',String(error)); }
     finally {
+      this.causeway.root.visible=false;
       vault.visible=wasVisible;
       for(const {mesh,visible,count} of oldFormationStates){mesh.visible=visible;mesh.count=count;}
       for(const batch of this.batches.values()){batch.mesh.count=0;batch.count=0;}
@@ -361,6 +413,24 @@ class ForestRenderer {
     for(let i=0,j=0;i<raw.length;i+=6,j+=3){p.array[j]=raw[i];p.array[j+1]=raw[i+1];p.array[j+2]=raw[i+2];n.array[j]=raw[i+3];n.array[j+1]=raw[i+4];n.array[j+2]=raw[i+5];}p.needsUpdate=n.needsUpdate=true;}
   scans(travel) {
     const s=this.run;if(!s)return;
+    if(this.causeway)this.causeway.root.visible=Boolean(s.transitBoard);
+    if(s.transitBoard){
+      if(!this.causeway)throw Error('The causeway environment is not ready.');
+      // Keep the old forest and its twelve fork surfaces intact but hidden on
+      // this independently versioned, main-only regional transit challenge.
+      this.terrain.visible=false;this.trees.count=0;this.shafts.count=0;
+      for(const {mesh} of this.scanBatches)mesh.count=0;
+      this.cavernVault.update(s,travel,road,curve);this.ruins.update(s,travel,road,curve,()=>0,s.time||0,this.sceneryQuality);
+      this.backdrop.update({biome:'ruins',travel,time:s.time||0,quality:this.sceneryQuality,chamber:false,centre:d=>curve(d)-curve(travel),banks:()=>[-8,8]});
+      this.backdrop.hills.count=0;this.backdrop.stats.landforms=0;
+      this.causeway.update(s,this.course||[],this.sceneryQuality);
+      this.scene.fog.color.set('#b6cdd0');this.scene.background.set('#b6cdd0');this.scene.fog.density=.0085;
+      this.hemi.intensity=2.15;this.sun.intensity=3.0;this.scene.environmentIntensity=.42;this.gpu.toneMappingExposure=1.12;
+      this.sun.position.set(-14,22,12);this.sun.target.position.set(0,0,-18);this.fill.position.set(0,3,-3);this.fill.color.set('#f0c98c');this.fill.intensity=8;
+      Object.assign(this.stats,{biome:'river',route:s.route,terrainMaterial:'causeway-stone',terrainProfileLoaded:false,sceneryProfileLoaded:false,atmosphereProfileLoaded:false,groundedSceneryInstances:0,transitBoard:{...s.transitBoard},causeway:this.causeway.stats});
+      return;
+    }
+    this.stats.transitBoard=null;this.stats.causeway=null;
     const biome=terrainBiome(this.worldPresets,s.route);
     let anchored=0;
     const roadRows=new Map();
@@ -411,6 +481,20 @@ class ForestRenderer {
     this.gpu.toneMappingExposure=atmosphere.exposure;
     this.stats.atmosphereProfileLoaded=Boolean(this.worldPresets?.atmosphereProfiles?.[s.route]);
     const start=Math.floor(travel/12)*12;
+    // Bank routing and bounded authoring profiles are identical for every
+    // scan material in this frame. Reuse only until the next draw; never
+    // carry a route selection, world preset or wind state across frames.
+    const bankRows=new Map(),bankProfiles=new Map();
+    const describeBank=bank=>{
+      let profile=bankProfiles.get(bank.route);
+      if(!profile){profile={scenery:sceneryProfile(this.worldPresets,bank.route),biome:terrainBiome(this.worldPresets,bank.route)};bankProfiles.set(bank.route,profile);}
+      return {bank,...profile};
+    };
+    const bankAt=(d,side)=>{
+      let row=bankRows.get(d);
+      if(!row){const roads=roadsAt(d);row=[describeBank(roads[0]),describeBank(roads[roads.length-1])];bankRows.set(d,row);}
+      return row[side<0?0:1];
+    };
     // A scanned asset's material meshes share placement. Reuse only within
     // this frame, so route, wind, terrain and quality changes remain immediate.
     const placements=new Map();
@@ -430,9 +514,7 @@ class ForestRenderer {
         if(z>24)continue;
         // A bank belongs to an absolute course segment, never the current
         // selection. Crossing a fork cannot relocate or recolor its trees.
-        const roads=roadsAt(d),bank=side<0?roads[0]:roads[roads.length-1];
-        const scenery=sceneryProfile(this.worldPresets,bank.route);
-        const bankBiome=terrainBiome(this.worldPresets,bank.route);
+        const {bank,scenery,biome:bankBiome}=bankAt(d,side);
         const underground=bankBiome==='cavern',ruins=bankBiome==='ruins';
         const bankCentre=bank.centre,r=hash(n*19+side+scenery.seed*7);
         // Keep alternate trails unobscured. Scans belong to a bank, never the
@@ -470,7 +552,14 @@ class ForestRenderer {
           const forestTree=!ruins&&!underground&&side===chosenSide
             &&(n%2===0||n%5===0)&&(this.sceneryQuality>=.58||ahead<=48);
           if(underground||(!nearRuin&&!forestTree))continue;
-          const envelope=canopyFade(ahead);
+          // The shipped scanned canopy has 68k triangles per tree before
+          // compaction. Native QA still stalled at the raster rescue floor.
+          // Fade only distant decorative forest trees under mobile pressure;
+          // leave the near canopy, ruin landmarks and background hills intact.
+          const pressure=this.budget.pressureScale??1;
+          const far=pressure<1?36+12*(pressure-.72)/.28:96;
+          const relief=pressure<1?Math.max(0,Math.min(1,(far-ahead)/12)):1;
+          const envelope=canopyFade(ahead)*relief*relief*(3-2*relief);
           if(!ruins&&envelope<.03)continue;
           const spread=6.6+r*1.9,scale=(6.5+r*2.2)*scenery.treeScale
             *(ruins?1:envelope);
@@ -582,26 +671,54 @@ class ForestRenderer {
       this.frameSamples.push(elapsed);
       if(this.frameSamples.length>=3||hasSevereScenePressure(this.frameSamples)){
         const previous=this.budget;
-        this.budget=adaptSceneBudget(previous,this.frameSamples);
+        this.budget=this.mobileViewport?adaptMobileSceneBudget(previous,this.frameSamples):adaptSceneBudget(previous,this.frameSamples);
         this.quality=this.budget.scale;
         this.sceneryQuality=[.44,.70,1][this.budget.scenery];
-        if(previous.scale!==this.quality||previous.scenery!==this.budget.scenery){
+        if(previous.scale!==this.quality||previous.scenery!==this.budget.scenery||(previous.pressureScale??1)!==(this.budget.pressureScale??1)){
           // Shadow shader defines remain fixed after loading. Distant scene
           // density is the first lever; resolution is only the last lever.
+          if(this.mobileViewport&&typeof window!=='undefined'){
+            try{rememberMobileSceneBudget(window.localStorage,this.budget);}catch{/* Storage may be unavailable. */}
+          }
           console.info('MADGER_FOREST_QUALITY',JSON.stringify({
-            resolutionScale:this.quality,sceneryBudget:this.budget.scenery,
+            resolutionScale:this.quality*(this.budget.pressureScale??1),baseResolutionScale:this.quality,pressureScale:this.budget.pressureScale??1,sceneryBudget:this.budget.scenery,
             recentFrameMs:this.frameSamples.map(v=>Math.round(v))
           }));
         }
         this.frameSamples=hasSevereScenePressure(this.frameSamples)?this.frameSamples.slice(-1):[];
       }
     }
+    this.detailTier=updateDetailTier(this.detailTier,elapsed,this.previousFrameMode,visible,this.quality,this.budget.scenery);
     this.previousFrame=now;this.previousFrameMode=this.run?.mode;this.renderedFrames++;
     // UI remains at native resolution; lower only the 3D buffer on slow devices.
-    const buffer=sceneBufferSize(this.gl.canvas.clientWidth||this.gl.drawingBufferWidth,this.gl.canvas.clientHeight||this.gl.drawingBufferHeight,typeof window!=='undefined'?window.devicePixelRatio:1,this.quality);const w=buffer.width,h=buffer.height;
+    const buffer=sceneBufferSize(this.gl.canvas.clientWidth||this.gl.drawingBufferWidth,this.gl.canvas.clientHeight||this.gl.drawingBufferHeight,typeof window!=='undefined'?window.devicePixelRatio:1,this.quality,this.detailTier.high,this.budget.pressureScale??1);const w=buffer.width,h=buffer.height;
     if(this.width!==w||this.height!==h){this.width=w;this.height=h;this.gpu.setSize(w,h,false);this.camera.aspect=w/h;this.camera.fov=T.MathUtils.radToDeg(2*Math.atan(Math.max(Math.tan(33*Math.PI/180),Math.tan(17*Math.PI/180)/(w/h))));this.camera.updateProjectionMatrix();}
-    this.travel.value=travel;this.camera.position.fromArray(eye);this.camera.lookAt(new T.Vector3().fromArray(target));
-    const sceneryStart=performance.now();this.scans(travel);
+    this.travel.value=travel;this.camera.position.fromArray(eye);
+    // Look down the physically selected road, with a bounded, damped aim.
+    const run=this.run,active=run&&['running','countdown'].includes(run.mode),dt=Math.min(.08,Math.max(0,elapsed/1000));
+    const desired=[target[0]+(active?T.MathUtils.clamp((road(run,travel+14)-road(run,travel))*.55,-5,5):0),target[1],target[2]];
+    if(!active||!this.lookState||this.lookState.id!==run.id)this.lookState={id:run?.id,value:desired};
+    else{const a=1-Math.exp(-dt*5);this.lookState.value.forEach((v,i)=>this.lookState.value[i]=v+(desired[i]-v)*a);}
+    this.camera.lookAt(new T.Vector3().fromArray(this.lookState.value));
+    // The lowest existing scenery tier reached the pixel floor while still
+    // drawing over half a million triangles on Android. Reduce solid scan
+    // vertex cost without changing placement, PBR materials or game timing.
+    let compactScans=0;
+    for(const batch of this.scanBatches){
+      if(!batch.compactGeometry)continue;
+      const geometry=this.budget.scenery===0?batch.compactGeometry:batch.fullGeometry;
+      if(batch.mesh.geometry!==geometry)batch.mesh.geometry=geometry;
+      if(geometry===batch.compactGeometry)compactScans++;
+    }
+    this.stats.compactScanBatches=compactScans;
+    const sceneryStart=performance.now();this.scans(travel);this.cullOffscreenScans();
+    // Blend light and fog as the terrain changes, without extra render passes.
+    const lights=[this.hemi.intensity,this.sun.intensity,this.fill.intensity,this.scene.environmentIntensity,this.scene.fog.density,this.gpu.toneMappingExposure];
+    if(!active||!this.lightState||this.lightState.id!==run.id)this.lightState={id:run?.id,values:lights,fog:this.scene.fog.color.clone(),fill:this.fill.color.clone()};
+    else{const a=1-Math.exp(-dt*2.8);this.lightState.values.forEach((v,i)=>this.lightState.values[i]=v+(lights[i]-v)*a);this.lightState.fog.lerp(this.scene.fog.color,a);this.lightState.fill.lerp(this.fill.color,a);}
+    [this.hemi.intensity,this.sun.intensity,this.fill.intensity,this.scene.environmentIntensity,this.scene.fog.density,this.gpu.toneMappingExposure]=this.lightState.values;
+    this.scene.fog.color.copy(this.lightState.fog);this.scene.background.copy(this.lightState.fog);this.fill.color.copy(this.lightState.fill);
+    this.stats.highDetail=this.detailTier.high;
     this.stats.scanCpuMs=Math.round((performance.now()-sceneryStart)*10)/10;
     for(const {mesh,count} of this.batches.values()){
       mesh.count=count;
@@ -611,12 +728,12 @@ class ForestRenderer {
     }
     const submitStart=performance.now();this.gpu.render(this.scene,this.camera);
     this.stats.webglSubmitMs=Math.round((performance.now()-submitStart)*10)/10;
-    this.stats.resolutionScale=this.quality;this.stats.dynamicShadows=this.sun.castShadow;this.stats.drawCalls=this.gpu.info.render.calls;this.stats.triangles=this.gpu.info.render.triangles;
+    this.stats.resolutionScale=this.quality*(this.budget.pressureScale??1);this.stats.baseResolutionScale=this.quality;this.stats.pressureScale=this.budget.pressureScale??1;this.stats.dynamicShadows=this.sun.castShadow;this.stats.drawCalls=this.gpu.info.render.calls;this.stats.triangles=this.gpu.info.render.triangles;
     const instancesFor=id=>Math.max(0,...this.scanBatches.filter(b=>b.id===id).map(b=>b.mesh.count));
     this.stats.photoscannedTrees=instancesFor('island_tree_02');
     this.stats.photoscannedRoots=instancesFor('root_cluster_01');
     this.stats.photoscannedGrasses=instancesFor('grass_medium_02');
-    this.stats.terrainVertices=this.terrain.geometry.attributes.position.count;
+    this.stats.terrainVertices=this.run?.transitBoard?this.causeway.roadGeometry.drawRange.count:this.terrain.geometry.attributes.position.count;
     this.stats.cavernVaultTriangles=this.cavernVault.mesh.visible?this.cavernVault.triangles:0;
     this.stats.cavernFormationInstances=this.cavernVault.mesh.visible?this.cavernVault.formations.stoneCount:0;
     this.stats.cavernMineralInstances=this.cavernVault.mesh.visible?this.cavernVault.formations.quartzCount:0;
@@ -630,10 +747,38 @@ class ForestRenderer {
     this.stats.backgroundLandforms=this.backdrop.stats.landforms;
     this.stats.animatedSky=this.backdrop.stats.skyAnimated;
     this.stats.skyVisible=this.backdrop.stats.skyVisible;
-    if(typeof window!=='undefined')window.madgerForestDiagnostics={photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.quality,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.terrainBiome,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
+    if(typeof window!=='undefined')window.madgerForestDiagnostics={transitBoard:this.stats.transitBoard,causeway:this.stats.causeway,compactScanBatches:this.stats.compactScanBatches,culledScanInstances:this.stats.culledScanInstances,culledScanTriangles:this.stats.culledScanTriangles,photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.stats.resolutionScale,baseResolutionScale:this.quality,pressureScale:this.stats.pressureScale,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.stats.terrainMaterial,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
     if(!this.logged){this.logged=true;console.info('MADGER_FOREST_RENDER',JSON.stringify(this.stats));}
   }
-  dispose(){if(this.dead)return;this.dead=true;this.cavernVault?.dispose();this.ruins?.dispose();this.backdrop?.dispose();for(const b of this.batches.values())b.mesh.dispose();for(const {mesh} of this.scanBatches){mesh.geometry.dispose();for(const value of Object.values(mesh.material))if(value?.isTexture)value.dispose();mesh.material.dispose();mesh.dispose();}for(const object of [this.terrain,this.trees,this.shafts]){object?.geometry.dispose();object?.material.dispose();}for(const g of this.geometries.values())g.dispose();for(const m of this.materials.values())m.dispose();for(const t of this.textures)t.dispose();for(const url of this.assetUrls?.values()||[])URL.revokeObjectURL(url);this.environment?.dispose();this.gpu.dispose();}
+  cullOffscreenScans(){
+    // Instanced scans disable whole-mesh frustum culling. Cull each invisible
+    // instance at every quality tier, before an overloaded device has to adapt.
+    // Full-resolution bounds cover both LODs; the world-space margin preserves
+    // edge silhouettes, and shadow casters remain even outside the camera.
+    let culled=0,triangles=0;
+    this.camera.updateMatrixWorld();
+    this.scanViewProjection.multiplyMatrices(this.camera.projectionMatrix,this.camera.matrixWorldInverse);
+    this.scanFrustum.setFromProjectionMatrix(this.scanViewProjection);
+    for(const {mesh,fullGeometry} of this.scanBatches){
+      if((this.sun.castShadow&&mesh.castShadow)||!mesh.count||!fullGeometry.boundingSphere)continue;
+      const previous=mesh.count;let kept=0;
+      for(let i=0;i<previous;i++){
+        mesh.getMatrixAt(i,this.scanInstanceMatrix);
+        this.scanWorldSphere.copy(fullGeometry.boundingSphere).applyMatrix4(this.scanInstanceMatrix);
+        this.scanWorldSphere.radius+=.35;
+        if(!this.scanFrustum.intersectsSphere(this.scanWorldSphere))continue;
+        if(kept!==i)mesh.setMatrixAt(kept,this.scanInstanceMatrix);
+        kept++;
+      }
+      if(kept===previous)continue;
+      const removed=previous-kept;culled+=removed;
+      triangles+=removed*(mesh.geometry.index?.count??mesh.geometry.attributes.position.count)/3;
+      mesh.count=kept;mesh.instanceMatrix.clearUpdateRanges();
+      if(kept){mesh.instanceMatrix.addUpdateRange(0,kept*16);mesh.instanceMatrix.needsUpdate=true;}
+    }
+    this.stats.culledScanInstances=culled;this.stats.culledScanTriangles=triangles;
+  }
+  dispose(){if(this.dead)return;this.dead=true;this.causeway?.dispose();this.cavernVault?.dispose();this.ruins?.dispose();this.backdrop?.dispose();for(const b of this.batches.values())b.mesh.dispose();for(const {mesh,fullGeometry,compactGeometry} of this.scanBatches){fullGeometry.dispose();compactGeometry?.dispose();for(const value of Object.values(mesh.material))if(value?.isTexture)value.dispose();mesh.material.dispose();mesh.dispose();}for(const object of [this.terrain,this.trees,this.shafts]){object?.geometry.dispose();object?.material.dispose();}for(const g of this.geometries.values())g.dispose();for(const m of this.materials.values())m.dispose();for(const t of this.textures)t.dispose();for(const url of this.assetUrls?.values()||[])URL.revokeObjectURL(url);this.environment?.dispose();this.gpu.dispose();}
 }
 bridge=legacyCharacters(ForestRenderer);
 window.madgerOvergrownScene=async gl=> {
@@ -642,7 +787,7 @@ window.madgerOvergrownScene=async gl=> {
   // The original renderer had only primitive spheres for the playable badger.
   // Replace ONLY the visible Overgrown hero, not deterministic movement,
   // companion logic, saved records, UI controls or legacy fallback gameplay.
-  const hero=new MadgerHero(scene.renderer.scene,road,null,(s,d)=>bridge.pathHeight(s.route,d));
+  const hero=new MadgerHero(scene.renderer.scene,road,null,(s,d)=>s.transitBoard?causewayFloor(d)+.33:bridge.pathHeight(s.route,d));
   const previousMadger=scene.madger.bind(scene);
   scene.madger=(s,time,calm)=>{
     if(s?.board!=='overgrown')return previousMadger(s,time,calm);

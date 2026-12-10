@@ -5,18 +5,26 @@ import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { expeditionStorage, installNativeGameStorage, nativeGameHost } from '@/game/expedition/native-host';
-import { renderObservationInterval, renderSnapshot, type RenderedSnapshot } from '@/game/expedition/render-observation';
+import { pausedCausewayDrawDue, renderObservationInterval, renderSnapshot, type RenderedSnapshot } from '@/game/expedition/render-observation';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Asset } from 'expo-asset';
 import { nativeTextureSource } from '@/game/expedition/native-asset';
-import { activateHero, advance, availableForks, begin, buildCourse, buildOvergrownCourse, burst, chooseFork, chooseUpgrade, environmentZone, resolveChamber, CHAMBERS, createClock, MAJOR_FORKS, SUB_FORKS, freshOvergrownExpedition, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, jump, nearbyHint, pause, resume, burrow, steer, TRACK_LENGTH, ZONES, type Expedition, type GameEvent, type Route, type Upgrade } from '@/game/expedition/core';
-import { createExpeditionStore, upgradeCost, type ExpeditionProfile, type MetaUpgrade } from '@/game/expedition/profile';
+import { activateHero, advance, availableForks, begin, buildOvergrownCourse, burst, chooseFork, chooseUpgrade, environmentZone, resolveChamber, CHAMBERS, createClock, MAJOR_FORKS, SUB_FORKS, freshOvergrownExpedition, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, jump, nearbyHint, pause, resume, burrow, steer, TRACK_LENGTH, ZONES, type Expedition, type GameEvent, type Route, type Upgrade } from '@/game/expedition/core';
+import { createExpeditionStore, upgradeCost, freshWorld, PLACES, travelSeed, routeById, destination, riverMapDeparture, normalizeHub, normalizeLatchford, normalizeReedbank, normalizeMillmere, millmereEligible, type ExpeditionProfile, type MetaUpgrade, type RouteId } from '@/game/expedition/profile';
+import { buildExpeditionCourse, transitBoardForJourney } from '@/game/expedition/transit-boards';
 import { ExpeditionScene } from '@/game/expedition/scene';
 import { createWebExpeditionScene } from '@/game/expedition/web-renderer';
 import type { GL } from '@/game/expedition/gl';
 import { createExpeditionAudio, type ExpeditionAudio } from '@/game/expedition/audio';
 import { COMPANION_IDS, COMPANIONS } from '@/game/expedition/companions';
+import { WorldMap } from '@/game/expedition/world-map';
+import { BurrowHub } from '@/game/expedition/burrow-hub';
+import { LatchfordSettlement } from '@/game/expedition/latchford-settlement';
+import { ReedbankKitchen } from '@/game/expedition/reedbank-kitchen';
+import { MillmereRecords } from '@/game/expedition/millmere-records';
+import { RiverVoyage } from '@/game/expedition/river-voyage';
+import type { RiverJourney } from '@/game/expedition/river-journey';
 const WEB_GL_PROPS=Platform.OS==='web'?{webglContextAttributes:{alpha:false,antialias:false,depth:true,stencil:false,preserveDrawingBuffer:false,powerPreference:'high-performance' as const}}:{};
 const THEME={gold:'#FFD078',cream:'#F9EED6',ink:'#071813',muted:'#B8CEC1',mint:'#8AE5C7',red:'#FFAC92'};
 type Icon=React.ComponentProps<typeof MaterialCommunityIcons>['name'];
@@ -42,7 +50,7 @@ function Button({label,icon,onPress,disabled=false,secondary=false,small=false}:
  return <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityState={{disabled}} disabled={disabled} onPress={onPress} style={({pressed})=>[styles.button,secondary&&styles.secondary,small&&styles.smallButton,disabled&&styles.disabled,pressed&&styles.buttonPressed]}>
   <LinearGradient pointerEvents="none" colors={secondary?['#487E69','#1C513F','#103528']:['#FFF0B1','#FFCD65','#D99630']} start={{x:0,y:0}} end={{x:1,y:1}} style={[StyleSheet.absoluteFill,styles.buttonFace]}/>
   {icon?<RaisedGlyph name={icon} size={small?18:22} color={secondary?'#F8F0D5':THEME.ink} depth={secondary?'#071A13':'#B17A35'}/>:null}
-  <Text style={[styles.buttonText,secondary&&styles.secondaryText,small&&styles.smallButtonText,styles.embossedText]}>{label}</Text>
+  <Text selectable={false} style={[styles.buttonText,secondary&&styles.secondaryText,small&&styles.smallButtonText,styles.embossedText]}>{label}</Text>
  </Pressable>;
 }
 function IconButton({name,label,onPress,selected=false}:{name:Icon;label:string;onPress:()=>void;selected?:boolean}){
@@ -57,16 +65,26 @@ export default function ExpeditionScreen(){
  const router=useRouter(),insets=useSafeAreaInsets();
  const [store]=useState(()=>createExpeditionStore(expeditionStorage));
  const saved=useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
- const runRef=useRef<Expedition>(freshOvergrownExpedition(4242,'lobby'));
- const courseRef=useRef(buildOvergrownCourse(4242)),clockRef=useRef(createClock()),sceneRef=useRef<ExpeditionScene|null>(null),audioRef=useRef<ExpeditionAudio|null>(null);
+ // Initialize synchronously before any callback can observe these refs;
+ // HUD rerenders must not reconstruct and discard the 614-item lobby course.
+ const runRef=useRef<Expedition>(null!);
+ const courseRef=useRef<ReturnType<typeof buildOvergrownCourse>>(null!),clockRef=useRef<ReturnType<typeof createClock>>(null!);
+ if(runRef.current===null)runRef.current=freshOvergrownExpedition(4242,'lobby');
+ if(courseRef.current===null)courseRef.current=buildOvergrownCourse(4242);
+ if(clockRef.current===null)clockRef.current=createClock();
+ const sceneRef=useRef<ExpeditionScene|null>(null),audioRef=useRef<ExpeditionAudio|null>(null);
+ const contextGeneration=useRef(0);
  const booted=useRef(false),mounted=useRef(true),foreground=useRef(AppState.currentState==='active'),focused=useRef(true);
  const preferences=useRef({sound:true,calm:false,music:true});
  const visualTime=useRef(0),lastFrame=useRef<number|null>(null),raf=useRef<number|null>(null),lastSnapshot=useRef(0),lastSave=useRef(0),lastFinish=useRef(-10000),finishedBanked=useRef('');
- const needsDraw=useRef(true),lastDrawn=useRef<{id:string;mode:Expedition['mode']|null;calm:boolean}>({id:'',mode:null,calm:false});
+ const needsDraw=useRef(true),lastDrawn=useRef<{id:string;mode:Expedition['mode']|null;calm:boolean;at:number}>({id:'',mode:null,calm:false,at:0});
  const lastDrawMs=useRef(0),rendererEvidence=useRef('');
- const renderedSnapshot=useRef<RenderedSnapshot|null>(null),lastObservation=useRef(0),lastObservedAction=useRef('');
+ const renderedSnapshot=useRef<RenderedSnapshot|null>(null),renderedFrames=useRef(0),lastObservation=useRef(0),lastObservedAction=useRef('');
  const [ui,setUi]=useState(()=>snapshotRun(runRef.current));
  const [ready3d,setReady3d]=useState(false),[renderError,setRenderError]=useState<string|null>(null),[contextKey,setContextKey]=useState(0),[journal,setJournal]=useState(false),[crew,setCrew]=useState(false),[shop,setShop]=useState(false);
+ const [worldMap,setWorldMap]=useState<false|'atlas'|'gate'>(false),[hubOpen,setHubOpen]=useState(false),[latchfordOpen,setLatchfordOpen]=useState(false),[reedbankOpen,setReedbankOpen]=useState(false),[millmereOpen,setMillmereOpen]=useState(false);
+ const [riverScreen,setRiverScreen]=useState<RiverJourney|null>(null);
+ const riverActive=riverScreen??saved.profile.riverJourney;
  const [uiHint,setUiHint]=useState('');
  const [banner,setBanner]=useState<{text:string;kind:GameEvent['kind'];at:number}|null>(null);
  const bannerTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -90,11 +108,11 @@ export default function ExpeditionScreen(){
   if(action==='left')steer(s,-1);if(action==='right')steer(s,1);if(action==='jump')jump(s,events);if(action==='burrow')burrow(s,events);if(action==='burst')burst(s,events);
   onEvents(events);publish();
  },[onEvents,publish,stopAndSave]);
- useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;if(raf.current!==null)cancelAnimationFrame(raf.current);if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store]);
+ useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;contextGeneration.current++;if(raf.current!==null)cancelAnimationFrame(raf.current);if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store]);
  useEffect(()=>{
   preferences.current={sound:saved.profile.settings.sound,calm:saved.profile.settings.calm,music:saved.profile.settings.music};
   audioRef.current?.settings(preferences.current.sound,preferences.current.music);
-  if(saved.ready&&!booted.current){booted.current=true;const checkpoint=saved.profile.checkpoint;if(checkpoint){runRef.current=JSON.parse(JSON.stringify(checkpoint)) as Expedition;courseRef.current=checkpoint.board==='overgrown'?buildOvergrownCourse(checkpoint.seed,checkpoint.courseRevision??1):buildCourse(checkpoint.seed);sceneRef.current?.setCourse(courseRef.current);publish();}}
+  if(saved.ready&&!booted.current){booted.current=true;const checkpoint=saved.profile.checkpoint;if(checkpoint){runRef.current=JSON.parse(JSON.stringify(checkpoint)) as Expedition;courseRef.current=buildExpeditionCourse(checkpoint);sceneRef.current?.setCourse(courseRef.current);publish();}}
  },[saved.ready,saved.profile.settings,saved.profile.checkpoint,publish]);
  useFocusEffect(useCallback(()=>{focused.current=true;lastFrame.current=null;needsDraw.current=true;return()=>{focused.current=false;stopAndSave();};},[stopAndSave]));
  useEffect(()=>{
@@ -106,11 +124,32 @@ export default function ExpeditionScreen(){
  },[stopAndSave]);
  useEffect(()=>{
   if(Platform.OS!=='web'||typeof window==='undefined')return;
-  const onKey=(event:KeyboardEvent)=>{const target=event.target as HTMLElement|null;if(target&&(['INPUT','TEXTAREA'].includes(target.tagName)||(event.key===' '&&target.closest('button,[role=button]'))))return;if(['ready','upgrade','fork','chamber','won','lost'].includes(runRef.current.mode))return;const map:Record<string,Command>={ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right',ArrowUp:'jump',w:'jump',' ':'jump',ArrowDown:'burrow',s:'burrow',b:'burst',p:'pause',Escape:'pause'};const a=map[event.key];if(!a||event.repeat)return;event.preventDefault();command(a);};
+  const onKey=(event:KeyboardEvent)=>{if(riverActive||millmereOpen)return;const target=event.target as HTMLElement|null;if(target&&(['INPUT','TEXTAREA'].includes(target.tagName)||(event.key===' '&&target.closest('button,[role=button]'))))return;if(['ready','upgrade','fork','chamber','won','lost'].includes(runRef.current.mode))return;const map:Record<string,Command>={ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right',ArrowUp:'jump',w:'jump',' ':'jump',ArrowDown:'burrow',s:'burrow',b:'burst',p:'pause',Escape:'pause'};const a=map[event.key];if(!a||event.repeat)return;event.preventDefault();command(a);};
   window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
- },[command]);
+ },[command,riverActive,millmereOpen]);
  const commandRef=useRef(command);useEffect(()=>{commandRef.current=command;},[command]);
- const [pan]=useState(()=>PanResponder.create({onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>12||Math.abs(g.dy)>12,onPanResponderRelease:(_,g)=>{const dx=g.dx,dy=g.dy;if(Math.max(Math.abs(dx),Math.abs(dy))<24)return;if(Math.abs(dx)>Math.abs(dy))commandRef.current(dx<0?'left':'right');else commandRef.current(dy<0?'jump':'burrow');}}));
+ // Horizontal drags steer as the finger moves; the fixed-step simulation still
+ // owns lateral acceleration and collision. Release never duplicates a move.
+ const [pan]=useState(()=>{let steps=0,steered=false,axis:''|'x'|'y'='';
+  return PanResponder.create({
+   onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>12||Math.abs(g.dy)>12,
+   onPanResponderGrant:()=>{steps=0;steered=false;axis='';},
+   onPanResponderMove:(_,g)=>{
+    if(!axis&&Math.max(Math.abs(g.dx),Math.abs(g.dy))>18)axis=Math.abs(g.dx)>Math.abs(g.dy)?'x':'y';
+    if(axis!=='x')return;
+    const target=Math.max(-2,Math.min(2,Math.trunc(g.dx/36)));
+    while(steps!==target){const dir=target>steps?1:-1;commandRef.current(dir>0?'right':'left');steps+=dir;steered=true;}
+   },
+   onPanResponderRelease:(_,g)=>{
+    if(Math.max(Math.abs(g.dx),Math.abs(g.dy))>=24){
+     if(axis==='y'||(!axis&&Math.abs(g.dy)>Math.abs(g.dx)))commandRef.current(g.dy<0?'jump':'burrow');
+     else if(!steered)commandRef.current(g.dx<0?'left':'right');
+    }
+    steps=0;steered=false;axis='';
+   },
+   onPanResponderTerminate:()=>{steps=0;steered=false;axis='';},
+  });
+ });
 
  const frame=useCallback(function tick(timestamp:number){
   if(!mounted.current||!sceneRef.current)return;
@@ -137,43 +176,157 @@ export default function ExpeditionScreen(){
    if(s.mode==='paused'&&was!=='paused'){audioRef.current?.active(false);checkpoint();}
    if(((s.mode==='running'||s.mode==='countdown')&&timestamp-lastSnapshot.current>80)||was!==s.mode){lastSnapshot.current=timestamp;publish();}
    // A paused run has no changing geometry. Redraw once for state, settings,
-   // layout, or lifecycle changes instead of continually rebuilding the scene.
+   // layout, or lifecycle changes. WAY02 additionally refreshes the actual frozen viewport at a bounded cadence.
    const calm=preferences.current.calm,previous=lastDrawn.current;
-   if((s.mode!=='paused'&&s.mode!=='upgrade'&&s.mode!=='fork'&&s.mode!=='chamber')||needsDraw.current||previous.id!==s.id||previous.mode!==s.mode||previous.calm!==calm){
-    try{const started=performance.now();sceneRef.current.draw(s,visualTime.current,calm);renderedSnapshot.current={at:Date.now(),...renderSnapshot(s,nearbyHint(s,courseRef.current))};lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm};const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch(error){console.error('MADGER_RENDER_FRAME_ERROR',error);stopAndSave();setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);return;}
+   if((s.mode!=='paused'&&s.mode!=='upgrade'&&s.mode!=='fork'&&s.mode!=='chamber')||needsDraw.current||previous.id!==s.id||previous.mode!==s.mode||previous.calm!==calm||pausedCausewayDrawDue(s,previous.at,performance.now())){
+    try{const started=performance.now();sceneRef.current.draw(s,visualTime.current,calm);const completedAt=performance.now();renderedSnapshot.current={at:Date.now(),...renderSnapshot(s,nearbyHint(s,courseRef.current))};
+     // Observe this completed draw, never a future simulation state. The
+     // detached snapshot has no input, save setter or concealed course data.
+     if(typeof window!=='undefined')(window as Window&{madgerRenderedExpedition?:RenderedSnapshot&{frameAt:number;renderedFrames:number;contextGeneration:number}}).madgerRenderedExpedition={...renderedSnapshot.current,frameAt:completedAt,renderedFrames:++renderedFrames.current,contextGeneration:contextGeneration.current};
+     lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm,at:completedAt};const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch(error){console.error('MADGER_RENDER_FRAME_ERROR',error);stopAndSave();setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);return;}
    }
    // Observe submitted pixels without querying the expensive WebView accessibility
    // tree. The separate current/rendered snapshots expose stale or mismatched
    // scenes; live acceptance still requires fresh actual draw and pixel evidence.
-   // Paused geometry is intentionally reused, with a fresh read-only heartbeat.
+   // Frozen geometry is reused between actual draws; a heartbeat never claims to be a draw.
    if(nativeGameHost()&&renderedSnapshot.current){const current=renderSnapshot(s,nearbyHint(s,courseRef.current)),key=current.runId+':'+current.mode+':'+current.lane+':'+current.action;
     if(timestamp-lastObservation.current>=renderObservationInterval(s)||key!==lastObservedAction.current){lastObservation.current=timestamp;lastObservedAction.current=key;console.info('MADGER_OFFLINE_FRAME',JSON.stringify({observedAt:Date.now(),rendered:renderedSnapshot.current,current}));}
    }
   }
   raf.current=requestAnimationFrame(tick);
  },[checkpoint,onEvents,publish,stopAndSave,store]);
- const contextLost=useCallback(()=>{stopAndSave();setReady3d(false);setRenderError('The graphics context was interrupted. Your run is paused.');},[stopAndSave]);
+ const contextLost=useCallback(()=>{contextGeneration.current++;if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;stopAndSave();setReady3d(false);setRenderError('The graphics context was interrupted. Your run is paused.');},[stopAndSave]);
+ // A retired canvas can finish loading after Retry, context loss or hub
+ // travel. Only the latest live request owns the scene and animation loop.
  const context=useCallback(async (gl:ExpoWebGLRenderingContext)=>{
-  if(!mounted.current)return;try{if(raf.current!==null)cancelAnimationFrame(raf.current);sceneRef.current?.dispose();const scene=Platform.OS==='web'?await createWebExpeditionScene(gl as unknown as GL):new ExpeditionScene(gl as unknown as GL);if(Platform.OS!=='web'){const portrait=await nativeTextureSource(Asset.fromModule(require('../../assets/images/madger-mascot-native.png')));scene.renderer.setMadgerPortrait(portrait);const atlas=await nativeTextureSource(Asset.fromModule(require('../../assets/expedition-world/forest-atlas.png')));const surfaces=await Promise.all([
-    require('../../assets/expedition-world/forest_ground_04.jpg'),require('../../assets/expedition-world/bark_brown_02.jpg'),require('../../assets/expedition-world/aerial_grass_rock.jpg'),
-   ].map(module=>nativeTextureSource(Asset.fromModule(module))));scene.renderer.setWorldAssets(require('../../assets/expedition-world/meshes.json'),atlas,surfaces);}if(!mounted.current){scene.dispose();return;}scene.setCourse(courseRef.current);sceneRef.current=scene;scene.draw(runRef.current,visualTime.current,preferences.current.calm);if(nativeGameHost()&&(window.madgerActiveRenderer!=='pbr'||(scene.stats as Record<string,unknown>).madgerRig!=='authored-3d'))throw new Error('The authored 3D world is unavailable. No simplified scene will be substituted.');setRenderError(null);setReady3d(true);lastFrame.current=null;raf.current=requestAnimationFrame(frame);}catch(error){console.error('MADGER_RENDER_START_ERROR',error);setRenderError(error instanceof Error?error.message:'3D graphics could not start.');setReady3d(false);}
+  if(!mounted.current)return;
+  const generation=++contextGeneration.current;
+  const current=()=>mounted.current&&contextGeneration.current===generation;
+  let scene:ExpeditionScene|null=null;
+  try{
+   if(raf.current!==null)cancelAnimationFrame(raf.current);
+   raf.current=null;setReady3d(false);
+   const previous=sceneRef.current;sceneRef.current=null;previous?.dispose();
+   scene=Platform.OS==='web'?await createWebExpeditionScene(gl as unknown as GL):new ExpeditionScene(gl as unknown as GL);
+   if(!current())return;
+   if(Platform.OS!=='web'){
+    const portrait=await nativeTextureSource(Asset.fromModule(require('../../assets/images/madger-mascot-native.png')));
+    if(!current())return;
+    scene.renderer.setMadgerPortrait(portrait);
+    const atlas=await nativeTextureSource(Asset.fromModule(require('../../assets/expedition-world/forest-atlas.png')));
+    const surfaces=await Promise.all([
+     require('../../assets/expedition-world/forest_ground_04.jpg'),require('../../assets/expedition-world/bark_brown_02.jpg'),require('../../assets/expedition-world/aerial_grass_rock.jpg'),
+    ].map(module=>nativeTextureSource(Asset.fromModule(module))));
+    if(!current())return;
+    scene.renderer.setWorldAssets(require('../../assets/expedition-world/meshes.json'),atlas,surfaces);
+   }
+   if(!current())return;
+   scene.setCourse(courseRef.current);
+   scene.draw(runRef.current,visualTime.current,preferences.current.calm);
+   if(nativeGameHost()&&(window.madgerActiveRenderer!=='pbr'||(scene.stats as Record<string,unknown>).madgerRig!=='authored-3d'))throw new Error('The authored 3D world is unavailable. No simplified scene will be substituted.');
+   // Clear evidence belonging to the retired renderer before publishing a new frame.
+   renderedSnapshot.current=null;rendererEvidence.current='';lastObservedAction.current='';lastObservation.current=0;
+   needsDraw.current=true;lastFrame.current=null;
+   sceneRef.current=scene;scene=null;
+   setRenderError(null);setReady3d(true);raf.current=requestAnimationFrame(frame);
+  }catch(error){
+   if(current()){console.error('MADGER_RENDER_START_ERROR',error);setRenderError(error instanceof Error?error.message:'3D graphics could not start.');setReady3d(false);}
+  }finally{
+   // Failed or superseded loads never retain a second WebGL scene.
+   scene?.dispose();
+  }
  },[frame]);
- useEffect(()=>{if(ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey]);
- const start=()=>{
-  if(!saved.ready||saved.error||saved.saving||!ready3d)return;
-  const seed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,id=`expedition-${Date.now()}-${seed}`;
-  runRef.current=freshOvergrownExpedition(seed,id,saved.profile.heroShards,saved.profile.upgrades,saved.profile.heroUnlocks);courseRef.current=buildOvergrownCourse(seed);sceneRef.current?.setCourse(courseRef.current);clockRef.current=createClock();lastFrame.current=null;lastSave.current=0;finishedBanked.current='';setBanner(null);setJournal(false);setCrew(false);setShop(false);audioRef.current?.reset();begin(runRef.current);audioRef.current?.active(true,environmentZone(runRef.current));publish();checkpoint();
+ useEffect(()=>{if(riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,riverActive]);
+ // Only one heavy 3D scene is alive. Android uses this bundled web
+ // screen inside its offline native host, not a remote page.
+ const closeWorldMap=useCallback(()=>{store.cancelGateDeparture();setWorldMap(false);},[store]);
+ const enterHub=useCallback(()=>{
+  const snapshot=store.getSnapshot(),s=runRef.current,at=snapshot.profile.world?.at??'burrow';
+  if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||at!=='burrow'||(s.mode!=='ready'&&!s.finished))return;
+  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(true);
+ },[ready3d,store,closeWorldMap]);
+ const leaveHub=useCallback((mode:'close'|'map'|'shop'='close')=>{
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setHubOpen(false);
+  if(mode==='map')setWorldMap('gate');else closeWorldMap();if(mode==='shop')setShop(true);
+ },[closeWorldMap]);
+ const enterLatchford=useCallback(()=>{
+  const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
+  if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||world?.at!=='latchford'||world.journey||(s.mode!=='ready'&&!s.finished))return;
+  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setLatchfordOpen(true);
+ },[ready3d,store,closeWorldMap]);
+ const leaveLatchford=useCallback((mode:'close'|'map'='close')=>{
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setLatchfordOpen(false);
+  closeWorldMap();if(mode==='map')setWorldMap('atlas');
+ },[closeWorldMap]);
+ const enterReedbank=useCallback(()=>{
+  const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
+  if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||world?.at!=='reedbank'||world.journey||(s.mode!=='ready'&&!s.finished))return;
+  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setReedbankOpen(true);
+ },[ready3d,store,closeWorldMap]);
+ const leaveReedbank=useCallback((mode:'close'|'map'='close')=>{
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setReedbankOpen(false);
+  closeWorldMap();if(mode==='map')setWorldMap('atlas');
+ },[closeWorldMap]);
+ const enterMillmere=useCallback(()=>{
+  const snapshot=store.getSnapshot(),s=runRef.current;
+  if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||!millmereEligible(snapshot.profile)||(s.mode!=='ready'&&!s.finished))return;
+  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setMillmereOpen(true);
+ },[ready3d,store,closeWorldMap]);
+ const leaveMillmere=useCallback((mode:'close'|'map'='close')=>{
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setMillmereOpen(false);
+  closeWorldMap();if(mode==='map')setWorldMap('atlas');
+ },[closeWorldMap]);
+ const startRun=(routeId?:RouteId)=>{
+  if(riverActive||!saved.ready||saved.error||saved.saving||!ready3d)return;
+  if(routeId&&(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate')return;
+  const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
+  if(routeId==='WAY-03'){
+   const current=store.getSnapshot(),s=runRef.current;
+   if(Platform.OS!=='web'||!worldMap||!current.profile.world||!riverMapDeparture(current.profile.world)||
+      (s.mode!=='ready'&&!s.finished)||!store.departRiver(id,seed))return;
+   return; // The pending river envelope owns the viewport, not a road runner.
+  }
+  const next=freshOvergrownExpedition(seed,id,saved.profile.heroShards,saved.profile.upgrades,saved.profile.heroUnlocks);
+  if(routeId){const route=routeById(routeId),from=saved.profile.world?.at??'burrow',to=route?destination(from,route):null;const board=to?transitBoardForJourney(routeId,from,to):undefined;if(board)next.transitBoard=board;}
+  begin(next);
+  if(routeId&&!store.depart(next,routeId))return;
+  runRef.current=next;courseRef.current=buildExpeditionCourse(next);sceneRef.current?.setCourse(courseRef.current);clockRef.current=createClock();lastFrame.current=null;lastSave.current=0;finishedBanked.current='';setBanner(null);setJournal(false);setCrew(false);setShop(false);closeWorldMap();audioRef.current?.reset();audioRef.current?.active(true,environmentZone(runRef.current));publish();if(!routeId)checkpoint();
  };
+ const start=()=>startRun();
  const continueRun=()=>{if(!ready3d||!saved.ready||saved.error)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
- const exit=useCallback(async()=>{await stopAndSave();await store.flush();if(store.getSnapshot().error)return;const host=nativeGameHost();if(host)host.postMessage(JSON.stringify({type:'exit'}));else router.replace('/legacy');},[stopAndSave,router,store]);
+ // A restored voyage owns the viewport before any hub or road UI. Retain
+ // its screen until terminal storage has been confirmed, even when the
+ // store has already cleared the in-memory intent.
+ useEffect(()=>{
+  if(!saved.profile.riverJourney||riverScreen)return;
+  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);setRenderError(null);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(false);setLatchfordOpen(false);setReedbankOpen(false);setMillmereOpen(false);
+  setRiverScreen(saved.profile.riverJourney);
+ },[saved.profile.riverJourney,riverScreen,closeWorldMap]);
+ const leaveRiver=useCallback(()=>{
+  // A previous road victory must not reappear as the result of a river voyage.
+  runRef.current=freshOvergrownExpedition(4242,'lobby');courseRef.current=buildOvergrownCourse(4242);
+  clockRef.current=createClock();lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
+  setBanner(null);publish();setRiverScreen(null);setWorldMap('atlas');
+ },[publish]);
+ const exit=useCallback(async()=>{await stopAndSave();await store.flush();if(store.getSnapshot().error)return false;const host=nativeGameHost();if(host)host.postMessage(JSON.stringify({type:'exit'}));else router.replace('/legacy');return true;},[stopAndSave,router,store]);
  useEffect(()=>{
   if(!nativeGameHost())return;
   const lifecycle=(event:Event)=>{const active=(event as CustomEvent<{active:boolean}>).detail.active;foreground.current=active;lastFrame.current=null;needsDraw.current=true;if(!active)stopAndSave();};
-  const back=()=>{if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return;}if(journal){setJournal(false);return;}if(crew){setCrew(false);return;}if(shop){setShop(false);return;}exit();};
+  const back=()=>{if(riverActive||millmereOpen)return;if(hubOpen){leaveHub();return;}if(latchfordOpen){leaveLatchford();return;}if(reedbankOpen){leaveReedbank();return;}if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return;}if(worldMap){closeWorldMap();return;}if(journal){setJournal(false);return;}if(crew){setCrew(false);return;}if(shop){setShop(false);return;}exit();};
   window.addEventListener('madger-native-lifecycle',lifecycle);window.addEventListener('madger-native-back',back);
   if(window.__madgerNativeActive===false){foreground.current=false;stopAndSave();}
   return()=>{window.removeEventListener('madger-native-lifecycle',lifecycle);window.removeEventListener('madger-native-back',back);};
- },[stopAndSave,journal,crew,shop,exit]);
+ },[stopAndSave,journal,crew,shop,worldMap,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,leaveHub,leaveLatchford,leaveReedbank,exit,closeWorldMap,riverActive]);
  const upgrade=(choice:Upgrade)=>{const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();};
  const fork=(choice:Route)=>{const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();}};
  const claimChamber=(choice:'fragment'|'supplies')=>{const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;onEvents(events);checkpoint();publish();}};
@@ -183,14 +336,19 @@ export default function ExpeditionScreen(){
  const phase=ui.mode,active=['running','countdown'].includes(phase),finished=ui.finished,readyToPlay=saved.ready&&!saved.error&&!saved.saving&&ready3d;
  const hint=active?uiHint:'';
  const compactHud=phase==='running'||phase==='countdown';
- const retryRender=()=>{stopAndSave();if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
+ const retryRender=()=>{contextGeneration.current++;stopAndSave();if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
+ if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} calm={saved.profile.settings.calm} saveError={saved.error} onExit={exit} onSettled={leaveRiver}/>;
+ if(hubOpen)return <BurrowHub progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveHubPosition(p);}} onInteract={store.interactHub} onExit={leaveHub}/>;
+ if(latchfordOpen)return <LatchfordSettlement progress={normalizeLatchford(saved.profile.world?.settlements?.latchford)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveLatchfordPosition(p);}} onInteract={store.interactLatchford} onExit={leaveLatchford} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
+ if(millmereOpen)return <MillmereRecords store={store} progress={normalizeMillmere(saved.profile.world?.settlements?.millmere)} calm={saved.profile.settings.calm} onExit={leaveMillmere} saveError={saved.error}/>;
+ if(reedbankOpen)return <ReedbankKitchen progress={normalizeReedbank(saved.profile.world?.settlements?.reedbank)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveReedbankPosition(p);}} onInteract={store.interactReedbank} onExit={leaveReedbank} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
  return <View style={styles.root}>
   <GLView key={contextKey} style={StyleSheet.absoluteFill} onContextCreate={context} onLayout={()=>{needsDraw.current=true;}} msaaSamples={0} {...WEB_GL_PROPS} {...(Platform.OS==='web'?{onContextLost:contextLost}:{})}/>
   <View style={StyleSheet.absoluteFill} {...pan.panHandlers} accessible={false}/>
   <LinearGradient pointerEvents="none" colors={['#061710E6','#06171000']} style={[styles.topShade,{height:insets.top+210}]}/>
   <View pointerEvents="box-none" style={[styles.hud,{top:Math.max(12,insets.top+6)}]}>
-   <View style={styles.topRow}><View style={{flex:1}}><Text style={styles.brand}>MADGER / EXPEDITION</Text><Text style={[styles.zone,compactHud&&{display:'none'}]}>{ui.board==='overgrown'?'THE OVERGROWN BURROW':ZONES[ui.zone].name}</Text></View><IconButton name={active?'pause':phase==='paused'?'play':'home-outline'} label={active?'Pause expedition':phase==='paused'?'Resume expedition':'Classic games'} onPress={()=>active||phase==='paused'?command('pause'):exit()}/></View>
-   {phase!=='ready'?<><View style={styles.scoreRow}><View><Text accessibilityLabel={`Current expedition score ${ui.score}`} style={[styles.score,compactHud&&{fontSize:25}]}>{ui.score.toLocaleString()}</Text><Text accessibilityLabel={`Expedition distance ${Math.floor(ui.distance)} meters; lane ${ui.lane}; ${ui.y>.1?'jumping':ui.slide>0?'burrowing':'running'}; route ${ui.route}`} style={styles.mini}>{Math.floor(ui.distance)} / {TRACK_LENGTH} m {ui.board==='overgrown'?' · '+(ui.subPath??ui.majorPath??'OVERGROWN'):(ui.route!=='main'?' · SECRET ROUTE':'')}</Text></View><View style={styles.health}><View style={styles.hearts}>{[0,1,2].map(i=><MaterialCommunityIcons key={i} name={i<ui.hp?'heart':'heart-outline'} color={i<ui.hp?THEME.red:'#76958A'} size={23}/>)}</View><Text style={styles.mini}>{ui.lives?`${ui.lives} EXTRA ${ui.lives===1?'LIFE':'LIVES'}`:compactHud?'':'NO LIFE RESERVE'}</Text></View></View><View style={styles.progress}><View style={[styles.progressFill,{width:`${Math.min(100,ui.distance/TRACK_LENGTH*100)}%`}]}/></View><View style={styles.powers}>{ui.shields>0?<Text style={styles.power}>SHIELD ×{ui.shields}</Text>:null}{ui.magnet>0?<Text style={styles.power}>MAGNET {Math.ceil(ui.magnet)}s</Text>:null}{ui.keys>0?<Text style={styles.power}>VAULT KEY</Text>:null}{ui.combo>=8?<Text style={styles.power}>×{1+Math.min(4,Math.floor(ui.combo/8))} COMBO</Text>:null}</View><View style={[styles.companionDock,ui.board==='overgrown'&&{display:'none'}]}>{COMPANION_IDS.map(id=>{const c=ui.companions[id],meta=COMPANIONS[id],present=c.timeLeft>0;return <View key={id} accessible accessibilityRole="text" accessibilityLabel={meta.name+', '+meta.role+', '+(present?Math.ceil(c.timeLeft)+' seconds remaining'+(id==='gorilla'?', '+c.charges+' guard saves':''):'find this companion on the course')} style={[styles.companionCard,present&&{borderColor:meta.color}]}><Text numberOfLines={1} style={[styles.companionName,{color:present?meta.color:THEME.muted}]}>{meta.name}</Text><Text style={styles.companionDetail}>{present?(id==='gorilla'?c.charges+' SAVES · ':'')+Math.ceil(c.timeLeft)+'s':meta.role}</Text><View style={styles.companionMeter}><View style={{height:2,width:(Math.min(100,c.timeLeft/meta.duration*100)+'%') as `${number}%`,backgroundColor:meta.color}}/></View></View>;})}</View></>:null}
+   <View style={styles.topRow}><View style={{flex:1}}><Text style={styles.brand}>{ui.transitBoard?'MADGER / WAY-02 HIGH ROUTE':'MADGER / EXPEDITION'}</Text>{saved.profile.world?.journey?<Text style={styles.mini}>{PLACES[saved.profile.world.journey.from].name} → {PLACES[saved.profile.world.journey.to].name}{ui.transitBoard?' · 48 km / 3 planning days':''}</Text>:null}<Text style={[styles.zone,compactHud&&{display:'none'}]}>{ui.transitBoard?'RAISED RIVER CAUSEWAY':ui.board==='overgrown'?'THE OVERGROWN BURROW':ZONES[ui.zone].name}</Text></View><IconButton name={active?'pause':phase==='paused'?'play':'home-outline'} label={active?'Pause expedition':phase==='paused'?'Resume expedition':'Classic games'} onPress={()=>active||phase==='paused'?command('pause'):exit()}/></View>
+   {phase!=='ready'?<><View style={styles.scoreRow}><View><Text accessibilityLabel={`Current expedition score ${ui.score}`} style={[styles.score,compactHud&&{fontSize:25}]}>{ui.score.toLocaleString()}</Text><Text accessibilityLabel={`Expedition distance ${Math.floor(ui.distance)} meters; lane ${ui.lane}; ${ui.y>.1?'jumping':ui.slide>0?'burrowing':'running'}; route ${ui.route}`} style={styles.mini}>{Math.floor(ui.distance)} / {TRACK_LENGTH} m {ui.transitBoard?' · HIGH ROUTE CHALLENGE':ui.board==='overgrown'?' · '+(ui.subPath??ui.majorPath??'OVERGROWN'):(ui.route!=='main'?' · SECRET ROUTE':'')}</Text></View><View style={styles.health}><View style={styles.hearts}>{[0,1,2].map(i=><MaterialCommunityIcons key={i} name={i<ui.hp?'heart':'heart-outline'} color={i<ui.hp?THEME.red:'#76958A'} size={23}/>)}</View><Text style={styles.mini}>{ui.lives?`${ui.lives} EXTRA ${ui.lives===1?'LIFE':'LIVES'}`:compactHud?'':'NO LIFE RESERVE'}</Text></View></View><View style={styles.progress}><View style={[styles.progressFill,{width:`${Math.min(100,ui.distance/TRACK_LENGTH*100)}%`}]}/></View><View style={styles.powers}>{ui.shields>0?<Text style={styles.power}>SHIELD ×{ui.shields}</Text>:null}{ui.magnet>0?<Text style={styles.power}>MAGNET {Math.ceil(ui.magnet)}s</Text>:null}{ui.keys>0?<Text style={styles.power}>VAULT KEY</Text>:null}{ui.combo>=8?<Text style={styles.power}>×{1+Math.min(4,Math.floor(ui.combo/8))} COMBO</Text>:null}</View><View style={[styles.companionDock,ui.board==='overgrown'&&{display:'none'}]}>{COMPANION_IDS.map(id=>{const c=ui.companions[id],meta=COMPANIONS[id],present=c.timeLeft>0;return <View key={id} accessible accessibilityRole="text" accessibilityLabel={meta.name+', '+meta.role+', '+(present?Math.ceil(c.timeLeft)+' seconds remaining'+(id==='gorilla'?', '+c.charges+' guard saves':''):'find this companion on the course')} style={[styles.companionCard,present&&{borderColor:meta.color}]}><Text numberOfLines={1} style={[styles.companionName,{color:present?meta.color:THEME.muted}]}>{meta.name}</Text><Text style={styles.companionDetail}>{present?(id==='gorilla'?c.charges+' SAVES · ':'')+Math.ceil(c.timeLeft)+'s':meta.role}</Text><View style={styles.companionMeter}><View style={{height:2,width:(Math.min(100,c.timeLeft/meta.duration*100)+'%') as `${number}%`,backgroundColor:meta.color}}/></View></View>;})}</View></>:null}
    {ui.board==='overgrown'&&phase!=='ready'?<>{!compactHud?<Text style={[styles.mini,{marginTop:6}]}>HERO ENERGY {Math.floor(ui.heroCharge??0)}% · EARN FRAGMENTS TO UNLOCK SUPPORT</Text>:null}<View style={styles.companionDock}>{COMPANION_IDS.map(id=>{const c=ui.companions[id],meta=COMPANIONS[id],unlocked=ui.heroUnlocked?.[id]===true,charged=(ui.heroCharge??0)>=100,present=c.timeLeft>0,ready=active&&unlocked&&charged&&!COMPANION_IDS.some(hero=>ui.companions[hero].timeLeft>0),target=ui.courseRevision===1?LEGACY_HERO_SHARD_TARGET:HERO_SHARD_TARGET,have=(ui.baseShards?.[id]??0)+(ui.heroShards?.[id]??0);return <Pressable key={id} accessibilityRole="button" accessibilityLabel={ready?'Summon '+meta.name:meta.name+' '+(unlocked?'energy '+Math.floor(ui.heroCharge??0)+' percent':'locked '+have+' of '+target+' fragments')} accessibilityState={{disabled:!ready}} disabled={!ready} onPress={()=>summon(id)} style={[styles.companionCard,{minHeight:compactHud?44:56,paddingVertical:compactHud?5:8,borderColor:ready?meta.color:'#627B7160',backgroundColor:ready?'#16483D':'#08231FE8',opacity:ready||present?1:.78}]}><View style={{flexDirection:'row',alignItems:'center',gap:2}}><RaisedGlyph name={id==='snow'?'paw':id==='gorilla'?'shield-check':'chip'} size={14} color={meta.color}/><Text numberOfLines={1} style={[styles.companionName,{color:meta.color,flexShrink:1,fontSize:compactHud?9:10}]}>{meta.name}</Text></View><Text numberOfLines={1} style={styles.companionDetail}>{present?meta.role+' · '+Math.ceil(c.timeLeft)+'s':!unlocked?have+'/'+target+(compactHud?' SHARDS':' RARE SHARDS'):charged?'SUMMON '+meta.role:'ENERGY '+Math.floor(ui.heroCharge??0)+'%'}</Text><View style={styles.companionMeter}><View style={{height:3,width:((present?c.timeLeft/meta.duration*100:unlocked?(ui.heroCharge??0):have/target*100)+'%') as `${number}%`,backgroundColor:meta.color}}/></View></Pressable>;})}</View></>:null}
 
    {saved.error?<View style={styles.saveError}><Text accessibilityLiveRegion="polite" style={styles.saveErrorText}>{saved.error}</Text><Button label="Retry save" small secondary onPress={()=>{stopAndSave();void store.retry();}}/></View>:null}
@@ -199,15 +357,16 @@ export default function ExpeditionScreen(){
   {phase==='countdown'?<View pointerEvents="none" style={styles.countdown}><Text style={styles.countNumber}>{Math.max(1,Math.ceil(ui.countdown))}</Text><Text style={styles.countCaption}>FOLLOW THE GOLD</Text></View>:null}
   {phase==='chamber'&&!renderError?(()=>{const chamber=CHAMBERS.find(c=>c.id===ui.chamber);return chamber?<View style={[styles.resultScrim,{backgroundColor:'#04100A55'}]}><ScrollView contentContainerStyle={[styles.modalScroll,{justifyContent:'flex-end',paddingBottom:Math.max(20,insets.bottom+14)}]}><View style={[styles.dialog,{borderColor:chamber.accent}]}><Text style={styles.eyebrow}>SECRET CHAMBER DISCOVERED</Text><Text style={styles.dialogTitle}>{chamber.name}</Text><Text style={styles.body}>{chamber.story}</Text><Text style={[styles.mini,{color:chamber.accent}]}>EITHER CHOICE: +8 COINS · +2 RELICS · +900 SCORE</Text><Button label={'Take '+COMPANIONS[chamber.hero].name+' fragment'} icon="diamond-stone" disabled={!ready3d||!!saved.error} onPress={()=>claimChamber('fragment')}/><Button label="Take survival supplies" icon="medical-bag" secondary disabled={!ready3d||!!saved.error} onPress={()=>claimChamber('supplies')}/><Text style={styles.footnote}>{chamber.supplies}. The world and support timers wait while you choose.</Text></View></ScrollView></View>:null;})():null}
   {phase==='fork'&&ui.board==='overgrown'&&!renderError?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>{ui.forkStage===1?'THE OVERGROWN BURROW':'THE PATH DIVIDES AGAIN'}</Text><Text style={styles.dialogTitle}>{ui.forkStage===1?'Choose your destiny.':'Where will you dig next?'}</Text><Text style={styles.body}>Each route is a real branch with its own hazards, collectible fragments, hidden rewards and risk. Your decision changes the course.</Text>{availableForks(ui).map(option=><Pressable key={option.id} accessibilityRole="button" disabled={option.id==='ancient-vault'&&ui.keys<1} accessibilityState={{disabled:option.id==='ancient-vault'&&ui.keys<1}} accessibilityLabel={'Choose '+option.name+', '+option.risk.toLowerCase()+' risk, '+option.reward} onPress={()=>fork(option.id)} style={({pressed})=>[styles.upgrade,pressed&&styles.pressed,{borderColor:option.accent,backgroundColor:'#0F2B25'}]}><LinearGradient pointerEvents="none" colors={['#4E8265','#1A4935','#0C281F']} start={{x:0,y:0}} end={{x:1,y:1}} style={[StyleSheet.absoluteFill,styles.buttonFace]}/><View style={{width:7,alignSelf:'stretch',borderRadius:5,backgroundColor:option.accent}}/><RaisedGlyph name={option.risk==='LOW'?'shield-check':option.risk==='MEDIUM'?'compass-outline':'alert-octagon'} size={28} color={option.accent}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{option.name}</Text><Text style={[styles.mini,{color:option.accent}]}>{option.risk} RISK  /  {option.reward.toUpperCase()}</Text><Text style={styles.body}>{option.description}{option.id==='ancient-vault'?(ui.keys>0?' · KEY READY':' · FIND A KEY IN DEEP BURROW'):''}</Text></View><RaisedGlyph name="chevron-right" size={25} color={option.accent}/></Pressable>)}<Text style={styles.footnote}>No timer. Choose deliberately. The world waits.</Text></View></ScrollView></View>:null}
-  {phase==='ready'&&!renderError?<View pointerEvents="box-none" style={[styles.lobby,{paddingBottom:Math.max(15,insets.bottom+10)}]}><LinearGradient pointerEvents="none" colors={['#06171000','#061710E8','#061710']} locations={[0,.27,1]} style={StyleSheet.absoluteFill}/><ScrollView contentContainerStyle={styles.lobbyCopy} showsVerticalScrollIndicator={false}><Text style={styles.eyebrow}>A WORLD WORTH DISCOVERING</Text><Text style={styles.title}>DIG <Text style={{color:THEME.gold}}>DEEPER.</Text></Text><Text style={styles.subtitle}>One living world. Hidden trails above and below.{"\n"}Leap to high ground. Dig into secrets. Earn heroes.</Text><Button label={ready3d?'Start expedition':'Preparing 3D world…'} icon="play" onPress={start} disabled={!readyToPlay}/><Button label="Visit the Burrow Workshop" icon="hammer-wrench" small secondary onPress={()=>setShop(true)}/><Button label="Hero unlocks" icon="account-group" small secondary onPress={()=>setCrew(true)}/><View style={styles.lobbyMeta}><Text style={styles.meta}>BEST {saved.profile.best.toLocaleString()}</Text><Text style={styles.meta}>RELICS {saved.profile.gems}</Text><Text style={styles.meta}>COINS {saved.profile.coins}</Text><Pressable accessibilityRole="button" accessibilityLabel="Open discovery journal" onPress={()=>setJournal(true)} style={styles.journalLink}><Text style={styles.meta}>SECRETS {saved.profile.discoveries.length} ›</Text></Pressable></View><View style={styles.settingsRow}><IconButton name={saved.profile.settings.sound?'volume-high':'volume-off'} label={saved.profile.settings.sound?'Mute sound':'Enable sound'} onPress={()=>settings({sound:!saved.profile.settings.sound})}/><IconButton name={saved.profile.settings.music?'music':'music-off'} label={saved.profile.settings.music?'Mute music':'Enable music'} onPress={()=>settings({music:!saved.profile.settings.music})}/><IconButton name="motion-outline" label="Reduced effects mode" selected={saved.profile.settings.calm} onPress={()=>settings({calm:!saved.profile.settings.calm})}/><Text style={styles.controlsHint}>Swipe or use buttons.{"\n"}Jump high. Burrow below. Look for clues.</Text></View></ScrollView></View>:null}
+  {phase==='ready'&&!renderError?<View pointerEvents="box-none" style={[styles.lobby,{paddingBottom:Math.max(15,insets.bottom+10)}]}><LinearGradient pointerEvents="none" colors={['#06171000','#061710E8','#061710']} locations={[0,.27,1]} style={StyleSheet.absoluteFill}/><ScrollView contentContainerStyle={styles.lobbyCopy} showsVerticalScrollIndicator={false}><Text style={styles.eyebrow}>A WORLD WORTH DISCOVERING</Text><Text style={styles.title}>DIG <Text style={{color:THEME.gold}}>DEEPER.</Text></Text><Text style={styles.subtitle}>One living world. Hidden trails above and below.{"\n"}Leap to high ground. Dig into secrets. Earn heroes.</Text><Button label={ready3d?'Start expedition':'Preparing 3D world…'} icon="play" onPress={start} disabled={!readyToPlay}/>{Platform.OS==='web'&&(saved.profile.world?.at??'burrow')==='burrow'?<Button label="Enter the 3D Burrow" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterHub}/>:null}{Platform.OS==='web'&&saved.profile.world?.at==='latchford'?<Button label="Enter Latchford" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterLatchford}/>:null}{Platform.OS==='web'&&saved.profile.world?.at==='reedbank'?<Button label="Enter Reedbank Kitchen" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterReedbank}/>:null}{Platform.OS==='web'&&millmereEligible(saved.profile)?<Button label="Enter Millmere Records House" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterMillmere}/>:null}<Button label="Explore the world map" icon="compass-outline" small secondary onPress={()=>setWorldMap('atlas')}/><Button label="Visit the Burrow Workshop" icon="hammer-wrench" small secondary onPress={()=>setShop(true)}/><Button label="Hero unlocks" icon="account-group" small secondary onPress={()=>setCrew(true)}/><View style={styles.lobbyMeta}><Text style={styles.meta}>BEST {saved.profile.best.toLocaleString()}</Text><Text style={styles.meta}>RELICS {saved.profile.gems}</Text><Text style={styles.meta}>COINS {saved.profile.coins}</Text><Pressable accessibilityRole="button" accessibilityLabel="Open discovery journal" onPress={()=>setJournal(true)} style={styles.journalLink}><Text style={styles.meta}>SECRETS {saved.profile.discoveries.length} ›</Text></Pressable></View><View style={styles.settingsRow}><IconButton name={saved.profile.settings.sound?'volume-high':'volume-off'} label={saved.profile.settings.sound?'Mute sound':'Enable sound'} onPress={()=>settings({sound:!saved.profile.settings.sound})}/><IconButton name={saved.profile.settings.music?'music':'music-off'} label={saved.profile.settings.music?'Mute music':'Enable music'} onPress={()=>settings({music:!saved.profile.settings.music})}/><IconButton name="motion-outline" label="Reduced effects mode" selected={saved.profile.settings.calm} onPress={()=>settings({calm:!saved.profile.settings.calm})}/><Text style={styles.controlsHint}>Swipe or use buttons.{"\n"}Jump high. Burrow below. Look for clues.</Text></View></ScrollView></View>:null}
   {(active||phase==='paused')&&!renderError?<View pointerEvents="box-none" style={[styles.bottom,{bottom:Math.max(10,insets.bottom+6)}]}>{hint&&active?<View pointerEvents="none" style={styles.hint}><MaterialCommunityIcons name="paw" size={15} color={THEME.gold}/><Text style={styles.hintText}>{hint}</Text></View>:null}<View style={styles.controls}>{([['left','chevron-left','LEFT'],['jump','arrow-up-bold','JUMP'],['burst','lightning-bolt','BURST'],['burrow','arrow-collapse-down','BURROW'],['right','chevron-right','RIGHT']] as const).map(([action,icon,label])=><Pressable key={action} accessibilityRole="button" accessibilityLabel={action==='burst'?`Activate burst, ${Math.round(ui.energy)} percent charged`:label} accessibilityState={{disabled:!active||(action==='burst'&&ui.energy<100)}} disabled={!active||(action==='burst'&&ui.energy<100)} onPress={Platform.OS==='web'?()=>command(action):undefined} onPressIn={Platform.OS!=='web'?()=>command(action):undefined} style={({pressed})=>[styles.control,action==='burst'&&ui.energy>=100&&styles.burstReady,pressed&&styles.controlPressed]}><LinearGradient pointerEvents="none" colors={action==='burst'&&ui.energy>=100?['#FFF4C4','#EDC16B','#9E641C']:['#62A997','#286354','#0A2422']} start={{x:0,y:0}} end={{x:1,y:1}} style={[StyleSheet.absoluteFill,styles.controlFace]}/>{action==='burst'?<View pointerEvents="none" style={[styles.chargeFill,{height:`${ui.energy}%`}]}/>:null}<RaisedGlyph name={icon} size={28} color={action==='burst'&&ui.energy>=100?THEME.ink:THEME.cream} depth={action==='burst'&&ui.energy>=100?'#A76C26':'#041812'}/><Text style={[styles.controlLabel,action==='burst'&&ui.energy>=100&&{color:THEME.ink},styles.embossedText]}>{action==='burst'&&ui.energy<100?'BURST '+Math.floor(ui.energy)+'%':label}</Text></Pressable>)}</View></View>:null}
   {phase==='paused'&&!renderError?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>TAKE A BREATH</Text><Text style={styles.dialogTitle}>Your run is safe.</Text><Text style={styles.body}>The course and every trap are paused. Resume when you are ready.</Text><Button label="Resume expedition" icon="play" disabled={!ready3d||!!saved.error} onPress={continueRun}/><View style={styles.settingsRow}><IconButton name={saved.profile.settings.sound?'volume-high':'volume-off'} label="Toggle sound" onPress={()=>settings({sound:!saved.profile.settings.sound})}/><IconButton name={saved.profile.settings.music?'music':'music-off'} label="Toggle music" onPress={()=>settings({music:!saved.profile.settings.music})}/><IconButton name="motion-outline" label="Reduced effects mode" selected={saved.profile.settings.calm} onPress={()=>settings({calm:!saved.profile.settings.calm})}/></View><Button label="Return to the Burrow" secondary onPress={exit}/><Text style={styles.footnote}>{saved.saving?'Saving recovery point…':saved.error?'Save needs attention.':'Recovery point saved on this device.'}</Text></View></ScrollView></View>:null}
   {phase==='upgrade'&&!renderError?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>HIDDEN WORKSHOP DISCOVERED</Text><Text style={styles.dialogTitle}>Make the find count.</Text><Text style={styles.body}>Choose one upgrade for the rest of this expedition. The world waits while you decide.</Text>{([['magnet','magnet','Long-range magnet','A longer magnetic field. Collect relics across every lane.'],['armor','shield-check','Reinforced shield','Two blocked hits and longer protection. Gaps still require a jump.'],['fortune','diamond-stone','Treasure finder','Double the points from every relic you collect.']] as const).map(([id,icon,title,description])=><Pressable accessibilityRole="button" accessibilityLabel={`${title}. ${description}`} key={id} onPress={()=>upgrade(id)} style={({pressed})=>[styles.upgrade,pressed&&styles.pressed]}><RaisedGlyph name={icon} size={32} color={THEME.gold}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{title}</Text><Text style={styles.body}>{description}</Text></View><RaisedGlyph name="chevron-right" size={24} color={THEME.gold}/></Pressable>)}</View></ScrollView></View>:null}
-  {finished&&!renderError?<View style={styles.resultScrim}><ScrollView contentContainerStyle={[styles.modalScroll,{justifyContent:'flex-end',paddingBottom:Math.max(20,insets.bottom+14)}]}><View style={styles.dialog}><Text style={styles.eyebrow}>{phase==='won'?'TREASURE SECURED':'DUST OFF. DIG AGAIN.'}</Text><Text style={styles.dialogTitle}>{phase==='won'?'Expedition complete.':'Every run teaches you.'}</Text><Text style={styles.resultScore}>{ui.score.toLocaleString()}</Text><View style={styles.resultStats}><View><Text style={styles.resultValue}>{ui.gems}</Text><Text style={styles.mini}>RELICS BANKED</Text></View><View><Text style={styles.resultValue}>{ui.secrets.length}</Text><Text style={styles.mini}>SECRETS FOUND</Text></View><View><Text style={styles.resultValue}>{Math.floor(ui.distance)} m</Text><Text style={styles.mini}>DISTANCE</Text></View></View><Text style={styles.footnote}>{COMPANION_IDS.reduce((total,id)=>total+ui.companions[id].actions,0)} TEAM ASSISTS · {ui.companions.snow.actions} ATTACKS / {ui.companions.gorilla.actions} SAVES / {ui.companions.bot.actions} HACKS</Text><Text style={styles.body}>{ui.board==='overgrown'?'Your coins and hero fragments are banked. Each route provides different unlock opportunities. Choose another path next time.':ui.secrets.length?'Your discoveries are recorded in the journal.':'Claw markings hide low entrances. Try burrowing through one.'}</Text><Button label={saved.saving?'Saving progress…':'Run another expedition'} icon="restart" disabled={!readyToPlay} onPress={start}/><Button label="Open discovery journal" secondary onPress={()=>setJournal(true)}/><Button label="Return to the Burrow" secondary small onPress={exit}/></View></ScrollView></View>:null}
+  {finished&&!renderError?<View style={styles.resultScrim}><ScrollView contentContainerStyle={[styles.modalScroll,{justifyContent:'flex-end',paddingBottom:Math.max(20,insets.bottom+14)}]}><View style={styles.dialog}><Text style={styles.eyebrow}>{phase==='won'?(ui.transitBoard?'REEDBANK REACHED':'TREASURE SECURED'):'DUST OFF. DIG AGAIN.'}</Text><Text style={styles.dialogTitle}>{phase==='won'?'Expedition complete.':'Every run teaches you.'}</Text><Text style={styles.resultScore}>{ui.score.toLocaleString()}</Text><View style={styles.resultStats}><View><Text style={styles.resultValue}>{ui.gems}</Text><Text style={styles.mini}>RELICS BANKED</Text></View><View><Text style={styles.resultValue}>{ui.secrets.length}</Text><Text style={styles.mini}>SECRETS FOUND</Text></View><View><Text style={styles.resultValue}>{Math.floor(ui.distance)} m</Text><Text style={styles.mini}>DISTANCE</Text></View></View><Text style={styles.footnote}>{COMPANION_IDS.reduce((total,id)=>total+ui.companions[id].actions,0)} TEAM ASSISTS · {ui.companions.snow.actions} ATTACKS / {ui.companions.gorilla.actions} SAVES / {ui.companions.bot.actions} HACKS</Text><Text style={styles.body}>{ui.board==='overgrown'?'Your coins and hero fragments are banked. Each route provides different unlock opportunities. Choose another path next time.':ui.secrets.length?'Your discoveries are recorded in the journal.':'Claw markings hide low entrances. Try burrowing through one.'}</Text><Button label={saved.saving?'Saving progress…':'Run another expedition'} icon="restart" disabled={!readyToPlay} onPress={start}/>{Platform.OS==='web'&&(saved.profile.world?.at??'burrow')==='burrow'?<Button label="Enter the 3D Burrow" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterHub}/>:null}{Platform.OS==='web'&&saved.profile.world?.at==='latchford'?<Button label="Enter Latchford" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterLatchford}/>:null}{Platform.OS==='web'&&saved.profile.world?.at==='reedbank'?<Button label="Enter Reedbank Kitchen" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterReedbank}/>:null}{Platform.OS==='web'&&millmereEligible(saved.profile)?<Button label="Enter Millmere Records House" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterMillmere}/>:null}<Button label="Explore the world map" icon="compass-outline" secondary onPress={()=>setWorldMap('atlas')}/><Button label="Open discovery journal" secondary onPress={()=>setJournal(true)}/><Button label="Return to the Burrow" secondary small onPress={exit}/></View></ScrollView></View>:null}
   {shop?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>THE BURROW WORKSHOP</Text><Text style={styles.dialogTitle}>Earn it. Keep it.</Text><Text style={[styles.resultScore,{fontSize:34}]}>{saved.profile.coins} COINS</Text><Text style={styles.body}>Coins come from gameplay, not purchases. Upgrades remain unlocked across runs. Each level gets stronger and costs more.</Text>{([['armor','shield-check','Guardian Armor','Adds lasting shield capacity and extends protection from shield pickups.'],['magnet','magnet','Relic Magnet','Wider pickup reach throughout the run and faster burst-energy charging.'],['fortune','diamond-stone','Treasure Fortune','Richer hidden-cache rewards and a longer range for spotting subtle clues.']] as const).map(([id,icon,name,description])=>{const level=saved.profile.upgrades[id],cost=upgradeCost(id,level),canBuy=level<3&&saved.profile.coins>=cost;return <Pressable key={id} accessibilityRole="button" accessibilityLabel={name+', level '+level+', '+cost+' coins to upgrade'} accessibilityState={{disabled:!canBuy}} disabled={!canBuy} onPress={()=>buy(id)} style={[styles.upgrade,!canBuy&&{opacity:.55}]}><RaisedGlyph name={icon} size={29} color={THEME.gold}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{name} · Lv {level}/3</Text><Text style={styles.body}>{description}</Text><Text style={[styles.mini,{color:THEME.gold}]}>{level===3?'MAX LEVEL':cost+' COINS'}</Text></View></Pressable>;})}<Button label="Return to the expedition" onPress={()=>setShop(false)}/></View></ScrollView></View>:null}
 
   {crew?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>YOUR BURROW BACKUP</Text><Text style={styles.dialogTitle}>Three allies. Three advantages.</Text><Text style={styles.body}>Earn eight rare hero fragments to permanently unlock each ally. Existing unlocked allies stay yours. Charge the hero meter by collecting treasure, then summon one ally when you need their power. They stay briefly and leave when the timer expires. Each run starts without automatic companions.</Text>{COMPANION_IDS.map(id=><View key={id} style={styles.journalEntry}><MaterialCommunityIcons name={id==='snow'?'paw':id==='gorilla'?'shield-check':'chip'} size={29} color={COMPANIONS[id].color}/><View style={{flex:1,gap:5}}><Text style={[styles.upgradeTitle,{color:COMPANIONS[id].color}]}>{COMPANIONS[id].name} · {COMPANIONS[id].role}</Text><Text style={styles.body}>{COMPANIONS[id].description}</Text><Text style={styles.mini}>{saved.profile.heroShards[id]}/{HERO_SHARD_TARGET} FRAGMENTS BANKED · {(saved.profile.heroUnlocks[id]||saved.profile.heroShards[id]>=HERO_SHARD_TARGET)?'UNLOCKED':HERO_SHARD_TARGET-saved.profile.heroShards[id]+' TO UNLOCK'} · {COMPANIONS[id].duration}s SUPPORT</Text></View></View>)}<Button label="Back to the expedition" onPress={()=>setCrew(false)}/></View></ScrollView></View>:null}
   {journal?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>DISCOVERY JOURNAL</Text><Text style={styles.dialogTitle}>The world remembers.</Text><Text style={styles.body}>{saved.profile.discoveries.length} discoveries · {saved.profile.gems} banked relics · {saved.profile.coins} coins</Text>{JOURNAL.map(entry=>{const found=saved.profile.discoveries.includes(entry.id);return <View key={entry.id} style={styles.journalEntry}><MaterialCommunityIcons name={found?'check-decagram':'map-marker-question-outline'} size={26} color={found?THEME.gold:THEME.muted}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{entry.name}</Text><Text style={styles.body}>{found?entry.reward:entry.hint}</Text></View></View>;})}<Button label="Back to the expedition" onPress={()=>setJournal(false)}/></View></ScrollView></View>:null}
+  {worldMap&&!renderError?<WorldMap world={saved.profile.world??freshWorld()} disabled={!readyToPlay} riverSupported={Platform.OS==='web'} gateRequired={(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate'} onDepart={startRun} onClose={closeWorldMap}/>:null}
   {renderError?<View style={styles.scrim}><View style={styles.dialog}><MaterialCommunityIcons name="image-broken-variant" size={38} color={THEME.gold}/><Text style={styles.dialogTitle}>The 3D view needs a restart.</Text><Text style={styles.body}>Your progress is kept separately from the graphics. Restart the view without deleting game data.</Text><Text style={styles.footnote}>{renderError}</Text><Button label="Restart 3D view" icon="refresh" onPress={retryRender}/><Button label="Return to the Burrow" secondary onPress={exit}/></View></View>:null}
  </View>;
 }

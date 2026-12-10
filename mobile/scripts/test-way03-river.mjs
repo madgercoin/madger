@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const require=createRequire(import.meta.url),ts=require('typescript');
+const dir=mkdtempSync(join(tmpdir(),'madger-way03-'));test.after(()=>rmSync(dir,{recursive:true,force:true}));
+const source=readFileSync(new URL('../src/game/expedition/river.ts',import.meta.url),'utf8');
+const out=join(dir,'river.cjs');writeFileSync(out,ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+const { WAY03_RIVER: W, freshRiver, riverChannel, riverObstacles, riverObstaclePose, stepRiver, pauseRiver, resumeRiver, restoreRiver }=require(out);
+const tick = (s, course, input, n) => { for (let i = 0; i < n; i++) stepRiver(s,input,course); };
+test('route metadata retains outward 58 km and two days; game length is independent',()=>{
+ assert.deepEqual([W.routeId,W.from,W.to,W.regionalKm,W.outwardPlanningDays],['WAY-03','reedbank','millmere',58,2]);assert.notEqual(W.length,58000);
+});
+test('seeded obstacles stay in-channel and never invade docking area',()=>{
+ for(let seed=0;seed<100;seed++){const items=riverObstacles(seed);assert.deepEqual(items,riverObstacles(seed));assert.equal(new Set(items.map(i=>i.id)).size,items.length);for(const i of items){const c=riverChannel(i.d);assert(Math.abs(i.x-c.centre)+i.radius<c.halfWidth);assert(i.d<W.berthStart-40);}}
+});
+test('current opposes movement; throttle and continuous steering move the vessel',()=>{
+ const s=freshRiver(1);s.distance=50;tick(s,[],{steer:0,throttle:0},120);assert(s.distance<50);
+ tick(s,[],{steer:.3,throttle:1},600);assert(s.distance>50);assert(s.x>0);assert(s.speed>0);assert(s.hull>0);
+});
+test('pause and exact restore resume the same fixed-step state, without duplicate cargo',()=>{
+ const a=freshRiver(42),course=riverObstacles(42);tick(a,course,{steer:.08,throttle:.6},400);pauseRiver(a);const before=JSON.stringify(a);tick(a,course,{steer:1,throttle:1},600);assert.equal(JSON.stringify(a),before);
+ const b=restoreRiver(JSON.parse(before));assert.deepEqual(b,a);assert.notEqual(b.used,a.used);resumeRiver(a);resumeRiver(b);tick(a,course,{steer:-.1,throttle:.5},500);tick(b,course,{steer:-.1,throttle:.5},500);assert.deepEqual(b,a);
+});
+test('bank collision costs hull and cargo is collected once',()=>{
+ const s=freshRiver(2);s.x=riverChannel(0).halfWidth-.55;s.vx=4;s.speed=3;stepRiver(s,{steer:1,throttle:1},[]);assert.equal(s.hull,2);assert(s.contactCooldown>0);
+ const t=freshRiver(2);const cargo={id:30001,d:0,x:0,radius:.55,kind:'cargo'};tick(t,[cargo],{steer:0,throttle:0},30);assert.equal(t.cargo,1);assert.deepEqual(t.used,[30001]);
+});
+test('docking requires slow aligned continuous dwell; overshooting or receipt alone cannot win',()=>{
+ const s=freshRiver(3);Object.assign(s,{distance:715,x:W.berthX});tick(s,[],{steer:0,throttle:0},W.dwellTicks-1);assert.equal(s.mode,'running');tick(s,[],{steer:0,throttle:0},1);assert.equal(s.mode,'docked');assert.deepEqual(restoreRiver(s),s);
+ const b=freshRiver(3);Object.assign(b,{distance:715,x:0});tick(b,[],{steer:0,throttle:0},W.dwellTicks+10);assert.equal(b.mode,'running');assert.equal(b.berthTicks,0);
+ const c=freshRiver(3);Object.assign(c,{distance:719.99,speed:10});stepRiver(c,{steer:0,throttle:1},[]);assert.equal(c.mode,'lost');
+ assert.equal(restoreRiver({...s,berthTicks:0}),null);assert.equal(restoreRiver({...s,x:0}),null);
+});
+test('interrupted berth dwell is reset and partial dwell survives exact cold recovery',()=>{
+ const s=freshRiver(4);Object.assign(s,{distance:714,x:W.berthX});tick(s,[],{steer:0,throttle:0},100);const b=restoreRiver(s);assert.equal(b.mode,'paused');assert.equal(b.berthTicks,100);resumeRiver(b);tick(b,[],{steer:.2,throttle:0},1);assert.equal(b.berthTicks,0);
+});
+test('malformed and inconsistent checkpoints fail closed',()=>{
+ const s=freshRiver(1);for(const v of [{...s,seed:-1},{...s,revision:2},{...s,x:Infinity},{...s,used:[30001,30001],cargo:2},{...s,used:[999],cargo:1},{...s,cargo:1},{...s,hull:0},{...s,berthTicks:1},{...s,mode:'docked'},{...s,distance:721}])assert.equal(restoreRiver(v),null);
+});
+test('entire staged course is navigable through continuous input and earned docking, without teleport',()=>{
+ for(let seed=0;seed<100;seed++){const s=freshRiver(seed),course=riverObstacles(seed);for(let i=0;i<22000&&s.mode==='running';i++){
+ const c=riverChannel(s.distance);
+ const target=s.distance>670?W.berthX:c.centre;
+ const steer=Math.max(-1,Math.min(1,(target-s.x)*.7-s.vx*.35-c.crossCurrent*.22));
+ const throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+ // Once stationary and aligned, stop issuing rudder commands so the berth latch can engage.
+ const stable=s.distance>=W.berthStart&&Math.abs(s.x-W.berthX)<.35&&Math.abs(s.vx)<.2;
+ stepRiver(s,{steer:stable?0:steer,throttle},course);
+ if(i%1000===0){const saved=restoreRiver(s);assert(saved,JSON.stringify(s));if(s.mode==='running')resumeRiver(saved);assert.deepEqual(saved,s);}
+ }assert.equal(s.mode,'docked',JSON.stringify(s));assert(s.hull>0);assert(s.tick>W.dwellTicks);}
+});
+
+
+test('moving obstacles share a deterministic bounded pose and use swept collision',()=>{
+ const course=riverObstacles(17);const wood=course.find(i=>i.kind==='driftwood');
+ for(let tick=0;tick<1200;tick+=17){const pose=riverObstaclePose(wood,tick);assert.deepEqual(pose,riverObstaclePose(wood,tick));assert(Math.abs(pose.x-wood.x)<=.220001);assert(Math.abs(pose.d-wood.d)<=.450001);}
+ assert.notDeepEqual(riverObstaclePose(wood,0),riverObstaclePose(wood,120));
+ const s=freshRiver(17),pose=riverObstaclePose(wood,0);Object.assign(s,{distance:pose.d,x:pose.x,speed:5});stepRiver(s,{steer:0,throttle:1},course);assert.equal(s.hull,2);assert(s.used.includes(wood.id));tick(s,course,{steer:0,throttle:0},3);assert.equal(s.hull,2);
+});
+test('canonical reference and prototype route agree without enabling WAY03',async()=>{
+ const {readFile}=await import('node:fs/promises');const source=JSON.parse(await readFile(new URL('../public/blackroot/canon/way03-3.4.json',import.meta.url),'utf8'));
+ assert.deepEqual(source.route.baseline,{a:'EXT-01',b:'EXT-04',mode:'river',length_km:W.regionalKm,days:W.outwardPlanningDays,conditions:'One upstream day plus docking and current allowance.',id:W.routeId});
+ const profile=await readFile(new URL('../src/game/expedition/profile.ts',import.meta.url),'utf8');assert.match(profile,/WAY-03[^\n]+playable:\s*false/);
+});

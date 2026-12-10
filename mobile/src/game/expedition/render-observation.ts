@@ -1,8 +1,17 @@
 import type { Expedition } from './core';
 /** Read-only render diagnostics: no setters, commands, checkpoint imports or test hooks. */
 export function renderSnapshot(s: Expedition, hint?: string) {
+  // Recovery evidence only: copy already-current/earned values, never a seed,
+  // course or future hazard. A count exposes overflow rather than disguising
+  // truncation as a complete used-item inventory.
+  const transitProgress=s.transitBoard?.id==='way02-raised-causeway'&&s.transitBoard.revision===1?{
+    distance:s.distance,x:s.x,y:s.y,time:s.time,coins:s.coins,gems:s.gems,
+    hp:s.hp,lives:s.lives,shields:s.shields,keys:s.keys,
+    usedCount:s.used.length,used:s.used.slice(0,256),
+    heroShards:{snow:s.heroShards?.snow??0,gorilla:s.heroShards?.gorilla??0,bot:s.heroShards?.bot??0},
+  }:undefined;
   return {runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance),lane:s.lane,
-    action:s.y>.1?'jumping':s.slide>0?'burrowing':'running',route:s.route,score:s.score,...(s.lastJumpAt===undefined?{}:{jumpAt:s.lastJumpAt}),...(hint===undefined?{}:{hint})};
+    action:s.y>.1?'jumping':s.slide>0?'burrowing':'running',route:s.route,score:s.score,...(s.transitBoard?{transitBoard:{...s.transitBoard}}:{}),...(transitProgress?{transitProgress}:{}),...(s.lastJumpAt===undefined?{}:{jumpAt:s.lastJumpAt}),...(hint===undefined?{}:{hint})};
 }
 export type RenderedSnapshot = ReturnType<typeof renderSnapshot> & {at:number};
 
@@ -14,4 +23,12 @@ export type RenderedSnapshot = ReturnType<typeof renderSnapshot> & {at:number};
 export function renderObservationInterval(s: Pick<Expedition,'board'|'mode'|'distance'>) {
   const nearEntrance=(s.distance>=120&&s.distance<141)||(s.distance>=435&&s.distance<456);
   return s.board==='overgrown'&&s.mode==='running'&&nearEntrance?80:500;
+}
+
+/** A paused WAY02 still presents a live physical viewport. Refresh the actual
+ * draw at most once per second of completed-frame age; do not advance physics,
+ * mint a heartbeat as a draw, or wake an inactive renderer. */
+export function pausedCausewayDrawDue(s: Pick<Expedition,'mode'|'transitBoard'>, completedAt:number, now:number) {
+  return s.mode==='paused'&&s.transitBoard?.id==='way02-raised-causeway'&&s.transitBoard.revision===1&&
+    Number.isFinite(completedAt)&&Number.isFinite(now)&&now-completedAt>=1000;
 }

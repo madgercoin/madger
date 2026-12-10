@@ -86,11 +86,11 @@ function scanFixture(){return fixturePromise??=(async()=>{
  const T=await import(pathToFileURL(path.join(root,'vendor/build/three.module.js')).href);
  const {mergeGeometries}=await import(pathToFileURL(path.join(root,'vendor/examples/jsm/utils/BufferGeometryUtils.js')).href);
  const clusterBody=source.slice(source.indexOf('function clusterScan('),source.indexOf('\nlet bridge;'));
- const clusterScan=new Function('T',clusterBody+'\nreturn clusterScan;')(T);
+ const {clusterScan,compactSolidScan}=new Function('T',clusterBody+'\nreturn {clusterScan,compactSolidScan};')(T);
  const assetBegin=source.indexOf('    for(const {id,model} of models) {'),assetEnd=source.indexOf('    // Project unchanged',assetBegin);
  assert(assetBegin>=0&&assetEnd>assetBegin);
- const assetLoop=new Function('T','models','clusterScan','mergeGeometries',source.slice(assetBegin,assetEnd));
- const execute=models=>{const renderer={scene:new T.Scene(),scanBatches:[]};assetLoop.call(renderer,T,models,clusterScan,mergeGeometries);return renderer.scanBatches;};
+ const assetLoop=new Function('T','models','clusterScan','mergeGeometries','compactSolidScan',source.slice(assetBegin,assetEnd));
+ const execute=models=>{const renderer={scene:new T.Scene(),scanBatches:[]};assetLoop.call(renderer,T,models,clusterScan,mergeGeometries,compactSolidScan);return renderer.scanBatches;};
  // The pre-batching pipeline is intentionally independent from assetLoop.
  function unmerged(models){
   const result=[];
@@ -279,7 +279,7 @@ test('frozen authored routes are pixel-identical to the pinned renderer', {
  const assetHashes=new Map();
  let browser,server;
  try {
-  for(const name of ['companions','core'])fs.writeFileSync(path.join(temporary,name+'.js'),ts.transpileModule(
+  for(const name of ['companions','core','transit-boards'])fs.writeFileSync(path.join(temporary,name+'.js'),ts.transpileModule(
    fs.readFileSync(path.join(mobile,'src/game/expedition',name+'.ts'),'utf8'),
    {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
   const G=require(path.join(temporary,'core.js'));
@@ -448,4 +448,83 @@ test('frozen authored routes are pixel-identical to the pinned renderer', {
   if(server?.listening){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
   fs.rmSync(temporary,{recursive:true,force:true});
  }
+});
+
+test('minimum scenery budget retains scanned roots while culling only offscreen instances',async()=>{
+ const T=await import(pathToFileURL(path.join(__dirname,'../public/blackroot/vendor/build/three.module.js')).href);
+ const method=source.slice(source.indexOf('  cullOffscreenScans(){'),source.indexOf('  dispose(){if(this.dead)return;'));
+ assert(method.startsWith('  cullOffscreenScans(){'));
+ const cull=new Function('return ({'+method+'}).cullOffscreenScans')();
+ const camera=new T.PerspectiveCamera(60,1,.1,100);camera.lookAt(0,0,-1);
+ const geometry=new T.BoxGeometry(1,1,1);geometry.computeBoundingSphere();
+ const mesh=new T.InstancedMesh(geometry,new T.MeshBasicMaterial(),4);
+ function restore(){mesh.count=4;for(const [i,x,z] of [[0,0,-5],[1,20,-5],[2,0,-8],[3,0,5]])mesh.setMatrixAt(i,new T.Matrix4().makeTranslation(x,0,z));}
+ const renderer={budget:{scenery:0},camera,scanViewProjection:new T.Matrix4(),scanFrustum:new T.Frustum(),scanWorldSphere:new T.Sphere(),scanInstanceMatrix:new T.Matrix4(),sun:{castShadow:false},scanBatches:[{mesh,fullGeometry:geometry}],stats:{}};
+ for(const scenery of [0,1,2]){
+  renderer.budget.scenery=scenery;renderer.sun.castShadow=false;mesh.castShadow=false;camera.lookAt(0,0,-1);
+  restore();cull.call(renderer);assert.equal(mesh.count,2,'Visible instances must survive at scenery '+scenery);
+  assert.equal(renderer.stats.culledScanInstances,2);assert.equal(renderer.stats.culledScanTriangles,24);
+  assert.equal(mesh.instanceMatrix.array[30],-8);assert.equal(geometry.attributes.position.count,24);
+  assert.deepEqual(mesh.instanceMatrix.updateRanges,[{start:0,count:32}]);
+  restore();renderer.sun.castShadow=true;mesh.castShadow=true;cull.call(renderer);
+  assert.equal(mesh.count,4,'Offscreen shadow casters must survive at scenery '+scenery);
+  assert.equal(renderer.stats.culledScanTriangles,0);
+  restore();renderer.sun.castShadow=false;camera.lookAt(20,0,-5);cull.call(renderer);
+  assert.equal(mesh.count,1);assert.equal(mesh.instanceMatrix.array[12],20);
+ }
+ // A nearly offscreen silhouette inside the conservative margin must stay.
+ camera.lookAt(0,0,-1);mesh.count=1;
+ mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(4.1,0,-5));
+ cull.call(renderer);assert.equal(mesh.count,1);
+ // Empty draws neither expose stale counts nor request a zero-length upload.
+ mesh.count=1;mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(0,0,5));
+ cull.call(renderer);assert.equal(mesh.count,0);assert.deepEqual(mesh.instanceMatrix.updateRanges,[]);
+ cull.call(renderer);assert.equal(renderer.stats.culledScanInstances,0);
+});
+test('minimum scenery budget retains scanned roots with effective shipped opaque LODs',async()=>{
+ const {execute,models}=await scanFixture(),batches=execute(models);
+ const roots=batches.filter(b=>b.id==='root_cluster_01'),trees=batches.filter(b=>b.id==='island_tree_02');
+ assert.equal(roots.length,1);assert.equal(triangleCount(roots[0].fullGeometry),12359);
+ assert(roots[0].compactGeometry,'Root LOD must actually meet reduction threshold');
+ assert(trees.some(b=>b.compactGeometry),'At least one opaque tree primitive must have effective LOD');
+ for(const batch of batches){
+  assert.equal(batch.mesh.geometry,batch.fullGeometry);
+  if(batch.mesh.material.alphaTest>0)assert.equal(batch.compactGeometry,null,'Never simplify cutout foliage');
+  if(batch.compactGeometry){
+   const full=triangleCount(batch.fullGeometry),compact=triangleCount(batch.compactGeometry);
+   assert(compact>=full*.15&&compact<=full*.8);
+   console.log(JSON.stringify({id:batch.id,full,compact,originalRetained:true}));
+  }
+ }
+});
+
+test('mobile rescue reduces costly distant forest canopy without changing near trees or ruin landmarks',()=>{
+  let baseTotal=0,rescueTotal=0;
+  for(let travel=0;travel<144;travel+=.5){
+    const base=scene(.44,0),rescue=scene(.44,0);
+    rescue.budget.pressureScale=.72;
+    run(optimized,base,travel,false,false,10);
+    run(optimized,rescue,travel,false,false,10);
+    const getTrees=target=>{
+      const {mesh}=target.scanBatches.find(v=>v.id==='island_tree_02');
+      return Array.from({length:mesh.count},(_,i)=>Array.from(mesh.instanceMatrix.array.slice(i*16,i*16+16)));
+    };
+    const a=getTrees(base),b=getTrees(rescue);
+    assert(b.length<=a.length);
+    assert(b.length>0,'rescue removed all canopy at '+travel);
+    const near=rows=>rows.filter(v=>v[2]>=-24);
+    assert.deepEqual(near(b),near(a),'near canopy changed at '+travel);
+    for(const v of b)assert(a.some(w=>w[2]===v[2]&&w[0]===v[0]),'relocated tree');
+    baseTotal+=a.length;rescueTotal+=b.length;
+    for(const [i,batch] of rescue.scanBatches.entries()){
+      if(batch.id==='island_tree_02')continue;
+      const orig=base.scanBatches[i].mesh;
+      assert.equal(batch.mesh.count,orig.count);
+      assert.deepEqual(batch.mesh.instanceMatrix.array,orig.instanceMatrix.array);
+    }
+    run(optimized,base,travel,true,false,10);run(optimized,rescue,travel,true,false,10);
+    assert.deepEqual(getTrees(rescue),getTrees(base),'ruin tree landmark changed');
+  }
+  assert(rescueTotal<baseTotal*.85,'insufficient canopy instance reduction');
+  console.log(JSON.stringify({baseTotal,rescueTotal}));
 });

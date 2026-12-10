@@ -1,25 +1,33 @@
-import { buildCourse, buildOvergrownCourse, bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
+import { bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
 import { sanitizeCompanions, type CompanionId } from './companions';
+import { buildExpeditionCourse, parseTransitBoard, sameTransitBoard, transitBoardForJourney, transitBoardMatchesJourney, type TransitBoard } from './transit-boards';
+import { beginRiverJourney, restoreRiverJourney, checkpointRiverJourney, settleRiverJourney, normalizeRiverArrival, riverWorldEligible, type RiverJourney, type RiverArrival } from './river-journey';
 export const EXPEDITION_KEY = 'madger-expedition-3d-v1';
 export type ExpeditionResult = {id:string; score:number; coins:number; gems:number; secrets:string[]; distance:number; won:boolean; hits:number; date:string};
 export type MetaUpgrade='armor'|'magnet'|'fortune';
-export type ExpeditionProfile = {version:1; best:number; runs:number; gems:number; coins:number; heroShards:Record<CompanionId,number>; heroUnlocks:Record<CompanionId,boolean>; upgrades:Record<MetaUpgrade,number>; discoveries:string[]; history:ExpeditionResult[]; completedIds:string[]; checkpoint:Expedition|null; settings:{sound:boolean;calm:boolean;music:boolean};};
+export type ExpeditionProfile = {version:1; best:number; runs:number; gems:number; coins:number; heroShards:Record<CompanionId,number>; heroUnlocks:Record<CompanionId,boolean>; upgrades:Record<MetaUpgrade,number>; discoveries:string[]; history:ExpeditionResult[]; completedIds:string[]; checkpoint:Expedition|null; settings:{sound:boolean;calm:boolean;music:boolean};world?:WorldProgress;riverJourney?:RiverJourney;riverArrival?:RiverArrival;};
 export type StorageAdapter = {getItem:(key:string)=>Promise<string|null>;setItem:(key:string,value:string)=>Promise<void>};
 const int=(value:unknown,max=100000000)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?Math.min(value,max):0;
 const finite=(value:unknown,lo:number,hi:number,fallback=0)=>typeof value==='number'&&Number.isFinite(value)?clamp(value,lo,hi):fallback;
 const discoveries=(value:unknown)=>[...new Set((Array.isArray(value)?value:[]).filter((s):s is string=>['hollow','grotto','workshop','sealed-vault','finish-vault',...OVERGROWN_ROUTES,...CHAMBERS.map(c=>c.id)].includes(s)))];
 export const emptyExpeditionProfile=():ExpeditionProfile=>({version:1,best:0,runs:0,gems:0,coins:0,heroShards:{snow:0,gorilla:0,bot:0},heroUnlocks:{snow:false,gorilla:false,bot:false},upgrades:{armor:0,magnet:0,fortune:0},discoveries:[],history:[],completedIds:[],checkpoint:null,settings:{sound:true,calm:false,music:true}});
 export const upgradeCost=(id:MetaUpgrade,level:number)=>({armor:18,magnet:22,fortune:28}[id])*(level+1);
+function supportedTransitState(p:Partial<Expedition>){
+  return p.transitBoard===undefined||Boolean(parseTransitBoard(p.transitBoard)&&p.board==='overgrown'&&p.courseRevision===2&&p.route==='main'&&p.forkStage===0&&p.routeStart===0&&p.routeEnd===0&&p.routeSide===0&&p.majorPath===undefined&&p.subPath===undefined&&p.chamber===undefined&&p.mode!=='fork'&&p.mode!=='chamber');
+}
 export function sanitizeExpedition(input:unknown):Expedition|null {
   if(!input||typeof input!=='object')return null;
   const p=input as Partial<Expedition>;
   if(p.version!==1||typeof p.id!=='string'||!p.id||p.id.length>100||!Number.isSafeInteger(p.seed)||Number(p.seed)<0||!Number.isFinite(p.distance)||Number(p.distance)<0||Number(p.distance)>=1080||p.finished||p.mode==='won'||p.mode==='lost'||p.mode==='ready')return null;
   const overgrown=p.board==='overgrown';
+  const transit=p.transitBoard===undefined?undefined:parseTransitBoard(p.transitBoard);
+  if(!supportedTransitState(p))return null;
   if(!['countdown','running','paused','upgrade',...(overgrown?['fork','chamber']:[])].includes(p.mode??'')||![-1,0,1].includes(Number(p.lane))||!(overgrown?['main',...OVERGROWN_ROUTES]:['main','hollow','grotto']).includes(p.route??''))return null;
   if(Number(p.hp)<=0||Number(p.hp)>3)return null;
   const s=overgrown?freshOvergrownExpedition(Number(p.seed),p.id):freshExpedition(Number(p.seed),p.id);
   const revision=p.courseRevision===2?2:1;
-  const course=overgrown?buildOvergrownCourse(Number(p.seed),revision):buildCourse(Number(p.seed)),ids=new Set(course.map(i=>i.id));
+  if(transit)s.transitBoard=transit;
+  const course=buildExpeditionCourse({...s,courseRevision:revision}),ids=new Set(course.map(i=>i.id));
   Object.assign(s,{
     tick:int(p.tick,200000),time:finite(p.time,0,2000),distance:finite(p.distance,0,1079.99),
     countdown:finite(p.countdown,0,2.4),lane:p.lane,x:finite(p.x,
@@ -42,7 +50,7 @@ export function sanitizeExpedition(input:unknown):Expedition|null {
   }
   if(overgrown){
     const stage=int(p.forkStage,2);
-    if(stage===0&&s.distance>=141)return null;
+    if(!transit&&stage===0&&s.distance>=141)return null;
     if(stage===1&&s.distance<139)return null;
     if(stage===2&&s.distance<454)return null;
     const major=MAJOR_FORKS.find(o=>o.id===p.majorPath);
@@ -96,12 +104,23 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
   d.discoveries=discoveries(p.discoveries);
   d.completedIds=[...new Set([...(Array.isArray(p.completedIds)?p.completedIds:[]).filter((v):v is string=>typeof v==='string'&&v.length>0&&v.length<=100),...seen])].slice(-512);
   d.checkpoint=sanitizeExpedition(p.checkpoint);if(d.checkpoint&&d.completedIds.includes(d.checkpoint.id))d.checkpoint=null;
+  if(p.world!==undefined)d.world=normalizeWorld(p.world,d.checkpoint?.id,d.checkpoint?.transitBoard);
+  // A tagged transit checkpoint cannot become an unbound free expedition if
+  // its paired journey is absent, damaged, or describes another board.
+  if(d.checkpoint?.transitBoard&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
+  if(p.world?.journey?.transitBoard!==undefined&&d.checkpoint&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
+  // A malformed competing road record must not become a river departure.
+  if(!p.checkpoint&&!p.world?.journey){const river=restoreRiverJourney(d,p.riverJourney);if(river)d.riverJourney=river;}
+  const arrival=normalizeRiverArrival(d,p.riverArrival);if(arrival)d.riverArrival=arrival;
   d.settings={sound:p.settings?.sound!==false,calm:p.settings?.calm===true,music:p.settings?.music!==false};return d;
 }
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
-  if(!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id))return profile;
+  if(profile.riverJourney||!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;
+  const journey=profile.world?.journey;
+  if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return profile;
   const result:ExpeditionResult={id:run.id,score:run.score,coins:run.coins,gems:run.gems,secrets:[...run.secrets],distance:run.distance,won:run.mode==='won',hits:run.hits,date};
-  return {...profile,best:Math.max(profile.best,run.score),runs:profile.runs+1,gems:profile.gems+run.gems,
+  const world=profile.world?finishJourney(profile.world,run.id,run.mode==='won',run.transitBoard):undefined;
+  return {...profile,...(world?{world}:{}),best:Math.max(profile.best,run.score),runs:profile.runs+1,gems:profile.gems+run.gems,
     coins:profile.coins+(run.board==='overgrown'?run.coins:0),
     heroShards:{snow:profile.heroShards.snow+(run.heroShards?.snow??0),gorilla:profile.heroShards.gorilla+(run.heroShards?.gorilla??0),bot:profile.heroShards.bot+(run.heroShards?.bot??0)},
     heroUnlocks:{snow:profile.heroUnlocks.snow||run.heroUnlocked?.snow===true,gorilla:profile.heroUnlocks.gorilla||run.heroUnlocked?.gorilla===true,bot:profile.heroUnlocks.bot||run.heroUnlocked?.bot===true},
@@ -112,7 +131,7 @@ export type StoreSnapshot={profile:ExpeditionProfile;ready:boolean;saving:boolea
 /** Serialized writes prevent a delayed checkpoint from resurrecting a finished run. */
 export function createExpeditionStore(storage:StorageAdapter) {
   let snapshot:StoreSnapshot={profile:emptyExpeditionProfile(),ready:false,saving:false,error:null};
-  let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false;
+  let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false,gateDeparture=false;
   const listeners=new Set<()=>void>();
   const emit=()=>{if(!disposed)for(const listener of listeners)listener();};
   const load=()=>{
@@ -125,19 +144,112 @@ export function createExpeditionStore(storage:StorageAdapter) {
       finally{loadPromise=null;emit();}
     })();return loadPromise;
   };
-  const persist=()=>{
+  const persist=(onWritten?:()=>void)=>{
     if(!snapshot.ready)return Promise.resolve();
     const payload=JSON.stringify(snapshot.profile);pending++;snapshot={...snapshot,saving:true};emit();
     queue=queue.then(async()=>{
-      try{await storage.setItem(EXPEDITION_KEY,payload);snapshot={...snapshot,error:null};}
+      try{await storage.setItem(EXPEDITION_KEY,payload);onWritten?.();snapshot={...snapshot,error:null};}
       catch{snapshot={...snapshot,error:'Progress is in memory only. Retry saving before closing the game.'};}
       finally{pending--;snapshot={...snapshot,saving:pending>0};emit();}
     });return queue;
   };
   return {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
-    checkpoint:(run:Expedition)=>{if(!snapshot.ready||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready')return Promise.resolve();
+    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run))return Promise.resolve();
+      const journey=snapshot.profile.world?.journey;
+      if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return Promise.resolve();
       const copy=JSON.parse(JSON.stringify(run)) as Expedition;snapshot={...snapshot,profile:{...snapshot.profile,checkpoint:copy}};return persist();},
+    // Separate river transaction; never route this through the road board.
+    departRiver:(runId:string,seed:number)=>{
+      const p=snapshot.profile;
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney)return false;
+      const journey=beginRiverJourney(p,runId,seed);if(!journey)return false;
+      gateDeparture=false;
+      snapshot={...snapshot,profile:{...p,riverJourney:journey}};void persist();return true;
+    },
+    saveRiverCheckpoint:(runId:string,state:unknown)=>{
+      const p=snapshot.profile;
+      if(!snapshot.ready||!p.riverJourney)return Promise.resolve(false);
+      const journey=checkpointRiverJourney(p,p.riverJourney,runId,state);
+      if(!journey)return Promise.resolve(false);
+      let written=false;
+      snapshot={...snapshot,profile:{...p,riverJourney:journey}};
+      return persist(()=>{written=true;}).then(()=>written);
+    },
+    // Only a terminal checkpoint already bound to this store can settle.
+    // One serialized profile write removes intent and records the outcome.
+    finishRiver:(runId:string)=>{
+      const p=snapshot.profile;
+      if(!snapshot.ready||!p.riverJourney)return Promise.resolve();
+      const result=settleRiverJourney(p,p.riverJourney,runId);if(!result)return Promise.resolve();
+      const {riverJourney:completed,...profile}=result.profile;
+      void completed;
+      snapshot={...snapshot,profile:{...profile,...(result.report?{riverArrival:{runId,report:result.report}}:{})}};
+      return persist();
+    },
+    cancelGateDeparture:()=>{gateDeparture=false;},
+    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run))return false;
+      const origin=snapshot.profile.world??freshWorld();
+      if(origin.at==='burrow'&&(!gateDeparture||!nearHubStation('gate',normalizeHub(origin.hub).position)))return false;
+      const route=routeById(routeId),to=route?destination(origin.at,route):null;
+      if(!to||!sameTransitBoard(run.transitBoard,transitBoardForJourney(routeId,origin.at,to)))return false;
+      const world=beginJourney(origin,routeId,run.id,run.transitBoard);if(!world)return false;
+      gateDeparture=false;
+      const copy=JSON.parse(JSON.stringify(run)) as Expedition;
+      // The travel intent and run checkpoint must survive or fail together.
+      snapshot={...snapshot,profile:{...snapshot.profile,world,checkpoint:copy}};void persist();return true;},
+    saveHubPosition:(position:HubPosition)=>{
+      const p=snapshot.profile,world=p.world??freshWorld();
+      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey)return Promise.resolve();
+      const hub=normalizeHub({...normalizeHub(world.hub),position});
+      if(!nearHubStation('gate',hub.position))gateDeparture=false;
+      snapshot={...snapshot,profile:{...p,world:{...world,hub}}};return persist();},
+    interactHub:(station:HubStation,position:HubPosition):HubReply=>{
+      const p=snapshot.profile,world=p.world??freshWorld();
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:normalizeHub(world.hub).stage};
+      const result=hubInteraction(p,station,position);
+      gateDeparture=result.reply.open==='map';
+      if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
+      return result.reply;},
+    saveLatchfordPosition:(position:HubPosition)=>{
+      const p=snapshot.profile,world=p.world??freshWorld();
+      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey||!latchfordPositionAllowed(position))return Promise.resolve();
+      const local=normalizeLatchford(world.settlements?.latchford),room=latchfordRoomAt(position);
+      const next=normalizeLatchford({...local,position,visitedRooms:room?[...local.visitedRooms,room]:local.visitedRooms});
+      snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,latchford:next}}}};return persist();},
+    interactLatchford:(station:LatchfordStation,position:HubPosition):LatchfordReply=>{
+      const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford);
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
+      const result=latchfordInteraction(p,station,position);
+      if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
+      return result.reply;},
+    saveReedbankPosition:(position:HubPosition)=>{
+      const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
+      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey||!reedbankPositionAllowed(position,local.stage))return Promise.resolve();
+      const room=reedbankRoomAt(position)!;
+      const next=normalizeReedbank({...local,position,visitedRooms:[...local.visitedRooms,room]});
+      snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,reedbank:next}}}};return persist();},
+    interactReedbank:(station:ReedbankStation,position:HubPosition):ReedbankReply=>{
+      const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
+      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
+      const result=reedbankInteraction(p,station,position);
+      if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
+      return result.reply;},
+    saveMillmerePosition:(position:HubPosition)=>{
+      const p=snapshot.profile;
+      if(!snapshot.ready||snapshot.error||!millmereEligible(p)||!millmerePositionAllowed(position))return Promise.resolve();
+      const world=p.world!,local=normalizeMillmere(world.settlements?.millmere);
+      const next=normalizeMillmere({...local,position,visitedRooms:[...local.visitedRooms,millmereRoomAt(position)!]});
+      if(JSON.stringify(next)===JSON.stringify(local))return Promise.resolve();
+      snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,millmere:next}}}};return persist();
+    },
+    interactMillmere:(station:MillmereStation,position:HubPosition):MillmereReply=>{
+      const p=snapshot.profile,local=normalizeMillmere(p.world?.settlements?.millmere);
+      if(!snapshot.ready||snapshot.error||snapshot.saving)return {message:'Progress is saving. Try again shortly.',stage:local.stage};
+      const result=millmereInteraction(p,station,position);
+      if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
+      return result.reply;
+    },
     finish:(run:Expedition)=>{if(!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
     preferences:(settings:Partial<ExpeditionProfile['settings']>)=>{if(!snapshot.ready)return Promise.resolve();snapshot={...snapshot,profile:{...snapshot.profile,settings:{...snapshot.profile.settings,...settings}}};return persist();},
     buy:(id:MetaUpgrade)=>{if(!snapshot.ready||snapshot.error)return Promise.resolve(false);
@@ -152,3 +264,387 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
 }
 export function isActive(mode:Mode) {return ['running','countdown','paused','fork','chamber','upgrade'].includes(mode);}
+
+/** Open Ways campaign prototype, based on the World Bible 3.4 route register.
+ * Anchors are regional coordinates in km relative to the Sunwell. Connections
+ * are schematic, not surveyed roads; Bellwater is a local site, not a surface
+ * coordinate. Existing 3D boards are reusable prototype travel challenges. */
+export const PLACES={
+ burrow:{name:'The Burrow',x:0,y:0},latchford:{name:'Latchford',x:28,y:-8},
+ reedbank:{name:'Reedbank',x:5,y:-45},millmere:{name:'Millmere',x:54,y:-36},
+ stonewake:{name:'Stonewake',x:-36,y:55},willowmere:{name:'Willowmere',x:40,y:65},
+ crownrest:{name:'Crownrest',x:100,y:135},ossara:{name:'Ossara',x:230,y:25},
+ nacre:{name:'Nacre Quay',x:170,y:-170},aurel:{name:'Aurel Quay',x:235,y:140},
+ hushvale:{name:'Hushvale',x:-60,y:260},cinder:{name:'Cinder Cuts',x:-140,y:-42},
+ kettle:{name:'Kettle Crown',x:-180,y:-40},lumen:{name:'Lumen Tide',x:-42,y:63},
+ bellwater:{name:'Bellwater Narrows',x:null,y:null},
+} as const;
+export type PlaceId=keyof typeof PLACES;
+type TravelMode='Road'|'River'|'Guided forest'|'Caravan'|'Sky'|'Mountain'|'Descent'|'Boat';
+type RouteRecord={id:string;from:PlaceId;to:PlaceId;km:number;days:number;mode:TravelMode;playable:boolean;brief:string};
+export const WORLD_ROUTES=[
+ {id:'WAY-01',from:'burrow',to:'latchford',km:34,days:2,mode:'Road',playable:true,brief:'Leave by the east public gate and cross the lowland approach.'},
+ {id:'WAY-02',from:'latchford',to:'reedbank',km:48,days:3,mode:'Road',playable:true,brief:'Raised causeway, flood marks and hazardous low approaches.'},
+ {id:'WAY-03',from:'reedbank',to:'millmere',km:58,days:2,mode:'River',playable:false,brief:'Current, docking and upstream allowance; reassess return timing.'},
+ {id:'WAY-04',from:'latchford',to:'millmere',km:44,days:3,mode:'Road',playable:true,brief:'Canal service road and overnight staging.'},
+ {id:'WAY-05',from:'burrow',to:'stonewake',km:78,days:5,mode:'Road',playable:true,brief:'Depart the east public gate, then turn northwest outside the basin.'},
+ {id:'WAY-06',from:'latchford',to:'willowmere',km:82,days:5,mode:'Road',playable:true,brief:'Forest-margin road; canopy navigation requires a separate guide.'},
+ {id:'WAY-07',from:'willowmere',to:'crownrest',km:100,days:6,mode:'Guided forest',playable:false,brief:'Dated guide inspection; wet-season detour adds two days.'},
+ {id:'WAY-08',from:'millmere',to:'ossara',km:200,days:12,mode:'Caravan',playable:false,brief:'Water stops, animal rest and storm reserve.'},
+ {id:'WAY-09',from:'ossara',to:'nacre',km:230,days:15,mode:'Caravan',playable:false,brief:'Loaded descent, transfer days and protected cargo.'},
+ {id:'WAY-10',from:'nacre',to:'aurel',km:340,days:6,mode:'Sky',playable:false,brief:'Scheduled service; weather and load transfers, not a surveyed flight corridor.'},
+ {id:'WAY-11',from:'ossara',to:'aurel',km:130,days:4,mode:'Sky',playable:false,brief:'Scheduled passage with weather and transfer allowance.'},
+ {id:'WAY-12',from:'stonewake',to:'hushvale',km:240,days:15,mode:'Mountain',playable:false,brief:'Ridge wayhouses and winter closures.'},
+ {id:'WAY-13',from:'stonewake',to:'cinder',km:150,days:9,mode:'Road',playable:false,brief:'Public and raider-controlled branches have different access conditions.'},
+ {id:'WAY-14',from:'cinder',to:'kettle',km:46,days:3,mode:'Road',playable:false,brief:'Basalt freight terraces and conditional gas detours.'},
+ {id:'WAY-15',from:'stonewake',to:'lumen',km:16,days:2,mode:'Descent',playable:false,brief:'Pressure and air checks; 1,920 m elevation change, not a straight shaft.'},
+ {id:'WAY-16',from:'lumen',to:'bellwater',km:3,days:1,mode:'Boat',playable:false,brief:'Quiet local passage requires safe tide and navigator clearance.'},
+] as const satisfies readonly RouteRecord[];
+export type RouteId=typeof WORLD_ROUTES[number]['id'];
+export type WorldRoute=typeof WORLD_ROUTES[number];
+export type Journey={runId:string;routeId:RouteId;from:PlaceId;to:PlaceId;transitBoard?:TransitBoard};
+export type WorldProgress={version:1;at:PlaceId;visited:PlaceId[];completed:RouteId[];gameDays:number;journey:Journey|null;hub?:HubProgress;settlements?:{latchford?:LatchfordProgress;reedbank?:ReedbankProgress;millmere?:MillmereProgress}};
+export const WORLD_START:PlaceId='burrow';
+export const freshWorld=():WorldProgress=>({version:1,at:WORLD_START,visited:[WORLD_START],completed:[],gameDays:0,journey:null});
+export const routeById=(id:unknown)=>WORLD_ROUTES.find(route=>route.id===id);
+const isPlace=(v:unknown):v is PlaceId=>typeof v==='string'&&Object.prototype.hasOwnProperty.call(PLACES,v);
+const isRoute=(v:unknown):v is RouteId=>!!routeById(v);
+export function destination(at:PlaceId,route:WorldRoute):PlaceId|null {
+ // Return travel is a prototype convenience; only outward planning days are canon.
+ return at===route.from?route.to:at===route.to?route.from:null;
+}
+export const availableJourneys=(at:PlaceId)=>WORLD_ROUTES.filter(route=>route.playable&&destination(at,route)!==null);
+// Local draft candidate: the road register's playable flag stays false for WAY03.
+// The atlas can offer the dedicated outward voyage only after an earned WAY02
+// arrival. No generic road board or reverse river timetable is authorized.
+export const riverMapDeparture=(world:WorldProgress)=>riverWorldEligible(world)?routeById('WAY-03'):undefined;
+export const availableMapJourneys=(world:WorldProgress,riverSupported:boolean)=>{
+ const roads=availableJourneys(world.at),river=riverSupported?riverMapDeparture(world):undefined;
+ return river?[...roads,river]:roads;
+};
+export function normalizeWorld(input:unknown,checkpointId?:string,checkpointBoard?:TransitBoard):WorldProgress {
+ if(!input||typeof input!=='object')return freshWorld();
+ const raw=input as Partial<WorldProgress>;
+ if(raw.version!==1||!isPlace(raw.at))return freshWorld();
+ const at=raw.at;
+ const visited:PlaceId[]=[...new Set([WORLD_START,...(Array.isArray(raw.visited)?raw.visited.filter(isPlace):[]),at])];
+ const completed:RouteId[]=[...new Set(Array.isArray(raw.completed)?raw.completed.filter(isRoute):[])];
+ const gameDays=typeof raw.gameDays==='number'&&Number.isSafeInteger(raw.gameDays)?Math.max(0,Math.min(raw.gameDays,1000000)):0;
+ const j=raw.journey,route=routeById(j?.routeId);
+  const board=j?.transitBoard===undefined?undefined:parseTransitBoard(j.transitBoard);
+  const compatible=j?.transitBoard===undefined?checkpointBoard===undefined:Boolean(board&&j&&transitBoardMatchesJourney(board,j)&&sameTransitBoard(board,checkpointBoard));
+  const journey:Journey|null=compatible&&j&&typeof j.runId==='string'&&j.runId===checkpointId&&j.runId.length<=100&&route?.playable&&j.from===at&&j.to===destination(at,route)
+   ?{runId:j.runId,routeId:route.id,from:at,to:j.to,...(board?{transitBoard:board}:{})}:null;
+ const settlements={...(raw.settlements?.latchford?{latchford:normalizeLatchford(raw.settlements.latchford)}:{}),...(raw.settlements?.reedbank?{reedbank:normalizeReedbank(raw.settlements.reedbank)}:{}),...(raw.settlements?.millmere&&completed.includes('WAY-03')&&visited.includes('millmere')?{millmere:normalizeMillmere(raw.settlements.millmere)}:{})};
+ return {version:1,at,visited,completed,gameDays,journey,...(raw.hub?{hub:normalizeHub(raw.hub)}:{}),...(Object.keys(settlements).length?{settlements}:{})};
+}
+export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string,board?:TransitBoard):WorldProgress|null {
+ const route=routeById(routeId);
+ if(!route?.playable||world.journey||!runId||runId.length>100)return null;
+ const to=destination(world.at,route);
+ if(!to)return null;
+  if(board!==undefined&&!transitBoardMatchesJourney(board,{routeId,from:world.at,to}))return null;
+  return {...world,journey:{runId,routeId,from:world.at,to,...(board?{transitBoard:parseTransitBoard(board)!}:{})}};
+}
+export function finishJourney(world:WorldProgress,runId:string,won:boolean,board?:TransitBoard):WorldProgress {
+ const j=world.journey,route=routeById(j?.routeId);
+ if(!j||j.runId!==runId||!route?.playable||j.from!==world.at||destination(world.at,route)!==j.to)return world;
+  if(!sameTransitBoard(j.transitBoard,board))return world;
+  if(board!==undefined&&!transitBoardMatchesJourney(board,j))return world;
+ if(!won)return {...world,journey:null};
+ return {...world,at:j.to,visited:[...new Set([...world.visited,j.to])],
+   completed:[...new Set([...world.completed,j.routeId])],gameDays:Math.min(1000000,world.gameDays+route.days),journey:null,
+   ...(j.to==='burrow'?{hub:{...normalizeHub(world.hub),position:[288,0,0] as HubPosition}}:{}),
+   ...(j.to==='latchford'?{settlements:{...world.settlements,latchford:normalizeLatchford(world.settlements?.latchford)}}:{}),
+   ...(j.to==='reedbank'?{settlements:{...world.settlements,reedbank:normalizeReedbank(world.settlements?.reedbank)}}:{})};
+}
+/** Salt the deterministic board generator with the selected journey. */
+export function travelSeed(seed:number,id:RouteId):number {
+ let n=seed>>>0;
+ for(let i=0;i<id.length;i++)n=Math.imul(n^id.charCodeAt(i),16777619)>>>0;
+ return n;
+}
+
+/** Local hub quest and position share the existing versioned profile and
+ * serialized write queue. These are game-only rewards, not tokens or cash. */
+export type HubPosition=[number,number,number];
+export const HUB_STATIONS=['market','workshop','records','training','care','tables','garden','store','makers','arrival','gate'] as const;
+export type HubStation=typeof HUB_STATIONS[number];
+export type HubProgress={position:HubPosition;stage:0|1|2|3;terraceErrand:0|1|2|3;visited:HubStation[]};
+export type HubReply={message:string;stage:HubProgress['stage'];terraceErrand?:HubProgress['terraceErrand'];open?:'map'|'shop'};
+export function normalizeHub(input:unknown):HubProgress {
+ const p=input&&typeof input==='object'?input as Partial<HubProgress>:{};
+ const v=p.position;
+ const position:HubPosition=Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&Math.abs(v[0])<=293&&Math.abs(v[1])<=220&&v[2]>=0&&v[2]<=18
+  ?[v[0],v[1],v[2]]:[0,-9,0];
+ const stage=([0,1,2,3].includes(p.stage??-1)?p.stage:0) as HubProgress['stage'];
+ const terraceErrand=([0,1,2,3].includes(p.terraceErrand??-1)?p.terraceErrand:0) as HubProgress['terraceErrand'];
+ const visited=[...new Set(Array.isArray(p.visited)?p.visited.filter((s):s is HubStation=>(HUB_STATIONS as readonly unknown[]).includes(s)):[])];
+ return {position,stage,terraceErrand,visited};
+}
+// Deliberately explicit proximity checks for local quest interactions. They
+// mirror the fixed, public station anchors in the hub layout.
+const HUB_POINTS:Record<HubStation,HubPosition>={market:[10,0,0],workshop:[-163,18,0],records:[62,28,0],training:[-153,-73,0],care:[-86,-56,0],tables:[-5,-58,0],garden:[0,135,12],store:[130,-40,0],makers:[-66,5,0],arrival:[225,0,0],gate:[288,0,0]};
+function nearHubStation(station:HubStation,position:HubPosition):boolean {
+ const point=HUB_POINTS[station];
+ return Array.isArray(position)&&position.length===3&&position.every(Number.isFinite)&&Math.hypot(position[0]-point[0],position[1]-point[1],2*(position[2]-point[2]))<=7.05;
+}
+export function hubInteraction(profile:ExpeditionProfile,station:HubStation,position:HubPosition):{profile:ExpeditionProfile;reply:HubReply}{
+ const world=profile.world??freshWorld(),hub=normalizeHub(world.hub);
+ const deny=(message:string)=>({profile,reply:{message,stage:hub.stage,terraceErrand:hub.terraceErrand}});
+ if(world.at!=='burrow'||world.journey||profile.riverJourney||profile.checkpoint||!HUB_STATIONS.includes(station))return deny('Finish the current journey first.');
+ if(!nearHubStation(station,position))return deny('Move closer to interact.');
+ const next=normalizeHub({...hub,position,visited:[...hub.visited,station]});
+ let message='Welcome to the Burrow.',open:HubReply['open'],reward=0;
+ switch(station){
+  case 'market':
+   if(next.stage===0){next.stage=1;message='SUPPLY RUN: Take the repair requisition to the workshop. Follow the gold objective west.';}
+   else if(next.stage===3)message='The repair delivery is logged. Thank you for helping the community.';
+   else message='The supply run is already in progress.';break;
+  case 'workshop':
+   if(next.stage===1){next.stage=2;message='Repair supplies checked. Carry the receipt to Records House.';}
+   else {message='The workshop is open for earned equipment upgrades.';open='shop';}break;
+  case 'records':
+   if(next.stage===2){next.stage=3;reward=18;message='SUPPLY RUN COMPLETE. Earned 18 gameplay coins. The East Gate is your next objective.';}
+   else message='Records House compares physical receipts and local records.';break;
+  case 'training':message='Practice route timing in Expedition. Steer early, leap onto raised trails, and burrow only through open soil.';break;
+  case 'care':
+   if(next.terraceErrand===0){next.terraceErrand=1;message='TERRACE PROVISIONS: Collect the prepared bundle from the Garden Terraces, then bring it here. Follow the blue optional objective across the north footbridge and up the public terrace path.';}
+   else if(next.terraceErrand===1)message='The garden bundle is waiting on the middle terrace, 12 m above the Sunwell. Stay on the public paths; the spring inspection is closed.';
+   else if(next.terraceErrand===2){next.terraceErrand=3;reward=12;message='TERRACE PROVISIONS COMPLETE. The Care House has its supplies. Earned 12 gameplay coins.';}
+   else message='Your terrace delivery is recorded. Thank you for helping our travelers and neighbors.';break;
+  case 'tables':message='The Common House shares meals with visitors.';break;
+  case 'garden':
+   if(next.terraceErrand===1){next.terraceErrand=2;message='BUNDLE COLLECTED. Bring the terrace provisions to the Care House. The supplies will stay with you if you leave and return.';}
+   else if(next.terraceErrand===2)message='You already have the prepared bundle. Return it to the Care House.';
+   else message='The north terraces supply the market; stay on marked paths and protect the planted beds.'+(next.terraceErrand===0?' The Care House has an optional delivery request.':' Your Care House delivery is complete.');break;
+  case 'store':message='Supplies and earned coins support travel. Equipment upgrades are available at the workshop.';break;
+  case 'makers':message='The archive preserves discoveries and credited work.';break;
+  case 'arrival':message='The east vestibule is ahead. Only the public gate leads to the regional journeys.';break;
+  case 'gate':message='Choose a registered journey. The closed gate does not create an uncharted path.';open='map';break;
+ }
+ return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,hub:next}},reply:{message,stage:next.stage,terraceErrand:next.terraceErrand,...(open?{open}:{})}};
+}
+
+/** Latchford arrival state uses local metres above its own +12 m datum.
+ * Exact footprint/wall boxes below are derived from Blueprint_Data 3.0.0
+ * SHA fba915b1c13a56caee9b065779ce8446797eb5b8648a18248e6895c08b4c6df8.
+ * A cross-runtime contract test compares them to the full source subset.
+ * The spawn and movable task notices are gameplay staging, not new canon.
+ */
+export const LATCHFORD_SPAWN:HubPosition=[-120,-11,0];
+export const LATCHFORD_ROOMS=['Passage','Shelter west','Shelter east','Dry store','Guide/wash'] as const;
+export type LatchfordRoom=typeof LATCHFORD_ROOMS[number];
+export const LATCHFORD_POINTS={
+ arrival:{at:[-120,-5.2,0] as HubPosition,room:'Passage' as LatchfordRoom},
+ list:{at:[-126,-3,0] as HubPosition,room:'Shelter west' as LatchfordRoom},
+ guide:{at:[-114,5,0] as HubPosition,room:'Guide/wash' as LatchfordRoom},
+ dispatch:{at:[-120,5.2,0] as HubPosition,room:'Passage' as LatchfordRoom},
+};
+export type LatchfordStation=keyof typeof LATCHFORD_POINTS;
+export type LatchfordProgress={position:HubPosition;space:'civic'|'accord';floor:0;stage:0|1|2|3|4;visited:LatchfordStation[];visitedRooms:LatchfordRoom[]};
+export type LatchfordReply={message:string;stage:LatchfordProgress['stage'];open?:'map'};
+// Movable staged props, separately identified from the measured wall boxes.
+// The scene/layout contract verifies these exact solids before packaging.
+export const LATCHFORD_FURNITURE_BOXES:readonly (readonly number[])[]=[[-128.3,6.5,2.3,1.2],[-125.5,6.5,2.5,1.2],[-111.1,6.2,1.1,1.5]];
+export const LATCHFORD_COLLISION_BOXES:readonly (readonly number[])[]=[[-705,-140,30,20],[-405,-560,30,20],[195,-560,30,20],[495,-140,30,20],[195,280,30,20],[-405,280,30,20],[-635,-140,30,20],[-335,-560,30,20],[265,-560,30,20],[565,-140,30,20],[265,280,30,20],[-335,280,30,20],[-565,-140,30,20],[-265,-560,30,20],[335,-560,30,20],[635,-140,30,20],[335,280,30,20],[-265,280,30,20],[-495,-140,30,20],[-195,-560,30,20],[405,-560,30,20],[705,-140,30,20],[405,280,30,20],[-195,280,30,20],[-705,-70,30,20],[-405,-490,30,20],[195,-490,30,20],[495,-70,30,20],[195,350,30,20],[-405,350,30,20],[-635,-70,30,20],[-335,-490,30,20],[265,-490,30,20],[565,-70,30,20],[265,350,30,20],[-335,350,30,20],[-565,-70,30,20],[-265,-490,30,20],[335,-490,30,20],[635,-70,30,20],[0,0,24,20],[120,0,24,18],[-250,100,20,16],[-150,100,22,16],[-50,100,24,18],[50,100,24,20],[150,100,30,18],[250,100,36,24],[-130,0,0.25,16],[-122,-5.8,0.25,4.4],[-122,1,0.25,6.800000000000001],[-122,6.800000000000001,0.25,2.4000000000000004],[-125.6,-8,8.8,0.25],[-114.4,-8,8.8,0.25],[-126,2,8,0.25],[-114,2,8,0.25],[-118,-5.8,0.25,4.4],[-118,1,0.25,6.800000000000001],[-118,6.800000000000001,0.25,2.4000000000000004],[-110,0,0.25,16],[-125.45,8,9.1,0.25],[-114.55,8,9.1,0.25]];
+export function latchfordPositionAllowed(position:unknown):position is HubPosition {
+ if(!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite))return false;
+ const [x,n,h]=position,r=.37;
+ if(h!==0||x< -810+r||x>810-r||n< -640+r||n>640-r)return false;
+ const overlaps=([cx,cn,w,d]:readonly number[])=>Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<r-1e-8;
+ return !LATCHFORD_COLLISION_BOXES.some(overlaps)&&!LATCHFORD_FURNITURE_BOXES.some(overlaps);
+}
+export function latchfordRoomAt(position:HubPosition):LatchfordRoom|null {
+ const [x,n,h]=position;if(h!==0||x< -130||x>= -110||n< -8||n>=8)return null;
+ if(x>= -122&&x< -118)return 'Passage';
+ return x< -122?(n<2?'Shelter west':'Dry store'):(n<2?'Shelter east':'Guide/wash');
+}
+export function normalizeLatchford(input:unknown):LatchfordProgress {
+ const raw=input&&typeof input==='object'?input as Partial<LatchfordProgress>:{};
+ const p=latchfordPositionAllowed(raw.position)?raw.position:LATCHFORD_SPAWN,position:HubPosition=[...p];
+ const room=latchfordRoomAt(position),stage=([0,1,2,3,4].includes(raw.stage??-1)?raw.stage:0) as LatchfordProgress['stage'];
+ const visited=[...new Set(Array.isArray(raw.visited)?raw.visited.filter((id):id is LatchfordStation=>typeof id==='string'&&Object.prototype.hasOwnProperty.call(LATCHFORD_POINTS,id)):[])];
+ const visitedRooms=[...new Set(Array.isArray(raw.visitedRooms)?raw.visitedRooms.filter((id):id is LatchfordRoom=>(LATCHFORD_ROOMS as readonly unknown[]).includes(id)):[])];
+ return {position,space:room?'accord':'civic',floor:0,stage,visited,visitedRooms};
+}
+export function latchfordInteraction(profile:ExpeditionProfile,station:LatchfordStation,position:HubPosition):{profile:ExpeditionProfile;reply:LatchfordReply}{
+ const world=profile.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford),point=LATCHFORD_POINTS[station];
+ const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
+ if(world.at!=='latchford'||world.journey||profile.riverJourney||profile.checkpoint||!Object.prototype.hasOwnProperty.call(LATCHFORD_POINTS,station))return deny('Finish the current journey before exploring Latchford.');
+ // Each task station occupies one convex measured room. Requiring that room
+ // prevents talking through its walls, even when a nearby doorway is open.
+ if(!latchfordPositionAllowed(position)||latchfordRoomAt(position)!==point.room||Math.hypot(position[0]-point.at[0],position[1]-point.at[1])>2.45)return deny('Enter the indicated room and move closer to interact.');
+ const next=normalizeLatchford({...local,position,visited:[...local.visited,station],visitedRooms:[...local.visitedRooms,point.room]});
+ let message='',reward=0,open:LatchfordReply['open'];
+ if(station==='arrival'){
+  if(next.stage===0){next.stage=1;message='ARRIVAL ROUND: Check the traveler list in the west shelter, then collect the road briefing in Guide/wash. Passenger and goods records are kept separately.';}
+  else if(next.stage===3){next.stage=4;reward=10;message='ARRIVAL RECORDED. The traveler list and road briefing are checked. Earned 10 gameplay coins. Registered departures are posted in the north passage.';}
+  else if(next.stage===4)message='Your arrival round is already recorded. The Accord refuge is open; choose your next registered journey when ready.';
+  else message='Your arrival round is in progress. Follow the gold marker to the next public notice.';
+ }else if(station==='list'){
+  if(next.stage===1){next.stage=2;message='TRAVELER LIST CHECKED. People and cargo have separate records. Collect the current road briefing from Guide/wash, through the north passage doorway.';}
+  else message=next.stage===0?'The arrival desk can start an optional check-in round.':'The traveler list is checked. Continue with your current objective.';
+ }else if(station==='guide'){
+  if(next.stage===2){next.stage=3;message='ROAD BRIEFING COLLECTED. Reedbank’s lower river branch can close in flood season; the high route is assessed separately. Take the checked briefing back to the arrival desk.';}
+  else message=next.stage===0?'Register at the arrival desk for an optional arrival round.':'Keep the road briefing with the traveler record. Only registered connections appear on the world map.';
+ }else{message='Choose a registered journey from Latchford. Road access and onward route conditions remain separate decisions.';open='map';}
+ return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,settlements:{...world.settlements,latchford:next}}},reply:{message,stage:next.stage,...(open?{open}:{})}};
+}
+
+/** EXT-01-B01 ground floor: the +2.4 m datum and measured openings are never
+ * flattened into the outside lanes. Entry is an explicit staged transition.
+ * Blueprint 3.0.0 and Living Places 3.1.0 identities live in the bundled subset.
+ * The optional carry task, access scope and reward are authored gameplay. */
+export const REEDBANK_SPAWN:HubPosition=[-120,-8,2.4];
+export const REEDBANK_ROOMS=['Common room','Kitchen','Passage/stairs'] as const;
+export type ReedbankRoom=typeof REEDBANK_ROOMS[number];
+export const REEDBANK_POINTS={
+ serving:{at:[-129.95,-8.825,2.4] as HubPosition,room:'Common room' as ReedbankRoom,prop:'INT-EXT-01-B01-P01'},
+ basket:{at:[-123.35,-2.95,2.4] as HubPosition,room:'Common room' as ReedbankRoom,prop:'INT-EXT-01-B01-P04'},
+ wash:{at:[-110.05,-3.175,2.4] as HubPosition,room:'Kitchen' as ReedbankRoom,prop:'INT-EXT-01-B01-P08'},
+ token:{at:[-130.65,-2.95,2.4] as HubPosition,room:'Common room' as ReedbankRoom,prop:'INT-EXT-01-B01-P02'},
+ departures:{at:[-120,-8.4,2.4] as HubPosition,room:'Passage/stairs' as ReedbankRoom,prop:null},
+};
+export type ReedbankStation=keyof typeof REEDBANK_POINTS;
+export type ReedbankStage=0|1|2|3|4|5;
+export type ReedbankProgress={version:1;position:HubPosition;space:'kitchen';floor:0;stage:ReedbankStage;carrying:'empty'|'prepared'|null;visited:ReedbankStation[];visitedRooms:ReedbankRoom[]};
+export type ReedbankReply={message:string;stage:ReedbankStage;open?:'map'};
+export const reedbankCarry=(stage:number):ReedbankProgress['carrying']=>stage===2?'empty':stage===3?'prepared':null;
+export const reedbankRadius=(stage:number)=>reedbankCarry(stage)?.52:.37;
+// Generated from the unchanged measured wall and door records. Closed leaves
+// occupy original private/unavailable and exterior openings; they add no door.
+export const REEDBANK_WALL_BOXES:readonly (readonly number[])[]=[[-132,0,0.25,20],[-122,-8.3,0.25,3.4],[-122,-2.5,0.25,5.800000000000001],[-122,4,0.25,4.799999999999999],[-122,8.8,0.25,2.3999999999999986],[-126.6,-10,10.8,0.25],[-113.4,-10,10.8,0.25],[-127,-2,10,0.25],[-113,-2,10,0.25],[-118,-8.3,0.25,3.4],[-118,-2.5,0.25,5.800000000000001],[-118,4,0.25,4.799999999999999],[-118,8.8,0.25,2.3999999999999986],[-108,0,0.25,20],[-126.45,10,11.1,0.25],[-113.55,10,11.1,0.25],[-127,4,10,0.25],[-113,4,10,0.25]];
+export const REEDBANK_CLOSED_DOORS:readonly (readonly number[])[]=[[-122,1,.12,1.2],[-118,1,.12,1.2],[-122,7,.12,1.2],[-118,7,.12,1.2],[-120,-10,2.4,.12],[-120,10,1.8,.12]];
+export const REEDBANK_FURNITURE=Object.freeze([
+ {id:'INT-EXT-01-B01-P01',box:[-129.95,-8.825,3,1.25]},
+ {id:'INT-EXT-01-B01-P02',box:[-130.65,-2.95,1.6,.8]},
+ {id:'INT-EXT-01-B01-P03',box:[-123.125,-9.175,1.15,.55]},
+ {id:'INT-EXT-01-B01-P04',box:[-123.35,-2.95,.56,.4]},
+ {id:'INT-EXT-01-B01-P05',box:[-115.95,-8.825,3,1.25]},
+ {id:'INT-EXT-01-B01-P06',box:[-116.2,-2.9,2.5,.7]},
+ {id:'INT-EXT-01-B01-P07',box:[-109.35,-9.05,1.6,.8]},
+ {id:'INT-EXT-01-B01-P08',box:[-110.05,-3.175,3,1.25]},
+]);
+export function reedbankRoomAt(position:HubPosition):ReedbankRoom|null {
+ const [x,n,h]=position;
+ if(h!==2.4||x< -132||x>= -108||n< -10||n>=10)return null;
+ if(x>= -122&&x< -118)return 'Passage/stairs';
+ return n< -2?(x< -122?'Common room':'Kitchen'):null;
+}
+function reedbankPositionClear(position:unknown,stage:number,radius=reedbankRadius(stage),ignoreProp:string|null=null):position is HubPosition {
+ if(!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||![0,1,2,3,4,5].includes(stage))return false;
+ const [x,n,h]=position;if(h!==2.4||x< -132+radius||x> -108-radius||n< -10+radius||n>10-radius||!reedbankRoomAt(position as HubPosition))return false;
+ const overlap=([cx,cn,w,d]:readonly number[])=>Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<radius-1e-8;
+ return !REEDBANK_WALL_BOXES.some(overlap)&&!REEDBANK_CLOSED_DOORS.some(overlap)&&!REEDBANK_FURNITURE.some(p=>p.id!==ignoreProp&&(p.id!=='INT-EXT-01-B01-P04'||!reedbankCarry(stage))&&overlap(p.box));
+}
+export const reedbankPositionAllowed=(position:unknown,stage=0):position is HubPosition=>reedbankPositionClear(position,stage);
+export function nearReedbankStation(station:ReedbankStation,position:HubPosition,stage:ReedbankStage){
+ if(!Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,station)||!reedbankPositionAllowed(position,stage))return false;
+ const point=REEDBANK_POINTS[station];if(reedbankRoomAt(position)!==point.room)return false;
+ const distance=Math.hypot(position[0]-point.at[0],position[1]-point.at[1]);if(distance>2.2)return false;
+ // Prevent a notice being used through a neighboring solid furnishing. Only
+ // the interacted prop itself is ignored at the final ray endpoint.
+ const steps=Math.max(1,Math.ceil(distance/.1));for(let i=0;i<=steps;i++)if(!reedbankPositionClear([position[0]+(point.at[0]-position[0])*i/steps,position[1]+(point.at[1]-position[1])*i/steps,2.4],stage,.05,point.prop))return false;
+ return true;
+}
+export function normalizeReedbank(input:unknown):ReedbankProgress {
+ const raw=input&&typeof input==='object'?input as Partial<ReedbankProgress>:{};
+ const stage=(raw.version===1&&[0,1,2,3,4,5].includes(raw.stage??-1)?raw.stage:0) as ReedbankStage;
+ const p=reedbankPositionAllowed(raw.position,stage)?raw.position:REEDBANK_SPAWN;
+ const visited=[...new Set(Array.isArray(raw.visited)?raw.visited.filter((id):id is ReedbankStation=>typeof id==='string'&&Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,id)):[])];
+ const visitedRooms=[...new Set(Array.isArray(raw.visitedRooms)?raw.visitedRooms.filter((id):id is ReedbankRoom=>(REEDBANK_ROOMS as readonly unknown[]).includes(id)):[])];
+ return {version:1,position:[...p],space:'kitchen',floor:0,stage,carrying:reedbankCarry(stage),visited,visitedRooms};
+}
+export function reedbankInteraction(profile:ExpeditionProfile,station:ReedbankStation,position:HubPosition):{profile:ExpeditionProfile;reply:ReedbankReply}{
+ const world=profile.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
+ const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
+ if(world.at!=='reedbank'||world.journey||profile.riverJourney||profile.checkpoint||!Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,station))return deny('Finish the current journey before entering Reedbank Kitchen.');
+ if(!nearReedbankStation(station,position,local.stage))return deny('Enter the indicated room and move closer to use this furnishing.');
+ let stage=local.stage,message='',reward=0,open:ReedbankReply['open'];
+ if(station==='serving'){
+  if(stage===0){stage=1;message='OPTIONAL KITCHEN CARRY. Collect the repaired river basket, take it through the Passage to the covered wash bench, then return it. Meals never depend on doing this errand.';}
+  else if(stage===4){stage=5;reward=10;message='KITCHEN CARRY COMPLETE. The prepared basket is back in its place. Earned 10 gameplay coins once. The meal fund remains open independently of this errand.';}
+  else if(stage===5)message='Your kitchen carry is already recorded. Explore the available rooms or return to the map for registered departures.';
+  else message='Follow the gold marker for the next carry step. The basket belongs back in its original place before you report here.';
+ }else if(station==='basket'){
+  if(stage===1){stage=2;message='BASKET COLLECTED. Carry it through the measured Common room doorway and Passage to the covered wash bench in the Kitchen. Leave clearance at the narrow doors.';}
+  else if(stage===3){stage=4;message='BASKET RETURNED. The prepared basket is back at its original Common room place. Report at the long serving table.';}
+  else if(stage===2)message='The empty basket is with you. Take it to the covered wash bench in the Kitchen.';
+  else message=stage===0?'The repaired river basket is ready. Offer a hand at the serving table to begin the optional errand.':'The basket is in its original place. Continue with the current objective.';
+ }else if(station==='wash'){
+  if(stage===2){stage=3;message='BASKET PREPARED. Carry it back through the Passage to its original place in the Common room. Cooking stays in the separate Kitchen.';}
+  else message=stage===3?'The prepared basket is still with you. Return it to the Common room.':'The covered wash bench serves the separate Kitchen. The optional carry errand begins at the long serving table.';
+ }else if(station==='token')message='A red token means a bowl has already been paid for. Nobody receiving it must explain why. Taking part in the optional carry errand is never required.';
+ else{message='Choose a registered departure from Reedbank. This interior visit does not open a river route or change route conditions.';open='map';}
+ // Picking up enlarges the carried clearance; returning restores the visible
+ // basket solid. Neither action may push, snap or trap the player in geometry.
+ if(!reedbankPositionAllowed(position,stage))return deny(station==='basket'&&stage===4?'Step clear of the basket’s original place before returning it.':'Step away from the nearby wall or furnishing to make room for the basket.');
+ const next=normalizeReedbank({...local,position,stage,visited:[...local.visited,station],visitedRooms:[...local.visitedRooms,REEDBANK_POINTS[station].room]});
+ return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,settlements:{...world.settlements,reedbank:next}}},reply:{message,stage:next.stage,...(open?{open}:{})}};
+}
+
+/** Public Records House visit: measured EXT-04-B02 floor, provisional notice task.
+ * An informational boat report alone is never permission to enter. No route,
+ * currency, calendar, private archive permission or story event is awarded. */
+export const MILLMERE_SPAWN:HubPosition=[0,-7,1.2];
+export const MILLMERE_ROOMS=['Public reading','Passage/stairs'] as const;
+export type MillmereRoom=typeof MILLMERE_ROOMS[number];
+export const MILLMERE_POINTS={
+ 'public-records':{at:[-8,-6,1.2] as HubPosition,room:'Public reading' as MillmereRoom},
+ departure:{at:[0,-7,1.2] as HubPosition,room:'Passage/stairs' as MillmereRoom},
+};
+export type MillmereStation=keyof typeof MILLMERE_POINTS;
+export type MillmereStage=0|1|2;
+export type MillmereProgress={version:1;position:HubPosition;space:'records';floor:0;stage:MillmereStage;visitedRooms:MillmereRoom[]};
+export type MillmereReply={message:string;stage:MillmereStage;open?:'map'};
+export const MILLMERE_WALL_BOXES:readonly (readonly number[])[]=[[-12,0,.25,18],[-2,-7.3,.25,3.4],[-2,-.5,.25,7.800000000000001],[-2,6.800000000000001,.25,4.4],[-6.6,-9,10.8,.25],[6.600000000000001,-9,10.8,.25],[-7,-1,10,.25],[7,-1,10,.25],[2,-7.3,.25,3.4],[2,-.5,.25,7.800000000000001],[2,6.800000000000001,.25,4.4],[12,0,.25,18],[-6.45,9,11.1,.25],[6.449999999999999,9,11.1,.25]];
+export const MILLMERE_CLOSED_DOORS:readonly (readonly number[])[]=[[2,-5,.12,1.2],[-2,4,.12,1.2],[2,4,.12,1.2],[0,-9,2.4,.12],[0,9,1.8,.12]];
+export function millmereRoomAt([x,n,h]:HubPosition):MillmereRoom|null {
+ if(h!==1.2||n< -9||n>=9)return null;
+ if(x>=-2&&x<2)return 'Passage/stairs';
+ if(x>=-12&&x< -2&&n< -1)return 'Public reading';
+ return null;
+}
+export function millmerePositionAllowed(p:unknown,radius=.37):p is HubPosition {
+ if(!Array.isArray(p)||p.length!==3||!p.every(Number.isFinite)||!Number.isFinite(radius)||radius<0)return false;
+ const [x,n,h]=p;if(h!==1.2||Math.abs(x)>12-radius||Math.abs(n)>9-radius||!millmereRoomAt(p as HubPosition))return false;
+ const overlap=([cx,cn,w,d]:readonly number[])=>(x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)||Math.hypot(x-Math.max(cx-w/2,Math.min(cx+w/2,x)),n-Math.max(cn-d/2,Math.min(cn+d/2,n)))<radius-1e-8;
+ return !MILLMERE_WALL_BOXES.some(overlap)&&!MILLMERE_CLOSED_DOORS.some(overlap);
+}
+export function nearMillmereStation(station:MillmereStation,p:HubPosition){
+ if(!Object.prototype.hasOwnProperty.call(MILLMERE_POINTS,station)||!millmerePositionAllowed(p))return false;
+ const point=MILLMERE_POINTS[station],d=Math.hypot(p[0]-point.at[0],p[1]-point.at[1]);
+ if(millmereRoomAt(p)!==point.room||d>2.2)return false;
+ const steps=Math.max(1,Math.ceil(d/.05));
+ for(let i=0;i<=steps;i++)if(!millmerePositionAllowed([p[0]+(point.at[0]-p[0])*i/steps,p[1]+(point.at[1]-p[1])*i/steps,1.2],.05))return false;
+ return true;
+}
+export function normalizeMillmere(input:unknown):MillmereProgress{
+ const raw=input&&typeof input==='object'?input as Partial<MillmereProgress>:{};
+ const position=raw.version===1&&millmerePositionAllowed(raw.position)?raw.position:MILLMERE_SPAWN;
+ const stage=(raw.version===1&&[0,1,2].includes(raw.stage??-1)?raw.stage:0) as MillmereStage;
+ const visitedRooms=[...new Set(raw.version===1&&Array.isArray(raw.visitedRooms)?raw.visitedRooms.filter((room):room is MillmereRoom=>(MILLMERE_ROOMS as readonly unknown[]).includes(room)):[])];
+ return {version:1,position:[...position],space:'records',floor:0,stage,visitedRooms};
+}
+export function millmereEligible(p:ExpeditionProfile){
+ const w=p.world;
+ return Boolean(w?.at==='millmere'&&w.visited.includes('millmere')&&w.completed.includes('WAY-03')&&!w.journey&&!p.checkpoint&&!p.riverJourney&&normalizeRiverArrival(p,p.riverArrival));
+}
+export function millmereInteraction(profile:ExpeditionProfile,station:MillmereStation,position:HubPosition):{profile:ExpeditionProfile;reply:MillmereReply}{
+ const world=profile.world??freshWorld(),local=normalizeMillmere(world.settlements?.millmere);
+ const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
+ if(!millmereEligible(profile))return deny('Complete the outward river arrival before visiting the Records House.');
+ if(!nearMillmereStation(station,position))return deny('Move closer in the public room to use this station.');
+ let stage=local.stage,message:string,open:MillmereReply['open'];
+ if(station==='public-records'){
+  if(stage===0)stage=1;
+  message='Public notices checked. Wheel pits and locked sluice works are hazardous. Return to the exit when ready.';
+ }else{
+  if(stage===1)stage=2;
+  message=stage===2?'Records visit complete. Return to the atlas.':'Return to the atlas; the public notices can be checked on another visit.';
+  open='map';
+ }
+ const next=normalizeMillmere({...local,stage,position,visitedRooms:[...local.visitedRooms,MILLMERE_POINTS[station].room]});
+ return {profile:JSON.stringify(next)===JSON.stringify(local)?profile:{...profile,world:{...world,settlements:{...world.settlements,millmere:next}}},reply:{message,stage,...(open?{open}:{})}};
+}

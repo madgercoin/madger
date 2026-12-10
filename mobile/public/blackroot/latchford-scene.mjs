@@ -1,0 +1,297 @@
+/* Latchford: exact EXT-03 footprints and a continuously walkable MOD-12
+ * Accord refuge. Movable furnishings and civic ground treatment are visual
+ * interpretation; canon/latchford-3.0.json identifies the measured source.
+ * The existing authored Madger rig and Burrow scene remain independent and unchanged. */
+import * as T from './vendor/build/three.module.js';
+import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
+import { MadgerHero } from './madger-hero.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure } from './hub-layout.mjs';
+import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford } from './latchford-layout.mjs';
+const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+// Settle every texture request before disposing a partial scene. A late load
+// must not create an orphan GPU resource after another request has failed.
+export async function loadAll(promises){const results=await Promise.allSettled(promises),failed=results.find(r=>r.status==='rejected');if(failed)throw failed.reason;return results.map(r=>r.value);}
+/** Abort may finish the scene before an uncancellable image request settles.
+ * Closed ownership immediately disposes late textures, even if another loader
+ * rejects and the already-dead scene's catch cannot repeat its teardown. */
+export function createTextureLifetime(){
+ const retained=new Set(),disposed=new WeakSet();let closed=false;
+ const release=texture=>{if(disposed.has(texture))return;disposed.add(texture);texture.dispose();};
+ return {
+  add(texture){if(disposed.has(texture))return;if(closed)release(texture);else retained.add(texture);},
+  dispose(){if(closed)return;closed=true;for(const texture of retained)release(texture);retained.clear();},
+  get size(){return retained.size;},
+ };
+}
+const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssText=style;if(text)e.textContent=text;return e;};
+function button(label,style=''){
+ const e=el('button','font:800 13px system-ui;color:'+CREAM+';background:linear-gradient(#416274,#203641);border:1px solid #a1b4b2;border-bottom:3px solid #0b1c23;border-radius:12px;min-height:45px;padding:9px 10px;touch-action:none;-webkit-user-select:none;user-select:none;cursor:pointer;pointer-events:auto;'+style,label);e.type='button';return e;
+}
+export async function loadLatchfordMaterialMaps(loader,name,resources,aniso){
+ const textures=await loadAll(['diff','nor_gl','rough'].map(key=>loader.loadAsync(ASSET+name+'/'+name+'_'+key+'_1k.jpg').then(t=>{resources.add(t);t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=aniso;if(key==='diff')t.colorSpace=T.SRGBColorSpace;return t;})));
+ return {map:textures[0],normalMap:textures[1],roughnessMap:textures[2]};
+}
+export const LATCHFORD_STATIC_CULL_MARGIN=.5;
+/** These opaque town instances never move independently. Keep every original
+ * matrix/color and the full aggregate bounds; only compact the submitted slots.
+ * A sphere enclosing the transformed geometry box, plus an outward half-metre,
+ * rejects no intersecting geometry, including at near/far and side planes. */
+export function createLatchfordStaticCulling(meshes){
+ const entries=meshes.map(mesh=>{
+  if(mesh.geometry.boundingBox===null)mesh.geometry.computeBoundingBox();
+  if(mesh.boundingSphere===null)mesh.computeBoundingSphere();
+  mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);mesh.instanceColor?.setUsage(T.DynamicDrawUsage);
+  const count=mesh.count,slots=new Uint32Array(count);for(let i=0;i<count;i++)slots[i]=i;
+  return {mesh,count,slots,matrices:mesh.instanceMatrix.array.slice(),colors:mesh.instanceColor?.array.slice(),bounds:new Float64Array(count*4),world:new T.Matrix4(),valid:false};
+ });
+ const projection=new T.Matrix4(),previous=new T.Matrix4(),matrix=new T.Matrix4(),worldMatrix=new T.Matrix4(),box=new T.Box3(),sphere=new T.Sphere(),frustum=new T.Frustum();let ready=false,dead=false,coordinates,reversed;
+ const copySlot=(entry,slot,original)=>{
+  const {mesh,matrices,colors}=entry;for(let j=0;j<16;j++)mesh.instanceMatrix.array[slot*16+j]=matrices[original*16+j];
+  if(colors)for(let j=0;j<3;j++)mesh.instanceColor.array[slot*3+j]=colors[original*3+j];entry.slots[slot]=original;
+ };
+ const upload=entry=>{entry.mesh.instanceMatrix.needsUpdate=true;if(entry.colors)entry.mesh.instanceColor.needsUpdate=true;};
+ const restore=()=>{
+  if(dead)return false;let changed=false;for(const entry of entries){let copied=false;for(let i=0;i<entry.count;i++)if(entry.slots[i]!==i){copySlot(entry,i,i);copied=true;}
+   if(copied)upload(entry);changed=changed||copied||entry.mesh.count!==entry.count;entry.mesh.count=entry.count;
+  }ready=false;return changed;
+ };
+ return {
+  update(camera){
+   if(dead)return false;camera.updateWorldMatrix(true,false);projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+   // Invalid camera data must fail open, never discard authored geometry.
+   if(!projection.elements.every(Number.isFinite))return restore();
+   const viewChanged=!ready||!previous.equals(projection)||coordinates!==camera.coordinateSystem||reversed!==camera.reversedDepth;
+   if(viewChanged){frustum.setFromProjectionMatrix(projection,camera.coordinateSystem,camera.reversedDepth);previous.copy(projection);coordinates=camera.coordinateSystem;reversed=camera.reversedDepth;ready=true;}
+   let changed=false;for(const entry of entries){const {mesh,bounds}=entry;mesh.updateWorldMatrix(true,false);const worldChanged=!entry.valid||!entry.world.equals(mesh.matrixWorld);
+    if(worldChanged){
+     for(let i=0;i<entry.count;i++){matrix.fromArray(entry.matrices,i*16);worldMatrix.multiplyMatrices(mesh.matrixWorld,matrix);box.copy(mesh.geometry.boundingBox).applyMatrix4(worldMatrix).getBoundingSphere(sphere);const b=i*4;bounds[b]=sphere.center.x;bounds[b+1]=sphere.center.y;bounds[b+2]=sphere.center.z;bounds[b+3]=sphere.radius+LATCHFORD_STATIC_CULL_MARGIN;}
+     entry.world.copy(mesh.matrixWorld);entry.valid=true;
+    }
+    if(!viewChanged&&!worldChanged)continue;let count=0,copied=false;
+    for(let i=0;i<entry.count;i++){const b=i*4;let visible=true;for(const plane of frustum.planes){const n=plane.normal;if(n.x*bounds[b]+n.y*bounds[b+1]+n.z*bounds[b+2]+plane.constant < -bounds[b+3]){visible=false;break;}}
+     if(visible){if(entry.slots[count]!==i){copySlot(entry,count,i);copied=true;}count++;}
+    }
+    if(copied)upload(entry);changed=changed||copied||mesh.count!==count;mesh.count=count;
+   }return changed;
+  },
+  restore,
+  // Scene disposal still owns the original meshes, geometry and materials.
+  dispose(){if(dead)return;dead=true;entries.length=0;},
+ };
+}
+/** Reveal only upper walls between the current camera and Madger's body.
+ * Bounds come from the same measured segments as the unchanged render meshes.
+ * Three body-height sight segments and a small lateral silhouette margin avoid
+ * hiding the head while leaving the feet behind a wall. Far/side walls retain
+ * their volume; no ray continues beyond the player into the rest of the house. */
+export function createLatchfordCutaway(layout,upper,roof){
+ if(upper.length!==layout.wallSegments.length)throw Error('Latchford cutaway wall ownership mismatch.');
+ const walls=layout.wallSegments.map((wall,i)=>{
+  const [x,n,w,d]=wall.box,pad=.6;
+  return {mesh:upper[i],axis:wall.orientation==='V'?0:2,plane:wall.orientation==='V'?x:-n,bounds:[x-w/2-pad,.72,-n-d/2-pad,x+w/2+pad,wall.height,-n+d/2+pad]};
+ });
+ const doors=layout.doors.filter(door=>door.building===layout.accord.id);
+ const eye=[0,0,0],body=[0,0,0],bodyHeights=[.85,1.5,2.15];let ready=false;
+ const intersects=bounds=>{
+  let lo=0,hi=1;
+  for(let axis=0;axis<3;axis++){
+   const delta=body[axis]-eye[axis];
+   if(Math.abs(delta)<1e-9){if(eye[axis]<bounds[axis]||eye[axis]>bounds[axis+3])return false;continue;}
+   let a=(bounds[axis]-eye[axis])/delta,b=(bounds[axis+3]-eye[axis])/delta;
+   if(a>b){const swap=a;a=b;b=swap;}lo=Math.max(lo,a);hi=Math.min(hi,b);if(lo>hi)return false;
+  }
+  return hi>=0&&lo<1-1e-7;
+ };
+ const approach=state=>{
+  if(layout.spaceAt(state.x,state.n)==='accord')return 1;
+  let reveal=0;
+  for(const door of doors){
+   const [x,n]=door.center_m,vertical=door.side==='W'||door.side==='E';
+   const offset=Math.abs(vertical?state.n-n:state.x-x);
+   const outward=door.side==='S'?n-state.n:door.side==='N'?state.n-n:door.side==='W'?x-state.x:state.x-x;
+   if(outward<0||outward>=2)continue;
+   reveal=Math.max(reveal,(1-outward/2)*clamp((door.width_m/2+.6-offset)/.6,0,1));
+  }
+  return reveal;
+ };
+ return {
+  update(camera,state,seconds){
+   const p=camera?.position;
+   if(!p||![p.x,p.y,p.z,state?.x,state?.n,seconds].every(Number.isFinite)||seconds<0)return false;
+   eye[0]=p.x;eye[1]=p.y;eye[2]=p.z;body[0]=state.x;body[2]=-state.n;
+   // Initialize before the first draw, including cold interior reentry. Later
+   // zero-time/lifecycle frames retain the last opacity instead of snapping.
+   const alpha=ready?1-Math.exp(-Math.min(seconds,.1)*8):1,reveal=approach(state);ready=true;
+   const roofOpacity=roof.material.opacity+(1-reveal-roof.material.opacity)*alpha;
+   roof.material.opacity=roofOpacity;roof.visible=roofOpacity>=.005;roof.material.depthWrite=roofOpacity>=.995;
+   for(const {mesh,axis,plane,bounds} of walls){
+    // Silhouette padding must not pull a far wall across the finite endpoint
+    // when Madger stands near it. The measured plane must face the camera.
+    const cameraSide=(plane-body[axis])*(eye[axis]-body[axis])>1e-7;
+    let blocked=false;if(reveal>0&&cameraSide)for(const height of bodyHeights){body[1]=height;if(intersects(bounds)){blocked=true;break;}}
+    const target=1-(blocked?.9*reveal:0);mesh.material.opacity+=(target-mesh.material.opacity)*alpha;
+    // Keep the existing transparent shader throughout the transition. Restoring
+    // depth writes at opacity one preserves the far walls without recompiling.
+    mesh.material.depthWrite=mesh.material.opacity>=.995;
+   }
+   return true;
+  },
+ };
+}
+function boxGeometry(w,h,d){
+ const g=new T.BoxGeometry(w,h,d),uv=g.attributes.uv,s=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
+ for(let i=0;i<uv.count;i++){const [a,b]=s[Math.floor(i/4)];uv.setXY(i,uv.getX(i)*a/3,uv.getY(i)*b/3);}return g;
+}
+function box(parent,m,x,y,n,w,h,d){const o=new T.Mesh(boxGeometry(w,h,d),m);o.position.set(x,y,-n);parent.add(o);return o;}
+function batch(parent,geometry,material,records){
+ if(!records.length){geometry.dispose();return null;}const mesh=new T.InstancedMesh(geometry,material,records.length),o=new T.Object3D();
+ for(let i=0;i<records.length;i++){const r=records[i];o.position.set(r.x,r.h,-r.n);o.scale.set(r.w,r.height,r.d);o.updateMatrix();mesh.setMatrixAt(i,o.matrix);if(r.color)mesh.setColorAt(i,new T.Color(r.color));}
+ mesh.instanceMatrix.needsUpdate=true;mesh.computeBoundingSphere();parent.add(mesh);return mesh;
+}
+function roofGeometry(){
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([-.5,0,-.5,.5,0,-.5,-.5,0,.5,.5,0,.5,0,1,-.5,0,1,.5],3));g.setAttribute('uv',new T.Float32BufferAttribute([0,0,1,0,0,1,1,1,.5,0,.5,1],2));g.setIndex([0,4,5,0,5,2,4,1,3,4,3,5,0,1,4,2,5,3]);g.computeVertexNormals();return g;
+}
+function labelSprite(parent,text,x,h,n,textures,scale=5){
+ const canvas=document.createElement('canvas');canvas.width=512;canvas.height=96;const g=canvas.getContext('2d');
+ g.fillStyle='#102630ee';g.fillRect(0,0,512,96);g.strokeStyle='#d6be7c';g.lineWidth=5;g.strokeRect(3,3,506,90);g.fillStyle=CREAM;g.font='bold 29px system-ui';g.textAlign='center';g.textBaseline='middle';g.fillText(text,256,48,484);
+ const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;textures.add(map);const sprite=new T.Sprite(new T.SpriteMaterial({map,depthTest:true}));sprite.position.set(x,h,-n);sprite.scale.set(scale,scale*96/512,1);sprite.userData.labelWidth=scale;parent.add(sprite);return sprite;
+}
+function buildSettlement(scene,layout,m,textures){
+ const [minX,minN,maxX,maxN]=layout.bounds,g=new T.PlaneGeometry(maxX-minX,maxN-minN,40,32);g.rotateX(-Math.PI/2);const uv=g.attributes.uv;
+ for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*(maxX-minX)/7,uv.getY(i)*(maxN-minN)/7);
+ const ground=new T.Mesh(g,m.ground);ground.position.y=-.025;scene.add(ground);
+ const roads=latchfordRoadPieces(layout);batch(scene,new T.BoxGeometry(1,1,1),m.paving,roads.map(({box:[x,n,w,d]})=>({x,n,w,d,h:.005,height:.03})));
+ const exteriors=new Map(layout.source.module_exteriors.map(module=>[module.id,module]));
+ const bodies=[],roofs=[],windows=[],beams=[],panels=[],sills=[];
+ for(const b of layout.buildings){
+  const [x,n]=b.center_m,w=b.width_m,d=b.depth_m,module=exteriors.get(b.module),height=module.front_elevation.wall_height_m,rise=module.front_elevation.ridge_height_m-height;
+  if(b.id!==layout.accord.id){bodies.push({x,n,w,d,h:height/2,height,color:b.name?'#e6d9b9':'#cfcdba'});roofs.push({x,n,w:w+.45,d:d+.45,h:height,height:rise});}
+  for(const xx of [x-w/2+.13,x+w/2-.13])for(const nn of [n-d/2+.13,n+d/2-.13])beams.push({x:xx,n:nn,w:.28,d:.28,h:height/2,height});
+  // Window bay spacing and timber treatment are visual interpretation of the
+  // supplied elevation counts; no decorative window opens a collision wall.
+  if(b.id!==layout.accord.id)for(let level=0;level<b.levels;level++)for(let k=0;k<module.front_elevation.window_bays;k++){
+   const xx=x-w/2+(k+.5)*w/module.front_elevation.window_bays;
+   for(const side of [-1,1]){windows.push({x:xx,n:n+side*(d/2+.018),w:1.2,d:.035,h:level*module.floor_height_m+1.9,height:1.1});sills.push({x:xx,n:n+side*(d/2+.07),w:1.45,d:.19,h:level*module.floor_height_m+1.3,height:.12});}
+  }
+ }
+ for(const door of layout.doors){
+  if(door.building===layout.accord.id)continue;const [x,n]=door.center_m,vertical=door.side==='W'||door.side==='E';
+  panels.push({x:x+(door.side==='W'?-.022:door.side==='E'?.022:0),n:n+(door.side==='S'?-.022:door.side==='N'?.022:0),w:vertical?.05:door.width_m,d:vertical?door.width_m:.05,h:1.1,height:2.2});
+ }
+ batch(scene,new T.BoxGeometry(1,1,1),m.plaster,bodies);batch(scene,roofGeometry(),m.roof,roofs);batch(scene,new T.BoxGeometry(1,1,1),m.wood,[...beams,...sills]);batch(scene,new T.BoxGeometry(1,1,1),m.window,windows);batch(scene,new T.BoxGeometry(1,1,1),m.door,panels);
+ const [cx,cn]=layout.accord.center_m,upper=[];
+ box(scene,m.floor,cx,.015,cn,layout.accord.width_m,.03,layout.accord.depth_m);
+ for(const wall of layout.wallSegments){const [x,n,w,d]=wall.box;box(scene,m.plaster,x,.36,n,w,.72,d);const mat=m.plaster.clone();mat.transparent=true;upper.push(box(scene,mat,x,(wall.height+.72)/2,n,w,wall.height-.72,d));}
+ const roofMaterial=m.roof.clone();roofMaterial.transparent=true;const accordRoof=new T.Mesh(roofGeometry(),roofMaterial);accordRoof.position.set(cx,layout.accord.floor_height_m,-cn);accordRoof.scale.set(layout.accord.width_m+.45,layout.accord.front_elevation.ridge_height_m-layout.accord.floor_height_m,layout.accord.depth_m+.45);scene.add(accordRoof);
+ // Twenty-four low refuge sleeping mats fit within the two measured shelters.
+ // They are movable furnishings, not new walls or permanently assigned beds.
+ const mats=[];for(const side of [-1,1])for(let row=0;row<4;row++)for(let col=0;col<3;col++)mats.push({x:cx+side*(4.5+col*1.8),n:-6.5+row*2.1,w:1.15,d:1.8,h:.045,height:.045,color:(row+col)%2?'#668a91':'#b4a078'});
+ batch(scene,new T.BoxGeometry(1,1,1),m.cloth,mats);
+ // Wall-side storage and a shallow wash tray stay outside doorway clearance.
+ for(const furnishing of layout.furnishings){const [x,n,w,d]=furnishing.box;box(scene,m[furnishing.material],x,furnishing.height/2,n,w,furnishing.height,d);if(furnishing.id==='wash-tray')box(scene,m.water,x,furnishing.height+.005,n,w-.3,.035,d-.35);}
+ const markers=[];for(const station of LATCHFORD_STATIONS){
+  const [x,n]=station.at,ring=new T.Mesh(new T.TorusGeometry(.55,.035,8,32),m.marker.clone());ring.rotation.x=Math.PI/2;ring.position.set(x,.07,-n);scene.add(ring);
+  const notice=new T.Mesh(new T.OctahedronGeometry(.19),m.marker.clone());notice.position.set(x,2.25,-n);scene.add(notice);markers.push({id:station.id,ring,notice});
+ }
+ const signs=[];for(const b of layout.source.settlement.signature_buildings){
+  const [x,n]=b.center_m,accord=b.id===layout.accord.id,scale=accord?7:8;
+  // The billboard's upper edge tilts toward the front gable when looking down.
+  // Keep the arrival name ahead of the actual roof overhang at every pitch,
+  // reserving its uncapped vertical half-height without disabling depth tests.
+  const clearance=accord?(accordRoof.scale.z-b.depth_m)/2+scale*96/512/2+.05:.14;
+  signs.push(labelSprite(scene,b.name,x,3,n-b.depth_m/2-clearance,textures,scale));
+ }
+ return {upper,accordRoof,markers,signs,roads,staticCulling:createLatchfordStaticCulling(scene.children.filter(o=>o.isInstancedMesh))};
+}
+function drawMap(canvas,state,stage,layout,roads){
+ const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,inside=layout.spaceAt(state.x,state.n)==='accord',extent=inside?23:Math.max(180,Math.min(1650,Math.hypot(state.x+120,state.n)*2.3+180)),k=Math.min((w-16)/extent,(h-16)/(extent*.76)),cx=inside?-120:state.x,cn=inside?0:state.n,p=(x,n)=>[w/2+(x-cx)*k,h/2-(n-cn)*k];
+ g.fillStyle='#122f3a';g.fillRect(0,0,w,h);g.strokeStyle='#86a0a0';g.lineWidth=1;
+ if(inside){g.fillStyle='#766f55';g.fillRect(...p(-130,8),20*k,16*k);g.fillStyle='#c6c8b8';for(const wall of layout.wallSegments){const [x,n,bw,bd]=wall.box;g.fillRect(...p(x-bw/2,n+bd/2),Math.max(1,bw*k),Math.max(1,bd*k));}}
+ else {g.fillStyle='#8c8c75';for(const {box:[x,n,bw,bd]} of roads)g.fillRect(...p(x-bw/2,n+bd/2),bw*k,bd*k);g.fillStyle='#cad0bd';for(const b of layout.buildings){const [x,n]=b.center_m;g.fillRect(...p(x-b.width_m/2,n+b.depth_m/2),b.width_m*k,b.depth_m*k);}}
+ for(const s of LATCHFORD_STATIONS){const q=p(...s.at);if(q[0]<0||q[0]>w||q[1]<0||q[1]>h)continue;g.fillStyle=s.id===latchfordObjective(stage).station?GOLD:'#7faaa3';g.beginPath();g.arc(...q,s.id===latchfordObjective(stage).station?4:2,0,Math.PI*2);g.fill();}
+ const here=p(state.x,state.n);g.fillStyle=CREAM;g.beginPath();g.arc(...here,4,0,Math.PI*2);g.fill();g.strokeStyle='#0d2027';g.stroke();g.fillStyle=CREAM;g.font='bold 14px system-ui';g.fillText('N ↑',6,16);g.font='11px system-ui';g.fillText(inside?'ACCORD / GROUND FLOOR':'CIVIC / '+Math.round(extent)+' m',6,h-7);
+}
+export async function mountLatchford(host,options,signal){
+ if(signal.aborted)throw Error('Latchford loading cancelled');
+ const response=await fetch('/blackroot/canon/latchford-3.0.json',{signal});if(!response.ok)throw Error('The bundled Latchford plan is unavailable.');const layout=createLatchfordLayout(await response.json());if(signal.aborted)throw Error('Latchford loading cancelled');
+ const scene=new T.Scene();scene.background=new T.Color('#b4c6d0');scene.fog=new T.FogExp2('#b4c6d0',.0032);
+ const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
+ const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Latchford settlement');root.append(renderer.domElement);host.append(root);
+ const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,650),textures=createTextureLifetime(),listeners=[],keys=new Set();let hero=null,staticCulling=null,dead=false,raf=0,resize=null;
+ const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
+ const sessionId='latchford-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
+ let stage=options.progress?.stage??0,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.2,zoom=10.4,joy={x:0,n:0},joyId=null,dragId=null,dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=latchfordPosition(state),lastRoom=layout.roomAt(state.x,state.n),uiAt=0,lastMap=null,timing=[],density=1.5,rendered=0,nativeAt=-Infinity,lastInteract=-100,lastStep=0;
+ const audio={step:null,pickup:null,ambience:null};if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.23;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.33;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.12;audio.ambience.loop=true;}
+ const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
+ const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
+ const save=(force=false)=>{const p=latchfordPosition(state);if(force===true||Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1])>.06){lastPos=p;options.onPosition(p);}};
+ const dispose=()=>{
+  if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});hero?.dispose();hero=null;staticCulling?.dispose();staticCulling=null;
+  const geometries=new Set(),materials=new Set();scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>materials.add(m));});
+  for(const m of materials){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geometries)g.dispose();textures.dispose();renderer.dispose();renderer.forceContextLoss();root.remove();if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;
+ };
+ listen(signal,'abort',dispose,{once:true});
+ try{
+  const hemi=new T.HemisphereLight('#dfedf5','#65705c',2.1),sun=new T.DirectionalLight('#ffe5b8',3.1);sun.position.set(-120,160,60);scene.add(hemi,sun);
+  const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()),[ground,stone,wood]=await loadAll(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>loadLatchfordMaterialMaps(loader,n,textures,aniso)));if(dead){textures.dispose();throw Error('Latchford loading cancelled');}
+  const std=p=>new T.MeshStandardMaterial(p),m={ground:std({...ground,color:'#bec2a9',roughness:1,normalScale:new T.Vector2(.55,.55)}),paving:std({...stone,color:'#c0c1b1',roughness:.95,normalScale:new T.Vector2(.3,.3)}),stone:std({...stone,color:'#b7c1c1',roughness:.92}),plaster:std({...stone,color:'#e4dcc0',roughness:.94,normalScale:new T.Vector2(.13,.13)}),wood:std({...wood,color:'#776653',roughness:.88}),floor:std({...wood,color:'#aa9981',roughness:.94}),roof:std({...wood,color:'#526d86',roughness:.85,side:T.DoubleSide}),door:std({...wood,color:'#506169',roughness:.9}),window:std({color:'#344855',emissive:'#d8b77b',emissiveIntensity:.25,roughness:.45}),cloth:std({color:'#ddd5bf',roughness:1}),water:std({color:'#74a9b1',roughness:.2,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.5,roughness:.4})};
+  const town=buildSettlement(scene,layout,m,textures),cutaway=createLatchfordCutaway(layout,town.upper,town.accordRoof);staticCulling=town.staticCulling;
+  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Latchford loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.55;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_LATCHFORD_HDR_FALLBACK',String(e));}
+  hero=new MadgerHero(scene,()=>0,null,()=>0);
+  const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');
+  const quest=el('div','font-size:13px;line-height:1.35;font-weight:800;margin-top:4px;',latchfordObjective(stage).text);quest.setAttribute('aria-label','Latchford arrival objective');quest.dataset.stage=String(stage);
+  const location=el('div','font-size:11px;color:'+MINT+';margin-top:5px;','Accord courtyard'),progress=el('div','font-size:10px;color:'+GOLD+';margin-top:4px;');title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.6px;color:'+GOLD,'MADGER / LATCHFORD'),quest,location,progress);
+  const minimap=el('canvas','width:122px;height:110px;flex:none;border:1px solid #829b9c;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=244;minimap.height=220;minimap.setAttribute('aria-label','Latchford local minimap');header.append(title,minimap);top.append(header);
+  const initialRoom=layout.roomAt(state.x,state.n),initialGuidance=initialRoom||stage>0
+   ? (initialRoom?'Welcome back. Accord · '+initialRoom+'. ':'Welcome back to Latchford. ')+latchfordObjective(stage).text+'. '+(stage===4?'Gold marks registered departures.':'Gold marks your next notice.')
+   : 'Welcome to Latchford. Enter the south door of the Accord Convoy House. Gold marks an optional arrival round. Walk, sprint and orbit as in the Burrow.';
+  const msg=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;',initialGuidance);msg.setAttribute('role','status');top.append(msg);root.append(top);
+  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#102a369e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
+  const actions=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;gap:8px;width:145px;pointer-events:none;'),interact=button('INTERACT','min-height:55px;background:linear-gradient(#ffe3a0,#c7953e);color:#16291d;'),run=button('SPRINT'),exit=button('LEAVE LATCHFORD');interact.disabled=true;run.setAttribute('aria-pressed','false');actions.append(interact,run,exit);root.append(actions);for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
+  root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d5e1dd;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Move with the stick · Drag to look around':'WASD / arrows · E interact · Shift sprint'));
+  // Objective, counter, distance and map must describe the same stage even
+  // between the regular movement HUD refreshes after a contextual action.
+  const updateHud=()=>{
+   const room=layout.roomAt(state.x,state.n),inside=!!room,objective=latchfordObjective(stage),station=layout.nearestStation(state),goal=LATCHFORD_STATIONS.find(s=>s.id===objective.station);
+   if(quest.textContent!==objective.text)quest.textContent=objective.text;quest.dataset.stage=String(stage);
+   const where=(room?'Accord · '+room:'Latchford civic ground')+' · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective';if(location.textContent!==where)location.textContent=where;
+   const counter=stage===4?'ARRIVAL ROUND COMPLETE':'ARRIVAL ROUND '+stage+' / 4';if(progress.textContent!==counter)progress.textContent=counter;
+   interact.disabled=!station;const label=station?'Interact with '+station.name:'Interact with a nearby notice';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);interact.style.opacity=station?'1':'.45';interact.textContent=station?'READ / USE':'INTERACT';
+   if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>(inside?.035:.3)){drawMap(minimap,state,stage,layout,town.roads);lastMap={stage,room,x:state.x,n:state.n};}
+  };
+  const doInteract=()=>{const station=layout.nearestStation(state);if(!station||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(station.id,latchfordPosition(state));if(!reply)return;stage=reply.stage??stage;updateHud();msg.textContent=reply.message;play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
+  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';},clearJoy=()=>{joyId=null;joy={x:0,n:0};knob.style.transform='';},endDrag=()=>{dragId=null;};
+  listen(joystick,'pointerdown',e=>{if(joyId!==null)return;joyId=e.pointerId;joystick.setPointerCapture(joyId);updateJoy(e);wake();});listen(joystick,'pointermove',e=>{if(joyId===e.pointerId)updateJoy(e);});listen(joystick,'pointerup',e=>{if(joyId===e.pointerId)clearJoy();});listen(joystick,'pointercancel',clearJoy);listen(joystick,'lostpointercapture',clearJoy);
+  listen(renderer.domElement,'pointerdown',e=>{if(dragId!==null)return;dragId=e.pointerId;renderer.domElement.setPointerCapture(dragId);dragX=e.clientX;dragY=e.clientY;wake();});listen(renderer.domElement,'pointermove',e=>{if(e.pointerId!==dragId)return;orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,3.2,10);dragX=e.clientX;dragY=e.clientY;});listen(renderer.domElement,'pointerup',endDrag);listen(renderer.domElement,'pointercancel',endDrag);listen(renderer.domElement,'lostpointercapture',endDrag);listen(renderer.domElement,'wheel',e=>{e.preventDefault();zoom=clamp(zoom+e.deltaY*.015,7.5,18);},{passive:false});
+  const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'];listen(window,'keydown',e=>{const target=e.target;if(target?.closest?.('input,textarea,select'))return;const k=e.key.toLowerCase();if(!active||!moveKeys.includes(k))return;e.preventDefault();keys.add(k);if(k==='e'&&!e.repeat)doInteract();wake();});listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);listen(run,'click',()=>{sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{save();options.onExit('close');});
+  const setActive=value=>{active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save();audio.ambience?.pause();}};listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',save);
+  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();save();options.onError('The Latchford graphics context was interrupted. Your settlement checkpoint is preserved.');dispose();});
+  const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};resize=new ResizeObserver(size);resize.observe(host);size();
+  const look=new T.Vector3(state.x,1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3(),signView=new T.Vector3();camera.position.set(state.x,pitch,-state.n+zoom);updateHud();
+  const tick=now=>{
+   if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
+   const pressure=hubRenderPressure(timing,raw);if(pressure!==null){const base=pressure>100?Math.min(density,renderer.getPixelRatio()):density,next=hubRenderDensity(base,pressure);if(next!==density){density=next;size();}}
+   const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
+   if(dt>0)stepLatchford(state,{x:ix*Math.cos(orbit)-yn*Math.sin(orbit),n:ix*Math.sin(orbit)+yn*Math.cos(orbit),sprint:sprint||keys.has('shift')},dt,layout);
+   const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn),room=layout.roomAt(state.x,state.n),inside=!!room;
+   hero.update({id:'latchford',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);hero.root.position.set(state.x,-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,.025,-state.n);
+   const f=1-Math.exp(-Math.min(dt,.1)*6);
+   for(const marker of town.markers){const chosen=marker.id===latchfordObjective(stage).station;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);if(!options.calm){marker.notice.rotation.y=state.clock*.8;marker.notice.position.y=2.25+.09*Math.sin(state.clock*2);}}
+   for(const sign of town.signs)sign.visible=!inside;
+   const arm=inside?Math.min(zoom,6.2):zoom,height=inside?Math.max(4.2,Math.min(pitch,6)):pitch;desired.set(state.x+Math.sin(orbit)*arm,height,-state.n+Math.cos(orbit)*arm);target.set(state.x+state.vx*.15,1.3,-state.n-state.vn*.15);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
+   cutaway.update(camera,state,dt);
+   // Keep the existing world labels readable without letting a close arrival
+   // sign cover the whole narrow viewport and mask the doorway below it.
+   camera.updateMatrixWorld();for(const sign of town.signs){if(!sign.visible)continue;signView.copy(sign.position).applyMatrix4(camera.matrixWorldInverse);const depth=Math.max(0,-signView.z),width=Math.min(sign.userData.labelWidth,2*depth*Math.tan(camera.fov*Math.PI/360)*camera.aspect*.6);sign.scale.set(width,width*96/512,1);}
+   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}staticCulling.update(camera);renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
+   if(now-uiAt>150){uiAt=now;updateHud();}
+   const snapshot={sessionId,mode:'settlement',place:'latchford',space:inside?'accord':'civic',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:latchfordPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,station:layout.nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,footprints:layout.buildings.length,measuredDoors:layout.doors.length,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+   window.madgerSettlementDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
+   if(window.MadgerNative&&now-nativeAt>=(moving||Math.hypot(ix,yn)>.01?120:500)){nativeAt=now;console.info('MADGER_OFFLINE_SETTLEMENT_FRAME',JSON.stringify({observedAt:Date.now(),rendered:{at:renderedAt,...snapshot},current:snapshot}));}
+   if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
+  };
+  raf=requestAnimationFrame(tick);return {dispose:()=>{save();dispose();},snapshot:()=>latchfordPosition(state)};
+ }catch(e){dispose();throw e;}
+}
+window.madgerMountLatchford=mountLatchford;

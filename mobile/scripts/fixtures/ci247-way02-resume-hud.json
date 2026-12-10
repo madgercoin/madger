@@ -1,0 +1,316 @@
+{
+  "kind": "Original retained CI247 observations; absent final HUD timing fields are not reconstructed. Any later resumed samples in unit tests are explicitly synthetic.",
+  "runId": 48254753057,
+  "jobId": 148134745069,
+  "artifactId": 16259979156,
+  "artifactSha256": "288d3a7ee17b75d82fbeccc63df4531a96dace9577672052280f8df66cfc9f79",
+  "reportSha256": "a1a75fecf39c10beca241a4535722084399e6099fed5f8497423948eac000d9c",
+  "sourceHead": "ddc2fb73b03b7c67b00e2a39f0e8774ecb0a42c9",
+  "embeddedSource": "926f9ef3e7ae254d5795d8c893e0a5b640971b51",
+  "failure": "AssertionError [ERR_ASSERTION]: Visible running HUD is stale (>2 seconds)\n    at validateObservation (/home/runner/work/madger/madger/mobile/scripts/visible-road-input.cjs:52:3)\n    at validateWay02Observation (/home/runner/work/madger/madger/mobile/scripts/way02-journey-browser.cjs:49:2)\n    at phase (/home/runner/work/madger/madger/mobile/scripts/way02-journey-browser.cjs:175:304)\n    at async verifyWay02Journey (/home/runner/work/madger/madger/mobile/scripts/way02-journey-browser.cjs:209:182)\n    at async /home/runner/work/madger/madger/mobile/scripts/world-journey-browser-smoke.cjs:238:4",
+  "restoredPausedObservation": {
+    "at": 3504.3000000000466,
+    "hudAt": 211.09999999997672,
+    "hudVersion": 1,
+    "hudLabel": "Expedition distance 362 meters; lane -1; running; route main",
+    "drawAt": 3500.8000000000466,
+    "drawFrames": 2,
+    "mode": "paused",
+    "hint": "",
+    "scoreLabel": "Current expedition score 1300",
+    "runId": "expedition-1796803000956-1838664150",
+    "identity": {
+      "checkpointId": "expedition-1796803000956-1838664150",
+      "journey": {
+        "runId": "expedition-1796803000956-1838664150",
+        "routeId": "WAY-02",
+        "from": "latchford",
+        "to": "reedbank"
+      },
+      "world": {
+        "at": "latchford",
+        "visited": [
+          "burrow",
+          "latchford"
+        ],
+        "completed": [
+          "WAY-01"
+        ],
+        "gameDays": 2
+      },
+      "result": {
+        "id": "expedition-1796802652680-31690056",
+        "won": true,
+        "distance": 1080,
+        "score": 8050
+      },
+      "resultCopies": 1
+    },
+    "buttons": [
+      {
+        "label": "Resume expedition",
+        "enabled": true
+      },
+      {
+        "label": "Snow White locked 0 of 8 fragments",
+        "enabled": false
+      },
+      {
+        "label": "Gorilla White locked 0 of 8 fragments",
+        "enabled": false
+      },
+      {
+        "label": "Madger Bot locked 0 of 8 fragments",
+        "enabled": false
+      },
+      {
+        "label": "LEFT",
+        "enabled": false
+      },
+      {
+        "label": "JUMP",
+        "enabled": false
+      },
+      {
+        "label": "Activate burst, 91 percent charged",
+        "enabled": false
+      },
+      {
+        "label": "BURROW",
+        "enabled": false
+      },
+      {
+        "label": "RIGHT",
+        "enabled": false
+      },
+      {
+        "label": "Resume expedition",
+        "enabled": true
+      },
+      {
+        "label": "Toggle sound",
+        "enabled": true
+      },
+      {
+        "label": "Toggle music",
+        "enabled": true
+      },
+      {
+        "label": "Reduced effects mode",
+        "enabled": true
+      },
+      {
+        "label": "Return to the Burrow",
+        "enabled": true
+      }
+    ],
+    "focused": true,
+    "hidden": false,
+    "renderer": "pbr",
+    "graphics": {
+      "route": "main",
+      "biome": "river",
+      "drawCalls": 44,
+      "triangles": 65678,
+      "scanCpuMs": 0.1,
+      "webglSubmitMs": 1.5,
+      "resolutionScale": 0.5184
+    },
+    "inputs": [],
+    "inputSequence": 0,
+    "error": false,
+    "documentAt": 1796803038468.4,
+    "draw": {
+      "at": 1796803040318,
+      "runId": "expedition-1796803000956-1838664150",
+      "mode": "paused",
+      "distance_m": 362,
+      "lane": -1,
+      "action": "running",
+      "route": "main",
+      "score": 1300,
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "transitProgress": {
+        "distance": 362.36784177837484,
+        "x": -2.1499999999999972,
+        "y": 0,
+        "time": 34.89166666666533,
+        "coins": 12,
+        "gems": 1,
+        "hp": 3,
+        "lives": 0,
+        "shields": 0,
+        "keys": 0,
+        "usedCount": 32,
+        "used": [
+          20000,
+          20001,
+          20002,
+          20003,
+          20004,
+          20005,
+          20006,
+          20007,
+          20008,
+          20011,
+          20012,
+          20009,
+          20010,
+          20013,
+          20015,
+          20016,
+          20014,
+          20017,
+          20020,
+          20021,
+          20018,
+          20019,
+          20022,
+          20023,
+          20092,
+          20026,
+          20027,
+          20025,
+          20024,
+          20028,
+          20030,
+          20031
+        ],
+        "heroShards": {
+          "snow": 0,
+          "gorilla": 0,
+          "bot": 0
+        }
+      },
+      "jumpAt": 30.074999999998933,
+      "hint": "HIGH ROUTE \u00b7 FOLLOW THE OPEN LANE \u00b7 GOLD GLINTS REWARD A JUMP",
+      "frameAt": 1849.6999999999534,
+      "renderedFrames": 1,
+      "contextGeneration": 1
+    },
+    "binding": {
+      "checkpoint": {
+        "id": "expedition-1796803000956-1838664150",
+        "board": "overgrown",
+        "courseRevision": 2,
+        "transitBoard": {
+          "id": "way02-raised-causeway",
+          "revision": 1
+        },
+        "route": "main"
+      },
+      "journey": {
+        "runId": "expedition-1796803000956-1838664150",
+        "routeId": "WAY-02",
+        "from": "latchford",
+        "to": "reedbank",
+        "transitBoard": {
+          "id": "way02-raised-causeway",
+          "revision": 1
+        }
+      },
+      "world": {
+        "at": "latchford",
+        "visited": [
+          "burrow",
+          "latchford"
+        ],
+        "completed": [
+          "WAY-01"
+        ],
+        "gameDays": 2
+      }
+    },
+    "renderInfo": {
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "route": "main",
+      "biome": "river",
+      "terrainMaterial": "causeway-stone",
+      "madgerRig": "authored-3d",
+      "causeway": {
+        "surfaceRects": 420,
+        "pavementTriangles": 840,
+        "stagedReedbankHouses": 0,
+        "riverTriangles": 2128,
+        "instances": 336
+      }
+    },
+    "receivedAt": 512393.910215,
+    "roundTripMs": 4.349224999954458,
+    "hud": {
+      "distance": 362,
+      "lane": -1,
+      "action": "running",
+      "route": "main",
+      "score": 1300
+    }
+  },
+  "resumedLastBrief": {
+    "at": 3736.9000000000233,
+    "receivedAt": 512627.516594,
+    "roundTripMs": 113.16156300000148,
+    "documentAt": 1796803038468.4,
+    "runId": "expedition-1796803000956-1838664150",
+    "mode": "running",
+    "hud": {
+      "distance": 362,
+      "lane": -1,
+      "action": "running",
+      "route": "main",
+      "score": 1300
+    },
+    "hint": "HIGH ROUTE \u00b7 FOLLOW THE OPEN LANE \u00b7 GOLD GLINTS REWARD A JUMP",
+    "draw": {
+      "runId": "expedition-1796803000956-1838664150",
+      "mode": "running",
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "frameAt": 3680.8000000000466,
+      "renderedFrames": 3,
+      "contextGeneration": 1,
+      "distance_m": 362,
+      "action": "running",
+      "lane": -1,
+      "score": 1300
+    },
+    "focused": true,
+    "hidden": false,
+    "graphics": {
+      "route": "main",
+      "biome": "river",
+      "drawCalls": 44,
+      "triangles": 65626,
+      "scanCpuMs": 0.1,
+      "webglSubmitMs": 1.6,
+      "resolutionScale": 0.5184
+    },
+    "renderInfo": {
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "route": "main",
+      "biome": "river",
+      "terrainMaterial": "causeway-stone",
+      "madgerRig": "authored-3d",
+      "causeway": {
+        "surfaceRects": 420,
+        "pavementTriangles": 840,
+        "stagedReedbankHouses": 0,
+        "riverTriangles": 2128,
+        "instances": 336
+      }
+    }
+  },
+  "failureScreenshotVisibleMetres": 366,
+  "failureScreenshotSha256": "18f6f9ad7016828ff07017022380a4422c7124b71e10a4f97e28c504c5a683cc",
+  "failureScreenshotCaptureDurationMs": 430.45
+}

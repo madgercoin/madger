@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),ts=require('typescript');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-expedition-test-'));test.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-for(const name of ['companions','core','profile','math','animation']){const text=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);}
+for(const name of ['companions','core','transit-boards','profile','river','river-journey','math','animation']){const text=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(text,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);}
 const G=require(path.join(dir,'core.js')),P=require(path.join(dir,'profile.js')),M=require(path.join(dir,'math.js')),A=require(path.join(dir,'animation.js'));
 function running(seed=17){const s=G.freshExpedition(seed,'test-'+seed);s.mode='running';return s;}
 function at(kind,opts={}){const s=running();s.distance=99.8;Object.assign(s,opts);const item={id:1,d:100,lane:0,kind,route:'main',phase:0};return {s,course:[item],events:[]};}
@@ -98,4 +98,141 @@ test('Snow White waits for a drone already being hacked instead of wasting an at
  stepFor(s,course,.4,events);
  assert.equal(s.companions.bot.actions,1);assert.equal(s.companions.snow.actions,0);
  assert.equal(s.companions.snow.cooldown,0);assert.equal(events.filter(e=>e.kind==='companion-boost').length,1);
+});
+
+test('Open Ways retains registered connections and corrected planning days',()=>{
+ assert.equal(Object.keys(P.PLACES).length,15);assert.equal(P.WORLD_ROUTES.length,16);
+ assert.equal(new Set(P.WORLD_ROUTES.map(r=>r.id)).size,16);
+ for(const r of P.WORLD_ROUTES){assert(P.PLACES[r.from]&&P.PLACES[r.to]);assert(r.km>0&&r.days>0);}
+ assert.deepEqual(['WAY-09','WAY-10','WAY-11'].map(id=>P.routeById(id).days),[15,6,4]);
+ assert.deepEqual(P.availableJourneys('burrow').map(r=>r.id),['WAY-01','WAY-05']);
+ assert.equal(P.beginJourney(P.freshWorld(),'WAY-15','unreachable'),null);
+});
+test('journeys require matching completed runs; failure cannot change location',()=>{
+ const original=P.freshWorld(),pending=P.beginJourney(original,'WAY-01','journey-1');
+ assert.equal(original.journey,null);assert.equal(pending.at,'burrow');
+ assert.equal(P.finishJourney(pending,'other-run',true),pending);
+ assert.equal(P.finishJourney(pending,'journey-1',false).at,'burrow');
+ const arrived=P.finishJourney(pending,'journey-1',true);
+ assert.equal(arrived.at,'latchford');assert.equal(arrived.gameDays,2);assert.deepEqual(arrived.completed,['WAY-01']);
+ assert.equal(P.finishJourney(arrived,'journey-1',true),arrived);
+ const home=P.beginJourney(arrived,'WAY-01','return-run');assert.equal(home.journey.to,'burrow');
+ assert.equal(P.finishJourney(home,'return-run',true).at,'burrow');
+});
+test('journey checkpoint roundtrip; stale journey is cleared',()=>{
+ const pending=P.beginJourney(P.freshWorld(),'WAY-05','travel-5');
+ assert.deepEqual(P.normalizeWorld(JSON.parse(JSON.stringify(pending)),'travel-5'),pending);
+ assert.equal(P.normalizeWorld(pending,'wrong').journey,null);
+ assert.equal(P.normalizeWorld({version:1,at:'__proto__'}).at,'burrow');
+ assert.notEqual(P.travelSeed(42,'WAY-01'),P.travelSeed(42,'WAY-05'));
+ assert.equal(P.travelSeed(42,'WAY-01'),P.travelSeed(42,'WAY-01'));
+});
+test('world travel and checkpoint persist atomically; a finished run banks arrival once',async()=>{
+ let raw=null;
+ const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;}});
+ await store.init();
+ const s=G.freshOvergrownExpedition(42,'journey-atomic');G.begin(s);
+ assert.equal(store.depart(s,'WAY-01'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ assert.equal(store.depart(s,'WAY-01'),true);await store.flush();
+ const saved=JSON.parse(raw);assert.equal(saved.world.journey.runId,saved.checkpoint.id);
+ const restored=P.normalizeProfile(saved);assert.equal(restored.world.journey.runId,s.id);
+ s.mode='won';s.finished=true;await store.finish(s);await store.flush();
+ assert.equal(JSON.parse(raw).world.at,'latchford');
+ await store.finish(s);assert.equal(JSON.parse(raw).world.gameDays,2);
+ store.dispose();
+});
+
+test('hub supply quest is ordered, proximity checked, durable and rewarded once',async()=>{
+ let raw=null;const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_k,value)=>{raw=value;}});await store.init();
+ assert.equal(store.interactHub('records',[62,28,0]).stage,0);await store.flush();
+ assert.equal(store.interactHub('market',[0,-50,0]).stage,0);
+ assert.equal(store.interactHub('market',[10,0,0]).stage,1);await store.flush();
+ assert.equal(store.interactHub('records',[62,28,0]).stage,1);await store.flush();
+ assert.equal(store.interactHub('workshop',[-163,18,0]).stage,2);await store.flush();
+ assert.equal(store.interactHub('records',[62,28,0]).stage,3);await store.flush();
+ assert.equal(JSON.parse(raw).coins,18);assert.equal(P.normalizeProfile(JSON.parse(raw)).world.hub.stage,3);
+ store.interactHub('records',[62,28,0]);await store.flush();assert.equal(JSON.parse(raw).coins,18);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ await store.saveHubPosition([0,-9,0]);await store.flush();assert.deepEqual(JSON.parse(raw).world.hub.position,[0,-9,0]);store.dispose();
+});
+
+test('Burrow departures require current gate interaction, not just a saved visit or quest',async()=>{
+ let raw=null;const storage={getItem:async()=>raw,setItem:async(_k,value)=>{raw=value;}};
+ let store=P.createExpeditionStore(storage);await store.init();
+ const s=G.freshOvergrownExpedition(42,'gate-test');G.begin(s);
+ assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[10,0,0]).open,undefined);
+ assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ store.cancelGateDeparture();assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ await store.saveHubPosition([225,0,0]);await store.saveHubPosition([288,0,0]);
+ assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ assert.equal(store.depart(s,'WAY-05'),false);
+ assert.equal(store.interactHub('gate',[288,0,0]).stage,0);await store.flush();
+ assert.equal(store.depart(s,'WAY-05'),true);await store.flush();
+ s.mode='lost';s.finished=true;await store.finish(s);await store.flush();
+ const next=G.freshOvergrownExpedition(43,'gate-retry');G.begin(next);
+ assert.equal(store.depart(next,'WAY-05'),false);store.dispose();
+});
+
+test('old hub saves gain an unstarted optional errand without changing their main quest or visits',()=>{
+ const old={position:[62,28,0],stage:3,visited:['market','workshop','records']};
+ const migrated=P.normalizeHub(old);
+ assert.equal(migrated.terraceErrand,0);assert.equal(migrated.stage,3);
+ assert.deepEqual(migrated.position,old.position);assert.deepEqual(migrated.visited,old.visited);
+ for(const invalid of [-1,4,1.5,'2',null,{},Infinity])assert.equal(P.normalizeHub({...old,terraceErrand:invalid}).terraceErrand,0);
+});
+
+test('optional terrace provisions require accepted work and the correct elevation, survive reload, and reward once',async()=>{
+ let raw=null;const storage={getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;}};
+ let store=P.createExpeditionStore(storage);await store.init();
+ const use=async(station,position)=>{const reply=store.interactHub(station,position);await store.flush();return reply;};
+ assert.equal((await use('garden',[0,135,12])).terraceErrand,0,'A garden visit before acceptance is not a pickup');
+ assert.equal((await use('care',[-86,-56,0])).terraceErrand,1);
+ assert.equal((await use('care',[-86,-56,0])).terraceErrand,1,'The return requires the actual bundle');
+ assert.equal((await use('garden',[0,135,0])).terraceErrand,1,'A lower path cannot reach the terrace resident');
+ assert.equal((await use('garden',[8,135,12])).terraceErrand,1,'Proximity is still required at the correct elevation');
+ assert.equal((await use('garden',[0,135,12])).terraceErrand,2);
+ assert.equal(JSON.parse(raw).coins,0);assert.equal(JSON.parse(raw).world.hub.stage,0);
+ store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ assert.deepEqual(store.getSnapshot().profile.world.hub.position,[0,135,12]);
+ assert.equal(store.getSnapshot().profile.world.hub.terraceErrand,2);
+ assert.equal((await use('garden',[0,135,12])).terraceErrand,2);
+ assert.equal((await use('care',[-86,-56,0])).terraceErrand,3);
+ assert.equal(JSON.parse(raw).coins,12);
+ await use('care',[-86,-56,0]);assert.equal(JSON.parse(raw).coins,12);
+ await use('market',[10,0,0]);await use('workshop',[-163,18,0]);await use('records',[62,28,0]);
+ assert.equal(JSON.parse(raw).world.hub.stage,3);assert.equal(JSON.parse(raw).world.hub.terraceErrand,3);
+ assert.equal(JSON.parse(raw).coins,30,'Both independent one-time rewards remain available');
+ assert.equal(await store.buy('armor'),true);assert.equal(JSON.parse(raw).coins,12,'The earned reward remains usable by the established workshop');
+ store.dispose();
+});
+
+test('a failed optional delivery save cannot double-pay and retries the completed transaction',async()=>{
+ let raw=JSON.stringify({...P.emptyExpeditionProfile(),world:{...P.freshWorld(),hub:{position:[-86,-56,0],stage:1,terraceErrand:2,visited:['care','garden']}}}),fail=true;
+ const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{if(fail)throw Error('device storage unavailable');raw=value;}});
+ await store.init();
+ assert.equal(store.interactHub('care',[-86,-56,0]).terraceErrand,3);
+ store.interactHub('care',[-86,-56,0]);await store.flush();
+ assert.equal(store.getSnapshot().profile.coins,12);assert(store.getSnapshot().error);
+ assert.equal(JSON.parse(raw).world.hub.terraceErrand,2,'Failed persistence does not claim durable completion');
+ store.interactHub('care',[-86,-56,0]);assert.equal(store.getSnapshot().profile.coins,12);
+ fail=false;await store.retry();
+ assert.equal(JSON.parse(raw).world.hub.terraceErrand,3);assert.equal(JSON.parse(raw).coins,12);
+ store.interactHub('care',[-86,-56,0]);await store.flush();assert.equal(JSON.parse(raw).coins,12);
+ store.dispose();
+});
+
+test('optional settlement work cannot run during transit or in another canonical location',()=>{
+ const base={...P.emptyExpeditionProfile(),world:{...P.freshWorld(),hub:{position:[-86,-56,0],stage:0,terraceErrand:2,visited:['care','garden']}}};
+ const elsewhere={...base,world:{...base.world,at:'latchford'}};
+ assert.equal(P.hubInteraction(elsewhere,'care',[-86,-56,0]).profile,elsewhere);
+ const pending={...base,world:P.beginJourney(base.world,'WAY-01','trip')};
+ assert.equal(P.hubInteraction(pending,'care',[-86,-56,0]).profile,pending);
+ const checkpoint={...base,checkpoint:running()};
+ assert.equal(P.hubInteraction(checkpoint,'care',[-86,-56,0]).profile,checkpoint);
 });

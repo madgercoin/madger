@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-atlas-'));
+test.after(()=>rmSync(dir,{recursive:true,force:true}));
+for(const f of ['atlas-plan','river','river-session','river-journey','river-boundary','profile','core','companions','transit-boards','math']){
+ const source=readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8');
+ writeFileSync(join(dir,f+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+}
+const P=require(join(dir,'profile.js')),A=require(join(dir,'atlas-plan.js'));
+const ids=plan=>plan.legs.map(leg=>leg.routeId);
+const reedbank=()=>({...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5});
+test('initial itinerary prefers the shorter supported road and does not mutate the save',()=>{
+ const w=P.freshWorld(),before=JSON.stringify(w);
+ const p=A.planAtlasJourney(w,'millmere',true);
+ assert.deepEqual(ids(p),['WAY-01','WAY-04']);assert.equal(p.days,5);assert.equal(p.km,78);
+ assert.deepEqual(A.planAtlasJourney(w,'burrow',true),{legs:[],km:0,days:0});
+ assert.equal(JSON.stringify(w),before);
+});
+test('earned river is the shortest outward option, never a reverse itinerary',()=>{
+ const w=reedbank(),p=A.planAtlasJourney(w,'millmere',true);
+ assert.deepEqual(ids(p),['WAY-03']);assert.equal(p.days,2);assert.equal(p.km,58);
+ assert.equal(p.legs[0].prototypeReturn,false);
+ const back=A.planAtlasJourney({...w,at:'millmere',visited:[...w.visited,'millmere'],completed:[...w.completed,'WAY-03']},'reedbank',true);
+ assert.deepEqual(ids(back),['WAY-04','WAY-02']);assert.equal(back.days,6);
+ assert.equal(back.legs[0].prototypeReturn,true);assert.equal(back.legs[1].prototypeReturn,false);
+});
+test('disabled river support and missing prior causeway proof cannot produce a direct voyage',()=>{
+ for(const [world,supported] of [[reedbank(),false],[{...reedbank(),completed:['WAY-01']},true],[{...reedbank(),visited:['burrow','latchford']},true]]){
+  assert.deepEqual(ids(A.planAtlasJourney(world,'millmere',supported)),['WAY-02','WAY-04']);
+ }
+});
+test('unfinished locations and a pending journey do not yield invented departures',()=>{
+ for(const id of ['crownrest','ossara','nacre','aurel','hushvale','cinder','kettle','lumen','bellwater'])
+  assert.equal(A.planAtlasJourney(P.freshWorld(),id,true),null);
+ const active={...P.freshWorld(),journey:{runId:'r',routeId:'WAY-01',from:'burrow',to:'latchford'}};
+ assert.equal(A.planAtlasJourney(active,'latchford',true),null);
+});
+test('every proposed leg obeys the actual existing departure selector at its hypothetical stop',()=>{
+ for(const source of Object.keys(P.PLACES))for(const target of Object.keys(P.PLACES))for(const supported of [false,true]){
+  const w={...P.freshWorld(),at:source,visited:['burrow',source],completed:source==='reedbank'?['WAY-02']:[]};
+  const before=JSON.stringify(w),plan=A.planAtlasJourney(w,target,supported);
+  if(!plan)continue;
+  let state=w,km=0,days=0;
+  for(const leg of plan.legs){
+   const route=P.availableMapJourneys(state,supported).find(r=>r.id===leg.routeId);
+   assert(route);assert.equal(leg.from,state.at);assert.equal(leg.to,P.destination(state.at,route));
+   assert.equal(leg.prototypeReturn,leg.from===route.to);assert.equal(leg.km,route.km);assert.equal(leg.days,route.days);
+   if(route.id==='WAY-03')assert.equal(leg.from,'reedbank');
+   km+=leg.km;days+=leg.days;state={...state,at:leg.to,visited:[...new Set([...state.visited,leg.to])],completed:[...new Set([...state.completed,leg.routeId])]};
+  }
+  assert.equal(state.at,target);assert.equal(plan.km,km);assert.equal(plan.days,days);assert.equal(JSON.stringify(w),before);
+ }
+});

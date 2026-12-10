@@ -1,4 +1,4 @@
-// Actual Expo SDK 57.0.33 JSON-schema consumer regression tests.
+// Actual Expo SDK 57.0.35 JSON-schema consumer regression tests.
 // The new CLI no longer uses the old Zod plugin parser; ESLint Hooks still uses Zod.
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -37,7 +37,7 @@ const plugin = () => ({
 });
 
 test('exact Expo SDK CLI consumer uses reviewed JSON schema; Hooks retains patched Zod', () => {
-  assert.equal(require(cliPackage).version, '57.0.33');
+  assert.equal(require(cliPackage).version, '57.0.35');
   assert.equal(typeof PluginSchema, 'object');
   assert.equal(typeof DevToolsPluginOutputSchema, 'object');
   const hooksRequire = createRequire(require.resolve('eslint-plugin-react-hooks'));
@@ -63,8 +63,8 @@ test('fresh patch, source drift and future CLI version changes fail closed', () 
     const cli = path.join(expo, 'node_modules/@expo/cli');
     const target = path.join(cli, 'build/src/start/server/devtools');
     for (const dir of [scripts, target]) mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(expo, 'package.json'), JSON.stringify({ name: 'expo', version: '57.0.32' }));
-    writeFileSync(path.join(cli, 'package.json'), JSON.stringify({ name: '@expo/cli', version: '57.0.33' }));
+    writeFileSync(path.join(expo, 'package.json'), JSON.stringify({ name: 'expo', version: '57.0.34' }));
+    writeFileSync(path.join(cli, 'package.json'), JSON.stringify({ name: '@expo/cli', version: '57.0.35' }));
     cpSync(path.join(__dirname, 'patch-devtools-validation.mjs'), path.join(scripts, 'patch.mjs'));
     cpSync(path.join(__dirname, 'devtools-validation-57_0_33-original'), path.join(scripts, 'devtools-validation-57_0_33-original'), { recursive: true });
     const names = ['DevToolsPlugin.schema.js', 'DevToolsPluginCliExtensionResults.js'];
@@ -78,7 +78,7 @@ test('fresh patch, source drift and future CLI version changes fail closed', () 
     writeFileSync(path.join(target, names[0]), patched[0] + '\n// unexpected source drift\n');
     assert.throws(run, /Unexpected CLI source/);
     writeFileSync(path.join(target, names[0]), patched[0]);
-    writeFileSync(path.join(cli, 'package.json'), JSON.stringify({ name: '@expo/cli', version: '57.0.34' }));
+    writeFileSync(path.join(cli, 'package.json'), JSON.stringify({ name: '@expo/cli', version: '57.0.36' }));
     assert.throws(run, /Reassess development plugin validation/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });

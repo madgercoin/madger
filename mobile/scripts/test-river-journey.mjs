@@ -1,0 +1,209 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createRequire} from 'node:module';
+import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-world-'));
+test.after(()=>rmSync(dir,{recursive:true,force:true}));
+for(const f of ['native-save-protocol','river','river-session','river-journey','river-boundary','profile','core','companions','transit-boards','math'])writeFileSync(join(dir,f+'.js'),ts.transpileModule(readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+const R=require(join(dir,'river.js')),J=require(join(dir,'river-journey.js')),P=require(join(dir,'profile.js')),G=require(join(dir,'core.js'));
+const {RiverSession}=require(join(dir,'river-session.js'));const B=require(join(dir,'river-boundary.js'));
+const fresh=()=>({...P.emptyExpeditionProfile(),coins:67,world:{...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5,settlements:{latchford:P.normalizeLatchford({stage:4}),reedbank:P.normalizeReedbank(null)}}});
+const round=x=>JSON.parse(JSON.stringify(x));
+test('outward eligibility requires actual prior arrival and idle road state, not optional Kitchen completion',()=>{
+ const p=fresh(),j=J.beginRiverJourney(p,'voyage1',29);assert(j);assert.equal(j.state.mode,'paused');assert.equal(p.world.settlements.reedbank.stage,0);
+ for(const blocked of [P.emptyExpeditionProfile(),{...p,world:{...p.world,at:'millmere'}},{...p,world:{...p.world,completed:[]}},{...p,checkpoint:G.freshExpedition(1,'road')},{...p,completedIds:['voyage1']},{...p,world:{...p.world,journey:{runId:'road',routeId:'WAY-02',from:'reedbank',to:'latchford'}}}])assert.equal(J.beginRiverJourney(blocked,'voyage1',29),null);
+ assert.equal(P.routeById('WAY-03').playable,false);assert.equal(P.beginJourney(p.world,'WAY-03','road'),null);
+ assert.equal(J.beginRiverJourney(p,'',29),null);assert.equal(J.beginRiverJourney(p,'voyage1',-1),null);
+});
+test('atlas candidate exposes only earned outward river departure, never the generic road board or reverse timing',()=>{
+ const p=fresh(),world=p.world;
+ const ids=w=>P.availableMapJourneys(w,true).map(r=>r.id);
+ assert.deepEqual(P.availableMapJourneys(world,false),P.availableJourneys(world.at));
+ assert(ids(world).includes('WAY-03'));assert.equal(P.riverMapDeparture(world).mode,'River');
+ assert(!P.availableJourneys('reedbank').some(r=>r.id==='WAY-03'));
+ assert.equal(P.beginJourney(world,'WAY-03','road'),null);
+ for(const blocked of [P.freshWorld(),{...world,at:'millmere',visited:[...world.visited,'millmere']},
+  {...world,visited:['burrow','latchford']},{...world,completed:['WAY-01']},
+  {...world,journey:{runId:'road',routeId:'WAY-02',from:'reedbank',to:'latchford'}}]){
+  assert.equal(P.riverMapDeparture(blocked),undefined);assert(!ids(blocked).includes('WAY-03'));
+ }
+ assert(P.beginJourney({...world,at:'millmere'},'WAY-04','return-road'));
+});
+test('checkpoint binds route, direction, identity and immutable physical state',()=>{
+ const p=fresh(),j=J.beginRiverJourney(p,'voyage1',29),s=new RiverSession(29,j.state);s.resume();s.advance(0,{steer:0,throttle:1});s.advance(300,{steer:0,throttle:1});
+ const next=J.checkpointRiverJourney(p,j,'voyage1',s.snapshot());assert(next);assert.equal(next.state.tick,36);assert.equal(next.state.mode,'paused');
+ assert.deepEqual(J.restoreRiverJourney(p,round(next)),next);
+ assert.equal(J.checkpointRiverJourney(p,next,'other',s.snapshot()),null);
+ assert.equal(J.checkpointRiverJourney(p,next,'voyage1',j.state),null);
+ assert.equal(J.checkpointRiverJourney(p,next,'voyage1',{...next.state,x:next.state.x+.1}),null);
+ assert.equal(J.checkpointRiverJourney(p,next,'voyage1',{...next.state,seed:30,tick:37}),null);
+ for(const corrupt of [{...next,from:'millmere'},{...next,to:'reedbank'},{...next,routeId:'WAY-02'},{...next,courseId:'road'},{...next,version:2},{...next,state:{...next.state,used:[999],cargo:1}},{...next,state:{...next.state,mode:'docked'}}])assert.equal(J.restoreRiverJourney(p,corrupt),null);
+ const clone=J.restoreRiverJourney(p,next);clone.state.used.push(999);assert.equal(next.state.used.length,0);
+ assert.equal(J.settleRiverJourney(p,next,'voyage1'),null);
+ assert.equal(J.settleRiverJourney(p,{receipt:true,runId:'voyage1'},'voyage1'),null);
+});
+test('a full session earns docking and exactly one outward transaction across cold checkpoints',()=>{
+ const p=fresh(),original=round(p);let j=J.beginRiverJourney(p,'voyage1',29),session=new RiverSession(29,j.state);session.resume();let now=0;session.advance(now,{steer:0,throttle:0});
+ for(let i=1;i<=22000&&session.mode==='running';i++){
+  const s=session.snapshot(),c=R.riverChannel(s.distance),target=s.distance>670?R.WAY03_RIVER.berthX:c.centre;
+  const steer=Math.max(-1,Math.min(1,(target-s.x)*.7-s.vx*.35-c.crossCurrent*.22));
+  const throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+  const stable=s.distance>=R.WAY03_RIVER.berthStart&&Math.abs(s.x-R.WAY03_RIVER.berthX)<.35&&Math.abs(s.vx)<.2;
+  now+=1000/120;session.advance(now,{steer:stable?0:steer,throttle});
+  if(i%1000===0){j=J.checkpointRiverJourney(p,j,'voyage1',session.snapshot());assert(j);session=new RiverSession(29,J.restoreRiverJourney(p,round(j)).state);assert(session.resume());session.advance(now,{steer:0,throttle:0});}
+ }
+ assert.equal(session.mode,'docked');j=J.checkpointRiverJourney(p,j,'voyage1',session.snapshot());assert(j);assert.equal(j.state.mode,'docked');
+ assert.equal(J.settleRiverJourney(p,j,'wrong'),null);
+ const settled=J.settleRiverJourney(p,round(j),'voyage1');assert(settled);assert.equal(settled.outcome,'docked');assert.equal(settled.profile.world.at,'millmere');assert.equal(settled.profile.world.gameDays,7);
+ assert.deepEqual(settled.profile.world.completed,['WAY-01','WAY-02','WAY-03']);assert.deepEqual(settled.profile.world.visited,['burrow','latchford','reedbank','millmere']);
+ assert.deepEqual(settled.profile.world.settlements,p.world.settlements);assert.deepEqual({...settled.profile,world:undefined,completedIds:[]},{...p,world:undefined,completedIds:[]});
+ assert.equal(settled.report.direction,'reedbank-to-millmere');assert.deepEqual(settled.report.passengers,['MADGER']);assert.equal(settled.report.berth.dwellTicks,240);
+ assert.deepEqual(p,original);assert.equal(J.settleRiverJourney(settled.profile,j,'voyage1'),null);
+ assert.equal(J.beginRiverJourney(settled.profile,'reverse',29),null);
+ assert.deepEqual(P.normalizeProfile(round(settled.profile)),settled.profile);
+});
+test('lost voyage does not award location, route days or cargo; stale terminal callbacks cannot replay',()=>{
+ const p=fresh(),j=J.beginRiverJourney(p,'lost1',2),session=new RiverSession(2,j.state);session.resume();let now=0;session.advance(now,{steer:1,throttle:1});
+ for(let i=0;i<2000&&session.mode==='running';i++){now+=1000/60;session.advance(now,{steer:1,throttle:1});}
+ assert.equal(session.mode,'lost');const lost=J.checkpointRiverJourney(p,j,'lost1',session.snapshot());assert(lost);
+ const outcome=J.settleRiverJourney(p,round(lost),'lost1');assert.equal(outcome.outcome,'lost');assert.equal(outcome.report,null);assert.deepEqual(outcome.profile.world,p.world);assert.equal(outcome.profile.coins,p.coins);
+ assert.equal(J.settleRiverJourney(outcome.profile,lost,'lost1'),null);assert.equal(J.beginRiverJourney(outcome.profile,'lost1',2),null);assert(J.beginRiverJourney(outcome.profile,'new',2));
+ assert.equal(J.checkpointRiverJourney(p,lost,'lost1',{...lost.state,tick:lost.state.tick+1}),null);
+});
+
+test('serialized store owns river intent and blocks road/settlement mutations while it is pending',async()=>{
+ let text=JSON.stringify(fresh()),writes=0;
+ const storage={getItem:async()=>text,setItem:async(key,value)=>{assert.equal(key,P.EXPEDITION_KEY);text=value;writes++;}};
+ let store=P.createExpeditionStore(storage);await store.init();
+ assert(store.departRiver('river-store',29));await store.flush();
+ const initial=round(store.getSnapshot().profile);assert.equal(initial.riverJourney.state.mode,'paused');
+ assert.equal(P.routeById('WAY-03').playable,false);
+ assert.equal(store.departRiver('other',29),false);
+ const road=G.freshExpedition(7,'road');
+ await store.checkpoint(road);assert.equal(store.depart(road,'WAY-02'),false);
+ await store.saveReedbankPosition([-120,-7,2.4]);
+ store.interactReedbank('serving',[-129.95,-6.9,2.4]);
+ assert.deepEqual(store.getSnapshot().profile,initial);
+ assert.equal(P.reedbankInteraction(initial,'serving',[-129.95,-6.9,2.4]).profile,initial);
+ await store.finishRiver('river-store');assert.equal(writes,1);
+ const s=new RiverSession(29,initial.riverJourney.state);s.resume();s.advance(0,{steer:0,throttle:1});s.advance(300,{steer:0,throttle:1});
+ await store.saveRiverCheckpoint('wrong',s.snapshot());assert.equal(writes,1);
+ await store.saveRiverCheckpoint('river-store',s.snapshot());assert.equal(writes,2);
+ const saved=round(store.getSnapshot().profile);store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ assert.deepEqual(store.getSnapshot().profile,saved);assert.equal(saved.riverJourney.state.tick,36);
+ assert.equal(P.normalizeProfile({...saved,checkpoint:{bad:true}}).riverJourney,undefined);
+ assert.equal(P.normalizeProfile({...saved,world:{...saved.world,journey:{bad:true}}}).riverJourney,undefined);
+ assert.equal(P.normalizeProfile({...saved,riverJourney:{...saved.riverJourney,to:'reedbank'}}).riverJourney,undefined);
+});
+test('terminal checkpoint survives cold load and settles exactly once even after a failed durable write',async()=>{
+ let text=JSON.stringify(fresh()),fail=false;
+ const storage={getItem:async()=>text,setItem:async(key,value)=>{if(fail)throw Error('disk');text=value;}};
+ let store=P.createExpeditionStore(storage);await store.init();assert(store.departRiver('river-dock',29));await store.flush();
+ let session=new RiverSession(29,store.getSnapshot().profile.riverJourney.state);session.resume();let now=0;session.advance(now,{steer:0,throttle:0});
+ for(let i=1;i<=22000&&session.mode==='running';i++){
+  const s=session.snapshot(),c=R.riverChannel(s.distance),target=s.distance>670?R.WAY03_RIVER.berthX:c.centre;
+  const steer=Math.max(-1,Math.min(1,(target-s.x)*.7-s.vx*.35-c.crossCurrent*.22));
+  const throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+  const stable=s.distance>=R.WAY03_RIVER.berthStart&&Math.abs(s.x-R.WAY03_RIVER.berthX)<.35&&Math.abs(s.vx)<.2;
+  now+=1000/120;session.advance(now,{steer:stable?0:steer,throttle});
+  if(i%1000===0)await store.saveRiverCheckpoint('river-dock',session.snapshot());
+ }
+ assert.equal(session.mode,'docked');await store.saveRiverCheckpoint('river-dock',session.snapshot());
+ const terminal=JSON.parse(text);assert.equal(terminal.world.at,'reedbank');assert.equal(terminal.riverJourney.state.mode,'docked');
+ store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ await store.finishRiver('wrong');assert.deepEqual(store.getSnapshot().profile,terminal);
+ fail=true;await store.finishRiver('river-dock');assert(store.getSnapshot().error);assert.equal(JSON.parse(text).world.at,'reedbank');
+ const settled=round(store.getSnapshot().profile);assert.equal(settled.world.at,'millmere');assert.equal(settled.world.gameDays,7);
+ assert.equal(settled.riverJourney,undefined);assert.equal(settled.riverArrival.runId,'river-dock');
+ assert.deepEqual(settled.riverArrival.report.passengers,['MADGER']);assert.equal(settled.riverArrival.report.berth.dwellTicks,240);
+ await store.finishRiver('river-dock');await store.saveRiverCheckpoint('river-dock',session.snapshot());
+ assert.deepEqual(store.getSnapshot().profile,settled);
+ fail=false;await store.retry();assert.equal(store.getSnapshot().error,null);assert.deepEqual(JSON.parse(text),settled);
+ store.dispose();store=P.createExpeditionStore(storage);await store.init();assert.deepEqual(store.getSnapshot().profile,settled);
+ assert.equal(P.normalizeProfile({...settled,riverArrival:{...settled.riverArrival,report:{...settled.riverArrival.report,passengers:['MADGER','OTHER']}}}).riverArrival,undefined);
+ assert.equal(P.normalizeProfile({...settled,world:{...settled.world,completed:[]}}).riverArrival,undefined);
+});
+test('loss clears the pending record without moving or paying the traveler',async()=>{
+ let text=JSON.stringify(fresh());const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{text=v;}});
+ await store.init();assert(store.departRiver('river-lost',2));await store.flush();
+ const session=new RiverSession(2,store.getSnapshot().profile.riverJourney.state);session.resume();let now=0;session.advance(now,{steer:1,throttle:1});
+ for(let i=0;i<2000&&session.mode==='running';i++){now+=1000/60;session.advance(now,{steer:1,throttle:1});}
+ assert.equal(session.mode,'lost');await store.saveRiverCheckpoint('river-lost',session.snapshot());await store.finishRiver('river-lost');
+ const p=JSON.parse(text);assert.deepEqual(p,{...fresh(),completedIds:['river-lost']});assert(store.departRiver('river-retry',2));await store.flush();
+});
+
+test('screen boundary waits for the exact checkpoint write before allowing exit',async()=>{
+ let text=JSON.stringify(fresh()),release=null,block=false;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{if(block)await new Promise(resolve=>{release=resolve;});text=v;}});
+ await store.init();assert(store.departRiver('screen-exit',29));await store.flush();
+ const session=new RiverSession(29,store.getSnapshot().profile.riverJourney.state),boundary=B.createRiverBoundary(store,'screen-exit');
+ session.resume();session.advance(0,{steer:0,throttle:1});session.advance(300,{steer:0,throttle:1});
+ assert.equal(await boundary(session.snapshot(),false),false,'running must pause first');
+ session.pause();const state=session.snapshot();assert.equal(await boundary(state,true),false,'paused is not terminal');
+ block=true;let done=false;
+ const exit=boundary(state,false).then(result=>{done=true;return result;});
+ await new Promise(resolve=>setImmediate(resolve));assert.equal(done,false);assert.equal(typeof release,'function');
+ assert.equal(JSON.parse(text).riverJourney.state.tick,0);
+ release();assert.equal(await exit,true);assert.deepEqual(JSON.parse(text).riverJourney.state,state);
+ block=false;assert.equal(await boundary({...state,x:state.x+.1},false),false,'same tick mutation is not durable');
+ assert.equal(await B.createRiverBoundary(store,'wrong')(state,false),false);
+});
+test('screen boundary retries only its own verified terminal write, not a generic completed id',async()=>{
+ let text=JSON.stringify(fresh()),failTerminal=false;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{if(failTerminal&&!JSON.parse(v).riverJourney)throw Error('disk');text=v;}});
+ await store.init();assert(store.departRiver('screen-lost',2));await store.flush();
+ const session=new RiverSession(2,store.getSnapshot().profile.riverJourney.state),boundary=B.createRiverBoundary(store,'screen-lost');
+ session.resume();let now=0;session.advance(now,{steer:1,throttle:1});
+ for(let i=0;i<2000&&session.mode==='running';i++){now+=1000/60;session.advance(now,{steer:1,throttle:1});}
+ assert.equal(session.mode,'lost');const state=session.snapshot();
+ failTerminal=true;assert.equal(await boundary(state,true),false);assert(store.getSnapshot().error);
+ assert.deepEqual(JSON.parse(text).riverJourney.state,state);assert.equal(store.getSnapshot().profile.riverJourney,undefined);
+ assert.equal(await boundary(state,true),false,'retry cannot bypass the write failure');
+ failTerminal=false;await store.retry();await store.flush();
+ assert.equal(await B.createRiverBoundary(store,'screen-lost')(state,true),false,'a new boundary has no verified attempt');
+ assert.equal(await boundary({...state,tick:state.tick+1},true),false,'exact terminal identity required');
+ assert.equal(await boundary(state,true),true);assert.equal(await boundary(state,true),true);
+ assert.deepEqual(JSON.parse(text),{...fresh(),completedIds:['screen-lost']});
+});
+
+test('river checkpoint result distinguishes rejected admission and failed storage from exact completion',async()=>{
+ let text=JSON.stringify(fresh()),fail=false,writes=0;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{writes++;if(fail)throw Error('disk');text=v;}});
+ assert.equal(await store.saveRiverCheckpoint('unloaded',{}),false);await store.init();assert(store.departRiver('accepted',29));await store.flush();
+ const before=round(store.getSnapshot().profile.riverJourney.state),count=writes;
+ assert.equal(await store.saveRiverCheckpoint('wrong',{...before,tick:328}),false);
+ assert.equal(await store.saveRiverCheckpoint('accepted',{...before,x:1}),false);assert.equal(writes,count);
+ assert.deepEqual(store.getSnapshot().profile.riverJourney.state,before);
+ fail=true;assert.equal(await store.saveRiverCheckpoint('accepted',{...before,tick:328}),false);assert(store.getSnapshot().error);assert.equal(JSON.parse(text).riverJourney.state.tick,0);
+ fail=false;assert.equal(await store.saveRiverCheckpoint('accepted',{...before,tick:328}),true);assert.equal(store.getSnapshot().error,null);assert.equal(JSON.parse(text).riverJourney.state.tick,328);
+});
+test('exact paused tick328 ACK cold-loads from native generation despite stale legacy and local data',async()=>{
+ const N=require(join(dir,'native-save-protocol.js')),legacy=P.EXPEDITION_KEY,key=N.NATIVE_SAVE_KEY;
+ const start=fresh();start.riverJourney=J.beginRiverJourney(start,'exact-paused-run',29);
+ const original=JSON.stringify(start),native=new Map([[legacy,original]]),local=new Map([[legacy,original]]),receipts=[];
+ let pending=[],receive,hold=false;
+ const storage={getItem:async k=>native.get(k)??null,setItem:async(k,v)=>{native.set(k,v);}};
+ const makeClient=(session)=>{
+  let receiver;const initial={ [legacy]:native.get(legacy),[key]:native.get(key)??null,[N.NATIVE_SESSION_KEY]:session};
+  const client=N.createNativeSaveClient({legacyKey:legacy,initial:()=>initial,local:{getItem:k=>local.get(k)??null,setItem:(k,v)=>local.set(k,v)},
+   listen:callback=>{receiver=callback;receive=callback;},post:message=>{const request=N.parseSaveRequest(message);const complete=async()=>{await N.commitNativeSave(storage,request);receiver(N.saveAcknowledgement(request,true));};if(hold)pending.push({request,complete});else void complete();},
+   observe:(request,mirrored)=>receipts.push(N.nativeSaveObservation(request,Date.now(),mirrored))});
+  return {getItem:k=>k===legacy?client.getItem():storage.getItem(k),setItem:(k,v)=>k===legacy?client.setItem(v):storage.setItem(k,v)};
+ };
+ let store=P.createExpeditionStore(makeClient('first-host'));await store.init();assert.equal(store.getSnapshot().ready,true);
+ const expected={...store.getSnapshot().profile.riverJourney.state,tick:328};hold=true;let completed=false;
+ const pause=store.saveRiverCheckpoint('exact-paused-run',expected).then(written=>{completed=true;return written;});await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(completed,false);assert.equal(store.getSnapshot().saving,true);assert.equal(receipts.at(-1).river.tick,0);
+ assert.equal(N.parseEnvelope(native.get(key)).payload,original);const priorLocal=local.get(key);
+ await pending.shift().complete();assert.equal(await pause,true);assert.equal(store.getSnapshot().saving,false);
+ assert.equal(receipts.at(-1).river.tick,328);assert.equal('seed' in receipts.at(-1).river,false);
+ assert.equal(native.get(legacy),original);assert.equal(local.get(legacy),original);
+ // Simulate an old WebView mirror surviving a process stop, without changing
+ // the native committed record. This is a CPU regression, not device evidence.
+ local.set(key,priorLocal);hold=false;store.dispose();store=P.createExpeditionStore(makeClient('cold-host'));await store.init();
+ assert.equal(store.getSnapshot().ready,true);assert.deepEqual(store.getSnapshot().profile.riverJourney.state,expected);
+ assert.equal(native.get(legacy),original);assert.equal(local.get(legacy),original);assert.equal(receipts.at(-1).river.tick,328);
+ assert.notEqual(receipts.at(-1).sessionId,receipts.at(-2).sessionId);assert.equal(pending.length,0);assert.equal(typeof receive,'function');
+});

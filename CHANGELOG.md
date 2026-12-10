@@ -1,5 +1,59 @@
 # Changelog
 
+## 2026-12-10 - River and Millmere preview 1.5.2 / build 37
+
+- Integrate persistent outward WAY03 travel, earned Millmere arrival and the measured public records visit, preserving canonical direction, docking and save requirements. Native full-chain acceptance remains a separate delivery gate.
+- Add bounded bundled stone, brick, plaster and painted-wood materials, clearer signs and state-aware touch guidance. Keep the existing hero, movement, layout and physical collision.
+- Reveal the character behind foreground closed doors through a bounded upper-panel camera cutaway, retaining opaque lower panels and closed collision. Actual exported-app materials/quest and focused camera checks passed; see docs/river-millmere-preview-1.5.2.md.
+
+## 2026-12-10 - Respect reduced effects during river travel
+
+- Carry the saved reduced-effects preference into the WAY03 presentation. Freeze cosmetic water motion and boat bobbing while preserving actual navigation, moving hazards, current, collision, docking and save state. The normal visual mode is unchanged.
+
+## 2026-12-10 - Earned native river and Millmere verification
+
+- Add a separately bounded physical Android continuation after the unchanged WAY01, Latchford, WAY02 and Kitchen gates. Require actual proportional helm inputs, exact current-PID cold voyage recovery, earned docking and explicit confirmation, measured Millmere public-room movement and durable task recovery. Preserve source, freshness, original deadlines and prior evidence; no runtime acceptance is claimed until the frozen run finishes.
+- Require every river, Millmere and native receipt resource explicitly when packaging a preview, including the reviewed material module. Reject consistent-but-incomplete manifests as well as empty or altered files. See docs/native-way03-millmere-acceptance.md.
+
+
+## 2026-12-09 - Validated Latchford entry readiness
+
+- During new Android settlement entry, wait for a later completed draw after a fully validated first draw while pinning the app process and renderer session. Preserve normal two-frame acceptance, all source/geometry/freshness checks and the visible post-overlay draw. Retain the original failure and independent replay, plus CI248 browser/native outcomes, in docs/ci248-continuation-review.md.
+
+## 2026-12-09 - Canonical river route checkpoint
+
+- Recover and verify the complete Journey Bible 3.4 and World Atlas 3.0 source bytes, then retain the exact Reedbank to Millmere route card and both community records for the next river increment. Preserve the 58 km outward route, two-day current/docking allowance, separate reverse assessment, and physical-arrival requirement; WAY03 remains unavailable until its gameplay and runtime acceptance are implemented.
+
+## 2026-12-09 - Camera-aware Latchford interior visibility
+
+- Keep the Accord arrival name clear of the restored roof overhang without changing the measured building, label height, depth testing or viewport width cap.
+- Preserve the Accord refuge's far and side walls while fading only upper wall segments that obstruct the camera's view of Madger. Fade the existing roof at either measured doorway and indoors, with independent smooth transitions and correct first-frame cold reentry.
+- Retain all measured geometry, texture coordinates, wall collisions, doorway clearances, hero assets, static culling, graphics budgets and save behavior. Add source regressions for the production wall geometry and camera visibility; browser/native visual acceptance remains a separate gate.
+## 2026-12-09 - Preserve direct Latchford validation receipts
+
+- Retain each selected Latchford raw candidate and its upper clock before validation can raise; detach accepted receipts from returned live state. Keep the independently reviewed `4f486f9` entry-readiness implementation and all gameplay/freshness/deadline guards unchanged. Eleven supplemental contracts and the combined 192-test native observer suite pass, including the actual failed CI247 draw pair and outgoing-record rejection after the new scene is pinned. The original native attempt3 remains failed; the separately frozen attempt4 uses core `4f486f9` without this follow-up. See [the original evidence and precise scope](docs/ci247-latchford-entry-readiness.md).
+
+## 2026-12-07 - Responsive settlement rendering and reproducible preview checks
+
+- Retain browser input receipts, lifecycle changes and an independent animation-frame observation when a hub action fails. Capture the hub command's Playwright protocol log while preserving its exact failing exit status and all five-second control checks. CI #224 still timed out inside the first right-click; the matching Headless Shell 156 Windows probe passed, so a browser-version explanation is not established.
+
+- Bound hub right-click verification by its actual trusted, cancelled context-menu receipts and unchanged hub/sprint state. Skip Playwright's post-input waiting only for those two non-navigating checks; preserve five-second action/event limits and ordinary exit/navigation assertions. The actual exported-hub short probe passed in 52.83 seconds with Playwright 1.64.1, SwiftShader and 8x CPU throttling. This changes QA only.
+
+- Select the source-verified 881d5a3 build-36 APK for exact-APK testing. Its complete browser route/quest/transit suite passed. Native evidence no longer shows button text selection, but Lavapipe's final hub exit still failed and SwiftShader lost its emulator during cold reopening. Use one bounded Android shell touchscreen tap only for LEAVE HUB and Classic games in native QA; keep all destination assertions and running-game controls unchanged. This is an input-transport experiment, not native acceptance or a proven explanation of the failed RPC.
+- Prevent accidental text selection and context menus specifically on the Burrow's three action buttons, retaining native button semantics, keyboard activation, disabled behavior and ordinary click handlers. CI #221 exposed Android selecting LEAVE HUB text after cold reentry; physical movement, market acceptance and saved reentry had succeeded. The strict exit assertion remains required.
+
+- Reuse the established cutout material treatment for the Burrow's scanned leaves. Preserve tree geometry, textures, placements and collision while eliminating the duplicate transparent draw pass.
+- Cull individually invisible scanned scenery at every graphics quality tier. Four frozen WebGL comparisons retained identical pixels; measured starting-tier triangle submissions fell 13.9-18.0%, with the minimum rescue tier unchanged.
+- Publish fresh, read-only hub input and velocity diagnostics after every rendered frame. The settlement test uses physical joystick pulses, observes release and completed braking, and adapts to measured input latency while preserving its deadlines, approach, stopping, quest and checkpoint requirements.
+- Add native Burrow acceptance before the existing Expedition suite: physically reach the market, accept the requisition, cold-restart, and require a new app process and scene with the same saved quest and position. Full native delivery and world-map travel remain separate acceptance work.
+- Exercise the same Android APK on both Lavapipe and SwiftShader with independent evidence. Both software graphics runs must satisfy the existing runtime gates; the 400 ms protective pause is unchanged.
+- Initialize the Expedition lobby run, 614-item course and simulation clock once per screen mount, instead of reconstructing discarded values on every HUD refresh. Checkpoint and new-run ref replacements remain intact.
+- Keep the seven exact-byte character bridge inputs in LF form on Windows, preserving the existing provenance hashes and security fixtures.
+- Verify every packaged offline game file against the freshly exported manifest and SHA-256, including required Burrow scenes, models, textures and audio; reject missing, altered, duplicate or unexpected assets.
+- Retry only recognized transient Gradle dependency-resolution failures, at most three attempts, and retain each build log. Compiler, signing, test and unrecognized failures still stop immediately.
+- Source validation, browser gameplay, all route/chamber checks, the complete settlement quest/transit recovery and Android packaging passed on source `198a98d`. Native market acceptance/cold reentry passed on Lavapipe, but full runtime acceptance remains blocked by a 567 ms Expedition stall and a separate SwiftShader emulator-process exit.
+- Refresh exact-APK selection to the verified build-36 candidate, wait for the hub loading overlay to disappear before taking native visual evidence, and pin emulator 37.3.10 build 16970787 for a controlled maintenance-update test. Application inputs and the 400 ms gate remain unchanged; physical-device and production release acceptance are still outstanding.
+
 ## 2026-11-08 - Reduce Android smoke-test interference
 
 - Observe the prior run's completion through fresh, app-scoped rendered telemetry instead of repeatedly dumping the full accessibility tree during 3D gameplay. Inspect visible XML controls only for actual choices/results.

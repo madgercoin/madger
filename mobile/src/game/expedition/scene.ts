@@ -4,6 +4,7 @@ import { multiply, segment, transform, type Mat4, type Vec3 } from './math';
 import { gaitPose, burrowPose, reactionEnvelope } from './animation';
 import { companionId, COMPANIONS } from './companions';
 import { drawCompanion, drawTeam } from './companion-models';
+import { causewaySurfaceRects } from './transit-boards';
 const C={fur:color('#24272a',-4),furLight:color('#353237',-4),black:color('#0d1117'),cream:color('#f2d9a2'),pale:color('#fff0c7'),gold:color('#ffcb5a'),goldGlow:color('#ffc765',1.15),mint:color('#70e4d7',.35),violet:color('#b4a0fa',.45),red:color('#e8795e'),pink:color('#da818b'),stone:color('#758474',-8),stoneDark:color('#425450',-8),wood:color('#6c4b35',-7),woodLight:color('#a47c4b',-7),leaf:color('#427763'),leafLight:color('#75aa63'),iron:color('#657579'),copper:color('#ad8155'),water:color('#254d56',-2),shadow:color('#000000',-3)};
 const TAU=Math.PI*2;
 const hash=(n:number)=>{const x=Math.sin(n*127.13+91.7)*43758.5453;return x-Math.floor(x);};
@@ -159,6 +160,7 @@ export class ExpeditionScene {
   for(let i=0;i<10;i++){const a=i/10*TAU+time;this.shape('box',C.iron,x+Math.cos(a)*r,y+Math.sin(a)*r,z,.20,.26,.23,0,0,a);}
  }
  private scenery(s:Expedition,time:number,calm:boolean){
+  if(s.transitBoard){this.causewayScenery(s);return;}
   if(s.board==='overgrown'){this.overgrownScenery(s,time,calm);return;}
   const d=s.distance,zone=s.zone,c0=curve(d);const worldX=(wd:number)=>curve(wd)-c0;
   const branchSide=(wd:number,side:number)=>this.burrows.some(g=>g.lane===side&&wd>=g.d-14&&wd<=g.d+103);
@@ -350,6 +352,22 @@ export class ExpeditionScene {
    if(!calm&&ahead<35&&n%2===0)plant('leaf',C.leaf,x+side*(4.0+Math.sin(time*.5+n)),y+1.5+Math.sin(time*.7+n)*.5,z+Math.cos(time*.4+n),.16,.22,.26,time*.4,n,time*.6);
   }
  }
+ }
+ private causewayScenery(s:Expedition){
+  // The authored browser/WebView renderer owns the textured river landscape.
+  // Keep the native fallback physically readable with the identical road cuts.
+  if(this.renderer.authoredWorld)return;
+  const d=s.distance,base=curve(d),from=Math.floor(d/6)*6-18,to=from+114;
+  for(const r of causewaySurfaceRects(this.course,from,to)){
+   const wd=(r.from+r.to)/2,x=(r.minX+r.maxX)/2+curve(wd)-base;
+   this.shape('box',color('#a79b7c',-8),x,floorY(wd)-.16,d-wd,r.maxX-r.minX,.32,r.to-r.from);
+  }
+  this.shape('box',C.water,0,-2.5,-40,160,.1,200);
+  for(let wd=Math.ceil(from/12)*12;wd<to;wd+=12)for(const side of [-1,1]){
+   const x=curve(wd)-base+side*3.7,y=floorY(wd),z=d-wd;
+   this.shape('box',C.wood,x,y+.55,z,.13,1.1,.13);
+   for(let mark=0;mark<3;mark++)this.shape('box',C.cream,x,y+.18+mark*.27,z+.073,.15,.055,.02);
+  }
  }
  private overgrownScenery(s:Expedition,time:number,calm:boolean){
   const d=s.distance,base=curve(d);
@@ -746,7 +764,7 @@ export class ExpeditionScene {
   const cavernRoutes=['deep','mudslide','crystal-vein','ancient-vault','hollow','grotto'];
   if(s.board==='overgrown'&&!chamber&&!cavernRoutes.includes(s.route)){
    const ruinRoutes=['ridge','causeway','watchtower','gearworks'];
-   const skyTint=ruinRoutes.includes(s.route)?'#bdc4b2':'#b4cfc8';
+   const skyTint=s.transitBoard?'#b5d3d8':ruinRoutes.includes(s.route)?'#bdc4b2':'#b4cfc8';
    this.shape('sphere',color(skyTint,-9),eye[0],eye[1],eye[2],138,138,138);
   }
   const lightZone=environmentZone(s);

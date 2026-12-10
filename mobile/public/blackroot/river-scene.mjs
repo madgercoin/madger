@@ -1,0 +1,169 @@
+import * as T from './vendor/build/three.module.js';
+import {MadgerHero} from './madger-hero.mjs';
+
+// All dimensions below are game staging. The physics adapter is the sole
+// authority for collision geometry, moving hazards and the earned berth.
+export class RiverScene {
+ constructor(scene, physics, seed, {calm=false}={}) {
+  this.scene=scene; this.physics=physics; this.W=physics.WAY03_RIVER;
+  this.course=physics.riverObstacles(seed); this.seed=seed; this.calm=calm===true;
+  this.root=new T.Group();this.root.name='WAY03_STAGED_RIVER';scene.add(this.root);
+  this.geometries=new Set();this.materials=new Set();this.dead=false;
+  const mat=(color,roughness=.85,metalness=0)=>{const m=new T.MeshStandardMaterial({color,roughness,metalness});this.materials.add(m);return m;};
+  const mesh=(parent,name,g,m)=>{this.geometries.add(g);const a=new T.Mesh(g,m);a.name=name;parent.add(a);return a;};
+  const box=new T.BoxGeometry(1,1,1),pole=new T.CylinderGeometry(.065,.09,1,8);
+  const wood=mat('#805738'),deck=mat('#b99160'),edge=mat('#352b20'),earth=mat('#756b48'),grass=mat('#6f8548');
+  const water=mat('#397d85',.28,.23);this.waterTime={value:0};
+  // World-aligned waves and edge foam remain stationary when the camera moves.
+  // The water mesh itself retains its exact physical channel boundary.
+  water.onBeforeCompile=s=>{
+   s.uniforms.uRiverTime=this.waterTime;
+   s.vertexShader='varying vec2 vRiverXZ; varying float vRiverAcross;\n'+s.vertexShader;
+   s.vertexShader=s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvRiverXZ=position.xz; vRiverAcross=uv.x;');
+   s.fragmentShader='uniform float uRiverTime; varying vec2 vRiverXZ; varying float vRiverAcross;\n'+s.fragmentShader;
+   s.fragmentShader=s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    vec2 q=vRiverXZ;
+    float wave=sin(q.y*2.8+q.x*.85+sin(q.x*.65+q.y*.19)*.8-uRiverTime*2.1);
+    float crossWave=sin(q.x*6.4-q.y*1.3-uRiverTime*.9);
+    float broad=sin(q.y*.42+q.x*.7-uRiverTime*.6);
+    float edgeDist=min(vRiverAcross,1.0-vRiverAcross);
+    float foam=(1.0-smoothstep(.012,.065,edgeDist))*(.30+.35*wave+.25*crossWave);
+    float crest=smoothstep(.60,1.0,wave)*(.65+.35*crossWave);
+    diffuseColor.rgb*=.88+.13*broad+.11*wave;
+    diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.57,.76,.70),clamp(foam+crest*.045,0.0,.65));
+   `);
+  };
+  water.customProgramCacheKey=()=> 'madger-way03-water-v2';
+  const makeStrip=(name,material,edges,start=0,end=this.W.length)=>{
+   const p=[],uv=[],idx=[];
+   for(let d=start;d<=end;d++){
+    const c=physics.riverChannel(d),e=edges(c,d);
+    for(let j=0;j<e.length;j++){const [x,y]=e[j];p.push(x,y,-d);uv.push(material===water?j:x*.18,d*.18);}
+    if(d>start){const a=2*(d-start)-2;idx.push(a,a+1,a+2,a+1,a+3,a+2);}
+   }
+   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
+   return mesh(this.root,name,g,material);
+  };
+  this.channel=makeStrip('WATER_ACTUAL_CHANNEL',water,c=>[[c.centre-c.halfWidth,0],[c.centre+c.halfWidth,0]]);
+  // Cosmetic downstream continuation behind spawn, never navigable.
+  const downstream=physics.riverChannel(0);
+  this.spawnWater=makeStrip('WATER_BEHIND_SPAWN',water,()=>[[downstream.centre-downstream.halfWidth,0],[downstream.centre+downstream.halfWidth,0]],-18,0);
+  for(const side of [-1,1]){
+   const border=(c,n,y)=>[c.centre+side*(c.halfWidth+n),y];
+   const pair=(a,b)=>side===1?[a,b]:[b,a];
+   makeStrip('RIVER_BANK_SLOPE_'+side,earth,c=>pair(border(c,0,-.04),border(c,1.6,.85)));
+   makeStrip('RIVER_BANK_MEADOW_'+side,grass,c=>pair(border(c,1.6,.85),border(c,17,.85)));
+   makeStrip('SPAWN_BANK_SLOPE_'+side,earth,()=>pair(border(downstream,0,-.04),border(downstream,1.6,.85)),-18,0);
+   makeStrip('SPAWN_BANK_MEADOW_'+side,grass,()=>pair(border(downstream,1.6,.85),border(downstream,17,.85)),-18,0);
+  }
+  // Staged floodplain vegetation, not mapped geography. Separate spatial
+  // batches give Three.js conservative frustum bounds without per-plant draws.
+  // Keep every plant outside the navigable channel and marked wharf.
+  this.bankBatches=[];
+  const reeds=new T.ConeGeometry(.15,1,5),trunk=new T.CylinderGeometry(.10,.16,1,6);
+  const canopy=new T.IcosahedronGeometry(1,1);
+  for(const g of [reeds,trunk,canopy])this.geometries.add(g);
+  const reedMat=mat('#8c9c51'),bark=mat('#594632'),leaf=mat('#536e39');
+  let random=(seed^0x5ca1ab1e)>>>0;
+  const rand=()=>((random=(Math.imul(random,1664525)+1013904223)>>>0)/4294967296);
+  const o=new T.Object3D(),color=new T.Color();
+  const makeBatch=(name,g,m,poses)=>{
+   if(!poses.length)return;
+   const a=new T.InstancedMesh(g,m,poses.length);a.name=name;
+   poses.forEach((p,i)=>{
+    o.position.set(p.x,p.y,-p.d);o.rotation.set(0,p.r,0);o.scale.set(p.sx,p.sy,p.sz);o.updateMatrix();
+    a.setMatrixAt(i,o.matrix);color.setScalar(p.tint);a.setColorAt(i,color);
+   });
+   a.instanceMatrix.needsUpdate=true;a.instanceColor.needsUpdate=true;a.computeBoundingSphere();
+   this.root.add(a);this.bankBatches.push(a);
+  };
+  for(let start=0;start<this.W.length;start+=48){
+   const reedPos=[],trunkPos=[],leafPos=[];
+   for(const side of [-1,1]){
+    for(let d=start+3;d<Math.min(start+48,this.W.berthStart-8);d+=4){
+     const c=physics.riverChannel(d);
+     for(let i=0;i<5;i++){
+      const dd=d+rand()*1.4,channel=physics.riverChannel(dd),h=.5+rand()*.75;
+      reedPos.push({x:channel.centre+side*(channel.halfWidth+1.8+rand()*.9),y:.85+h/2,d:dd,r:rand()*6.28,sx:.7+rand()*.6,sy:h,sz:.7+rand()*.6,tint:.68+rand()*.32});
+     }
+     if(Math.floor(d/4)%3!==0)continue;
+     const x=c.centre+side*(c.halfWidth+5+rand()*6),h=2.4+rand()*2,r=rand()*6.28;
+     trunkPos.push({x,y:.85+h/2,d,r,sx:1,sy:h,sz:1,tint:.75+rand()*.25});
+     leafPos.push({x,y:.85+h,d,r,sx:1.45+rand()*.8,sy:1.3+rand()*.8,sz:1.4+rand()*.7,tint:.65+rand()*.35});
+    }
+   }
+   makeBatch('RIVER_REEDS_'+start,reeds,reedMat,reedPos);
+   makeBatch('RIVER_TRUNKS_'+start,trunk,bark,trunkPos);
+   makeBatch('RIVER_CANOPY_'+start,canopy,leaf,leafPos);
+  }
+  const addBox=(parent,name,m,x,y,z,sx,sy,sz)=>{const a=mesh(parent,name,box,m);a.position.set(x,y,z);a.scale.set(sx,sy,sz);return a;};
+  const markerMats=[mat('#b76436'),mat('#e5d49b')];
+  // Fixed, readable channel markers remain visible even at minimum detail.
+  for(const side of [-1,1]){
+   const posts=new T.InstancedMesh(pole,wood,Math.floor(this.W.length/12));this.geometries.add(pole);posts.name='CHANNEL_POSTS_'+side;this.root.add(posts);
+   const caps=new T.InstancedMesh(box,markerMats[side===-1?0:1],posts.count);this.geometries.add(box);caps.name='CHANNEL_MARKS_'+side;this.root.add(caps);
+   const o=new T.Object3D();let i=0;
+   for(let d=12;d<this.W.length;d+=12){
+    const c=physics.riverChannel(d),x=c.centre+side*c.halfWidth;
+    o.position.set(x,.55,-d);o.scale.set(1,1.2,1);o.updateMatrix();posts.setMatrixAt(i,o.matrix);
+    o.position.y=1.18;o.scale.set(.22,.22,.22);o.updateMatrix();caps.setMatrixAt(i++,o.matrix);
+   }
+   posts.count=caps.count=i;posts.instanceMatrix.needsUpdate=caps.instanceMatrix.needsUpdate=true;
+  }
+  // Mooring target is a water-level marker, not solid geometry in the lane.
+  const berthLength=this.W.berthEnd-this.W.berthStart,berthD=(this.W.berthStart+this.W.berthEnd)/2;
+  this.berth=new T.Group();this.berth.name='EARNED_BERTH_MARKER';this.root.add(this.berth);this.berth.position.set(this.W.berthX,.065,-berthD);
+  const gold=mat('#e7bd67');
+  for(const side of [-1,1])addBox(this.berth,'BERTH_EDGE',gold,side*.55,0,0,.065,.035,berthLength);
+  for(const side of [-1,1])addBox(this.berth,'BERTH_END',gold,0,0,side*berthLength/2,1.1,.035,.065);
+  const bankX=physics.riverChannel(berthD).centre+physics.riverChannel(berthD).halfWidth;
+  addBox(this.root,'MILLMERE_STAGED_WHARF',deck,bankX+1.3,.65,-berthD,2.5,.25,berthLength+3);
+  for(const d of [this.W.berthStart,this.W.berthEnd])addBox(this.root,'MOORING_PILE',wood,bankX+.08,.45,-d,.3,1.5,.3);
+  // Boat footprint is intentionally modest; the physics collision radius is
+  // unchanged. Use the existing character rig rather than a substitute model.
+  this.vessel=new T.Group();this.vessel.name='MADGER_RIVER_VESSEL';this.root.add(this.vessel);
+  const outline=new T.Shape();outline.moveTo(0,1.05);outline.lineTo(.46,.45);outline.lineTo(.46,-.68);outline.lineTo(-.46,-.68);outline.lineTo(-.46,.45);outline.closePath();
+  const hullGeometry=new T.ExtrudeGeometry(outline,{depth:.28,bevelEnabled:true,bevelSize:.055,bevelThickness:.045,bevelSegments:1,steps:1});
+  hullGeometry.rotateX(-Math.PI/2);
+  mesh(this.vessel,'TIMBER_HULL',hullGeometry,wood);
+  addBox(this.vessel,'DECK',deck,0,.30,.08,.83,.07,1.34);
+  for(const x of [-.42,.42])addBox(this.vessel,'GUNWALE',edge,x,.39,.08,.09,.12,1.42);
+  this.pilot=new T.Group();this.pilot.position.set(0,.34,.18);this.pilot.scale.setScalar(.53);this.vessel.add(this.pilot);
+  this.hero=new MadgerHero(this.pilot,()=>0,null,()=>.33);
+  this.hero.update({board:'overgrown',mode:'paused',route:'main',distance:0,x:0,y:0},0,true);
+  this.hero.shadow.visible=false;
+  this.hazards=new Map();
+  const logGeometry=new T.CylinderGeometry(.32,.38,1.4,10);logGeometry.rotateZ(Math.PI/2);
+  const cargoMat=mat('#d2aa52');
+  for(const item of this.course){
+   const a=mesh(this.root,item.kind==='driftwood'?'FLOATING_DRIFTWOOD':'RECOVERABLE_CARGO',item.kind==='driftwood'?logGeometry:box,item.kind==='driftwood'?wood:cargoMat);
+   if(item.kind==='cargo')a.scale.set(.66,.48,.66);
+   this.hazards.set(item.id,a);
+  }
+  this.camera=new T.PerspectiveCamera(54,1,.1,160);
+  this.update(physics.freshRiver(seed));
+ }
+ update(state,aspect=1){
+  if(this.dead)throw Error('River scene disposed');
+  if(state.seed!==this.seed||state.revision!==this.W.revision)throw Error('River scene identity mismatch');
+  // Reduced effects changes only cosmetic time. Hazard poses and navigation
+   // continue to use the actual physical tick, distance, heading and current.
+   this.waterTime.value=this.calm?0:state.tick*this.W.step;
+  this.vessel.position.set(state.x,.035*Math.sin(this.waterTime.value*2.4),-state.distance);
+  this.vessel.rotation.set(0,-state.heading,0);
+  const used=new Set(state.used);
+  for(const item of this.course){const a=this.hazards.get(item.id),p=this.physics.riverObstaclePose(item,state.tick);
+   a.visible=!used.has(item.id);a.position.set(p.x,item.kind==='cargo'?.24:.16,-p.d);
+  }
+  // A fixed offset follows continuous physics, including backwards current.
+  // It snaps to the same pose on cold restore instead of interpolating from spawn.
+  this.camera.aspect=Math.max(.2,Math.min(4,aspect));this.camera.updateProjectionMatrix();
+  this.camera.position.set(state.x*.55,6.8,-state.distance+9.8);
+  this.camera.lookAt(state.x*.35,.15,-state.distance-9);
+ }
+ dispose(){
+  if(this.dead)return;this.dead=true;this.hero.dispose();
+  this.scene.remove(this.root);for(const a of this.bankBatches)a.dispose();this.bankBatches.length=0;for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
+  this.hazards.clear();
+ }
+}

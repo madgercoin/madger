@@ -2,6 +2,7 @@ package expo.modules.madgeroffline
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
 import android.util.Log
 import android.view.ViewGroup
@@ -40,6 +41,8 @@ class MadgerOfflineGameView(context: Context, appContext: AppContext) : ExpoView
   private var desiredActive = false
   private var lastBackRequest = 0
   private var foreground = true
+  private var lastSaveAcknowledgement = ""
+  private val saveAcknowledgements = ArrayDeque<String>()
   private val origin = "https://appassets.androidplatform.net"
   private val assetLoader = WebViewAssetLoader.Builder()
     .addPathHandler("/", WebViewAssetLoader.PathHandler { path -> asset(path) })
@@ -86,9 +89,11 @@ class MadgerOfflineGameView(context: Context, appContext: AppContext) : ExpoView
         }
         return true
       }
+      override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) { loaded = false }
       override fun onPageFinished(view: WebView, url: String) {
         if (!local(Uri.parse(url))) return
         loaded = true
+        deliverSaveAcknowledgements()
         syncLifecycle()
       }
       override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -169,6 +174,28 @@ class MadgerOfflineGameView(context: Context, appContext: AppContext) : ExpoView
     web.loadUrl("$origin/expedition?nativeHost=1")
   }
   fun setGameActive(value: Boolean) { desiredActive = value; syncLifecycle() }
+  // A fixed, data-only response channel. Early saves can complete before the
+  // document's load event; retain their ACK until its listener can receive it.
+  fun setSaveAcknowledgement(value: String) {
+    if (disposed || value.isEmpty() || value == lastSaveAcknowledgement) return
+    try {
+      require(value.length <= 2 * 1024 * 1024)
+      val ack = JSONObject(value)
+      require(ack.getInt("version") == 1 && ack.get("sessionId") is String &&
+        ack.get("requestId") is String && ack.get("envelope") is String && ack.get("ok") is Boolean)
+      require(saveAcknowledgements.size < 8)
+      lastSaveAcknowledgement = value
+      saveAcknowledgements.addLast(value)
+      deliverSaveAcknowledgements()
+    } catch (_: Exception) { fail("Saved game confirmation could not be delivered. Reopen the game; existing records are retained.") }
+  }
+  private fun deliverSaveAcknowledgements() {
+    if (!loaded || disposed) return
+    while (saveAcknowledgements.isNotEmpty()) {
+      val value = JSONObject.quote(saveAcknowledgements.removeFirst())
+      web.evaluateJavascript("window.dispatchEvent(new CustomEvent('madger-native-save-ack',{detail:JSON.parse($value)}));", null)
+    }
+  }
   private fun syncLifecycle() {
     if (!loaded || disposed) return
     val active = desiredActive && foreground
@@ -191,6 +218,7 @@ class MadgerOfflineGameView(context: Context, appContext: AppContext) : ExpoView
   fun dispose() {
     if (disposed) return
     disposed = true
+    saveAcknowledgements.clear()
     (appContext.reactContext as? ReactContext)?.removeLifecycleEventListener(this)
     web.stopLoading()
     web.removeJavascriptInterface("MadgerNative")
@@ -201,7 +229,7 @@ class MadgerOfflineGameView(context: Context, appContext: AppContext) : ExpoView
     @JavascriptInterface fun getInitialStorage(): String = initialStorageJson
     @JavascriptInterface fun postMessage(message: String) {
       if (message.length > 2 * 1024 * 1024) return
-      val allowed = try { JSONObject(message).optString("type") in setOf("storage", "exit", "diagnostic", "ready") } catch (_: Exception) { false }
+      val allowed = try { JSONObject(message).optString("type") in setOf("storage", "save-profile", "exit", "diagnostic", "ready") } catch (_: Exception) { false }
       if (allowed) post { if (!disposed) onMessage(mapOf("message" to message)) }
     }
   }

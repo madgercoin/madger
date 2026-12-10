@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -66,7 +67,7 @@ class Smoke:
         self.road_samples = []
         self.road_cue_samples = []
         self.road_responses = []
-        self.report = {"status": "running", "package": PACKAGE, "started_utc": STAMP,
+        self.report = {"status": "running", "scope": "expedition-full", "package": PACKAGE, "started_utc": STAMP,
                        "steps": [], "states": {}, "frames": {}, "errors": [], "automation_calls": []}
 
     def timed(self, name, call):
@@ -86,12 +87,14 @@ class Smoke:
         phase = "paused" if "Your run is safe." in labels else "countdown" if "FOLLOW THE GOLD" in labels else "running" if self.label_node(nodes, "Pause expedition", clickable=True) else "other"
         return {"phase": phase, "hud": hud, "elapsed_s": round(time.monotonic() - self.started, 3)}
 
-    def adb(self, *args, timeout=40, check=True):
+    def adb(self, *args, timeout=40, check=True, result_record=None):
         command = [os.environ.get("ADB", "adb")]
         if self.serial:
             command += ["-s", self.serial]
         result = subprocess.run(command + list(args), capture_output=True, text=True,
                                 encoding="utf-8", errors="replace", timeout=timeout)
+        if result_record is not None:
+            result_record["exit_code"] = result.returncode
         if check and result.returncode:
             raise AssertionError(f"adb {' '.join(args[:4])} failed: {result.stderr or result.stdout}")
         return result.stdout.strip()
@@ -124,10 +127,10 @@ class Smoke:
 
     @staticmethod
     def bounds(node):
-        numbers = re.findall(r"\d+", node.get("bounds", ""))
-        if len(numbers) != 4:
+        rectangle = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
+        if not rectangle:
             return None
-        x1, y1, x2, y2 = map(int, numbers)
+        x1, y1, x2, y2 = map(int, rectangle.groups())
         return (x1, y1, x2, y2) if x2 > x1 and y2 > y1 else None
 
     def label_node(self, nodes, label, enabled=True, clickable=False):
@@ -305,6 +308,242 @@ class Smoke:
             "proof": latest, "age_upper_ms": round(now + uncertainty - latest["observedAt"], 3)}
         return state
 
+    @staticmethod
+    def validate_hub_frame(proof, android_now_high, expected_session=None):
+        """Accept only a fresh, foreground, actually drawn settlement snapshot."""
+        if not isinstance(proof, dict):
+            raise AssertionError("Hub frame proof is not an object")
+        rendered, current = proof.get("rendered"), proof.get("current")
+        if not isinstance(rendered, dict) or not isinstance(current, dict):
+            raise AssertionError("Hub frame lacks current/rendered snapshots")
+        observed, at = proof.get("observedAt"), rendered.get("at")
+        finite = lambda value: not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value)
+        if not all(finite(value) and value > 0 for value in (observed, at)):
+            raise AssertionError("Hub frame timestamp is invalid")
+        if observed > android_now_high or at > observed:
+            raise AssertionError("Hub frame has a future timestamp")
+        if android_now_high - observed > 2000 or android_now_high - at > 2000:
+            raise AssertionError("Hub frame is stale (>2 seconds)")
+        fields = ("sessionId", "mode", "active", "position", "velocity", "input", "distance",
+                  "stage", "station", "renderedFrames", "frameMs", "landmarks", "bridges",
+                  "scanMeshes", "drawCalls", "triangles")
+        if any(key not in current or key not in rendered or rendered[key] != current[key] for key in fields):
+            raise AssertionError("Hub current state differs from the rendered frame")
+        session = current["sessionId"]
+        if not isinstance(session, str) or not re.fullmatch(r"hub-[a-z0-9]+-[a-z0-9]+", session):
+            raise AssertionError("Hub session identity is invalid")
+        if expected_session is not None and session != expected_session:
+            raise AssertionError("Hub session changed during input")
+        if current["mode"] != "hub" or current["active"] is not True:
+            raise AssertionError("Hub frame is not foreground active")
+        for field, length in (("position", 3), ("velocity", 2), ("input", 2)):
+            values = current[field]
+            if not isinstance(values, list) or len(values) != length or not all(finite(value) for value in values):
+                raise AssertionError("Hub " + field + " is invalid")
+        if not finite(current["distance"]) or current["distance"] < 0:
+            raise AssertionError("Hub distance is invalid")
+        if not finite(current["frameMs"]) or current["frameMs"] < 0:
+            raise AssertionError("Hub frame duration is invalid")
+        for field in ("stage", "renderedFrames", "landmarks", "bridges", "scanMeshes", "drawCalls", "triangles"):
+            if type(current[field]) is not int:
+                raise AssertionError("Hub " + field + " must be an integer")
+        if current["stage"] not in range(4) or current["renderedFrames"] < 1:
+            raise AssertionError("Hub stage/frame is invalid")
+        if current["landmarks"] != 16 or current["bridges"] != 3 or any(current[key] <= 0 for key in ("scanMeshes", "drawCalls", "triangles")):
+            raise AssertionError("Hub authored geometry proof is missing")
+        if current["station"] is not None and not isinstance(current["station"], str):
+            raise AssertionError("Hub station is invalid")
+        return dict(current)
+
+    def read_hub_frame(self, expected_session=None):
+        if not self.clock_calibration or not self.current_pids:
+            raise AssertionError("Hub observation requires current app PID and calibrated clock")
+        if self.log and self.log.poll() is not None:
+            raise AssertionError("Logcat collector stopped; hub observation unavailable")
+        path = OUT / "logcat.txt"
+        if not path.exists():
+            return None
+        with path.open("rb") as stream:
+            stream.seek(0, 2)
+            stream.seek(max(0, stream.tell() - 262144))
+            raw = stream.read().decode("utf-8", errors="replace")
+        lines = raw.splitlines() if raw.endswith("\n") else raw.splitlines()[:-1]
+        for line in reversed(lines):
+            parsed = re.match(r"\d\d-\d\d\s+[\d:.]+\s+(\d+)\s+\d+\s+I\s+MadgerOfflineGame\s*:\s*(.*)", line)
+            if not parsed or parsed[1] not in self.current_pids:
+                continue
+            if re.search(r"^ERROR:|MADGER_RENDER_START_ERROR|MADGER_RENDER_FRAME_ERROR", parsed[2]):
+                raise AssertionError("Offline hub renderer reported an error: " + parsed[2])
+            marker = parsed[2].find("MADGER_OFFLINE_HUB_FRAME ")
+            if marker < 0:
+                continue
+            try:
+                proof = json.JSONDecoder().raw_decode(parsed[2][marker + len("MADGER_OFFLINE_HUB_FRAME "):])[0]
+            except ValueError as error:
+                raise AssertionError("Malformed latest hub telemetry") from error
+            calibration = self.clock_calibration
+            upper = calibration["android_ms"] + (time.monotonic() - calibration["host_mid_s"]) * 1000 + calibration["rtt_ms"] / 2
+            state = self.validate_hub_frame(proof, upper, expected_session)
+            self.last_hub_observation = {"proof": proof, "pid": parsed[1], "age_upper_ms": upper - proof["observedAt"]}
+            return state
+        return None
+
+    def wait_hub_frame(self, predicate, description, timeout=20, expected_session=None):
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            last = self.read_hub_frame(expected_session)
+            if last is not None and predicate(last):
+                return last
+            time.sleep(.06)
+        raise AssertionError("Fresh native hub frame did not show " + description + "; last=" + str(last))
+
+    def walk_hub(self, target, session):
+        stopped = lambda state: max(map(abs, state["input"])) < .02 and math.hypot(*state["velocity"]) < .12
+        initial = self.wait_hub_frame(stopped, "movement start at rest", expected_session=session)
+        bounds, _ = self.wait_label("360 degree movement joystick", timeout=15)
+        x1, y1, x2, y2 = bounds
+        cx, cy = round((x1 + x2) / 2), round((y1 + y2) / 2)
+        # Observed outer bounds: 126 CSS pixels plus two 2px borders.
+        # The authored full-strength displacement is 48 CSS pixels.
+        radius = min(x2 - x1, y2 - y1) * 48 / 130
+        distance = math.hypot(target[0] - initial["position"][0], target[1] - initial["position"][1])
+        deadline = time.monotonic() + max(30, 12 + distance)
+        # Anticipate delayed frames plus authored release damping. Each
+        # pulse learns the actual displacement per unit of stick input.
+        learned_gain = 0
+        observed, held, moved, approached = initial, False, False, False
+        def touch(action, x, y):
+            return self.timed("hub-touch:" + action, lambda: getattr(self.device.touch, action)(round(x), round(y)))
+        try:
+            while time.monotonic() < deadline:
+                # No correction starts until the previous input has visibly
+                # released and velocity has decayed on a newer rendered frame.
+                observed = self.wait_hub_frame(stopped, "rest before joystick pulse",
+                    max(.01, deadline - time.monotonic()), session)
+                dx, dn = target[0] - observed["position"][0], target[1] - observed["position"][1]
+                remaining = math.hypot(dx, dn)
+                approached = approached or remaining < .65
+                if approached and remaining < 1.5:
+                    if not moved or observed["distance"] <= initial["distance"]:
+                        raise AssertionError("Hub target lacks observed physical movement")
+                    self.report.setdefault("hub_waypoints", []).append({"target": target, "before": initial, "after": observed})
+                    return observed
+                if self.timed("hub-foreground", self.device.app_current).get("package") != PACKAGE:
+                    raise AssertionError("Hub joystick input requires the game in the foreground")
+                hold_ms = max(120, min(600, 500 * remaining / 7.2))
+                base_gain = 7.2 * (hold_ms / 1000 + max(.15, 3 * min(.25, observed["frameMs"] / 1000)) + 1 / 13)
+                gain = max(base_gain, learned_gain)
+                strength = min(1, max(.025, .65 * remaining / gain))
+                command = [strength * dx / remaining, strength * dn / remaining]
+                frame, before = observed["renderedFrames"], observed
+                # Down directly at the observed offset avoids an extra RPC
+                # while holding the stick. Every pulse gets a physical release.
+                held = True
+                pulse_started = time.monotonic()
+                touch("down", cx + radius * command[0], cy - radius * command[1])
+                observed = self.wait_hub_frame(
+                    lambda state: state["renderedFrames"] > frame
+                    and math.hypot(*state["input"]) > max(.01, strength * .5)
+                    and all(abs(value - wanted) < .055 for value, wanted in zip(state["input"], command)),
+                    "physical joystick pulse", min(2, max(.01, deadline - time.monotonic())), session)
+                moved = True
+                approached = approached or math.hypot(target[0] - observed["position"][0], target[1] - observed["position"][1]) < .65
+                if not approached:
+                    time.sleep(max(0, min(hold_ms / 1000 - (time.monotonic() - pulse_started), deadline - time.monotonic())))
+                touch("up", cx, cy)
+                held = False
+                actual_hold_ms = (time.monotonic() - pulse_started) * 1000
+                input_frame = observed
+                observed = self.wait_hub_frame(
+                    lambda state: state["renderedFrames"] > input_frame["renderedFrames"] and stopped(state),
+                    "joystick release and braking", max(.01, deadline - time.monotonic()), session)
+                travelled = observed["distance"] - before["distance"]
+                if travelled < 0:
+                    raise AssertionError("Hub movement distance went backwards")
+                learned_gain = max(base_gain, 1.25 * travelled / strength, .8 * learned_gain)
+                self.report.setdefault("hub_pulses", []).append({"target": target, "command": command,
+                    "input": input_frame, "stopped": observed, "next_gain": learned_gain,
+                    "planned_hold_ms": hold_ms, "actual_hold_ms": actual_hold_ms, "travelled": travelled})
+            raise AssertionError("Physical Android joystick did not reach " + str(target))
+        finally:
+            if held:
+                touch("up", cx, cy)
+
+    def capture_visible_hub(self, name, session, timeout=90):
+        """Require the loading layer to leave before accepting a hub image."""
+        deadline = time.monotonic() + timeout
+        loading_labels = ("Entering the Burrow", "Entering the Burrow.",
+                          "Preparing the measured settlement, textures and character rig.",
+                          "Return to Expedition")
+        while time.monotonic() < deadline:
+            before = self.read_hub_frame(session)
+            _, nodes, labels = self.tree()
+            ready = (not any(label in loading_labels for label in labels)
+                     and self.label_node(nodes, "360 degree movement joystick")
+                     and self.label_node(nodes, "LEAVE HUB", clickable=True))
+            if ready and before is not None:
+                # The captured loading PNG previously had a ready XML taken
+                # afterwards. Inspect UI first, then require a draw produced
+                # after that inspection, with the existing 2s freshness gate.
+                calibration = self.clock_calibration
+                not_before = (calibration["android_ms"]
+                    + (time.monotonic() - calibration["host_mid_s"]) * 1000
+                    + calibration["rtt_ms"] / 2)
+                visible = self.wait_hub_frame(
+                    lambda state: state["renderedFrames"] > before["renderedFrames"]
+                    and self.last_hub_observation["proof"]["rendered"]["at"] > not_before,
+                    "visible hub after loading overlay dismissal",
+                    max(.01, deadline - time.monotonic()), session)
+                self.report.setdefault("hub_visible_frames", {})[name] = {
+                    "not_before_android_ms": not_before,
+                    "proof": self.last_hub_observation["proof"]}
+                self.rendered(name, self.capture(name))
+                return visible
+            time.sleep(.12)
+        raise AssertionError("Hub loading overlay did not dismiss with visible controls")
+
+    def hub_prelude(self):
+        """Market acceptance/reentry only; full delivery and transit are separate."""
+        self.report["hub_scope"] = "Real joystick movement, market quest acceptance, cold reentry; not full delivery quest or world-map transit."
+        self.tap("Enter the 3D Burrow", timeout=90)
+        self.wait_label("360 degree movement joystick", timeout=90)
+        initial = self.wait_hub_frame(lambda state: state["renderedFrames"] >= 2, "initial hub", timeout=90)
+        if initial["stage"] != 0 or math.hypot(initial["position"][0], initial["position"][1] + 9) >= .5:
+            raise AssertionError("Hub prelude requires the fresh test profile at the canonical spawn")
+        session = initial["sessionId"]
+        self.capture_visible_hub("hub-01-entered", session)
+        self.walk_hub([10, -9], session)
+        market = self.walk_hub([10, 0], session)
+        if market["distance"] - initial["distance"] <= 8:
+            raise AssertionError("Hub joystick did not produce continuous movement")
+        self.tap("Interact with Sunwell Market")
+        accepted = self.wait_hub_frame(lambda state: state["stage"] == 1, "market requisition", expected_session=session)
+        _, _, labels = self.tree()
+        if not any(label.startswith("SUPPLY RUN: Take the repair requisition") for label in labels):
+            raise AssertionError("Market acceptance lacks its visible quest message")
+        self.capture("hub-02-market-accepted")
+        self.tap("LEAVE HUB")
+        self.wait_label(ENTRY, timeout=90, clickable=True)
+        previous_pids = set(self.current_pids)
+        self.launch(cold=True)
+        self.wait_label(ENTRY, timeout=90, clickable=True)
+        if not self.current_pids or self.current_pids.intersection(previous_pids):
+            raise AssertionError("Hub cold reentry did not establish a new application PID")
+        self.tap("Enter the 3D Burrow", timeout=90)
+        self.wait_label("360 degree movement joystick", timeout=90)
+        restored = self.wait_hub_frame(lambda state: state["renderedFrames"] >= 2, "cold hub reentry", timeout=90)
+        if restored["sessionId"] == session:
+            raise AssertionError("Cold hub reentry reused the old scene session")
+        if restored["stage"] != 1 or math.dist(restored["position"], accepted["position"]) > .35:
+            raise AssertionError("Hub quest/position changed across cold reentry")
+        self.capture_visible_hub("hub-03-cold-restored", restored["sessionId"])
+        self.report["hub_reentry"] = {"accepted": accepted, "restored": restored,
+            "previous_pids": sorted(previous_pids), "current_pids": sorted(self.current_pids)}
+        self.tap("LEAVE HUB")
+        self.wait_label(ENTRY, timeout=90, clickable=True)
+        self.mark("Native hub movement, market quest acceptance and cold reentry verified")
+
     def tap(self, label, timeout=20):
         if label in ("LEFT", "RIGHT", "JUMP", "BURROW", "Pause expedition"):
             self.hud()
@@ -324,7 +563,31 @@ class Smoke:
             return
         bounds, _ = self.wait_label(label, timeout, clickable=True)
         x1, y1, x2, y2 = bounds
-        self.timed("click:" + label, lambda: self.device.click((x1+x2)//2, (y1+y2)//2))
+        if label in ("LEAVE HUB", "Enter the 3D Burrow"):
+            # One OS touchscreen tap at the same observed bounds. Keep the
+            # destination assertion; injection completion is not activation proof.
+            # UIAutomator2's click discards its injection result and its RPC
+            # client may reconnect/reissue. This path never retries a gesture.
+            point = [(x1+x2)//2, (y1+y2)//2]
+            command = ["shell", "input", "touchscreen", "tap", str(point[0]), str(point[1])]
+            record = {
+                "label": label, "transport": "adb input touchscreen tap",
+                "bounds": list(bounds), "point": point, "attempt": 1,
+                "command": command, "timeout_s": 10, "exit_code": None,
+                "started_s": time.monotonic() - self.started, "outcome": "invoking",
+                "interpretation": "Command completion is not proof of visible activation."}
+            self.report.setdefault("navigation_inputs", []).append(record)
+            try:
+                self.timed("adb-tap:" + label,
+                           lambda: self.adb(*command, timeout=10, result_record=record))
+                record["outcome"] = "completed"
+            except Exception as error:
+                record.update(outcome="failed", error_type=type(error).__name__)
+                raise
+            finally:
+                record["finished_s"] = time.monotonic() - self.started
+        else:
+            self.timed("click:" + label, lambda: self.device.click((x1+x2)//2, (y1+y2)//2))
 
     def hud(self):
         state = self.read_frame()
@@ -539,9 +802,9 @@ class Smoke:
         self.capture(name)
         return after
 
-    def run(self):
+    def prepare(self):
+        """Install/connect and observe the real cold-launch lobby for each suite."""
         import uiautomator2 as u2
-        from PIL import ImageChops, ImageStat
         if not self.serial:
             available = [line.split()[0] for line in self.adb("devices").splitlines()[1:] if line.endswith("\tdevice")]
             if len(available) != 1:
@@ -583,6 +846,11 @@ class Smoke:
         self.wait_label("Classic games", clickable=True)
         self.mark("Cold launch opens the 3D Expedition lobby directly")
         self.capture("02-expedition-ready")
+
+    def run(self):
+        from PIL import ImageChops, ImageStat
+        self.prepare()
+        self.hub_prelude()
         self.tap("Start expedition")
         try:
             initial = self.wait_hud(lambda state: self.last_observation["phase"] == "running" and state["distance_m"] >= 2, "running distance after countdown", timeout=12)
@@ -654,12 +922,11 @@ class Smoke:
         self.tap("Pause expedition")
         paused = self.paused_state("05-manual-pause")
         self.mark("Manual pause freezes distance, score, lane, and action")
-        # Collect the requested real-input Deep scene before process recreation.
-        # This changes evidence order only: background/cold recovery below remain
-        # mandatory, now comparing the same paused Deep checkpoint end-to-end.
+        # Collect the real-input Deep scene, then clear its visible hazards.
+        # Background/cold recovery remains mandatory against the same later
+        # paused Deep checkpoint, rather than the reference image's distance.
         paused = self.deep_reference_run()
-        self.tap("Resume expedition")
-        self.wait_hud(lambda state: state["distance_m"] > paused["distance_m"], "progress after resume")
+        run_id, _ = self.resume_observed_run()
         self.device.press("home")
         time.sleep(1.2)
         self.launch()
@@ -672,8 +939,9 @@ class Smoke:
         if background != restored:
             raise AssertionError(f"Cold checkpoint changed: before={background}, restored={restored}")
         self.mark("Force-stop and cold launch restore the same saved run", restored_state=restored)
-        self.tap("Resume expedition")
-        self.wait_hud(lambda state: state["distance_m"] > restored["distance_m"], "progress after cold restore")
+        restored_run_id, _ = self.resume_observed_run()
+        if restored_run_id != run_id:
+            raise AssertionError("Cold lifecycle recovery changed the observed run identity")
         image = self.capture("08-restored-running", require_running=True)
         self.rendered("08-restored-running", image)
         self.tap("Pause expedition")
@@ -880,6 +1148,25 @@ class Smoke:
             time.sleep(.12)
         raise AssertionError("Prior Rootway run did not reach a replayable result within 150 seconds")
 
+    @staticmethod
+    def tunnel_dispatch_projection(observation, speed, input_s):
+        """Choose input timing only; rendered burrow and Deep remain mandatory."""
+        state = observation["hud"]
+        if (observation["phase"] != "running" or state["route"] != "main"
+                or state["lane"] != 1 or state["action"] != "running"
+                or not 110 <= state["distance_m"] < 137):
+            return None
+        frame_age_s = max(0, observation["age_upper_ms"] / 1000)
+        projected_m = state["distance_m"] + speed * (frame_age_s + input_s)
+        # Target a point shortly before the fork, allowing for transport
+        # delay. A late estimate cannot justify a post-entrance input.
+        if not 136 <= projected_m < 139:
+            return None
+        return {"observed_speed_mps": round(speed, 3),
+                "frame_age_s": round(frame_age_s, 3),
+                "input_budget_s": round(input_s, 3),
+                "projected_completion_m": round(projected_m, 3)}
+
     def enter_deep_route(self):
         """Steer toward the low opening, then burrow through it in live play.
 
@@ -891,16 +1178,38 @@ class Smoke:
         self.require_running_observation(self.last_observation, "Tunnel approach")
         run_id = self.last_observation["run_id"]
         self.tap("RIGHT")
-        self.wait_hud(lambda state: state["route"] == "main" and state["lane"] == 1
-                      and 134 <= state["distance_m"] < 137,
-                      "right-lane burrow entrance within reach", timeout=15)
-        self.require_running_observation(self.last_observation, "Tunnel entry")
-        if self.last_observation["run_id"] != run_id:
-            raise AssertionError("Run changed while approaching the low opening")
+        # The 0.83 s burrow must still be active at 140 m. A fixed 134–137 m
+        # observed window ignores delivery latency: CI #228 saw 135 m in
+        # telemetry, then crossed 140 m during the input round trip.
+        # Estimate a dispatch point from this run's rendered pace and recent
+        # actual native click durations. Neither estimate is acceptance proof.
+        self.road_samples = []
+        timing = {}
+        def ready_to_burrow(state):
+            observation = self.last_observation
+            self.require_running_observation(observation, "Tunnel entry")
+            if observation["run_id"] != run_id:
+                raise AssertionError("Run changed while approaching the low opening")
+            speed = self.observed_road_speed(observation)
+            clicks = [call["duration_ms"] / 1000 for call in self.report["automation_calls"]
+                      if call["name"].startswith("click:")][-3:]
+            if speed is None or not clicks:
+                return False
+            input_s = sorted(clicks)[len(clicks) // 2]
+            prediction = self.tunnel_dispatch_projection(observation, speed, input_s)
+            if prediction is None:
+                return False
+            timing.update(prediction)
+            timing["before"] = observation
+            return True
+        self.wait_hud(ready_to_burrow, "latency-adjusted right-lane burrow approach", timeout=15)
+        self.report["tunnel_input_timing"] = timing
         self.tap("BURROW")
-        self.wait_hud(lambda state: state["route"] == "main" and state["distance_m"] < 140
+        self.wait_hud(lambda state: self.last_observation["run_id"] == run_id
+                      and state["route"] == "main" and state["distance_m"] < 140
                       and state["action"] == "burrowing",
                       "deliberate burrow before the low entrance", timeout=2)
+        timing["after"] = self.last_observation
         selected = self.wait_hud(lambda state: state["route"] == "deep",
                                  "Deep reached with RIGHT and BURROW inputs", timeout=5)
         self.require_running_observation(self.last_observation, "Reached Deep")
@@ -951,10 +1260,42 @@ class Smoke:
             if state["route"] != "deep" or not 353 <= state["distance_m"] <= 380:
                 raise AssertionError(f"Deep screenshot not near the user's 353 m scene: {state}")
         self.rendered("12-deep-reference-353m", frames[0])
+        self.prepare_lifecycle_checkpoint(window["after"]["run_id"])
         self.tap("Pause expedition")
         paused = self.paused_state("13-deep-reference-paused")
-        self.mark("Real-input Deep run captured near the user's 353 m reference; left safely paused")
+        self.mark("Real-input Deep reference captured; visible hazards cleared before the later lifecycle checkpoint",
+                  reference_window=window, lifecycle_checkpoint=paused)
         return paused
+
+    def prepare_lifecycle_checkpoint(self, run_id):
+        """Keep playing visible hazards before pausing for lifecycle recovery.
+
+        CI #242 resumed five metres before a visible broken trail and lost the
+        run before Android Home was delivered. The reference image still uses
+        its original distance bounds; this later checkpoint may be farther on.
+        No course rows, seed or hidden hazard schedule are read here.
+        """
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            self.hud()
+            observation = self.last_observation
+            self.require_running_observation(observation, "Lifecycle checkpoint approach")
+            state = observation["hud"]
+            if observation["run_id"] != run_id or state["route"] != "deep":
+                raise AssertionError("Lifecycle checkpoint approach changed run or left Deep")
+            cue = self.visible_road_cue(observation.get("hint"))
+            if cue is None and state["action"] == "running":
+                self.report["lifecycle_handoff"] = observation
+                return
+            self.respond_to_visible_road_cue(observation)
+            time.sleep(.06)
+        raise AssertionError("Visible hazards did not clear for a lifecycle checkpoint within 8 seconds")
+
+    def validate_scope(self, authored):
+        """The original Expedition suite always requires the actual Deep draw."""
+        if not any(proof.get("route") == "deep" and isinstance(proof.get("distance"), (int, float))
+                   and 350 <= proof["distance"] <= 380 for proof in authored):
+            self.report["errors"].append("Missing authored PBR Deep render proof near the reference scene")
 
     def finish(self):
         if self.log:
@@ -1000,9 +1341,7 @@ class Smoke:
             self.report["authored_pbr_render_metrics"] = authored
             if not authored:
                 self.report["errors"].append("Missing app-scoped MadgerOfflineGame authored-3d PBR render proof")
-            if not any(proof.get("route") == "deep" and isinstance(proof.get("distance"), (int, float))
-                       and 350 <= proof["distance"] <= 380 for proof in authored):
-                self.report["errors"].append("Missing authored PBR Deep render proof near the reference scene")
+            self.validate_scope(authored)
             if not lines:
                 self.report["errors"].append("Logcat capture is empty; native/JavaScript crash checks lack evidence")
             for line in lines:
@@ -1028,6 +1367,8 @@ class Smoke:
             self.report["crash_lines"] = crashes[:100]
             if crashes:
                 self.report["errors"].append("Native/JavaScript error or app ANR lines detected in logcat")
+        else:
+            self.report["errors"].append("Logcat capture is missing; native/JavaScript crash checks lack evidence")
         self.report["status"] = "failed" if self.report["errors"] else "passed"
         self.report["duration_s"] = round(time.monotonic() - self.started, 3)
         self.report["completed_utc"] = datetime.now(timezone.utc).isoformat()
@@ -1150,6 +1491,21 @@ def self_test_frame_observer():
                 "hud": {"distance_m": distance, "lane": 0, "action": "running", "route": "deep", "score": 100},
                 "age_upper_ms": 100, "proof": {"rendered": {"at": 100000, "jumpAt": -100},
                                                  "current": {"jumpAt": -100}}}
+    # CI #228's delayed input reached the junction before burrowing. Test
+    # dispatch timing separately from the unchanged real gameplay proof.
+    tunnel = road_observation("BROKEN STONE RISES AHEAD", 129)
+    tunnel["hud"].update(route="main", lane=1)
+    tunnel["age_upper_ms"] = 200
+    assert Smoke.tunnel_dispatch_projection(tunnel, 10, .587) is not None; checks += 1
+    tunnel["hud"]["distance_m"] = 135
+    assert Smoke.tunnel_dispatch_projection(tunnel, 10, .587) is None; checks += 1
+    tunnel["age_upper_ms"] = 30
+    assert Smoke.tunnel_dispatch_projection(tunnel, 10, .1) is not None; checks += 1
+    for field, value in (("lane", 0), ("route", "rootway"), ("action", "jumping"), ("distance_m", 140)):
+        wrong = copy.deepcopy(tunnel); wrong["hud"][field] = value
+        assert Smoke.tunnel_dispatch_projection(wrong, 10, .1) is None; checks += 1
+    wrong = copy.deepcopy(tunnel); wrong["phase"] = "paused"
+    assert Smoke.tunnel_dispatch_projection(wrong, 10, .1) is None; checks += 1
     for control, hint in (("JUMP", "BROKEN TRAIL · JUMP · 6m"),
                           ("BURROW", "LOW ROOT CANOPY · BURROW · 5m")):
         smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 0}
@@ -1309,9 +1665,9 @@ def self_test_frame_observer():
     return 0
 
 
-def main():
+def main(smoke_type=Smoke):
     OUT.mkdir(parents=True, exist_ok=True)
-    smoke = Smoke()
+    smoke = smoke_type()
     try:
         smoke.run()
     except Exception as error:

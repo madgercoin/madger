@@ -1,0 +1,7 @@
+# Millmere public records visit: persistent task boundary
+
+The measured EXT-04-B02 public interior now has a host-side collision and station validator matching the existing scene across more than 30,000 sampled positions. A local profile must have earned WAY03, be at Millmere, have no competing road/river state, and contain a structurally valid outward arrival report. This is local-save consistency, not cryptographic anti-cheat. A report alone does not authorize arrival or entry.
+
+The optional staged task checks public notices about wheel pits and locked sluice hazards (see docs/way03-river-source.md), then returns to the exit. Stage 0 may leave without completing the visit. Stages 1 and 2 persist with exact valid position and visited public rooms. The task creates no currency, route unlock, extra day, private access, adopted episode, or inferred wharf connection. Repeat interaction does not award or rewrite completed progress unnecessarily. Store failures hold the newest state for retry, using the existing serialized adapter.
+
+Four new contracts cover measured host/scene agreement, earned-arrival gating, route and economy preservation, and cold restoration with failed-write retry. Full mobile validate completed (484 passes, two existing skips, no failures; strict typecheck and lint, one existing warning). Initial standalone typecheck command invoked the disabled PowerShell npm.ps1 shim; using the standard npm.cmd launcher succeeded without changing policy. Actual scene mount and real-input browser/Android acceptance remain separate.

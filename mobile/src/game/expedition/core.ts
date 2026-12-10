@@ -2,6 +2,7 @@
  * Distances are metres; times are seconds. No display or sound RNG enters physics.
  */
 import { COMPANION_IDS, COMPANIONS, companionId, freshCompanions, clearCompanionAction, type CompanionId, type CompanionTeam } from './companions';
+import type { TransitBoard } from './transit-boards';
 export const STEP = 1 / 120;
 export const TRACK_LENGTH = 1080;
 export const LANE_WIDTH = 2.15;
@@ -36,6 +37,8 @@ export type Expedition = {
   chamber?: ChamberId; groundHeight?: number;
   /** Absent in build-33 checkpoints: keep their original seeded course. */
   courseRevision?: 1 | 2; metaArmor?: number; metaMagnet?: number; lastJumpAt?: number;
+  /** Independently versioned regional transit; absent in historical saves. */
+  transitBoard?: TransitBoard;
 };
 export const KINDS: Kind[] = ['coin','gem','heart','shield','magnet','life','key','vault','workshop','burrow','boulder','saw','roots','steam','gap','mud','drone','crate','snow-white','gorilla-white','madger-bot','snow-sigil','guardian-totem','tech-cell','treasure-cache','chamber-door','bonus-ledge'];
 export const HAZARDS = new Set<Kind>(['boulder','saw','roots','steam','gap','mud','drone','crate']);
@@ -355,8 +358,8 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
   // missed actions without damage or teleporting. Historical modal saves still
   // recover through chooseFork, but new runs never stop for a route menu.
   const physicalLane:Lane=s.x<-LANE_WIDTH*.56?-1:s.x>LANE_WIDTH*.56?1:0;
-  const firstEntrance=s.board==='overgrown'&&s.forkStage===0&&s.distance>=140;
-  const secondEntrance=s.board==='overgrown'&&s.forkStage===1&&s.distance>=455;
+  const firstEntrance=s.board==='overgrown'&&!s.transitBoard&&s.forkStage===0&&s.distance>=140;
+  const secondEntrance=s.board==='overgrown'&&!s.transitBoard&&s.forkStage===1&&s.distance>=455;
   if(firstEntrance||secondEntrance){
     const family=(s.majorPath==='ridge'||s.majorPath==='deep')?s.majorPath:'rootway';
     const options=firstEntrance?MAJOR_FORKS:SUB_FORKS[family];
@@ -459,6 +462,7 @@ export function nearbyHint(s: Expedition, course: CourseItem[]) {
     if(bonus)return 'RAISED TREASURE '+Math.ceil(bonus.d-s.distance)+'m · '+(bonus.lane<0?'LEFT':'RIGHT')+' + JUMP · CENTRE ROAD IS SAFE';
     const hidden=course.find(i=>i.secret&&i.route===s.route&&!s.used.includes(i.id)&&i.d>s.distance&&i.d<s.distance+secretRevealDistance(s));
     if(hidden)return hidden.requiredAction==='burst'?'A SEALED CACHE HUMS WITH BURST ENERGY':hidden.requiredAction==='burrow'?'FRESH CLAW MARKS UNDER THE BANK':'A GOLD GLINT ABOVE THE TRAIL';
+    if(s.transitBoard)return s.distance<180?'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE':s.distance<880?'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP':'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
     const chamber=CHAMBERS.find(c=>c.route===s.route&&c.d>s.distance-1&&c.d<s.distance+(s.courseRevision===2?28:65));
     if(chamber)return s.courseRevision===2?chamber.clue.toUpperCase():`${chamber.clue.toUpperCase()} · ${['LEFT','CENTRE','RIGHT'][chamber.lane+1]} · ${chamber.action==='burrow'?'BURROW':'JUMP'} AT ${chamber.d}m`;
     if(s.forkStage===0)return s.distance>=98
@@ -606,7 +610,7 @@ function commitFork(s:Expedition,choice:ForkOption,events:GameEvent[]){
  event(s,events,'fork',choice.name.toUpperCase()+' · '+choice.reward.toUpperCase());
 }
 export function chooseFork(s:Expedition,chosen:Route,events:GameEvent[]){
- if(s.board!=='overgrown'||s.mode!=='fork')return false;
+ if(s.board!=='overgrown'||s.transitBoard||s.mode!=='fork')return false;
  const choice=availableForks(s).find(o=>o.id===chosen);
  if(!choice)return false;
  if(chosen==='ancient-vault'&&s.keys<1){event(s,events,'hint','ANCIENT VAULT · FIND THE DEEP BURROW KEY');return false;}

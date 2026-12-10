@@ -1,0 +1,207 @@
+{
+  "scope": "Source and retained-log analysis only; no device queries, library mutation, settings changes, runtime or tracked edits.",
+  "ci_run": 48254753057,
+  "job": 148142343933,
+  "log": {
+    "path": "native-analysis/ci247/native/lavapipe/verified/legacy-burrow/logcat.txt",
+    "sha256": "62658ec912404131e78ff8d0e90fbc99a51d3c5e23b4a10dad8f2829e4b954e5"
+  },
+  "pinned_python_version": "3.7.0",
+  "python_commit": "39742b7b63f9bc33f875ccca6db125299a183af2",
+  "jar_version": "0.4.0",
+  "jar_commit": "d0449b9da4b32ad28bee0d3c3f561c49010acf35",
+  "retained_sources": {
+    "uiautomator2-3.7.0-init.py": {
+      "path": "native-analysis/ci244/navigation-source/uiautomator2-3.7.0-init.py",
+      "url": "https://github.com/openatx/uiautomator2/blob/39742b7b63f9bc33f875ccca6db125299a183af2/uiautomator2/__init__.py",
+      "sha256": "a1284044519938e75b44e1663c76d7b5d011ec3172444939fc1d7fc726f11782",
+      "bytes": 33386
+    },
+    "uiautomator2-3.7.0-core.py": {
+      "path": "native-analysis/ci244/navigation-source/uiautomator2-3.7.0-core.py",
+      "url": "https://github.com/openatx/uiautomator2/blob/39742b7b63f9bc33f875ccca6db125299a183af2/uiautomator2/core.py",
+      "sha256": "1f7215bf84c48a10956e06b2a81129ffb6036b06a5fad00e1b78eca061282a28",
+      "bytes": 13052
+    },
+    "uiautomator2-3.7.0-sync.sh": {
+      "path": "native-analysis/ci244/navigation-source/uiautomator2-3.7.0-sync.sh",
+      "url": "https://github.com/openatx/uiautomator2/blob/39742b7b63f9bc33f875ccca6db125299a183af2/uiautomator2/assets/sync.sh",
+      "sha256": "7cce00ac1ea04e9013c786629ed533de76dcabca19f6fb8a38abd45ae7045feb",
+      "bytes": 976
+    },
+    "u2jar-0.4.0-AutomatorServiceImpl.java": {
+      "path": "native-analysis/ci244/navigation-source/u2jar-0.4.0-AutomatorServiceImpl.java",
+      "url": "https://github.com/openatx/android-uiautomator-server-jar/blob/d0449b9da4b32ad28bee0d3c3f561c49010acf35/app/src/main/java/com/wetest/uia2/stub/AutomatorServiceImpl.java",
+      "sha256": "f15b92ba8a57ec561a6745a4483b7b169c949575aa2f92504e3a2aab4941fc44",
+      "bytes": 79026
+    }
+  },
+  "new_sources": {
+    "u2jar-0.4.0-AccessibilityNodeInfoDumper.java": {
+      "url": "https://github.com/openatx/android-uiautomator-server-jar/blob/d0449b9da4b32ad28bee0d3c3f561c49010acf35/app/src/main/java/com/wetest/uia2/stub/AccessibilityNodeInfoDumper.java",
+      "git_blob_sha": "5dfaca0324b025e551cf3f844dc0c7c66b733126",
+      "sha256": "dbe62992014cfd2a2c83c524f9b3b30feedfc7d025255c19b7bbe5bc74588171",
+      "bytes": 13669
+    },
+    "u2jar-0.4.0-InstrumentShellWrapper.java": {
+      "url": "https://github.com/openatx/android-uiautomator-server-jar/blob/d0449b9da4b32ad28bee0d3c3f561c49010acf35/uicore/src/main/java/uiautomator/InstrumentShellWrapper.java",
+      "git_blob_sha": "c0f57557e1b6e665517bb8800f4f40560045601b",
+      "sha256": "1f61cc7d975420fc3f334774ab52980cbab17d764849fe8d1e7fbef6e18d99d0",
+      "bytes": 4594
+    },
+    "uiautomator2-3.7.0-base.py": {
+      "url": "https://github.com/openatx/uiautomator2/blob/39742b7b63f9bc33f875ccca6db125299a183af2/uiautomator2/base.py",
+      "git_blob_sha": "7d75af56546ba0d84b4fb84d4374960ae516a50f",
+      "sha256": "ffdeff02f186ed8b8999e4c79f835ef001506ca2de30790112702ce8e482ccfb",
+      "bytes": 6348
+    },
+    "u2jar-0.4.0-QueryController.java": {
+      "url": "https://github.com/openatx/android-uiautomator-server-jar/blob/d0449b9da4b32ad28bee0d3c3f561c49010acf35/uiautomator2/src/main/java/androidx/test/uiautomator/QueryController.java",
+      "git_blob_sha": "0051c784385464606f2e029bacf350a6161c5d05",
+      "sha256": "83592bcf443b4507dbc69ee03c7c7f8bddd53813d674e900b802117a81c1dbd7",
+      "bytes": 22523
+    },
+    "u2jar-0.4.0-UiDevice.java": {
+      "url": "https://github.com/openatx/android-uiautomator-server-jar/blob/d0449b9da4b32ad28bee0d3c3f561c49010acf35/uiautomator2/src/main/java/androidx/test/uiautomator/UiDevice.java",
+      "git_blob_sha": "1125643eba60fb5951358a4bf4ee3094d843f3be",
+      "sha256": "53a8d5e9b5c53b44cb3fb17d5cfecb79e69dc9eab4444ebda2341b218e05e546",
+      "bytes": 62921
+    },
+    "android15-UiAutomation.java": {
+      "url": "https://github.com/aosp-mirror/platform_frameworks_base/blob/android-15.0.0_r1/core/java/android/app/UiAutomation.java",
+      "git_blob_sha": "348d4d8fd809fc2de78a340415c1f871b2076fe3",
+      "sha256": "e407ac1fe4d3e5a21e3dbb7fd9fb36b9c17b77ff58a6261a69537570e2f06836",
+      "bytes": 79110
+    },
+    "uiautomator2-3.7.0-proto.py": {
+      "url": "https://github.com/openatx/uiautomator2/blob/39742b7b63f9bc33f875ccca6db125299a183af2/uiautomator2/_proto.py",
+      "git_blob_sha": "7abd88e9cc14514c33606620b713f62dbef7e2b2",
+      "sha256": "357bac6f03a4c63eab700bf2787c91496ed6bb3705e71cb64018a834e609e809",
+      "bytes": 290
+    }
+  },
+  "exact_active_depth18_rpc_requests": [
+    {
+      "line": 2012,
+      "timestamp": "12-09 08:08:57.772",
+      "pid": 3319,
+      "thread": 3459,
+      "method": "dumpWindowHierarchy",
+      "params": [
+        false,
+        18,
+        true
+      ]
+    }
+  ],
+  "server_handler_timeline": [
+    {
+      "line": 2012,
+      "timestamp": "12-09 08:08:57.772",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "RPC request received"
+    },
+    {
+      "line": 2020,
+      "timestamp": "12-09 08:08:57.777",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Zero-idle-timeout warning"
+    },
+    {
+      "line": 2021,
+      "timestamp": "12-09 08:08:57.777",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Zero-idle-timeout warning"
+    },
+    {
+      "line": 2028,
+      "timestamp": "12-09 08:08:58.119",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Recursive dumper still visiting children"
+    },
+    {
+      "line": 2029,
+      "timestamp": "12-09 08:08:58.119",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Recursive dumper still visiting children"
+    },
+    {
+      "line": 2053,
+      "timestamp": "12-09 08:08:59.334",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Recursive dumper still visiting children"
+    },
+    {
+      "line": 2119,
+      "timestamp": "12-09 08:09:03.008",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Recursive dumper still visiting children"
+    },
+    {
+      "line": 2120,
+      "timestamp": "12-09 08:09:03.008",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Recursive dumper still visiting children"
+    },
+    {
+      "line": 2121,
+      "timestamp": "12-09 08:09:03.008",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Recursive dumper still visiting children"
+    },
+    {
+      "line": 2122,
+      "timestamp": "12-09 08:09:03.008",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Recursive dumper still visiting children"
+    },
+    {
+      "line": 2132,
+      "timestamp": "12-09 08:09:03.456",
+      "pid": 3319,
+      "thread": 3459,
+      "event": "Recursive dumper still visiting children"
+    }
+  ],
+  "observed_handler_log_span_ms": 5684,
+  "outer_snapshot_seconds": 5.756985913,
+  "retry_limits_from_pinned_source": {
+    "empty_hierarchy": "_do_dump_hierarchy retries HierarchyEmptyError, tries3, delay1s; then dump_hierarchy may return the explicit empty XML.",
+    "transport": "BasicUiautomatorServer.jsonrpc_call catches HTTPError or UiAutomationNotConnectedError, stops/starts server and invokes _jsonrpc_call once more.",
+    "interpretation": "These are source capabilities; retained CI247 logs show one received active-depth18 request with continuous logs on one PID/TID and no retry/restart during this observed query."
+  },
+  "idle_interpretation": "Configured idle timeout0 is confirmed in original report; two QueryController warnings occur5ms after handler receipt, before5.679s of further observed traversal. They cannot be read as a5s idle wait.",
+  "cache_interpretation": "Jar wrapper unconditionally reapplies service info; Android15 setServiceInfo clears accessibility cache even for unchanged compression. Mechanism established from exact upstream source; total delay attribution is not established.",
+  "depth_limit": "XML maxDepth does not bound recursive NAF-child checks; no claim that NAF recursion caused this run.",
+  "proposal": {
+    "base_head": "ddc2fb73b03b7c67b00e2a39f0e8774ecb0a42c9",
+    "base_file": "mobile/scripts/android-preview-smoke.py",
+    "base_sha256": "2114fb0a31a1cf341b1ee8747b319ee3b4b38d6915bc16c873cbe5e0d2cc5dc2",
+    "candidate_sha256": "82b1cedb5392844c3117e7cae669a204cc2f9ae54ceb830581d66e9dda4eb477",
+    "patch_sha256": "45eab7783eb7754bdd69177ada2fc4f3f5a57a61fd2382313255bdf92c0331db",
+    "status": "Scratch proposal only; not applied, imported or executed as a device driver."
+  },
+  "contracts": {
+    "command": "python native-analysis/ci247/classic-latency/test_observation_proposal.py -v",
+    "passed": 6,
+    "scope": "AST-extracted proposed function plus unchanged production sample_live_snapshot, synthetic clocks/XML/public-device adapter, no device imports or operations.",
+    "cases": [
+      "original public call and total2s freshness",
+      "5.756985913s public call rejected beforekill",
+      "local parse delay stays in original freshnesswindow",
+      "RPC exception rethrows withnoaddedretry",
+      "missing visible Pause still rejects",
+      "late force-stop completion stillrejects"
+    ]
+  }
+}

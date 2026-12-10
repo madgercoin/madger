@@ -28,6 +28,10 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: mobile/package-lock.json
+      - name: Check cross-platform APK inspection tools
+        run: python3 -m unittest discover -s scripts -p 'test_android_build_tools.py' -v
+      - name: Require linked-settlement browser and native CI scopes
+        run: python3 -m unittest discover -s scripts -p 'test_world_journey_workflows.py' -v
       - run: npm ci
       - run: npm run release:check
       - run: npx expo-doctor
@@ -158,6 +162,98 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
 
+  settlement-browser:
+    name: Walk settlement quests and restore transit
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: madger-web-preview
+          path: mobile/dist
+      - run: npm ci
+      - name: Install headless Chromium for settlement gameplay
+        run: npx playwright install --with-deps chromium
+      - name: Validate spatial hub rendering and complete a real-input settlement quest and transit recovery
+        run: |
+          node --test scripts/test-hub-scan-spatial.mjs scripts/test-hub-joystick-pulse.cjs
+          mkdir -p expedition-evidence/openways-hub
+          DEBUG=pw:protocol node scripts/openways-hub-browser-smoke.cjs \
+            2> expedition-evidence/openways-hub/input-protocol.log || {
+              madger_hub_exit=$?
+              tail -n 60 expedition-evidence/openways-hub/input-protocol.log
+              exit "$madger_hub_exit"
+            }
+      - name: Complete optional terrace provisions through real movement and saved reentry
+        run: node scripts/openways-hub-browser-smoke.cjs
+        env:
+          MADGER_HUB_TERRACE_QUEST: '1'
+          MADGER_HUB_EVIDENCE_DIR: expedition-evidence/terrace-provisions
+      - name: Retain settlement inputs, screenshots and recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: madger-settlement-browser-qa
+          path: |
+            mobile/expedition-evidence/openways-hub/
+            mobile/expedition-evidence/terrace-provisions/
+          retention-days: 14
+          if-no-files-found: warn
+
+  world-journey-browser:
+    name: Reach Latchford and explore the Accord refuge
+    needs: validate
+    runs-on: ubuntu-latest
+    # Full linked chain includes setup, two road scopes, refuge, and the six-minute Kitchen scope.
+    # CI249 reached Kitchen reward and was cancelled near the 15-minute cap before final reentry.
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: madger-web-preview
+          path: mobile/dist
+      - run: npm ci
+      - name: Validate visible input and settlement observation contracts
+        run: node --test scripts/test-visible-road-input.cjs scripts/test-latchford-arrival-browser.cjs scripts/test-way02-browser-continuation.cjs scripts/test-reedbank-browser-inputs.cjs
+      - name: Install headless Chromium for the complete journey
+        run: npx playwright install --with-deps chromium
+      - name: Verify trusted Chromium input receipts independent of listener order
+        run: node scripts/test-visible-road-input-chromium.cjs
+      - name: Win both linked journeys, restore Latchford and recover the causeway
+        run: node scripts/world-journey-browser-smoke.cjs
+        env:
+          MADGER_LATCHFORD_EXPLORE: '1'
+          MADGER_WAY02_CONTINUE: '1'
+          MADGER_REEDBANK_KITCHEN: '1'
+          MADGER_JOURNEY_EVIDENCE_DIR: expedition-evidence/world-journey
+      - name: Retain actual journey and destination input evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: madger-world-journey-qa
+          path: mobile/expedition-evidence/world-journey/
+          retention-days: 14
+          if-no-files-found: warn
+
   android-preview:
     name: Android preview APK
     needs: validate
@@ -210,6 +306,8 @@ jobs:
           MADGER_BUILD_REVISION: ${{ github.sha }}
       - name: Prepare checksum-pinned official Gradle download
         run: |
+          python3 -m unittest discover -s scripts -p 'test_gradle_dependency_retry.py' -v
+          python3 -m unittest discover -s scripts -p 'test_packaged_offline_game.py' -v
           python3 scripts/prepare-gradle-download.py --self-test
           python3 scripts/prepare-gradle-download.py
           # Bootstrap only the fixed distribution, with bounded network retries.
@@ -225,8 +323,16 @@ jobs:
           MADGER_BUILD_REVISION: ${{ github.sha }}
         run: |
           # Fail quickly on the local host API before compiling both C++ ABIs.
-          ./android/gradlew -p android :madger-offline-game:compileReleaseKotlin --max-workers=2 --no-daemon
-          ./android/gradlew -p android assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --max-workers=2 --no-daemon
+          python3 scripts/run-gradle-with-retry.py --label native-kotlin -- ./android/gradlew -p android :madger-offline-game:compileReleaseKotlin --max-workers=2 --no-daemon
+          python3 scripts/run-gradle-with-retry.py --label preview-apk -- ./android/gradlew -p android assembleRelease -PreactNativeArchitectures=arm64-v8a,x86_64 --max-workers=2 --no-daemon
+      - name: Retain Android build dependency diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: madger-android-build-logs
+          path: mobile/android-build-logs/
+          retention-days: 14
+          if-no-files-found: warn
       - name: Verify source-built native GL and both packaged Android ABIs
         run: python3 scripts/verify-native-gl-abis.py android/app/build/outputs/apk/release/app-release.apk
       - name: Inspect permissions on the actual APK
@@ -251,18 +357,29 @@ jobs:
           retention-days: 14
 
   android-runtime:
-    name: Android runtime smoke
+    name: Android runtime smoke (${{ matrix.gpu }})
     needs: android-preview
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        gpu: [lavapipe, swiftshader]
     defaults:
       run:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
       - name: Verify strict live-HUD observation safety before emulator QA
         run: |
+          python3 -m unittest discover -s scripts -p 'test_emulator_exit_supervisor.py' -v
           python3 -m unittest discover -s scripts -p 'test_android_foreground_observation.py' -v
+          python3 -m unittest discover -s scripts -p 'test_android_openways_smoke.py' -v
+          python3 -m unittest discover -s scripts -p 'test_android_world_journey_smoke.py' -v
+          python3 -m unittest discover -s scripts -p 'test_android_reedbank_kitchen_smoke.py' -v
           python3 scripts/android-expedition-smoke.py --self-test-frame-observer
       - uses: actions/setup-java@v4
         with:
@@ -281,24 +398,36 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Smoke test the standalone APK on Android
-        uses: reactivecircus/android-emulator-runner@v2
+        # Exact v2 source inspected for the prelaunch hook and shutdown lifecycle.
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
-          # 37.2.13 fixes GLES host resources retained after guest process exit.
-          # Relevant to repeated lifecycle QA; prior offline failures are not proven OOM.
+          # Official 37.3.10 stable baseline after a 37.2.13 emulator host exit.
+          # This update does not establish the cause or relax runtime assertions.
           # https://developer.android.com/studio/releases/emulator
-          emulator-build: 16740729
+          # https://developer.android.com/studio/emulator_archive
+          emulator-build: 16970787
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim
+          # Compare independent supported software drivers against the same APK.
+          # Both retain full GLES QA and must pass the unchanged runtime gates.
+          # https://developer.android.com/studio/run/emulator-acceleration
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -no-snapshot -noaudio -no-boot-anim
           working-directory: mobile
+          # Retain the real child exit/signal; arguments, GPU and image stay identical.
+          pre-emulator-launch-script: python3 "$GITHUB_WORKSPACE/mobile/scripts/emulator-exit-supervisor.py" install --sdk "$ANDROID_HOME" --out "$GITHUB_WORKSPACE/mobile/android-smoke/host-diagnostics"
           script: |
             python3 -m venv /tmp/madger-android-qa
             /tmp/madger-android-qa/bin/pip install 'uiautomator2==3.7.0' pillow
             adb shell wm size 480x960
             adb shell wm density 160
-            MADGER_ANDROID_APK="$PWD/android/app/build/outputs/apk/release/app-release.apk" MADGER_ANDROID_PACKAGE=com.madgercoin.preview MADGER_ANDROID_EVIDENCE_DIR="$PWD/android-smoke" MADGER_ANDROID_RESET=1 /tmp/madger-android-qa/bin/python scripts/android-preview-suite.py
+            # The emulator action executes each script line in a fresh sh process.
+            # Keep the sampler, its EXIT trap and the unmodified QA suite in one Bash invocation.
+            bash -c 'set -eu; mkdir -p android-smoke/host-diagnostics; (while true; do date -u +%FT%TZ; grep -E "^(MemAvailable|MemFree|SwapFree):" /proc/meminfo || true; ps -eo comm,rss,vsz | grep -E "^(qemu-system|emulator)" || true; for metric in memory.events memory.current memory.max memory.peak; do if [ -r "/sys/fs/cgroup/$metric" ]; then printf "%s\n" "$metric"; cat "/sys/fs/cgroup/$metric" || true; fi; done; sleep 2; done) > android-smoke/host-diagnostics/live-resource-samples.txt 2>&1 & monitor_pid=$!; trap "kill $monitor_pid 2>/dev/null || true; wait $monitor_pid 2>/dev/null || true" EXIT; MADGER_ANDROID_APK="$PWD/android/app/build/outputs/apk/release/app-release.apk" MADGER_ANDROID_PACKAGE=com.madgercoin.preview MADGER_ANDROID_EVIDENCE_DIR="$PWD/android-smoke" MADGER_ANDROID_RESET=1 /tmp/madger-android-qa/bin/python scripts/android-preview-suite.py; MADGER_ANDROID_APK="$PWD/android/app/build/outputs/apk/release/app-release.apk" MADGER_ANDROID_PACKAGE=com.madgercoin.preview MADGER_ANDROID_EVIDENCE_DIR="$PWD/android-smoke/world-journey" MADGER_ANDROID_RESET=1 MADGER_ANDROID_WAY02=1 MADGER_ANDROID_REEDBANK=1 /tmp/madger-android-qa/bin/python scripts/android-world-journey-smoke.py'
+      - name: Restore the inspected original emulator launcher
+        if: always()
+        run: python3 scripts/emulator-exit-supervisor.py restore --if-installed --sdk "$ANDROID_HOME" --out "$GITHUB_WORKSPACE/mobile/android-smoke/host-diagnostics"
       - name: Preserve host emulator diagnostics without process secrets
         if: always()
         continue-on-error: true
@@ -307,6 +436,8 @@ jobs:
         run: |
           out="mobile/android-smoke/host-diagnostics"
           mkdir -p "$out"
+          printf '%s\n' '${{ matrix.gpu }}' > "$out/graphics-backend.txt"
+          "$ANDROID_HOME/emulator/emulator" -version > "$out/emulator-version.txt" 2>&1 || true
           date -u +%FT%TZ > "$out/collected-at.txt"
           free -m > "$out/memory-summary.txt" || true
           cat /proc/meminfo > "$out/meminfo.txt" || true
@@ -330,7 +461,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: madger-android-smoke
+          name: madger-android-smoke-${{ matrix.gpu }}
           path: mobile/android-smoke
           overwrite: true
           retention-days: 14
@@ -338,7 +469,7 @@ jobs:
   publish-preview:
     name: Publish tested Android preview
     if: github.event_name == 'push'
-    needs: [android-runtime, browser-runtime, overgrown-scenes]
+    needs: [android-runtime, browser-runtime, overgrown-scenes, settlement-browser, world-journey-browser]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -351,12 +482,24 @@ jobs:
           path: mobile
       - uses: actions/download-artifact@v4
         with:
-          name: madger-android-smoke
-          path: preview-qa/android
+          name: madger-android-smoke-lavapipe
+          path: preview-qa/android/lavapipe
+      - uses: actions/download-artifact@v4
+        with:
+          name: madger-android-smoke-swiftshader
+          path: preview-qa/android/swiftshader
       - uses: actions/download-artifact@v4
         with:
           name: madger-browser-smoke
           path: preview-qa/browser
+      - uses: actions/download-artifact@v4
+        with:
+          name: madger-settlement-browser-qa
+          path: preview-qa/settlement
+      - uses: actions/download-artifact@v4
+        with:
+          name: madger-world-journey-qa
+          path: preview-qa/world-journey
       - name: Publish the verified APK and source as a prerelease
         env:
           GH_TOKEN: ${{ github.token }}
@@ -370,7 +513,7 @@ jobs:
             sha256sum "madger-${preview_version}-preview.apk" > "madger-${preview_version}-preview.apk.sha256"
           )
           zip -q -j "preview-release/madger-${preview_version}-android-install.zip" "preview-release/madger-${preview_version}-preview.apk"
-          zip -q "preview-release/madger-${preview_version}-verification.zip" preview-qa/android/report.json preview-qa/android/*.png mobile/android-permissions.txt preview-qa/browser/browser-qa.json preview-qa/browser/*.png
+          zip -q -r "preview-release/madger-${preview_version}-verification.zip" preview-qa mobile/android-permissions.txt -i '*.json' '*.png' '*.txt'
           if gh release view "$preview_tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
             gh release upload "$preview_tag" preview-release/* --clobber --repo "$GITHUB_REPOSITORY"
           else

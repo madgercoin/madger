@@ -8,7 +8,7 @@ const out=path.join(root,'expedition-evidence');fs.mkdirSync(out,{recursive:true
 const reportPath=path.join(out,'culling-visual-equivalence.json');fs.rmSync(reportPath,{force:true});
 function bundle(old){
  let text='const factories={},cache={};function require(n){n=n.replace(/^\\.\\//,"");if(cache[n])return cache[n].exports;const m={exports:{}};cache[n]=m;factories[n](require,m,m.exports);return m.exports;}';
- for(const name of ['companions','core','math','gl','companion-models','scene','animation']){
+ for(const name of ['companions','core','transit-boards','math','gl','companion-models','scene','animation']){
   const file=old&&name==='gl'?baseline:path.join(root,'src/game/expedition',name+'.ts');
   const compiled=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}}).outputText;
   text+='\nfactories['+JSON.stringify(name)+']=function(require,module,exports){'+compiled+'};';

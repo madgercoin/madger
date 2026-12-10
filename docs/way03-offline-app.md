@@ -1,0 +1,18 @@
+# WAY03 offline application recovery candidate
+
+This increment mounts the existing staged river surface in the actual Expedition Expo screen, including the offline Android WebView path. A pending voyage has viewport priority over road and settlement UI. No public departure is enabled: WAY03 is still unavailable in the atlas. No new location geometry, reward, reverse timetable, dependency pin or security patch was introduced.
+
+The screen retains the voyage identity until its explicit terminal write is confirmed. A mounted boundary verifies the exact normalized checkpoint and waits for the serialized store before exit or settlement. A failed terminal write is retried against the boundary's own verified terminal state, not a generic completion ID. Failed hosted exit restores the ability to retry. The existing offline export integrity check additionally requires both authored river surface modules.
+
+## Evidence, December 10, 2026 (UTC)
+
+- Full repository mobile validation: 468 passed, 2 pre-existing skips, 0 failures; TypeScript passed, lint 0 errors and 1 existing hook warning. The initial TypeScript run identified the unsupported absoluteFillObject API; it was corrected to the pinned React Native API. The final export and browser test include a subsequent catch-path correction that unlocks a failed hosted exit.
+- Offline Expo export: 184 files, exact source fingerprint `8bad118bed421b47f6b40a196149bde9953f2572727e2630e17e35f6fce27a7a`; manifest SHA-256 `298aed7580b6513da293b446b99246c5fde2d0f2771f07a335e5e95051615212`. Existing dependency tree was reused from the matching lock worktree (Expo 57.0.34, TypeScript 6.0.3); no installation or lock/patch modification.
+- Actual offline Expo browser fixture smoke PASS, Chrome 159.0.8154.58 / Playwright 1.64.1 at 430x920; held pointer throttle and keyboard input, pause, document reload, explicit save-and-exit and exact pending-profile reentry. No browser errors. Retained report SHA-256 `1b986e45fa34aedb66cc4ffc981d3b80426744b78a1ae6ef6471e07608fe39a0` at `C:/madger-qa/openways-20261209/way03-app-seeded-recovery-attempt1/report.json` with three screenshots. The test explicitly seeds a valid pending profile before any input to isolate this screen; it is not the public map departure or a full route acceptance test. No game state is injected during the journey. The test verifies the exported source manifest before launching.
+- Two focused boundary contracts exercise actual store writes, a pending write, exact same-tick identity, a failed terminal write, retry and rejection of an unrelated completion ID.
+
+After the browser run, a mixed line ending was normalized to LF to pass the staged whitespace gate. A fresh verified export has source fingerprint `5cf9bff57b426db61ab56ac002810a322c60947eb7a8a44ddaa5ea319137fafe`, manifest SHA-256 `81ccadaa937617b61559c5b53b55d2f7afa5e66d05f0ab78f1f67ab3c8f57bdd`. Its complete 184-entry path/byte-count/SHA-256 array is exactly equal to the browser-tested export. The original report and original manifest remain retained; no duplicate gameplay run was needed.
+
+## Still required
+
+Independent integrated review, reconciliation against the current draft head and separate WAY02 fix, an actual public departure and full real-input earned docking, Millmere settlement gameplay, real Android tests and sustained frame/performance checks. The existing CI250 and QA145 failures remain open. No new APK or physical-device release claim.

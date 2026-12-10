@@ -15,7 +15,7 @@ function strip(source){
 }
 async function modules(source,name){
  const dir=path.join(temporary,name);fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'package.json'),'{"type":"module"}');
- for(const file of ['math','gl','scene','core','animation','companions','companion-models']){
+ for(const file of ['math','gl','scene','core','transit-boards','animation','companions','companion-models']){
   // An archived baseline may contain just the changed files; use the unchanged
   // current animation/companion dependencies for both sides of that comparison.
   const candidate=path.join(source,file+'.ts'),input=fs.existsSync(candidate)?candidate:path.join(sourceDir,file+'.ts');

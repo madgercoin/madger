@@ -1,0 +1,109 @@
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import * as physics from './river';
+import { RiverSession } from './river-session';
+import { createRiverBoundary } from './river-boundary';
+import type { RiverJourney } from './river-journey';
+import type { createExpeditionStore } from './profile';
+
+type Store = ReturnType<typeof createExpeditionStore>;
+type MountOptions = {physics:typeof physics;session:RiverSession;runId:string;calm:boolean;onCheckpoint:(state:physics.RiverState)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type Mounted = {dispose:()=>void};
+declare global { interface Window { madgerMountRiverVoyage?:(host:HTMLElement,options:MountOptions,signal:AbortSignal)=>Mounted; } }
+let moduleLoad:Promise<void>|null=null;
+function loadRiver(){
+ if(window.madgerMountRiverVoyage)return Promise.resolve();
+ if(!moduleLoad)moduleLoad=new Promise<void>((resolve,reject)=>{
+  const script=document.createElement('script');script.type='module';script.src='/blackroot/river-voyage.mjs?v=way03-20261210-1';
+  const fail=()=>{moduleLoad=null;script.remove();reject(Error('The bundled river scene could not load.'));};
+  script.onload=()=>window.madgerMountRiverVoyage?resolve():fail();
+  script.onerror=fail;document.head.appendChild(script);
+ });
+ return moduleLoad;
+}
+
+export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{journey:RiverJourney;store:Store;calm:boolean;saveError:string|null;onExit:()=>Promise<boolean>;onSettled:()=>void}){
+ const [session]=useState(()=>new RiverSession(journey.state.seed,journey.state));
+ const [persistBoundary]=useState(()=>createRiverBoundary(store,journey.runId));
+ const saved=useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
+ const [mode,setMode]=useState(session.mode),[ready,setReady]=useState(false),[error,setError]=useState(''),[initialSaved,setInitialSaved]=useState(false);
+ const [attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false),[boundaryError,setBoundaryError]=useState('');
+ const live=useRef(false),locked=useRef(false),checkpointRejected=useRef(false),initialBoundary=useRef(false),handlers=useRef({onExit,onSettled});
+ useEffect(()=>{handlers.current={onExit,onSettled};},[onExit,onSettled]);
+ useEffect(()=>{
+  live.current=true;return()=>{live.current=false;};
+ },[]);
+ // New atlas departures are not allowed to move before their initial intent
+ // is durably queued and flushed. Subsequent periodic saves do not stall play.
+ useEffect(()=>{
+  let cancelled=false;
+  void store.flush().then(()=>{if(!cancelled){initialBoundary.current=true;setInitialSaved(true);}});
+  return()=>{cancelled=true;};
+ },[store]);
+ useEffect(()=>{
+  const controller=new AbortController();let surface:Mounted|null=null;
+  const showError=(message:string)=>{if(!controller.signal.aborted){setError(message);setReady(false);}};
+  const save=(state:physics.RiverState)=>{
+   // An explicit boundary owns the final write; lifecycle disposal cannot
+   // queue a later checkpoint behind it.
+   if(locked.current)return;
+   if(!controller.signal.aborted)setMode(state.mode);
+   void store.saveRiverCheckpoint(journey.runId,state).then(written=>{
+    if(!written&&!controller.signal.aborted&&!locked.current){
+     checkpointRejected.current=true;session.pause('user');setMode(session.mode);
+     setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
+    }
+   });
+  };
+  void loadRiver().then(()=>{
+   if(controller.signal.aborted)return;
+   const host=document.getElementById('madger-river-host');
+   if(!host||!window.madgerMountRiverVoyage)throw Error('The river viewport is unavailable.');
+   surface=window.madgerMountRiverVoyage(host,{physics,session,calm,runId:journey.runId,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||checkpointRejected.current||Boolean(store.getSnapshot().error)},controller.signal);
+   setReady(true);
+  }).catch(e=>showError(e instanceof Error?e.message:'The river scene could not start.'));
+  return()=>{surface?.dispose();controller.abort();};
+ },[attempt,journey.runId,session,store,calm]);
+ const boundary=async(settle:boolean)=>{
+  if(locked.current)return;
+  locked.current=true;setBusy(true);setBoundaryError('');session.pause('user');setMode(session.mode);
+  let done=false;
+  try{
+   done=await persistBoundary(session.snapshot(),settle);
+   if(done&&live.current){if(settle)handlers.current.onSettled();else done=await handlers.current.onExit();}
+   if(!done&&live.current)setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
+  }catch{done=false;if(live.current)setBoundaryError('Voyage save interrupted. Retry before leaving.');}
+  finally{if(!done){locked.current=false;if(live.current)setBusy(false);}}
+ };
+ const backRef=useRef(boundary);useEffect(()=>{backRef.current=boundary;});
+ useEffect(()=>{
+  const back=()=>{void backRef.current(false);};
+  window.addEventListener('madger-native-back',back);return()=>window.removeEventListener('madger-native-back',back);
+ },[]);
+ const terminal=mode==='docked'||mode==='lost';
+ const retry=async()=>{
+  if(locked.current)return;
+  locked.current=true;setBusy(true);
+  try{
+   const written=await store.saveRiverCheckpoint(journey.runId,session.snapshot());await store.flush();
+   if(live.current&&written&&!store.getSnapshot().error){checkpointRejected.current=false;setBoundaryError('');}
+  }
+  finally{locked.current=false;if(live.current)setBusy(false);}
+ };
+ return <View style={styles.root}>
+  <View nativeID="madger-river-host" style={StyleSheet.absoluteFill}/>
+  {mode==='paused'&&ready&&initialSaved&&!error&&!saveError&&!boundaryError?<View pointerEvents="none" style={styles.saveStatus}>
+   <Text accessibilityLiveRegion="polite" style={styles.body}>{saved.saving?'Saving voyage…':
+    saved.profile.riverJourney?.runId===journey.runId&&JSON.stringify(saved.profile.riverJourney.state)===JSON.stringify(session.snapshot())?'Voyage saved':'Voyage save not confirmed'}</Text>
+  </View>:null}
+  {!ready||!initialSaved||error||terminal||saveError||boundaryError||busy?<View style={styles.overlay}>
+   <Text style={styles.title}>{saveError||boundaryError?'Voyage save needs attention':terminal?(mode==='docked'?'Berth secured':'Voyage interrupted'):error?'River graphics unavailable':'Preparing the river'}</Text>
+   <Text style={styles.body}>{saveError||boundaryError||error||(terminal?(mode==='docked'?'Confirm the saved arrival at Millmere.':'Return to Reedbank without an arrival reward.'):'Loading the bundled waterway and your exact recovery point.')}</Text>
+   {saveError||boundaryError?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{void retry();}} style={styles.button}><Text style={styles.buttonText}>Retry voyage save</Text></Pressable>:null}
+   {error&&!terminal&&!saveError?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{setError('');setReady(false);setAttempt(a=>a+1);}} style={styles.button}><Text style={styles.buttonText}>Retry river graphics</Text></Pressable>:null}
+   {terminal?<Pressable disabled={busy||Boolean(saveError)} accessibilityRole="button" onPress={()=>{void boundary(true);}} style={styles.button}><Text style={styles.buttonText}>{mode==='docked'?'Confirm Millmere arrival':'Return to Reedbank'}</Text></Pressable>:null}
+   <Pressable disabled={busy||Boolean(saveError)} accessibilityRole="button" onPress={()=>{void boundary(false);}} style={styles.button}><Text style={styles.buttonText}>Save voyage and exit</Text></Pressable>
+  </View>:<View style={styles.exit}><Pressable accessibilityRole="button" onPress={()=>{void boundary(false);}} style={styles.button}><Text style={styles.buttonText}>Save and exit</Text></Pressable></View>}
+ </View>;
+}
+const styles=StyleSheet.create({saveStatus:{position:'absolute',left:12,top:118,backgroundColor:'#142D38EE',padding:8,borderRadius:8},root:{flex:1,backgroundColor:'#142D38'},overlay:{...StyleSheet.absoluteFill,backgroundColor:'#142D38EE',justifyContent:'center',alignItems:'center',padding:22,gap:12},title:{fontSize:27,fontWeight:'800',color:'#FFD078',textAlign:'center'},body:{color:'#F9EED6',fontSize:15,lineHeight:21,textAlign:'center',maxWidth:340},button:{backgroundColor:'#EBC66E',borderRadius:12,padding:14},buttonText:{fontWeight:'800',color:'#142D38'},exit:{position:'absolute',right:12,top:118}});

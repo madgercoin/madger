@@ -198,3 +198,15 @@ test('continuous coat coordinates survive rigid batching without vertex-color pa
    assert(!shader.fragmentShader.includes('NaN'));
  }finally{hero.dispose();}
 });
+
+test('path tangent drives bounded smooth heading without a new lane command',async()=>{
+ const {locomotionPose}=await import('../public/blackroot/locomotion.mjs');
+ const road=(_s,d)=>d<=140?0:Math.min(6,(d-140)*.4);
+ let prev=locomotionPose(null,fixture({id:'turn',distance:136,x:0,vx:0,speed:10}),1,road);
+ const input=fixture({id:'turn',distance:141,x:0,vx:0,speed:10});
+ const before=structuredClone(input),next=locomotionPose(prev,input,1.016,road);
+ assert(next.yaw<prev.yaw);assert(Math.abs(next.yaw-prev.yaw)<.08);assert.deepEqual(input,before);
+ prev=next;
+ for(let i=0;i<60;i++)prev=locomotionPose(prev,fixture({id:'turn',distance:141+(i+1)*.1,x:0,vx:0,speed:10}),1.032+i*.016,road);
+ assert(Math.abs(prev.yaw)<=.42&&Math.abs(prev.lean)<=.11);
+});

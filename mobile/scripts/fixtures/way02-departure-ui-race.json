@@ -1,0 +1,75 @@
+{
+  "reportSha256": "cf5a90a6193db4a708eced27e8b5905408a521ad5678e17ac37885caaf136cb6",
+  "gameSourceRevision": "3909a48ce9225fc5b8614f03ac519dab46d9f661",
+  "qaRevision": "ecfd104de5795c49b5df64b14921556ba120783e",
+  "way01DurationSeconds": 91.9534602,
+  "latchfordStatus": "PASS",
+  "departureInput": {
+    "label": "Travel to Reedbank",
+    "attempt": 1,
+    "at": 313378.6019
+  },
+  "lastObservation": {
+    "at": 106290.39999999106,
+    "receivedAt": 316252.9777,
+    "roundTripMs": 3.307600000000093,
+    "documentAt": 1796793356108.2,
+    "runId": "expedition-1796793459982-3017772532",
+    "mode": "countdown",
+    "hud": {
+      "distance": 0,
+      "lane": 0,
+      "action": "running",
+      "route": "main",
+      "score": 0
+    },
+    "hint": "WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE",
+    "draw": {
+      "runId": "expedition-1796793459982-3017772532",
+      "mode": "running",
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "frameAt": 106287.69999998808,
+      "renderedFrames": 160,
+      "contextGeneration": 5,
+      "distance_m": 0,
+      "action": "running",
+      "lane": 0,
+      "score": 0
+    },
+    "focused": true,
+    "hidden": false,
+    "graphics": {
+      "route": "main",
+      "biome": "river",
+      "drawCalls": 42,
+      "triangles": 63102,
+      "scanCpuMs": 0.1,
+      "webglSubmitMs": 0.6,
+      "resolutionScale": 1
+    },
+    "renderInfo": {
+      "transitBoard": {
+        "id": "way02-raised-causeway",
+        "revision": 1
+      },
+      "route": "main",
+      "biome": "river",
+      "terrainMaterial": "causeway-stone",
+      "madgerRig": "authored-3d",
+      "causeway": {
+        "surfaceRects": 84,
+        "pavementTriangles": 168,
+        "stagedReedbankHouses": 0,
+        "riverTriangles": 2128,
+        "instances": 390
+      }
+    }
+  },
+  "failure": "AssertionError [ERR_ASSERTION]: Actual post-draw run/phase does not match the visible journey\n    at validateWay02Observation (C:\\madger-dev\\way02-3909a48\\mobile\\scripts\\way02-journey-browser.cjs:43:2)\n    at verifyWay02Journey (C:\\madger-dev\\way02-3909a48\\mobile\\scripts\\way02-journey-browser.cjs:176:201)\n    at async C:\\madger-dev\\way02-3909a48\\mobile\\scripts\\world-journey-browser-smoke.cjs:235:4",
+  "retainedReport": "C:\\madger-qa\\openways-20261209\\way02-3909a48-browser-ecfd104-host\\gameplay\\report.json",
+  "visibleCountdownText": "GO! FOLLOW THE GOLD",
+  "visibleTextEvidence": "Original failure.png inspected at the same failure; this exact text matches the production countdown overlay."
+}

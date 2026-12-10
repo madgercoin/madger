@@ -1,0 +1,3291 @@
+{
+  "schema": 1,
+  "id": "millmere-records",
+  "canonicalId": "EXT-04-B02",
+  "source": {
+    "blueprint": {
+      "name": "Blueprint_Data.json",
+      "edition": "3.0.0",
+      "drive_file_id": "1f2Q6WXIjO61rf3t2T6MyDF0ovmvgtXiy",
+      "bytes": 969354,
+      "sha256": "fba915b1c13a56caee9b065779ce8446797eb5b8648a18248e6895c08b4c6df8"
+    }
+  },
+  "settlement": {
+    "id": "EXT-04",
+    "name": "Millmere",
+    "bounds_m": [
+      -760,
+      -540,
+      760,
+      500
+    ],
+    "origin": "Civic anchor at (0,0,0); heights are relative to community datum.",
+    "districts": [
+      {
+        "id": "EXT-04-D01",
+        "center_m": [
+          -550,
+          -280,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "Southwest homes"
+      },
+      {
+        "id": "EXT-04-D02",
+        "center_m": [
+          0,
+          -280,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "South homes"
+      },
+      {
+        "id": "EXT-04-D03",
+        "center_m": [
+          550,
+          -280,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "East work"
+      },
+      {
+        "id": "EXT-04-D04",
+        "center_m": [
+          -550,
+          280,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "West learning"
+      },
+      {
+        "id": "EXT-04-D05",
+        "center_m": [
+          0,
+          280,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "North gardens"
+      },
+      {
+        "id": "EXT-04-D06",
+        "center_m": [
+          550,
+          280,
+          0
+        ],
+        "size_m": [
+          320,
+          360
+        ],
+        "name": "North homes"
+      }
+    ],
+    "signature_buildings": [
+      {
+        "id": "EXT-04-B01",
+        "name": "Varr Workshop",
+        "settlement": "EXT-04",
+        "module": "MOD-05",
+        "center_m": [
+          -120,
+          0,
+          1.2
+        ],
+        "rotation_deg": 0,
+        "width_m": 24,
+        "depth_m": 18,
+        "levels": 1,
+        "roof": "brick red",
+        "materials": "fired brick / painted timber",
+        "motif": "canal-side loading balcony",
+        "role": "Varr Workshop",
+        "state": "normal"
+      },
+      {
+        "id": "EXT-04-B02",
+        "name": "Canal Records House",
+        "settlement": "EXT-04",
+        "module": "MOD-10",
+        "center_m": [
+          0,
+          0,
+          1.2
+        ],
+        "rotation_deg": 0,
+        "width_m": 24,
+        "depth_m": 18,
+        "levels": 2,
+        "roof": "brick red",
+        "materials": "fired brick / painted timber",
+        "motif": "canal-side loading balcony",
+        "role": "Canal Records House",
+        "state": "normal"
+      },
+      {
+        "id": "EXT-04-B03",
+        "name": "Wheelstill Market",
+        "settlement": "EXT-04",
+        "module": "MOD-04",
+        "center_m": [
+          120,
+          0,
+          1.2
+        ],
+        "rotation_deg": 0,
+        "width_m": 30,
+        "depth_m": 18,
+        "levels": 1,
+        "roof": "brick red",
+        "materials": "fired brick / painted timber",
+        "motif": "canal-side loading balcony",
+        "role": "Wheelstill Market",
+        "state": "normal"
+      }
+    ],
+    "routes": [
+      {
+        "id": "EXT-04-D01-ACCESS",
+        "points_m": [
+          [
+            -550,
+            -280,
+            0
+          ],
+          [
+            -550,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-04-D02-ACCESS",
+        "points_m": [
+          [
+            0,
+            -280,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-04-D03-ACCESS",
+        "points_m": [
+          [
+            550,
+            -280,
+            0
+          ],
+          [
+            550,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-04-D04-ACCESS",
+        "points_m": [
+          [
+            -550,
+            280,
+            0
+          ],
+          [
+            -550,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-04-D05-ACCESS",
+        "points_m": [
+          [
+            0,
+            280,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      },
+      {
+        "id": "EXT-04-D06-ACCESS",
+        "points_m": [
+          [
+            550,
+            280,
+            0
+          ],
+          [
+            550,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "width_m": 6,
+        "type": "public lane with stairs/lift where grade changes"
+      }
+    ],
+    "environment": "Main canal follows y=-520; secondary channels follow x=+-630 outside housing districts.",
+    "population": 3600,
+    "residential_capacity": 3600,
+    "occupied_baseline": 3600,
+    "spare_capacity": 0,
+    "materials": "fired brick / painted timber",
+    "roof": "brick red",
+    "motif": "canal-side loading balcony",
+    "map_scale": "All SVG coordinates are surveyed metres; PDF scale bar governs printed output."
+  },
+  "buildings": [
+    {
+      "id": "EXT-04-H001",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -655,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H002",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -105,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H003",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D03",
+      "module": "MOD-02",
+      "center_m": [
+        445,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H004",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D04",
+      "module": "MOD-02",
+      "center_m": [
+        -655,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H005",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D05",
+      "module": "MOD-02",
+      "center_m": [
+        -105,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H006",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D06",
+      "module": "MOD-02",
+      "center_m": [
+        445,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H007",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -585,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H008",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -35,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H009",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D03",
+      "module": "MOD-02",
+      "center_m": [
+        515,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H010",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D04",
+      "module": "MOD-02",
+      "center_m": [
+        -585,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H011",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D05",
+      "module": "MOD-02",
+      "center_m": [
+        -35,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H012",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D06",
+      "module": "MOD-02",
+      "center_m": [
+        515,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H013",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -515,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H014",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        35,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H015",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D03",
+      "module": "MOD-02",
+      "center_m": [
+        585,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H016",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D04",
+      "module": "MOD-02",
+      "center_m": [
+        -515,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H017",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D05",
+      "module": "MOD-02",
+      "center_m": [
+        35,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H018",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D06",
+      "module": "MOD-02",
+      "center_m": [
+        585,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H019",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -445,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H020",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        105,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H021",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D03",
+      "module": "MOD-02",
+      "center_m": [
+        655,
+        -420,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H022",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D04",
+      "module": "MOD-02",
+      "center_m": [
+        -445,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H023",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D05",
+      "module": "MOD-02",
+      "center_m": [
+        105,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H024",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D06",
+      "module": "MOD-02",
+      "center_m": [
+        655,
+        140,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H025",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -655,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H026",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -105,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H027",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D03",
+      "module": "MOD-02",
+      "center_m": [
+        445,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H028",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D04",
+      "module": "MOD-02",
+      "center_m": [
+        -655,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H029",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D05",
+      "module": "MOD-02",
+      "center_m": [
+        -105,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H030",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D06",
+      "module": "MOD-02",
+      "center_m": [
+        445,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H031",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -585,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H032",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -35,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H033",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D03",
+      "module": "MOD-02",
+      "center_m": [
+        515,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H034",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D04",
+      "module": "MOD-02",
+      "center_m": [
+        -585,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H035",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D05",
+      "module": "MOD-02",
+      "center_m": [
+        -35,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H036",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D06",
+      "module": "MOD-02",
+      "center_m": [
+        515,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H037",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -515,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H038",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        35,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H039",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D03",
+      "module": "MOD-02",
+      "center_m": [
+        585,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H040",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D04",
+      "module": "MOD-02",
+      "center_m": [
+        -515,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H041",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D05",
+      "module": "MOD-02",
+      "center_m": [
+        35,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H042",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D06",
+      "module": "MOD-02",
+      "center_m": [
+        585,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H043",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -445,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H044",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        105,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H045",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D03",
+      "module": "MOD-02",
+      "center_m": [
+        655,
+        -350,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H046",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D04",
+      "module": "MOD-02",
+      "center_m": [
+        -445,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H047",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D05",
+      "module": "MOD-02",
+      "center_m": [
+        105,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H048",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D06",
+      "module": "MOD-02",
+      "center_m": [
+        655,
+        210,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H049",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D01",
+      "module": "MOD-02",
+      "center_m": [
+        -655,
+        -280,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-H050",
+      "settlement": "EXT-04",
+      "district": "EXT-04-D02",
+      "module": "MOD-02",
+      "center_m": [
+        -105,
+        -280,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 20,
+      "levels": 3,
+      "capacity": 72,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony"
+    },
+    {
+      "id": "EXT-04-B01",
+      "name": "Varr Workshop",
+      "settlement": "EXT-04",
+      "module": "MOD-05",
+      "center_m": [
+        -120,
+        0,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "role": "Varr Workshop",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-04-B02",
+      "name": "Canal Records House",
+      "settlement": "EXT-04",
+      "module": "MOD-10",
+      "center_m": [
+        0,
+        0,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 2,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "role": "Canal Records House",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-04-B03",
+      "name": "Wheelstill Market",
+      "settlement": "EXT-04",
+      "module": "MOD-04",
+      "center_m": [
+        120,
+        0,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 18,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "role": "Wheelstill Market",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-04-U01",
+      "name": "Learning house",
+      "settlement": "EXT-04",
+      "module": "MOD-07",
+      "center_m": [
+        -250,
+        100,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 20,
+      "depth_m": 16,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-04-U02",
+      "name": "Care house",
+      "settlement": "EXT-04",
+      "module": "MOD-08",
+      "center_m": [
+        -150,
+        100,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 22,
+      "depth_m": 16,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-04-U03",
+      "name": "Water service house",
+      "settlement": "EXT-04",
+      "module": "MOD-09",
+      "center_m": [
+        -50,
+        100,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-04-U04",
+      "name": "Travelers inn",
+      "settlement": "EXT-04",
+      "module": "MOD-06",
+      "center_m": [
+        50,
+        100,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 20,
+      "levels": 2,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-04-U05",
+      "name": "Public exchange hall",
+      "settlement": "EXT-04",
+      "module": "MOD-04",
+      "center_m": [
+        150,
+        100,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 18,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "state": "normal"
+    },
+    {
+      "id": "EXT-04-U06",
+      "name": "Covered freight store",
+      "settlement": "EXT-04",
+      "module": "MOD-11",
+      "center_m": [
+        250,
+        100,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 36,
+      "depth_m": 24,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "state": "normal"
+    }
+  ],
+  "doors": [
+    {
+      "id": "EXT-04-H001-entry",
+      "building": "EXT-04-H001",
+      "side": "S",
+      "center_m": [
+        -643,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H001-secondary",
+      "building": "EXT-04-H001",
+      "side": "N",
+      "center_m": [
+        -643,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H002-entry",
+      "building": "EXT-04-H002",
+      "side": "S",
+      "center_m": [
+        -93,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H002-secondary",
+      "building": "EXT-04-H002",
+      "side": "N",
+      "center_m": [
+        -93,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H003-entry",
+      "building": "EXT-04-H003",
+      "side": "S",
+      "center_m": [
+        457,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H003-secondary",
+      "building": "EXT-04-H003",
+      "side": "N",
+      "center_m": [
+        457,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H004-entry",
+      "building": "EXT-04-H004",
+      "side": "S",
+      "center_m": [
+        -643,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H004-secondary",
+      "building": "EXT-04-H004",
+      "side": "N",
+      "center_m": [
+        -643,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H005-entry",
+      "building": "EXT-04-H005",
+      "side": "S",
+      "center_m": [
+        -93,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H005-secondary",
+      "building": "EXT-04-H005",
+      "side": "N",
+      "center_m": [
+        -93,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H006-entry",
+      "building": "EXT-04-H006",
+      "side": "S",
+      "center_m": [
+        457,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H006-secondary",
+      "building": "EXT-04-H006",
+      "side": "N",
+      "center_m": [
+        457,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H007-entry",
+      "building": "EXT-04-H007",
+      "side": "S",
+      "center_m": [
+        -573,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H007-secondary",
+      "building": "EXT-04-H007",
+      "side": "N",
+      "center_m": [
+        -573,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H008-entry",
+      "building": "EXT-04-H008",
+      "side": "S",
+      "center_m": [
+        -23,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H008-secondary",
+      "building": "EXT-04-H008",
+      "side": "N",
+      "center_m": [
+        -23,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H009-entry",
+      "building": "EXT-04-H009",
+      "side": "S",
+      "center_m": [
+        527,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H009-secondary",
+      "building": "EXT-04-H009",
+      "side": "N",
+      "center_m": [
+        527,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H010-entry",
+      "building": "EXT-04-H010",
+      "side": "S",
+      "center_m": [
+        -573,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H010-secondary",
+      "building": "EXT-04-H010",
+      "side": "N",
+      "center_m": [
+        -573,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H011-entry",
+      "building": "EXT-04-H011",
+      "side": "S",
+      "center_m": [
+        -23,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H011-secondary",
+      "building": "EXT-04-H011",
+      "side": "N",
+      "center_m": [
+        -23,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H012-entry",
+      "building": "EXT-04-H012",
+      "side": "S",
+      "center_m": [
+        527,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H012-secondary",
+      "building": "EXT-04-H012",
+      "side": "N",
+      "center_m": [
+        527,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H013-entry",
+      "building": "EXT-04-H013",
+      "side": "S",
+      "center_m": [
+        -503,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H013-secondary",
+      "building": "EXT-04-H013",
+      "side": "N",
+      "center_m": [
+        -503,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H014-entry",
+      "building": "EXT-04-H014",
+      "side": "S",
+      "center_m": [
+        47,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H014-secondary",
+      "building": "EXT-04-H014",
+      "side": "N",
+      "center_m": [
+        47,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H015-entry",
+      "building": "EXT-04-H015",
+      "side": "S",
+      "center_m": [
+        597,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H015-secondary",
+      "building": "EXT-04-H015",
+      "side": "N",
+      "center_m": [
+        597,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H016-entry",
+      "building": "EXT-04-H016",
+      "side": "S",
+      "center_m": [
+        -503,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H016-secondary",
+      "building": "EXT-04-H016",
+      "side": "N",
+      "center_m": [
+        -503,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H017-entry",
+      "building": "EXT-04-H017",
+      "side": "S",
+      "center_m": [
+        47,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H017-secondary",
+      "building": "EXT-04-H017",
+      "side": "N",
+      "center_m": [
+        47,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H018-entry",
+      "building": "EXT-04-H018",
+      "side": "S",
+      "center_m": [
+        597,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H018-secondary",
+      "building": "EXT-04-H018",
+      "side": "N",
+      "center_m": [
+        597,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H019-entry",
+      "building": "EXT-04-H019",
+      "side": "S",
+      "center_m": [
+        -433,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H019-secondary",
+      "building": "EXT-04-H019",
+      "side": "N",
+      "center_m": [
+        -433,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H020-entry",
+      "building": "EXT-04-H020",
+      "side": "S",
+      "center_m": [
+        117,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H020-secondary",
+      "building": "EXT-04-H020",
+      "side": "N",
+      "center_m": [
+        117,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H021-entry",
+      "building": "EXT-04-H021",
+      "side": "S",
+      "center_m": [
+        667,
+        -430,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H021-secondary",
+      "building": "EXT-04-H021",
+      "side": "N",
+      "center_m": [
+        667,
+        -410,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H022-entry",
+      "building": "EXT-04-H022",
+      "side": "S",
+      "center_m": [
+        -433,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H022-secondary",
+      "building": "EXT-04-H022",
+      "side": "N",
+      "center_m": [
+        -433,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H023-entry",
+      "building": "EXT-04-H023",
+      "side": "S",
+      "center_m": [
+        117,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H023-secondary",
+      "building": "EXT-04-H023",
+      "side": "N",
+      "center_m": [
+        117,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H024-entry",
+      "building": "EXT-04-H024",
+      "side": "S",
+      "center_m": [
+        667,
+        130,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H024-secondary",
+      "building": "EXT-04-H024",
+      "side": "N",
+      "center_m": [
+        667,
+        150,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H025-entry",
+      "building": "EXT-04-H025",
+      "side": "S",
+      "center_m": [
+        -643,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H025-secondary",
+      "building": "EXT-04-H025",
+      "side": "N",
+      "center_m": [
+        -643,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H026-entry",
+      "building": "EXT-04-H026",
+      "side": "S",
+      "center_m": [
+        -93,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H026-secondary",
+      "building": "EXT-04-H026",
+      "side": "N",
+      "center_m": [
+        -93,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H027-entry",
+      "building": "EXT-04-H027",
+      "side": "S",
+      "center_m": [
+        457,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H027-secondary",
+      "building": "EXT-04-H027",
+      "side": "N",
+      "center_m": [
+        457,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H028-entry",
+      "building": "EXT-04-H028",
+      "side": "S",
+      "center_m": [
+        -643,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H028-secondary",
+      "building": "EXT-04-H028",
+      "side": "N",
+      "center_m": [
+        -643,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H029-entry",
+      "building": "EXT-04-H029",
+      "side": "S",
+      "center_m": [
+        -93,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H029-secondary",
+      "building": "EXT-04-H029",
+      "side": "N",
+      "center_m": [
+        -93,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H030-entry",
+      "building": "EXT-04-H030",
+      "side": "S",
+      "center_m": [
+        457,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H030-secondary",
+      "building": "EXT-04-H030",
+      "side": "N",
+      "center_m": [
+        457,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H031-entry",
+      "building": "EXT-04-H031",
+      "side": "S",
+      "center_m": [
+        -573,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H031-secondary",
+      "building": "EXT-04-H031",
+      "side": "N",
+      "center_m": [
+        -573,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H032-entry",
+      "building": "EXT-04-H032",
+      "side": "S",
+      "center_m": [
+        -23,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H032-secondary",
+      "building": "EXT-04-H032",
+      "side": "N",
+      "center_m": [
+        -23,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H033-entry",
+      "building": "EXT-04-H033",
+      "side": "S",
+      "center_m": [
+        527,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H033-secondary",
+      "building": "EXT-04-H033",
+      "side": "N",
+      "center_m": [
+        527,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H034-entry",
+      "building": "EXT-04-H034",
+      "side": "S",
+      "center_m": [
+        -573,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H034-secondary",
+      "building": "EXT-04-H034",
+      "side": "N",
+      "center_m": [
+        -573,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H035-entry",
+      "building": "EXT-04-H035",
+      "side": "S",
+      "center_m": [
+        -23,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H035-secondary",
+      "building": "EXT-04-H035",
+      "side": "N",
+      "center_m": [
+        -23,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H036-entry",
+      "building": "EXT-04-H036",
+      "side": "S",
+      "center_m": [
+        527,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H036-secondary",
+      "building": "EXT-04-H036",
+      "side": "N",
+      "center_m": [
+        527,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H037-entry",
+      "building": "EXT-04-H037",
+      "side": "S",
+      "center_m": [
+        -503,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H037-secondary",
+      "building": "EXT-04-H037",
+      "side": "N",
+      "center_m": [
+        -503,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H038-entry",
+      "building": "EXT-04-H038",
+      "side": "S",
+      "center_m": [
+        47,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H038-secondary",
+      "building": "EXT-04-H038",
+      "side": "N",
+      "center_m": [
+        47,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H039-entry",
+      "building": "EXT-04-H039",
+      "side": "S",
+      "center_m": [
+        597,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H039-secondary",
+      "building": "EXT-04-H039",
+      "side": "N",
+      "center_m": [
+        597,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H040-entry",
+      "building": "EXT-04-H040",
+      "side": "S",
+      "center_m": [
+        -503,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H040-secondary",
+      "building": "EXT-04-H040",
+      "side": "N",
+      "center_m": [
+        -503,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H041-entry",
+      "building": "EXT-04-H041",
+      "side": "S",
+      "center_m": [
+        47,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H041-secondary",
+      "building": "EXT-04-H041",
+      "side": "N",
+      "center_m": [
+        47,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H042-entry",
+      "building": "EXT-04-H042",
+      "side": "S",
+      "center_m": [
+        597,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H042-secondary",
+      "building": "EXT-04-H042",
+      "side": "N",
+      "center_m": [
+        597,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H043-entry",
+      "building": "EXT-04-H043",
+      "side": "S",
+      "center_m": [
+        -433,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H043-secondary",
+      "building": "EXT-04-H043",
+      "side": "N",
+      "center_m": [
+        -433,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H044-entry",
+      "building": "EXT-04-H044",
+      "side": "S",
+      "center_m": [
+        117,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H044-secondary",
+      "building": "EXT-04-H044",
+      "side": "N",
+      "center_m": [
+        117,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H045-entry",
+      "building": "EXT-04-H045",
+      "side": "S",
+      "center_m": [
+        667,
+        -360,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H045-secondary",
+      "building": "EXT-04-H045",
+      "side": "N",
+      "center_m": [
+        667,
+        -340,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H046-entry",
+      "building": "EXT-04-H046",
+      "side": "S",
+      "center_m": [
+        -433,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H046-secondary",
+      "building": "EXT-04-H046",
+      "side": "N",
+      "center_m": [
+        -433,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H047-entry",
+      "building": "EXT-04-H047",
+      "side": "S",
+      "center_m": [
+        117,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H047-secondary",
+      "building": "EXT-04-H047",
+      "side": "N",
+      "center_m": [
+        117,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H048-entry",
+      "building": "EXT-04-H048",
+      "side": "S",
+      "center_m": [
+        667,
+        200,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H048-secondary",
+      "building": "EXT-04-H048",
+      "side": "N",
+      "center_m": [
+        667,
+        220,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H049-entry",
+      "building": "EXT-04-H049",
+      "side": "S",
+      "center_m": [
+        -643,
+        -290,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H049-secondary",
+      "building": "EXT-04-H049",
+      "side": "N",
+      "center_m": [
+        -643,
+        -270,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-H050-entry",
+      "building": "EXT-04-H050",
+      "side": "S",
+      "center_m": [
+        -93,
+        -290,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-H050-secondary",
+      "building": "EXT-04-H050",
+      "side": "N",
+      "center_m": [
+        -93,
+        -270,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-B01-entry",
+      "building": "EXT-04-B01",
+      "side": "S",
+      "center_m": [
+        -120,
+        -9,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-B01-secondary",
+      "building": "EXT-04-B01",
+      "side": "N",
+      "center_m": [
+        -120,
+        9,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-B02-entry",
+      "building": "EXT-04-B02",
+      "side": "S",
+      "center_m": [
+        0,
+        -9,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-B02-secondary",
+      "building": "EXT-04-B02",
+      "side": "N",
+      "center_m": [
+        0,
+        9,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-B03-entry",
+      "building": "EXT-04-B03",
+      "side": "S",
+      "center_m": [
+        120,
+        -9,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-B03-secondary",
+      "building": "EXT-04-B03",
+      "side": "N",
+      "center_m": [
+        120,
+        9,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-U01-entry",
+      "building": "EXT-04-U01",
+      "side": "S",
+      "center_m": [
+        -250,
+        92,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-U01-secondary",
+      "building": "EXT-04-U01",
+      "side": "N",
+      "center_m": [
+        -250,
+        108,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-U02-entry",
+      "building": "EXT-04-U02",
+      "side": "S",
+      "center_m": [
+        -150,
+        92,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-U02-secondary",
+      "building": "EXT-04-U02",
+      "side": "N",
+      "center_m": [
+        -150,
+        108,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-U03-entry",
+      "building": "EXT-04-U03",
+      "side": "S",
+      "center_m": [
+        -50,
+        91,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-U03-secondary",
+      "building": "EXT-04-U03",
+      "side": "N",
+      "center_m": [
+        -50,
+        109,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-U04-entry",
+      "building": "EXT-04-U04",
+      "side": "S",
+      "center_m": [
+        50,
+        90,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-U04-secondary",
+      "building": "EXT-04-U04",
+      "side": "N",
+      "center_m": [
+        50,
+        110,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-U05-entry",
+      "building": "EXT-04-U05",
+      "side": "S",
+      "center_m": [
+        150,
+        91,
+        1.2
+      ],
+      "width_m": 2.4
+    },
+    {
+      "id": "EXT-04-U05-secondary",
+      "building": "EXT-04-U05",
+      "side": "N",
+      "center_m": [
+        150,
+        109,
+        1.2
+      ],
+      "width_m": 1.8
+    },
+    {
+      "id": "EXT-04-U06-entry",
+      "building": "EXT-04-U06",
+      "side": "S",
+      "center_m": [
+        250,
+        88,
+        1.2
+      ],
+      "width_m": 4.8
+    },
+    {
+      "id": "EXT-04-U06-secondary",
+      "building": "EXT-04-U06",
+      "side": "N",
+      "center_m": [
+        250,
+        112,
+        1.2
+      ],
+      "width_m": 4.8
+    }
+  ],
+  "plans": [
+    {
+      "id": "EXT-04-B01",
+      "name": "Varr Workshop",
+      "settlement": "EXT-04",
+      "module": "MOD-05",
+      "center_m": [
+        -120,
+        0,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "role": "Varr Workshop",
+      "state": "normal",
+      "rooms": [
+        {
+          "name": "Bench room",
+          "x": 0,
+          "y": 0,
+          "w": 10,
+          "d": 8
+        },
+        {
+          "name": "Assembly",
+          "x": 14,
+          "y": 0,
+          "w": 10,
+          "d": 8
+        },
+        {
+          "name": "Passage",
+          "x": 10,
+          "y": 0,
+          "w": 4,
+          "d": 18
+        },
+        {
+          "name": "Tool store",
+          "x": 0,
+          "y": 8,
+          "w": 10,
+          "d": 10
+        },
+        {
+          "name": "Wash/office",
+          "x": 14,
+          "y": 8,
+          "w": 10,
+          "d": 10
+        }
+      ],
+      "entry": {
+        "side": "S",
+        "offset_m": 0,
+        "width_m": 2.4
+      },
+      "secondary_exit": {
+        "side": "N",
+        "offset_m": 0,
+        "width_m": 1.8
+      },
+      "wall_m": 0.25,
+      "floor_height_m": 3.2,
+      "notes": "Ventilation and noise remain in the work district; hot work uses the regional kiln annex rather than an invented exhaust under a home.",
+      "special": "Use the room allocations shown; movable furnishings may vary without shifting walls, doors or stairs.",
+      "floors": [
+        {
+          "level": 0,
+          "z_m": 0,
+          "rooms": [
+            {
+              "name": "Bench room",
+              "x": 0,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Assembly",
+              "x": 14,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Passage",
+              "x": 10,
+              "y": 0,
+              "w": 4,
+              "d": 18
+            },
+            {
+              "name": "Tool store",
+              "x": 0,
+              "y": 8,
+              "w": 10,
+              "d": 10
+            },
+            {
+              "name": "Wash/office",
+              "x": 14,
+              "y": 8,
+              "w": 10,
+              "d": 10
+            }
+          ],
+          "internal_doors": [
+            {
+              "rooms": [
+                "Passage",
+                "Bench room"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                4
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Passage",
+                "Assembly"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                4
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Tool store",
+                "Passage"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                13
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Wash/office",
+                "Passage"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                13
+              ],
+              "width_m": 1.2
+            }
+          ],
+          "circulation_connected": true
+        }
+      ],
+      "front_elevation": {
+        "wall_height_m": 3.2,
+        "ridge_height_m": 8.795691897859983,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "EXT-04-B02",
+      "name": "Canal Records House",
+      "settlement": "EXT-04",
+      "module": "MOD-10",
+      "center_m": [
+        0,
+        0,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 24,
+      "depth_m": 18,
+      "levels": 2,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "role": "Canal Records House",
+      "state": "normal",
+      "rooms": [
+        {
+          "name": "Public reading",
+          "x": 0,
+          "y": 0,
+          "w": 10,
+          "d": 8
+        },
+        {
+          "name": "Dispatch",
+          "x": 14,
+          "y": 0,
+          "w": 10,
+          "d": 8
+        },
+        {
+          "name": "Passage/stairs",
+          "x": 10,
+          "y": 0,
+          "w": 4,
+          "d": 18
+        },
+        {
+          "name": "Archive A",
+          "x": 0,
+          "y": 8,
+          "w": 10,
+          "d": 10
+        },
+        {
+          "name": "Archive B",
+          "x": 14,
+          "y": 8,
+          "w": 10,
+          "d": 10
+        }
+      ],
+      "entry": {
+        "side": "S",
+        "offset_m": 0,
+        "width_m": 2.4
+      },
+      "secondary_exit": {
+        "side": "N",
+        "offset_m": 0,
+        "width_m": 1.8
+      },
+      "wall_m": 0.25,
+      "floor_height_m": 3.2,
+      "notes": "Upper floor repeats controlled archive rooms. Public records and private records have distinct permissions.",
+      "special": "Use the room allocations shown; movable furnishings may vary without shifting walls, doors or stairs.",
+      "floors": [
+        {
+          "level": 0,
+          "z_m": 0,
+          "rooms": [
+            {
+              "name": "Public reading",
+              "x": 0,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Dispatch",
+              "x": 14,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Passage/stairs",
+              "x": 10,
+              "y": 0,
+              "w": 4,
+              "d": 18
+            },
+            {
+              "name": "Archive A",
+              "x": 0,
+              "y": 8,
+              "w": 10,
+              "d": 10
+            },
+            {
+              "name": "Archive B",
+              "x": 14,
+              "y": 8,
+              "w": 10,
+              "d": 10
+            }
+          ],
+          "internal_doors": [
+            {
+              "rooms": [
+                "Passage/stairs",
+                "Public reading"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                4
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Passage/stairs",
+                "Dispatch"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                4
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Archive A",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                13
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Archive B",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                13
+              ],
+              "width_m": 1.2
+            }
+          ],
+          "circulation_connected": true
+        },
+        {
+          "level": 1,
+          "z_m": 3.2,
+          "rooms": [
+            {
+              "name": "Catalog A",
+              "x": 0,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Catalog B",
+              "x": 14,
+              "y": 0,
+              "w": 10,
+              "d": 8
+            },
+            {
+              "name": "Passage/stairs",
+              "x": 10,
+              "y": 0,
+              "w": 4,
+              "d": 18
+            },
+            {
+              "name": "Archive A",
+              "x": 0,
+              "y": 8,
+              "w": 10,
+              "d": 10
+            },
+            {
+              "name": "Archive B",
+              "x": 14,
+              "y": 8,
+              "w": 10,
+              "d": 10
+            }
+          ],
+          "internal_doors": [
+            {
+              "rooms": [
+                "Passage/stairs",
+                "Catalog A"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                4
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Passage/stairs",
+                "Catalog B"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                4
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Archive A",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                13
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "Archive B",
+                "Passage/stairs"
+              ],
+              "orientation": "V",
+              "center_m": [
+                14,
+                13
+              ],
+              "width_m": 1.2
+            }
+          ],
+          "circulation_connected": true
+        }
+      ],
+      "front_elevation": {
+        "wall_height_m": 6.4,
+        "ridge_height_m": 11.995691897859984,
+        "window_bays": 4,
+        "entry_width_m": 2.4
+      }
+    },
+    {
+      "id": "EXT-04-B03",
+      "name": "Wheelstill Market",
+      "settlement": "EXT-04",
+      "module": "MOD-04",
+      "center_m": [
+        120,
+        0,
+        1.2
+      ],
+      "rotation_deg": 0,
+      "width_m": 30,
+      "depth_m": 18,
+      "levels": 1,
+      "roof": "brick red",
+      "materials": "fired brick / painted timber",
+      "motif": "canal-side loading balcony",
+      "role": "Wheelstill Market",
+      "state": "normal",
+      "rooms": [
+        {
+          "name": "West stalls",
+          "x": 0,
+          "y": 0,
+          "w": 10,
+          "d": 18
+        },
+        {
+          "name": "Public aisle",
+          "x": 10,
+          "y": 0,
+          "w": 10,
+          "d": 18
+        },
+        {
+          "name": "East stalls",
+          "x": 20,
+          "y": 0,
+          "w": 10,
+          "d": 18
+        }
+      ],
+      "entry": {
+        "side": "S",
+        "offset_m": 0,
+        "width_m": 2.4
+      },
+      "secondary_exit": {
+        "side": "N",
+        "offset_m": 0,
+        "width_m": 1.8
+      },
+      "wall_m": 0.25,
+      "floor_height_m": 3.2,
+      "notes": "Open stall bays connect directly to the aisle. Storage is within each stall allocation. Both ends remain open to public exit courts.",
+      "special": "Use the room allocations shown; movable furnishings may vary without shifting walls, doors or stairs.",
+      "floors": [
+        {
+          "level": 0,
+          "z_m": 0,
+          "rooms": [
+            {
+              "name": "West stalls",
+              "x": 0,
+              "y": 0,
+              "w": 10,
+              "d": 18
+            },
+            {
+              "name": "Public aisle",
+              "x": 10,
+              "y": 0,
+              "w": 10,
+              "d": 18
+            },
+            {
+              "name": "East stalls",
+              "x": 20,
+              "y": 0,
+              "w": 10,
+              "d": 18
+            }
+          ],
+          "internal_doors": [
+            {
+              "rooms": [
+                "Public aisle",
+                "West stalls"
+              ],
+              "orientation": "V",
+              "center_m": [
+                10,
+                9
+              ],
+              "width_m": 1.2
+            },
+            {
+              "rooms": [
+                "East stalls",
+                "Public aisle"
+              ],
+              "orientation": "V",
+              "center_m": [
+                20,
+                9
+              ],
+              "width_m": 1.2
+            }
+          ],
+          "circulation_connected": true
+        }
+      ],
+      "front_elevation": {
+        "wall_height_m": 3.2,
+        "ridge_height_m": 10.19461487232498,
+        "window_bays": 6,
+        "entry_width_m": 2.4
+      }
+    }
+  ]
+}

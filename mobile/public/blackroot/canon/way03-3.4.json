@@ -1,0 +1,119 @@
+{
+  "schema": 1,
+  "id": "way03-river-reference",
+  "revision": 1,
+  "source": {
+    "journeysEdition": "3.4.0",
+    "journeysDriveId": "1PgC9UW2S1K1OZGgmPUs2ck1Jh-tWm1Ca",
+    "journeysSha256": "565e5bffc7b258485280742ef522e9720c697d9187759830faca4f8da4825bde",
+    "atlasEdition": "3.0.0",
+    "atlasDriveId": "1-AR-dHfsWF3Gsa6nuMiOC4C_XksIIpqQ",
+    "atlasSha256": "7350200ca9a5874dca3d77e6608f8ab36cd0233ba888b5cb70ba3f6125950e64"
+  },
+  "route": {
+    "id": "WAY-03",
+    "baseline": {
+      "a": "EXT-01",
+      "b": "EXT-04",
+      "mode": "river",
+      "length_km": 58,
+      "days": 2,
+      "conditions": "One upstream day plus docking and current allowance.",
+      "id": "WAY-03"
+    },
+    "origin_name": "Reedbank",
+    "destination_name": "Millmere",
+    "title": "The river keeps two clocks",
+    "daily_life": "Millmere needs river deliveries while Reedbank crews need paid docking time. The same current that helps one direction slows the other.",
+    "timing": "58 km is the inherited route length. Two scheduled days include upstream and docking allowance; the regional 50 km/day rate is a broad planning baseline, not a guarantee against current.",
+    "handoff": "A boat report names direction, water mark, passengers and berth. Reversing the trip requires a new current and docking assessment; two days is not automatically a return timetable.",
+    "story_option": "A sealed cargo receipt arrives before its boat. The arrival clerk must distinguish acceptance of a message from arrival of people.",
+    "production": "A waterline, mooring rope and tired crew make elapsed time visible. Do not use a montage to erase a docking wait that changes the plot.",
+    "schedule_days": 2,
+    "schedule_status": "Inherited base schedule",
+    "direction": "Listed a-to-b planning reference; reverse passage requires a fresh itinerary.",
+    "geometry": "Regional endpoints and route length inherited; connecting line is not a surveyed track."
+  },
+  "origin": {
+    "id": "EXT-01",
+    "name": "Reedbank",
+    "region": "REG-01",
+    "layout": "river",
+    "population": 3600,
+    "appearance": "Raised river houses, terracotta roofs, timber wharves and long flood stairs.",
+    "government": "An elected harbor council; depot owners can petition but do not own the river.",
+    "economy": "Boat repair, reeds, ceramics and fish; grain arrives from the floodplain.",
+    "custom": "At Watermark Night families repaint their flood marks and launch harmless paper boats carrying promises they actually kept.",
+    "safe": "High-bank kitchen and public lofts during flood season.",
+    "danger": "Low wharves close in floodwater; boats follow marked channels.",
+    "history": "Founded 240 years ago around a ferry; survived the Severance on local river trade. The flood seven years ago scattered households and strengthened depot power.",
+    "conflict": "Dara and Hollis remain here. Veyra buys influence while kitchen volunteers investigate unfair allotments.",
+    "buildings": "Reedbank Kitchen|Flood Charter House|Kest Depot",
+    "position_km": [
+      5,
+      -45
+    ],
+    "datum_z_m": 4
+  },
+  "destination": {
+    "id": "EXT-04",
+    "name": "Millmere",
+    "region": "REG-01",
+    "layout": "canal",
+    "population": 3600,
+    "appearance": "Working canals, painted mill wheels, brick workshops and narrow planted bridges.",
+    "government": "Canal wards elect stewards; worker cooperatives operate many workshops.",
+    "economy": "Paper, instruments, small machines and food milling; imports ore and hardwood.",
+    "custom": "During Wheelstill Day every mill stops for inspection, music and races using hand-powered toy boats.",
+    "safe": "Canal schools and elevated public bridges.",
+    "danger": "Wheel pits and locked sluice works are industrial hazards, not secret monster entrances.",
+    "history": "A mill settlement for 220 years. Unequal restoration after a flood pushed some young residents away; Nix learned to distrust official accounts.",
+    "conflict": "Lume wants Bot to visit without feeling summoned. Nix tries to turn old neglect into permission to injure new strangers.",
+    "buildings": "Varr Workshop|Canal Records House|Wheelstill Market",
+    "position_km": [
+      54,
+      -36
+    ],
+    "datum_z_m": 8
+  },
+  "coordinates": {
+    "regional": "kilometres; +X east, +Y north; Burrow Sunwell at (0,0). Z metres above Sunwell datum; vertical exaggeration prohibited in plan measurements.",
+    "local": "metres; settlement origin is its named civic anchor; +X east, +Y north, +Z up. Local points rotate 0 degrees into the regional grid.",
+    "calendar": "360-day year, twelve 30-day months, six-day weeks. Pilot is year 0, late spring. Relative negative years count backward; no claim that these are Earth years.",
+    "travel": "Ordinary walking 24 km/day; loaded convoy 18 km/day; regional river passage 50 km/day; sea passage 90 km/day; sky passage 100 km/day in safe weather. Route days include explicit layovers where stated. No fast travel enters anime history."
+  },
+  "journeyRules": [
+    {
+      "title": "Distance is not elapsed time",
+      "text": "Keep movement, transfer, weather hold and recovery distinct. Add full stated layovers before rounding to whole planning day blocks. Do not add them again if the base schedule already includes them."
+    },
+    {
+      "title": "Record direction",
+      "text": "The same road may be traversable both ways, but the atlas lists one planning direction. Current, ascent, loading and departures can make the reverse schedule different."
+    },
+    {
+      "title": "A message is not an arrival",
+      "text": "A relay acknowledgment means a message reached a relay. Only a grounded arrival observation can establish where a traveler was. Preserve the sender, observation time and meaning of each field."
+    },
+    {
+      "title": "One gate remains one gate",
+      "text": "The Burrow’s east public gate serves northwest departures through the exterior ring road. Interior access and defensive closure remain the 2.1 graph; neither sky nor deep routes create a bypass."
+    },
+    {
+      "title": "Ordinary life travels too",
+      "text": "Give each departure one domestic intention: returning a pan, visiting a sibling, delivering seedlings, finishing a song. Travel scenes can delight and surprise without introducing a new threat each day."
+    },
+    {
+      "title": "Closure has no promised ending",
+      "text": "A stated detour allowance applies only while that detour is open. Unsafe tide, air, weather or structure can extend a delay indefinitely; the plot must carry food, accommodation and changed commitments."
+    },
+    {
+      "title": "No invented season dates",
+      "text": "The world uses a 360-day year, twelve 30-day months and six-day weeks. Local ecological cues vary; that does not erase the established civic calendar. Relative travel examples below do not date an episode."
+    },
+    {
+      "title": "Useful technology has a boundary",
+      "text": "Liftstone is field-bound; echo ice repeats fragments; mirage glass preserves partial light; canopy shaping takes seasons; resonant spans can fail in chains; ordinary relays need power and access. No system grants universal travel, proof or control."
+    }
+  ]
+}
