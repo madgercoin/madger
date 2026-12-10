@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-10 - Respect reduced effects during river travel
+
+- Carry the saved reduced-effects preference into the WAY03 presentation. Freeze cosmetic water motion and boat bobbing while preserving actual navigation, moving hazards, current, collision, docking and save state. The normal visual mode is unchanged.
+
 ## 2026-12-09 - Validated Latchford entry readiness
 
 - During new Android settlement entry, wait for a later completed draw after a fully validated first draw while pinning the app process and renderer session. Preserve normal two-frame acceptance, all source/geometry/freshness checks and the visible post-overlay draw. Retain the original failure and independent replay, plus CI248 browser/native outcomes, in docs/ci248-continuation-review.md.

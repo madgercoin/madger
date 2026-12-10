@@ -7,7 +7,7 @@ import type { RiverJourney } from './river-journey';
 import type { createExpeditionStore } from './profile';
 
 type Store = ReturnType<typeof createExpeditionStore>;
-type MountOptions = {physics:typeof physics;session:RiverSession;runId:string;onCheckpoint:(state:physics.RiverState)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type MountOptions = {physics:typeof physics;session:RiverSession;runId:string;calm:boolean;onCheckpoint:(state:physics.RiverState)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type Mounted = {dispose:()=>void};
 declare global { interface Window { madgerMountRiverVoyage?:(host:HTMLElement,options:MountOptions,signal:AbortSignal)=>Mounted; } }
 let moduleLoad:Promise<void>|null=null;
@@ -22,7 +22,7 @@ function loadRiver(){
  return moduleLoad;
 }
 
-export function RiverVoyage({journey,store,saveError,onExit,onSettled}:{journey:RiverJourney;store:Store;saveError:string|null;onExit:()=>Promise<boolean>;onSettled:()=>void}){
+export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{journey:RiverJourney;store:Store;calm:boolean;saveError:string|null;onExit:()=>Promise<boolean>;onSettled:()=>void}){
  const [session]=useState(()=>new RiverSession(journey.state.seed,journey.state));
  const [persistBoundary]=useState(()=>createRiverBoundary(store,journey.runId));
  const [mode,setMode]=useState(session.mode),[ready,setReady]=useState(false),[error,setError]=useState(''),[initialSaved,setInitialSaved]=useState(false);
@@ -53,11 +53,11 @@ export function RiverVoyage({journey,store,saveError,onExit,onSettled}:{journey:
    if(controller.signal.aborted)return;
    const host=document.getElementById('madger-river-host');
    if(!host||!window.madgerMountRiverVoyage)throw Error('The river viewport is unavailable.');
-   surface=window.madgerMountRiverVoyage(host,{physics,session,runId:journey.runId,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||Boolean(store.getSnapshot().error)},controller.signal);
+   surface=window.madgerMountRiverVoyage(host,{physics,session,calm,runId:journey.runId,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||Boolean(store.getSnapshot().error)},controller.signal);
    setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The river scene could not start.'));
   return()=>{surface?.dispose();controller.abort();};
- },[attempt,journey.runId,session,store]);
+ },[attempt,journey.runId,session,store,calm]);
  const boundary=async(settle:boolean)=>{
   if(locked.current)return;
   locked.current=true;setBusy(true);setBoundaryError('');session.pause('user');setMode(session.mode);

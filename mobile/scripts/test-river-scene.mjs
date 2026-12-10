@@ -82,3 +82,36 @@ test('helm readout follows exact current, centre and berth without changing simu
  assert(!h.approaching);assert(Math.abs(h.offset-.25)<1e-9);assert.equal(h.current,P.riverChannel(160).current);assert.equal(h.drift,-.2);assert.equal(JSON.stringify(s),prior);
  s.distance=711;s.x=W.berthX-.2;const b=riverHelmReadout(P,s);assert(b.approaching);assert(Math.abs(b.offset+.2)<1e-9);assert.equal(b.remaining,0);
 });
+
+
+test('reduced effects freezes cosmetic water and bobbing while preserving actual navigation and hazards',()=>{
+ const seed=29,normal=new RiverScene(new T.Scene(),P,seed),calm=new RiverScene(new T.Scene(),P,seed,{calm:true});
+ const s=P.freshRiver(seed),course=P.riverObstacles(seed),firstHazard=calm.hazards.get(course[0].id).position.toArray();
+ let sawNormalMotion=false,sawHazardMotion=false;
+ try{
+  for(let i=1;i<=720;i++){
+   P.stepRiver(s,{steer:.02,throttle:.7},course);
+   if(i%120)continue;
+   const saved=JSON.stringify(s);normal.update(s,.48);calm.update(s,.48);
+   assert.equal(JSON.stringify(s),saved,'presentation must not rewrite the shared physics checkpoint');
+   assert.equal(calm.waterTime.value,0,'reduced effects must freeze the cosmetic water shader');
+   assert.equal(calm.vessel.position.y,0,'reduced effects must suppress vertical boat bobbing');
+   assert.equal(normal.waterTime.value,s.tick*W.step);
+   sawNormalMotion ||= Math.abs(normal.vessel.position.y)>.001;
+   assert.equal(calm.vessel.position.x,normal.vessel.position.x);
+   assert.equal(calm.vessel.position.z,normal.vessel.position.z);
+   assert.deepEqual(calm.vessel.rotation.toArray(),normal.vessel.rotation.toArray());
+   assert.deepEqual(calm.camera.position.toArray(),normal.camera.position.toArray());
+   assert.deepEqual(calm.camera.quaternion.toArray(),normal.camera.quaternion.toArray());
+   for(const item of course){
+    const a=calm.hazards.get(item.id),b=normal.hazards.get(item.id),pose=P.riverObstaclePose(item,s.tick);
+    assert.deepEqual(a.position.toArray(),b.position.toArray());assert.equal(a.visible,b.visible);
+    assert.equal(a.position.x,pose.x);assert.equal(a.position.z,-pose.d);
+   }
+   sawHazardMotion ||= calm.hazards.get(course[0].id).position.toArray().some((v,j)=>v!==firstHazard[j]);
+  }
+  assert(sawNormalMotion,'normal effects retain the existing boat animation');
+  assert(sawHazardMotion,'hazards retain real tick-dependent movement in reduced effects');
+  assert(s.distance>0,'the same physical voyage still advances');
+ }finally{normal.dispose();calm.dispose();}
+});

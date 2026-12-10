@@ -50,7 +50,7 @@ export function mountRiverVoyage(host,options,signal){
   renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
   const scene=new T.Scene();scene.background=new T.Color('#b0cbd1');scene.fog=new T.FogExp2('#b0cbd1',.014);
   scene.add(new T.HemisphereLight('#e2f2f5','#767357',2.35));const sun=new T.DirectionalLight('#fff1c3',2.15);sun.position.set(-16,26,-8);scene.add(sun);
-  river=new RiverScene(scene,physics,session.snapshot().seed);
+  river=new RiverScene(scene,physics,session.snapshot().seed,{calm:options.calm===true});
   root=el('section','position:absolute;inset:0;overflow:hidden;background:#173741;touch-action:none;font-family:system-ui;color:#fff3d7;');
   renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
   renderer.domElement.setAttribute('aria-label','3D WAY03 river voyage');root.append(renderer.domElement);host.append(root);

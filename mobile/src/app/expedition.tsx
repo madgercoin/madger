@@ -337,7 +337,7 @@ export default function ExpeditionScreen(){
  const hint=active?uiHint:'';
  const compactHud=phase==='running'||phase==='countdown';
  const retryRender=()=>{contextGeneration.current++;stopAndSave();if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
- if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} saveError={saved.error} onExit={exit} onSettled={leaveRiver}/>;
+ if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} calm={saved.profile.settings.calm} saveError={saved.error} onExit={exit} onSettled={leaveRiver}/>;
  if(hubOpen)return <BurrowHub progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveHubPosition(p);}} onInteract={store.interactHub} onExit={leaveHub}/>;
  if(latchfordOpen)return <LatchfordSettlement progress={normalizeLatchford(saved.profile.world?.settlements?.latchford)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveLatchfordPosition(p);}} onInteract={store.interactLatchford} onExit={leaveLatchford} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
  if(millmereOpen)return <MillmereRecords store={store} progress={normalizeMillmere(saved.profile.world?.settlements?.millmere)} calm={saved.profile.settings.calm} onExit={leaveMillmere} saveError={saved.error}/>;

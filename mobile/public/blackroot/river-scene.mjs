@@ -4,9 +4,9 @@ import {MadgerHero} from './madger-hero.mjs';
 // All dimensions below are game staging. The physics adapter is the sole
 // authority for collision geometry, moving hazards and the earned berth.
 export class RiverScene {
- constructor(scene, physics, seed) {
+ constructor(scene, physics, seed, {calm=false}={}) {
   this.scene=scene; this.physics=physics; this.W=physics.WAY03_RIVER;
-  this.course=physics.riverObstacles(seed); this.seed=seed;
+  this.course=physics.riverObstacles(seed); this.seed=seed; this.calm=calm===true;
   this.root=new T.Group();this.root.name='WAY03_STAGED_RIVER';scene.add(this.root);
   this.geometries=new Set();this.materials=new Set();this.dead=false;
   const mat=(color,roughness=.85,metalness=0)=>{const m=new T.MeshStandardMaterial({color,roughness,metalness});this.materials.add(m);return m;};
@@ -146,7 +146,9 @@ export class RiverScene {
  update(state,aspect=1){
   if(this.dead)throw Error('River scene disposed');
   if(state.seed!==this.seed||state.revision!==this.W.revision)throw Error('River scene identity mismatch');
-  this.waterTime.value=state.tick*this.W.step;
+  // Reduced effects changes only cosmetic time. Hazard poses and navigation
+   // continue to use the actual physical tick, distance, heading and current.
+   this.waterTime.value=this.calm?0:state.tick*this.W.step;
   this.vessel.position.set(state.x,.035*Math.sin(this.waterTime.value*2.4),-state.distance);
   this.vessel.rotation.set(0,-state.heading,0);
   const used=new Set(state.used);
