@@ -2,13 +2,15 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { planAtlasJourney } from './atlas-plan';
 import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress } from './profile';
 
 const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
 const places=Object.keys(PLACES) as PlaceId[];
 const colors={Road:'#B99359',River:'#69B4D8','Guided forest':'#79BD84',Caravan:'#E2AF77',Sky:'#A9A0E8',Mountain:'#BAC9D4',Descent:'#BA96CB',Boat:'#69B4D8'};
-function Atlas({world}:{world:WorldProgress}){
+function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolean}){
  const [width,setWidth]=useState(0),[selected,setSelected]=useState<PlaceId>(world.at);
+ const plan=planAtlasJourney(world,selected,riverSupported);
  const height=275,scale=Math.min(Math.max(0,width-32)/435,(height-26)/450);
  const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-27.5)*scale,y:height/2-(p.y-45)*scale};};
  return <>
@@ -30,6 +32,15 @@ function Atlas({world}:{world:WorldProgress}){
   </View>
   <Text style={styles.small}>Gold: current · mint: travelled · select a numbered location</Text>
   <Text style={styles.selected}>{places.indexOf(selected)+1}. {PLACES[selected].name}{world.visited.includes(selected)?' · VISITED':''}</Text>
+  {selected!==world.at?<View style={styles.plan}>
+   <Text style={styles.planTitle}>Route plan · {PLACES[selected].name}</Text>
+   {world.journey?<Text style={styles.small}>Finish or recover your active journey before planning the next one.</Text>:plan?<>
+    <Text style={styles.body}>{plan.days} estimated game days · {plan.km} km · {plan.legs.length} {plan.legs.length===1?'leg':'legs'}</Text>
+    {plan.legs.map((leg,i)=><Text key={i} style={styles.small}>{i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
+    <Text style={styles.small}>Planning only. Complete each board and check departure requirements at every stop.</Text>
+    {selected==='millmere'?<Text style={styles.small}>The Records House visit requires an earned outward river arrival, not just arrival by road.</Text>:null}
+   </>:<Text style={styles.small}>No supported itinerary yet. Registered connections do not grant access to unfinished routes.</Text>}
+  </View>:null}
   <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
@@ -43,7 +54,7 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,onClose,onD
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
     <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
-    <Atlas world={world}/>
+    <Atlas world={world} riverSupported={riverSupported}/>
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
     <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its measured Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
     {riverSupported?<Text style={styles.small}>WAY-03 is an outward river preview from Reedbank after an earned causeway arrival. Steer upstream and secure the Millmere berth; return by the existing roads. Reverse river timing is not authorized.</Text>:null}
@@ -78,6 +89,7 @@ const styles=StyleSheet.create({
  pin:{position:'absolute',width:22,height:22,borderRadius:11,borderWidth:1.5,alignItems:'center',justifyContent:'center'},
  pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},
  topClose:{width:40,height:40,borderRadius:20,alignItems:'center',justifyContent:'center',backgroundColor:'#254B3C'},legend:{flexDirection:'row',flexWrap:'wrap',gap:6},legendChip:{paddingVertical:7,paddingHorizontal:9,borderWidth:1,borderColor:'#416858',borderRadius:8},legendSelected:{borderColor:GOLD,backgroundColor:'#3A4933'},legendText:{color:CREAM,fontSize:11},
+ plan:{gap:5,borderWidth:1,borderColor:'#416858',borderRadius:10,padding:10,backgroundColor:'#112F26'},planTitle:{color:GOLD,fontSize:13,fontWeight:'800'},
  section:{fontSize:19,color:CREAM,fontWeight:'800',marginTop:6},
  route:{borderWidth:1,borderColor:'#617E61',borderRadius:12,padding:12,gap:6,backgroundColor:'#16382B'},
  routeTop:{flexDirection:'row',alignItems:'center',gap:8},routeName:{color:CREAM,fontSize:14,fontWeight:'700',flexShrink:1},
