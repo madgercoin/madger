@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,stepMillmere} from '../public/blackroot/millmere-layout.mjs';
-import {buildMillmereRecords} from '../public/blackroot/millmere-scene.mjs';
+import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper} from '../public/blackroot/millmere-scene.mjs';
 const bytes=fs.readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url)),source=JSON.parse(bytes);
 const layout=createMillmereLayout(source);
 test('measured source subset is byte pinned and retains all registered buildings, doors and plans',()=>{
@@ -82,4 +82,21 @@ test('3D geometry follows measured datum and exact closed openings with bounded 
   assert(draws<=12);assert(triangles<2000);
   const floor=new T.Box3().setFromObject(root.getObjectByName('millmere-floor'));assert(Math.abs(floor.max.y-MILLMERE_FLOOR)<1e-6);
  }finally{scene.traverse(o=>o.geometry?.dispose());Object.values(m).forEach(v=>v.dispose());}
+});
+
+test('camera cutaway hides only upper foreground walls and restores exact original matrices',()=>{
+ const wall={box:[-2,-5,.25,2],height:3.2,orientation:'V'},state={x:-3,n:-5};
+ assert.equal(millmereUpperOccludes(wall,{position:{x:1,y:4,z:5}},state),true);
+ assert.equal(millmereUpperOccludes(wall,{position:{x:-6,y:4,z:5}},state),false);
+ assert.equal(millmereUpperOccludes(wall,{position:{x:1,y:30,z:25}},state),false);
+ assert.equal(millmereUpperOccludes(wall,{position:{x:NaN,y:4,z:5}},state),false);
+ const root=new T.Group(),mat=new T.MeshStandardMaterial(),upper=createMillmereUpper(root,layout,mat);
+ try{
+  const initial=upper.mesh.instanceMatrix.array.slice(),count=layout.wallSegments.length;
+  const result=upper.update({position:{x:3,y:4,z:7}},{x:-4,n:-7});
+  assert(result.hidden>0&&result.hidden<count);assert.equal(upper.mesh.count,count-result.hidden);
+  assert.equal(upper.update({position:{x:NaN,y:4,z:7}},state).hidden,0);
+  assert.equal(upper.mesh.count,count);assert.deepEqual(upper.mesh.instanceMatrix.array,initial);
+  assert.equal(layout.groundAt(2,-5,1.2),null);
+ }finally{upper.mesh.dispose();upper.mesh.geometry.dispose();mat.dispose();}
 });

@@ -31,6 +31,25 @@ const server=http.createServer((req,res)=>{try{
   const screenshot=name=>page.screenshot({path:path.join(out,name+'.png')});
   await page.goto(base+'/expedition');await enter();report.initial=await diag();assert.deepEqual(report.initial.position,[0,-7,1.2]);assert.equal(report.initial.stage,0);await screenshot('01-public-entry');
   const cdp=await context.newCDPSession(page),joy=page.getByRole('group',{name:'360 degree movement joystick'});
+  if(process.argv.includes('--camera-only')){
+   report.scope='Actual offline Expo Millmere camera-only acceptance from earned WAY03 fixture; trusted touchscreen orbit and cutaway, no quest replay';
+   const before=await diag(),profileBefore=await read();
+   const drag=async(x1,y1,x2,y2)=>{
+    const point=(x,y)=>({x,y,id:1});
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point(x1,y1)]});
+    try{for(let i=1;i<=12;i++){const t=i/12;await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point(x1+(x2-x1)*t,y1+(y2-y1)*t)]});await page.waitForTimeout(25);}}
+    finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+   };
+   assert.equal(before.upperWallsHidden,0);assert.equal(before.upperWallsTotal,14);
+   await drag(325,425,101,373);report.inputs.push('Trusted orbit touch drag');
+   await page.waitForFunction(()=>{const d=window.madgerSettlementDiagnostics;return d?.upperWallsHidden>0&&d.upperWallsHidden<d.upperWallsTotal;},null,{timeout:5000});
+   await page.waitForTimeout(500);report.occluded=await diag();assert.deepEqual(report.occluded.position,before.position);await screenshot('02-camera-cutaway');
+   await drag(101,373,325,425);report.inputs.push('Trusted reverse orbit touch drag');
+   await page.waitForFunction(()=>window.madgerSettlementDiagnostics?.upperWallsHidden===0,null,{timeout:5000});
+   await page.waitForTimeout(500);report.restored=await diag();assert.deepEqual(report.restored.position,before.position);
+   assert.deepEqual((await read()).profile,profileBefore.profile);assert.deepEqual(report.errors,[]);
+   await screenshot('03-camera-restored');report.status='PASS';report.checks=['Actual cutaway hides a strict subset','Reverse orbit restores walls','No movement or saved progression mutation','No browser errors'];record();return;
+  }
   let commands=0;
   const go=async(x,n)=>{
    const box=await joy.boundingBox();assert(box&&box.x>=0&&box.y>=0&&box.x+box.width<=430&&box.y+box.height<=920);
