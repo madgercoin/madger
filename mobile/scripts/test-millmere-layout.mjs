@@ -176,3 +176,20 @@ test('actual continuous physics can follow the advisory waypoints out and back',
   assert.equal(layout.nearestStation(s)?.id,MILLMERE_STATIONS[stage].id);
  }
 });
+
+test('shared settlement locomotion settles exactly at a valid recoverable public pose',()=>{
+ for(const hz of [30,60,120]){
+  const s=layout.spawnAt();
+  for(let i=0;i<hz/2;i++)stepMillmere(s,{x:0,n:.25},1/hz,layout);
+  const before=[s.x,s.n];
+  for(let i=0;i<hz;i++)stepMillmere(s,{x:0,n:0},1/hz,layout);
+  assert(s.n>before[1]&&s.n-before[1]<1);
+  assert.deepEqual([s.vx,s.vn],[0,0]);
+  const saved=[s.x,s.n,s.h],distance=s.distance;
+  for(let i=0;i<hz;i++)stepMillmere(s,{x:0,n:0},1/hz,layout);
+  assert.deepEqual([s.x,s.n,s.h],saved);assert.equal(s.distance,distance);
+  const recovered=layout.spawnAt(saved);assert.deepEqual([recovered.x,recovered.n,recovered.h],saved);
+  stepMillmere(s,{x:0,n:.00001},1/hz,layout);assert(s.vn>0);
+  assert.equal(layout.groundAt(s.x,s.n,s.h),1.2);
+ }
+});

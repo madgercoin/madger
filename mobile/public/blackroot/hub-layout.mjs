@@ -847,6 +847,9 @@ export function stepHub(s,input,seconds){
   const dt=Math.min(1/120,left);left-=dt;s.clock+=dt;
   const alpha=1-Math.exp(-dt*(strength?7:13));
   s.vx+=(x/norm*speed-s.vx)*alpha;s.vn+=(n/norm*speed-s.vn)*alpha;
+  // Released input brakes to exact rest; keep even tiny deliberate analog input.
+  // The omitted exponential tail is less than 0.08 mm at this threshold.
+  if(strength===0&&Math.hypot(s.vx,s.vn)<.001){s.vx=0;s.vn=0;}
   const oldX=s.x,oldN=s.n,tx=s.x+s.vx*dt,tn=s.n+s.vn*dt;
   const full=groundAt(tx,tn,s.h);
   if(full!==null){s.x=tx;s.n=tn;s.h=full;}

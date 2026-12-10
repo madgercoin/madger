@@ -114,3 +114,19 @@ test('isolated hitches and lifecycle reset samples do not prematurely lower or p
  assert.equal(hubRenderPressure(samples,1000),null);
  assert.equal(hubRenderPressure(samples,16),null);
 });
+
+test('released movement reaches exact rest, remains save-stable, and preserves gentle analog motion',()=>{
+ for(const hz of [30,60,120]){
+  const s=spawnAt(SPAWN);
+  for(let i=0;i<hz/2;i++)stepHub(s,{x:1,n:.2},1/hz);
+  const before=pos(s);
+  for(let i=0;i<hz;i++)stepHub(s,{x:0,n:0},1/hz);
+  assert(Math.hypot(s.x-before[0],s.n-before[1])>0,'release must retain smooth braking');
+  assert.deepEqual([s.vx,s.vn],[0,0]);
+  const stopped=[...pos(s),s.distance,s.heading];
+  for(let i=0;i<hz;i++)stepHub(s,{x:0,n:0},1/hz);
+  assert.deepEqual([...pos(s),s.distance,s.heading],stopped);
+  stepHub(s,{x:.00001,n:0},1/hz);
+  assert(s.vx>0,'nonzero analog input must not be dead-zoned');
+ }
+});
