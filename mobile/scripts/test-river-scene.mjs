@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {RiverScene} from '../public/blackroot/river-scene.mjs';
+import {riverStickInput,riverHelmReadout} from '../public/blackroot/river-voyage.mjs';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-scene-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
 const out=join(dir,'river.cjs');writeFileSync(out,ts.transpileModule(readFileSync(new URL('../src/game/expedition/river.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
@@ -62,4 +63,22 @@ test('spawn water continues behind the boat without extending the physical cours
  const scene=new RiverScene(new T.Scene(),P,4),p=scene.spawnWater.geometry.attributes.position,main=scene.channel.geometry.attributes.position;
  assert.equal(p.getZ(0),18);assert.equal(p.getZ(p.count-2),main.getZ(0));assert.equal(p.getX(p.count-2),main.getX(0));assert.equal(p.getX(p.count-1),main.getX(1));
  assert.equal(P.freshRiver(4).distance,0);assert.equal(main.count,2*(W.length+1));scene.dispose();
+});
+
+test('proportional helm has independent bounded axes, a neutral dead zone and invalid-input recovery',()=>{
+ const rect={left:10,top:20,width:200,height:100};
+ assert.deepEqual(riverStickInput(110,70,rect),{steer:0,throttle:0});
+ assert.deepEqual(riverStickInput(115,72,rect),{steer:0,throttle:0});
+ assert.deepEqual(riverStickInput(300,-100,rect),{steer:1,throttle:1});
+ assert.deepEqual(riverStickInput(-100,300,rect),{steer:-1,throttle:-1});
+ const partial=riverStickInput(135,45,rect);
+ assert(partial.steer>0&&partial.steer<.25&&partial.throttle>.4&&partial.throttle<.5);
+ assert.deepEqual(riverStickInput(NaN,45,rect),{steer:0,throttle:0});
+ assert.deepEqual(riverStickInput(135,45,{...rect,width:0}),{steer:0,throttle:0});
+});
+test('helm readout follows exact current, centre and berth without changing simulation state',()=>{
+ const s=P.freshRiver(29);s.distance=160;s.x=P.riverChannel(160).centre+.25;s.vx=-.2;
+ const prior=JSON.stringify(s),h=riverHelmReadout(P,s);
+ assert(!h.approaching);assert(Math.abs(h.offset-.25)<1e-9);assert.equal(h.current,P.riverChannel(160).current);assert.equal(h.drift,-.2);assert.equal(JSON.stringify(s),prior);
+ s.distance=711;s.x=W.berthX-.2;const b=riverHelmReadout(P,s);assert(b.approaching);assert(Math.abs(b.offset+.2)<1e-9);assert.equal(b.remaining,0);
 });

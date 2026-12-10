@@ -5,8 +5,9 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),
 const ts=require('typescript'),{chromium}=require('playwright');
 const mobile=path.resolve(__dirname,'..'),dist=path.join(mobile,'.offline-game'),out=process.env.MADGER_RIVER_APP_EVIDENCE_DIR;
 assert(out,'Set a new MADGER_RIVER_APP_EVIDENCE_DIR');fs.mkdirSync(out,{recursive:false});
-const departure=process.env.MADGER_RIVER_APP_DEPARTURE==='1';
+const analog=process.env.MADGER_RIVER_APP_HELM==='1',departure=process.env.MADGER_RIVER_APP_DEPARTURE==='1'||analog;
 const report={status:'FAIL',scope:departure?'Verified offline Expo draft atlas departure from seeded earned Reedbank history, real input and lost voyage return; not complete docking or Android':'Verified offline Expo app, test-only seeded pending WAY03 voyage; actual input and cold recovery, not public map departure, docking, Android or sustained performance',checks:[],errors:[],inputs:[]};
+if(analog)report.scope='Verified offline Expo atlas departure from seeded earned Reedbank history; real mobile touch helm, pause, exit and exact reentry; not full docking or Android';
 const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'madger-river-app-'));
 const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
@@ -50,6 +51,30 @@ const server=http.createServer((req,res)=>{try{
    assert.equal(j.state.mode,'paused');assert.equal(initial.profile.checkpoint,null);
    assert.deepEqual(initial.profile.world,fixture.world);
    await page.screenshot({path:path.join(out,'02-departed.png')});
+   if(analog){
+    const helm=page.getByRole('group',{name:'Proportional river helm'}),b=await helm.boundingBox();
+    assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920);
+    const cdp=await context.newCDPSession(page),touch=(type,x,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x,y,id:1}]});
+    const input=()=>helm.evaluate(e=>({steer:Number(e.dataset.steer),throttle:Number(e.dataset.throttle)}));
+    await button('Resume voyage').click();
+    await touch('touchStart',b.x+b.width*.56,b.y+b.height*.17);report.inputs.push('trusted touchStart on proportional helm');
+    try{
+     const command=await input();assert(command.steer>0&&command.steer<.1);assert(command.throttle>.5&&command.throttle<.75);report.helmInput=command;
+     await waitTick(120);
+    }finally{await touch('touchEnd');}
+    assert.deepEqual(await input(),{steer:0,throttle:0});report.inputs.push('trusted touchEnd neutralizes both axes');
+    await button('Pause voyage').click();await button('Resume voyage').waitFor();
+    await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key)||'null')?.riverJourney?.state?.mode==='paused',P.EXPEDITION_KEY);
+    const paused=await read();report.paused=paused;const state=paused.profile.riverJourney.state;
+    assert(state.tick>120&&state.distance>1&&state.x>0&&state.hull===3);assert.equal(paused.profile.world.at,'reedbank');
+    await page.screenshot({path:path.join(out,'03-helm-paused.png')});
+    await button('Save and exit').click();await page.waitForURL('**/legacy',{timeout:15000});
+    const exited=await read();assert.deepEqual(exited.profile,paused.profile);report.exited=exited;
+    await page.goto(base+'/expedition');await button('Resume voyage').waitFor({timeout:25000});
+    const reentry=await read();assert.deepEqual(reentry.profile,exited.profile);assert(reentry.canvas);assert.deepEqual(await input(),{steer:0,throttle:0});report.reentry=reentry;
+    await page.screenshot({path:path.join(out,'04-helm-reentry.png')});
+    assert.deepEqual(report.errors,[]);report.checks=['Actual atlas departure from earned Reedbank fixture','Trusted touch fractional helm power and rudder drive saved physical motion','Release neutralizes both axes','Actual offline application saves, exits and resumes the exact checkpoint'];report.status='PASS';return;
+   }
    await button('Resume voyage').click();await page.keyboard.down('ArrowUp');await page.keyboard.down('ArrowRight');
    report.inputs.push('held ArrowUp and ArrowRight to test bank-contact loss');
    try{await button('Return to Reedbank').waitFor({timeout:30000});}

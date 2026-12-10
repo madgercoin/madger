@@ -4,7 +4,10 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),
 const ts=require('typescript'),{chromium}=require('playwright');
 const publicRoot=path.resolve(__dirname,'../public'),src=path.resolve(__dirname,'../src/game/expedition');
 const out=process.env.MADGER_RIVER_EVIDENCE_DIR;assert(out,'Set a new MADGER_RIVER_EVIDENCE_DIR');fs.mkdirSync(out,{recursive:false});
+const analog=process.env.MADGER_RIVER_HELM_TEST==='1',journey=process.env.MADGER_RIVER_HELM_TEST==='journey';
 const report={status:'FAIL',scope:'WAY03 staged source-only 3D surface; no exported app, profile binding, docking or Android acceptance',attempts:1,checks:[],inputs:[],errors:[],source:{}};
+if(journey)report.scope='Source-level full staged WAY03 journey driven by trusted touch controls and read-only feedback; no exported app, world settlement or Android acceptance';
+if(analog)report.scope='Source-level 3D surface: trusted mobile touch proportional helm, actual motion and release, pause/reload; not full docking, Expo or Android acceptance';
 const sources=['river.ts','river-session.ts'].map(f=>[f,fs.readFileSync(path.join(src,f),'utf8')]);
 const transpiled=new Map(sources.map(([f,s])=>['/'+f.replace('.ts',''),ts.transpileModule(s,{compilerOptions:{module:ts.ModuleKind.ES2022,target:ts.ScriptTarget.ES2022}}).outputText]));
 for(const [f,s] of sources)report.source[f]=crypto.createHash('sha256').update(s).digest('hex');
@@ -38,6 +41,67 @@ const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(re
   for(const label of ['RUDDER LEFT','RUDDER RIGHT','THROTTLE','BRAKE','Begin voyage']){const b=await page.getByRole('button',{name:label,exact:true}).boundingBox();assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920,label+' outside viewport');}
   await page.screenshot({path:path.join(out,'01-before.png')});
   await page.getByRole('button',{name:'Begin voyage',exact:true}).click();
+  if(journey){
+   const helm=page.getByRole('group',{name:'Proportional river helm'}),b=await helm.boundingBox();assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920);
+   const cdp=await context.newCDPSession(page);
+   const raw=v=>v===0?0:Math.sign(v)*(.08+.92*Math.min(1,Math.abs(v)));
+   // Feedback is strictly read-only. Every movement goes through the actual
+   // trusted touch pointer path, never session.advance or direct state writes.
+   const feedback=()=>page.evaluate(async()=>{const p=await import('/river'),r=window.riverRead();return {...r,channel:p.riverChannel(r.state.distance),bounds:p.WAY03_RIVER};});
+   const touch=(type,steer=0,throttle=0)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'?[]:[{x:b.x+Math.max(1,Math.min(b.width-1,b.width*(.5+.5*raw(steer)))),y:b.y+Math.max(1,Math.min(b.height-1,b.height*(.5-.5*raw(throttle)))),id:1}]});
+   const start=Date.now();let commands=0,lastSample=0;report.samples=[];
+   await touch('touchStart',0,.8);report.inputs.push('trusted touchStart inside helm, upstream power');
+   try{
+    await page.waitForFunction(()=>window.riverRead().state.speed>.5,null,{timeout:4000});
+    while(Date.now()-start<180000){
+     const r=await feedback(),s=r.state,c=r.channel,W=r.bounds;
+     if(Date.now()-start-lastSample>=10000){lastSample=Date.now()-start;report.samples.push({elapsedMs:lastSample,state:s,draw:r.draw,commands});record();}
+     if(s.mode!=='running'){report.terminal=r;break;}
+     const target=s.distance>670?W.berthX:c.centre;
+     const stable=s.distance>=W.berthStart&&Math.abs(s.x-W.berthX)<.35&&Math.abs(s.vx)<.2;
+     const steer=stable?0:Math.max(-1,Math.min(1,(target-s.x)*.7-s.vx*.35-c.crossCurrent*.22));
+     const throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+     await touch('touchMove',steer,throttle);commands++;
+     await page.waitForTimeout(60);
+    }
+   }finally{await touch('touchEnd');}
+   report.commands=commands;report.elapsedMs=Date.now()-start;report.inputs.push('trusted touchMove feedback commands: '+commands,'trusted touchEnd');record();
+   const terminal=await read();report.terminal=terminal;assert.equal(terminal.state.mode,'docked');assert.equal(terminal.state.berthTicks,240);assert(terminal.state.hull>0);assert(terminal.state.distance>=710&&terminal.state.distance<=718);assert.deepEqual(terminal.saved,terminal.state);assert(commands>100);
+   await page.screenshot({path:path.join(out,'02-docked.png')});
+   assert.deepEqual(report.errors,[]);report.checks=['Entire staged channel driven by trusted proportional touch input and read-only feedback','Physical hull survives and exact two-second berth dwell earns terminal docking','Terminal checkpoint matches actual state'];report.status='PASS';return;
+  }
+  if(analog){
+   const helm=page.getByRole('group',{name:'Proportional river helm'}),b=await helm.boundingBox();
+   assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920);
+   const cdp=await context.newCDPSession(page);
+   const touch=(type,x,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x,y,id:1}]});
+   const input=()=>helm.evaluate(e=>({steer:Number(e.dataset.steer),throttle:Number(e.dataset.throttle)}));
+   await touch('touchStart',b.x+b.width*.5,b.y+b.height*.23);report.inputs.push('trusted touchStart, fractional power');
+   try{
+    await page.waitForFunction(()=>window.riverRead().state.speed>2,null,{timeout:10000});
+    const power=await read();report.power=power;const first=await input();report.firstInput=first;
+    assert.equal(first.steer,0);assert(first.throttle>.4&&first.throttle<.6);assert(power.state.speed<6.3);assert(power.state.distance>0);
+    await touch('touchMove',b.x+b.width*.61,b.y+b.height*.23);report.inputs.push('trusted touchMove, fractional starboard rudder');
+    await page.waitForFunction(()=>window.riverRead().state.heading>.035,null,{timeout:5000});
+    const turn=await read();report.turn=turn;const second=await input();report.secondInput=second;
+    assert(second.steer>.1&&second.steer<.25);assert(turn.state.heading<.13);
+    await page.screenshot({path:path.join(out,'02-proportional-turn.png')});
+    await touch('touchMove',b.x+b.width*.5,b.y+b.height*.9);report.inputs.push('trusted touchMove, proportional brake');
+    await page.waitForFunction(v=>window.riverRead().state.speed<v-.65,turn.state.speed,{timeout:5000});
+    report.brake=await read();const third=await input();report.thirdInput=third;assert(third.throttle<-.7&&third.throttle>-1);
+   }finally{await touch('touchEnd');}
+   assert.deepEqual(await input(),{steer:0,throttle:0});report.inputs.push('trusted touchEnd, spring return');
+   // A cancelled touch must neutralize both axes as well.
+   await touch('touchStart',b.x+b.width*.39,b.y+b.height*.25);assert((await input()).steer<0);
+   await touch('touchCancel');assert.deepEqual(await input(),{steer:0,throttle:0});report.inputs.push('trusted touchCancel, spring return');
+   await page.getByRole('button',{name:'Pause voyage',exact:true}).click();
+   const paused=await read();assert.equal(paused.state.mode,'paused');assert.deepEqual(paused.saved,paused.state);report.paused=paused;
+   await page.reload();await page.waitForFunction(()=>window.riverRead?.().draw.rendered>0,null,{timeout:15000});
+   const recovered=await read();assert.deepEqual(recovered.state,paused.state);assert(recovered.documentAt>paused.documentAt);report.recovered=recovered;
+   assert.deepEqual(await input(),{steer:0,throttle:0});
+   await page.screenshot({path:path.join(out,'03-recovered.png')});
+   assert.deepEqual(report.errors,[]);report.checks=['Trusted mobile touch proportional power and rudder drive actual continuous physics','Trusted touch brake, release and cancellation return both axes to neutral','Exact pause checkpoint survives reload with neutral helm'];report.status='PASS';return;
+  }
   const throttle=await page.getByRole('button',{name:'THROTTLE',exact:true}).boundingBox();await page.mouse.move(throttle.x+throttle.width/2,throttle.y+throttle.height/2);await page.mouse.down();
   try{
    report.inputs.push({type:'pointerdown',label:'THROTTLE'});
