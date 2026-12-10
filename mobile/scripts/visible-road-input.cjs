@@ -1,6 +1,6 @@
 'use strict';
 /** Player-visible road decisions. No engine imports, course rows, seeds or state writes. */
-const assert=require('node:assert/strict');
+const assert=require('node:assert/strict'),{performance}=require('node:perf_hooks');
 
 const KEYS=Object.freeze({LEFT:'ArrowLeft',RIGHT:'ArrowRight',JUMP:'ArrowUp',BURROW:'ArrowDown'});
 const WARNINGS=Object.freeze({
@@ -9,13 +9,23 @@ const WARNINGS=Object.freeze({
 });
 const finite=value=>typeof value==='number'&&Number.isFinite(value);
 
-async function observeWithDeadline(operation,timeoutMs=2000){
+async function observeWithDeadline(operation,timeoutMs=2000,reportTiming){
  assert(typeof operation==='function'&&finite(timeoutMs)&&timeoutMs>0&&timeoutMs<=2000,'Invalid observer deadline');
- let timer;
+ const traced=typeof reportTiming==='function',started=traced?performance.now():null;
+ let timer,deadlineError,timerScheduledAt=null,timerAt=null,outcome='returned';
  try{return await Promise.race([
   Promise.resolve().then(operation),
-  new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Journey observation did not return within '+timeoutMs+' ms')),timeoutMs);}),
- ]);}finally{clearTimeout(timer);}
+  new Promise((_,reject)=>{if(traced)timerScheduledAt=performance.now();timer=setTimeout(()=>{
+   if(traced)timerAt=performance.now();
+   deadlineError=Error('Journey observation did not return within '+timeoutMs+' ms');reject(deadlineError);
+  },timeoutMs);}),
+ ]);}catch(error){outcome=deadlineError!==undefined&&error===deadlineError?'timed_out':'rejected';throw error;}
+ finally{
+  clearTimeout(timer);
+  // Reporting is optional and cannot change the result, thrown object or bound.
+  if(traced){try{reportTiming({outcome,timeoutMs,hostStartedAtMs:started,hostElapsedMs:performance.now()-started,
+   timerScheduledAtMs:timerScheduledAt,timerElapsedMs:timerAt===null?null:timerAt-timerScheduledAt,timerLateByMs:timerAt===null?null:Math.max(0,timerAt-timerScheduledAt-timeoutMs)});}catch{}}
+ }
 }
 
 function parseHud(label,scoreLabel){

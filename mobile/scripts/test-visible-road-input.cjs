@@ -226,3 +226,88 @@ for(const [label,extra] of [
  ['wrong route',{world:{at:'latchford',visited:['burrow','latchford'],completed:['WAY-05'],gameDays:2}}],
  ['wrong planning days',{world:{at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:3}}],['duplicate saved result',{resultCopies:2}],
 ])test('arrival gate fails for '+label,()=>assert.throws(()=>validateArrival(arrival(extra),'one-observed-run')));
+
+// Observer telemetry contracts use mocked transport only, never a browser attempt.
+const {EventEmitter}=require('node:events');
+const {createObserverTelemetry}=require('./journey-observer-telemetry.cjs');
+function deadlineTimingHarness(){
+ const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+ let now=1000,next=0;const timers=new Map();
+ const context={module:{exports:{}},require:id=>id==='node:perf_hooks'?{performance:{now:()=>now}}:require(id),
+  setTimeout:(callback,delay)=>{const id=++next;timers.set(id,{callback,delay});return id;},clearTimeout:id=>timers.delete(id)};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'visible-road-input.cjs'),'utf8'),context);
+ return {observe:context.module.exports.observeWithDeadline,timers,setNow:value=>{now=value;},fire:()=>{const pending=[...timers.values()];for(const timer of pending)timer.callback();}};
+}
+
+test('observer timing records the unchanged two-second timer and its actual host lateness',async()=>{
+ const h=deadlineTimingHarness(),rows=[];let calls=0,resolve,settled=false;
+ const pending=h.observe(()=>{calls++;return new Promise(done=>{resolve=done;});},2000,row=>rows.push(row));
+ const rejected=assert.rejects(pending,/^Error: Journey observation did not return within 2000 ms$/).then(()=>{settled=true;});
+ await Promise.resolve();assert.equal(calls,1);assert.equal([...h.timers.values()][0].delay,2000);
+ h.setNow(2999);await Promise.resolve();assert.equal(settled,false);
+ h.setNow(3025);h.fire();await rejected;
+ assert.equal(rows.length,1);assert.equal(rows[0].outcome,'timed_out');
+ assert.equal(rows[0].hostStartedAtMs,1000);assert.equal(rows[0].hostElapsedMs,2025);
+ assert.equal(rows[0].timerElapsedMs,2025);assert.equal(rows[0].timerLateByMs,25);assert.equal(h.timers.size,0);
+ resolve('late browser result');await Promise.resolve();await Promise.resolve();
+ assert.equal(rows.length,1);assert.equal(rows[0].outcome,'timed_out');assert.equal(calls,1);
+});
+
+test('observer timing preserves return values and rejection identity even if its sink throws',async()=>{
+ const h=deadlineTimingHarness(),original=Error('execution context destroyed'),rows=[];
+ const value={actual:'read result'};
+ assert.equal(await h.observe(()=>{h.setNow(1015);return value;},2000,row=>rows.push(row)),value);
+ assert.equal(rows[0].outcome,'returned');assert.equal(rows[0].hostElapsedMs,15);assert.equal(rows[0].timerElapsedMs,null);assert.equal(rows[0].timerLateByMs,null);
+ await assert.rejects(h.observe(()=>{throw original;},2000,()=>{throw Error('diagnostic sink failed');}),error=>error===original);
+ assert.equal(await h.observe(()=>42,2000,()=>{throw Error('diagnostic sink failed');}),42);assert.equal(h.timers.size,0);
+ await h.observe(()=>Promise.reject(undefined),2000,row=>rows.push(row)).then(()=>assert.fail('Expected the original rejection'),value=>assert.equal(value,undefined));
+ assert.equal(rows.at(-1).outcome,'rejected');assert.equal(rows.at(-1).timerElapsedMs,null);
+});
+
+test('adding observer timing cannot enlarge or bypass the original deadline validation',async()=>{
+ const h=deadlineTimingHarness();let calls=0,receipts=0;
+ for(const deadline of [0,-1,NaN,Infinity,2001])await assert.rejects(h.observe(()=>{calls++;},deadline,()=>{receipts++;}),/Invalid observer deadline/);
+ assert.equal(calls,0);assert.equal(receipts,0);assert.equal(h.timers.size,0);
+});
+
+function telemetryPage(){
+ const page=new EventEmitter(),main={};page.mainFrame=()=>main;return {page,main};
+}
+test('observer diagnostics retain bounded labels and lifecycle events without browser requests',async()=>{
+ const {page,main}=telemetryPage(),result={},telemetry=createObserverTelemetry(page,result),trace=result.observerTelemetry;
+ let calls=0;
+ await telemetry.observe('way02.journey-observer.install',()=>{calls++;page.emit('framenavigated',{});page.emit('framenavigated',main);page.emit('domcontentloaded');return 7;});
+ assert.equal(calls,1);assert.equal(trace.operations[0].label,'way02.journey-observer.install');assert.equal(trace.operations[0].outcome,'returned');
+ assert.deepEqual(trace.lifecycle.map(row=>row.event),['main-frame-navigated','domcontentloaded']);
+ assert(trace.lifecycle.every(row=>row.activeOperationId===1));
+ for(let i=0;i<140;i++)await telemetry.observe('way02.journey-observer.read',()=>i);
+ for(let i=0;i<40;i++)page.emit('load');
+ assert.equal(trace.operationCount,141);assert.equal(trace.operations.length,128);assert.equal(trace.operationsDiscarded,13);
+ assert.equal(trace.lifecycleCount,42);assert.equal(trace.lifecycle.length,32);assert.equal(trace.lifecycleDiscarded,10);
+ const count=trace.lifecycleCount;telemetry.dispose();telemetry.dispose();page.emit('crash');
+ assert.equal(trace.lifecycleCount,count);assert.equal(page.eventNames().length,0);
+});
+
+test('observer diagnostic listener failures cannot mask an authoritative transport failure',async()=>{
+ const original=Error('Browser process closed'),page={on(){throw Error('listener unavailable');}},result={};
+ const telemetry=createObserverTelemetry(page,result);
+ await assert.rejects(telemetry.observe('way02.journey-observer.read',()=>{throw original;}),error=>error===original);
+ assert.equal(result.observerTelemetry.operations[0].outcome,'rejected');
+ assert.match(result.observerTelemetry.operations[0].error,/Browser process closed/);assert.equal(result.observerTelemetry.diagnosticErrors.length,5);
+ telemetry.dispose();
+});
+
+test('WAY02 records a failed pre-departure observer install without a travel input or retry',async()=>{
+ const W=require('./way02-journey-browser.cjs'),{page}=telemetryPage(),original=Error('mock installer transport failure');
+ const prior='earned-way01',saved={checkpoint:null,journey:null,world:{at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2},
+  local:{stage:4,visitedRooms:['Passage','Shelter west','Shelter east','Dry store','Guide/wash']},
+  priorResult:{id:prior,won:true,distance:1080},priorCopies:1,coins:10,gems:0,runs:1,completedIds:[prior]};
+ const clicks=[],screenshots=[],report={latchford:{status:'PASS'},source:{fixture:true}};let installs=0;
+ page.evaluate=async()=>saved;page.getByText=()=>({waitFor:async()=>{}});
+ page.evaluateHandle=async()=>{installs++;page.emit('framenavigated',page.mainFrame());throw original;};
+ await assert.rejects(W.verifyWay02Journey({page,report,record(){},click:async label=>{clicks.push(label);},shot:async name=>{screenshots.push(name);},runId:prior,assertHealthy(){}}),error=>error===original);
+ assert.deepEqual(clicks,['Explore the world map']);assert.deepEqual(screenshots,['16-way02-earned-latchford-departure']);assert.equal(installs,1);
+ assert.equal(report.way02.status,'FAIL');assert.equal(Object.hasOwn(report.way02,'departureInput'),false);assert.equal(report.way02.lastObservation,null);
+ const operation=report.way02.observerTelemetry.operations[0];assert.equal(operation.label,'way02.journey-observer.install');assert.equal(operation.timeoutMs,2000);assert.equal(operation.outcome,'rejected');
+ assert.equal(report.way02.observerTelemetry.lifecycle[0].activeOperationId,operation.id);assert.equal(page.eventNames().length,0);
+});

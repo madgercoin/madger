@@ -5,6 +5,7 @@
  */
 const assert=require('node:assert/strict'),{performance}=require('node:perf_hooks');
 const {KEYS,parseHud,parseRoadCue,validateObservation,createRoadPlanner,confirmedInputDeliverySeconds,installJourneyObserver,observeWithDeadline}=require('./visible-road-input.cjs');
+const {createObserverTelemetry}=require('./journey-observer-telemetry.cjs');
 const BOARD=Object.freeze({id:'way02-raised-causeway',revision:1});
 function way02DepartureReady(){
  const draw=window.madgerRenderedExpedition;
@@ -233,13 +234,14 @@ async function resumeWay02Journey({page,sample,paused,entry,record,clock=perform
 async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunId,assertHealthy}){
  assert.equal(report.latchford?.status,'PASS','WAY-02 cannot bypass the original physical Latchford acceptance');
  const result=report.way02={status:'FAIL',scope:'Optional single real-input outward WAY-02 after actual WAY-01 and five-room Latchford completion; no physical-device claim',attempts:1,source:report.source,startedAt:new Date().toISOString(),checks:[],inputs:[],observations:[],screenshots:[],performanceSessions:[]};record();
+ const telemetry=createObserverTelemetry(page,result);
  let observer=null,metrics=null,runId=null,last=null;
  const save=()=>observeWithDeadline(()=>page.evaluate(readWay02SavedProof,{priorRunId,runId}));
- const sample=async()=>{const began=performance.now(),raw=await observeWithDeadline(()=>observer.evaluate(readWay02Page)),receivedAt=performance.now();last={...raw,receivedAt,roundTripMs:receivedAt-began,hud:raw.hudLabel?parseHud(raw.hudLabel,raw.scoreLabel):null};assert(!last.error,'Visible save/render recovery error');assertHealthy();return last;};
- const install=async()=>{observer=await observeWithDeadline(()=>installJourneyObserver(page));if(runId)metrics=await observeWithDeadline(()=>page.evaluateHandle(installWay02PerformanceObserver,runId));};
+ const sample=async()=>{const began=performance.now(),raw=await telemetry.observe('way02.journey-observer.read',()=>observer.evaluate(readWay02Page)),receivedAt=performance.now();last={...raw,receivedAt,roundTripMs:receivedAt-began,hud:raw.hudLabel?parseHud(raw.hudLabel,raw.scoreLabel):null};assert(!last.error,'Visible save/render recovery error');assertHealthy();return last;};
+ const install=async()=>{observer=await telemetry.observe('way02.journey-observer.install',()=>installJourneyObserver(page));if(runId)metrics=await telemetry.observe('way02.performance-observer.install',()=>page.evaluateHandle(installWay02PerformanceObserver,runId));};
  const remove=async()=>{
-  if(metrics){const old=metrics;metrics=null;await observeWithDeadline(async()=>{result.performanceSessions.push(await old.evaluate(o=>{const value=o.read();o.dispose();return value;}));await old.dispose();});record();}
-  if(observer){const old=observer;observer=null;await observeWithDeadline(async()=>{await old.evaluate(o=>o.dispose());await old.dispose();});}
+  if(metrics){const old=metrics;metrics=null;await telemetry.observe('way02.performance-observer.read-dispose',async()=>{result.performanceSessions.push(await old.evaluate(o=>{const value=o.read();o.dispose();return value;}));await old.dispose();});record();}
+  if(observer){const old=observer;observer=null;await telemetry.observe('way02.journey-observer.dispose',async()=>{await old.evaluate(o=>o.dispose());await old.dispose();});}
  };
  const latencies=[];
  const input=async(control,before,warning=null)=>{
@@ -263,7 +265,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
   await page.getByText('MADGER / WAY-02 HIGH ROUTE',{exact:true}).waitFor({timeout:30000});
   await page.waitForFunction(way02DepartureReady,null,{timeout:30000});
   const first=await sample();runId=first.draw?.runId;assert(typeof runId==='string'&&runId&&runId!==priorRunId&&!baseline.completedIds.includes(runId),'Departure did not start a genuinely fresh run');validateWay02Observation(first,runId);
-  result.runId=runId;result.departure=brief(first);metrics=await observeWithDeadline(()=>page.evaluateHandle(installWay02PerformanceObserver,runId));
+  result.runId=runId;result.departure=brief(first);metrics=await telemetry.observe('way02.performance-observer.install',()=>page.evaluateHandle(installWay02PerformanceObserver,runId));
   const viewport=page.viewportSize();assert.deepEqual(viewport,{width:430,height:920});
   for(const label of ['LEFT','JUMP','BURROW','RIGHT','Pause expedition']){const b=await page.getByRole('button',{name:label,exact:true}).boundingBox();assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=viewport.width+1&&b.y+b.height<=viewport.height+1,'Clipped WAY-02 control: '+label);}
   await capture('17-way02-live-departure',await sample());await input('LEFT',await sample());result.checks.push('One real atlas input starts a fresh, saved, actual rendered outward WAY-02 with visible narrow-viewport controls');record();
@@ -307,6 +309,6 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
   result.checks.push('Actual same-run victory persists Reedbank, five days, two routes, three visited places and one exact earned reward transaction across atlas and cold reload');
   assertHealthy();result.status='PASS';result.completedAt=new Date().toISOString();record();return result;
  }catch(error){result.failure=String(error.stack||error);result.lastObservation=last?brief(last):null;record();throw error;}
- finally{if(observer||metrics){try{await remove();}catch(error){result.cleanupError=String(error);if(result.status==='PASS'){result.status='FAIL';record();throw error;}record();}}}
+ finally{try{if(observer||metrics){try{await remove();}catch(error){result.cleanupError=String(error);if(result.status==='PASS'){result.status='FAIL';record();throw error;}record();}}}finally{telemetry.dispose();}}
 }
 module.exports={BOARD,way02DepartureReady,validateProgress,validateBaseline,validateBinding,validateWay02Observation,validatePausedSave,validateColdRestore,validateWay02Arrival,validatePerformanceSessions,readWay02Page,readWay02SavedProof,installWay02PerformanceObserver,installWay02ResumeReceipt,validateWay02ResumeReceipt,resumeWay02Journey,verifyWay02Journey};

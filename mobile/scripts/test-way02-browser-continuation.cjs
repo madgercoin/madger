@@ -128,12 +128,13 @@ test('actual metrics cleanup bounds a non-returning handle disposal and retains 
  const source=fs.readFileSync(path.join(__dirname,'way02-journey-browser.cjs'),'utf8'),parsed=ts.createSourceFile('helper.cjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
  const fn=parsed.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='verifyWay02Journey');
  const declaration=fn.body.statements.filter(ts.isVariableStatement).flatMap(n=>[...n.declarationList.declarations]).find(d=>d.name.getText(parsed)==='remove');assert(declaration);
- let reads=0,disposals=0;const stats={observedSamples:123};
- const env={exports:{},metrics:{async evaluate(){reads++;return stats;},dispose(){disposals++;return new Promise(()=>{});}},observer:null,result:{performanceSessions:[]},record(){},observeWithDeadline:operation=>observeWithDeadline(operation,20)};
+ let reads=0,disposals=0;const stats={observedSamples:123},labels=[];
+ const env={exports:{},metrics:{async evaluate(){reads++;return stats;},dispose(){disposals++;return new Promise(()=>{});}},observer:null,result:{performanceSessions:[]},record(){},telemetry:{observe(label,operation){labels.push(label);return observeWithDeadline(operation,20);}}};
  vm.runInNewContext('exports.remove='+declaration.initializer.getText(parsed),env);
  const outcome=await Promise.race([env.exports.remove().then(()=>({done:true}),error=>({error})),new Promise(resolve=>setTimeout(()=>resolve({stranded:true}),100))]);
  assert.equal(outcome.stranded,undefined,'A handle disposal stranded outer failure/browser cleanup');assert.match(String(outcome.error),/did not return within 20 ms/);
  assert.equal(reads,1);assert.equal(disposals,1);assert.equal(env.metrics,null);assert.deepEqual(env.result.performanceSessions,[stats]);
+ assert.deepEqual(labels,['way02.performance-observer.read-dispose']);
 });
 test('the opt-in driver retains original scopes and proof order before it can report WAY-02 success',()=>{
  const source=fs.readFileSync(path.join(__dirname,'world-journey-browser-smoke.cjs'),'utf8');
