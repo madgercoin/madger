@@ -207,3 +207,41 @@ test('exact paused tick328 ACK cold-loads from native generation despite stale l
  assert.equal(native.get(legacy),original);assert.equal(local.get(legacy),original);assert.equal(receipts.at(-1).river.tick,328);
  assert.notEqual(receipts.at(-1).sessionId,receipts.at(-2).sessionId);assert.equal(pending.length,0);assert.equal(typeof receive,'function');
 });
+
+for(const outcome of ['lost','docked'])test('explicit screen Retry recovers exact '+outcome+' terminal write once',async()=>{
+ let text=JSON.stringify(fresh()),failTerminal=true,terminalWrites=0;
+ const storage={getItem:async()=>text,setItem:async(k,v)=>{
+  const p=JSON.parse(v);
+  if(!p.riverJourney){terminalWrites++;if(failTerminal)throw Error('disk');}
+  text=v;
+ }};
+ let store=P.createExpeditionStore(storage);await store.init();
+ const seed=outcome==='lost'?2:29,runId='screen-retry-'+outcome;
+ assert(store.departRiver(runId,seed));await store.flush();
+ const session=new RiverSession(seed,store.getSnapshot().profile.riverJourney.state),boundary=B.createRiverBoundary(store,runId);
+ session.resume();let now=0;session.advance(now,{steer:0,throttle:0});
+ for(let i=1;i<=22000&&session.mode==='running';i++){
+  const state=session.snapshot(),c=R.riverChannel(state.distance),target=state.distance>670?R.WAY03_RIVER.berthX:c.centre;
+  const steer=Math.max(-1,Math.min(1,(target-state.x)*.7-state.vx*.35-c.crossCurrent*.22));
+  const throttle=state.distance<680?1:state.distance<707?.35:state.distance<712?.18:-1;
+  const stable=state.distance>=R.WAY03_RIVER.berthStart&&Math.abs(state.x-R.WAY03_RIVER.berthX)<.35&&Math.abs(state.vx)<.2;
+  now+=1000/120;session.advance(now,outcome==='lost'?{steer:1,throttle:1}:{steer:stable?0:steer,throttle});
+ }
+ assert.equal(session.mode,outcome);const state=session.snapshot();
+ assert.equal(await boundary(state,true),false);assert(store.getSnapshot().error);
+ assert.deepEqual(JSON.parse(text).riverJourney.state,state);assert.equal(terminalWrites,1);
+ assert.equal(await boundary(state,true),false);
+ assert.equal(await B.createRiverBoundary(store,runId)(state,true,true),false);
+ assert.equal(await boundary({...state,tick:state.tick+1},true,true),false);
+ assert.equal(await boundary(state,false,true),false);assert.equal(terminalWrites,1);
+ assert.equal(await boundary(state,true,true),false);assert.equal(terminalWrites,2);
+ failTerminal=false;assert.equal(await boundary(state,true,true),true);assert.equal(terminalWrites,3);
+ assert.equal(await boundary(state,true,true),true);assert.equal(await boundary(state,true),true);assert.equal(terminalWrites,3);
+ const persisted=JSON.parse(text);assert.equal(persisted.riverJourney,undefined);
+ assert.equal(persisted.world.at,outcome==='docked'?'millmere':'reedbank');
+ assert.equal(persisted.world.gameDays,outcome==='docked'?7:5);
+ assert.equal(persisted.completedIds.filter(id=>id===runId).length,1);
+ store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ assert.deepEqual(store.getSnapshot().profile,persisted);
+ assert.equal(await B.createRiverBoundary(store,runId)(state,true,true),false);
+});

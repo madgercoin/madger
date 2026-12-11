@@ -85,9 +85,15 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
   if(locked.current)return;
   locked.current=true;setBusy(true);
   try{
-   const written=await store.saveRiverCheckpoint(journey.runId,session.snapshot());await store.flush();
+   const state=session.snapshot();
+   // The terminal transaction may already have removed the journey in memory
+   // even though its durable write failed. Only its owning boundary can retry.
+   const retryTerminal=(state.mode==='docked'||state.mode==='lost')&&!store.getSnapshot().profile.riverJourney;
+   const written=retryTerminal?await persistBoundary(state,true,true):await store.saveRiverCheckpoint(journey.runId,state);
+   await store.flush();
    if(live.current&&written&&!store.getSnapshot().error){checkpointRejected.current=false;setBoundaryError('');}
-  }
+   else if(live.current)setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
+  }catch{if(live.current)setBoundaryError('Voyage save interrupted. Retry before leaving.');}
   finally{locked.current=false;if(live.current)setBusy(false);}
  };
  return <View style={styles.root}>
