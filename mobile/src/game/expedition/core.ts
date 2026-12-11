@@ -316,6 +316,18 @@ export function bonusDeckAt(s:Pick<Expedition,'route'|'distance'|'x'>, course:Co
  return course.find(i=>i.kind==='bonus-ledge'&&i.route===s.route
   &&s.distance>=i.d+1.05&&s.distance<=i.d+13.7&&Math.abs(s.x-i.lane*LANE_WIDTH)<.90);
 }
+// Resolve the longitudinal sweep before evaluating moving lateral/vertical poses.
+// Both endpoints use the exact same centre as the rendered hazard.
+function collisionWindow(item: CourseItem, distance: number, oldDistance: number) {
+  const halfLength=item.kind==='gap'?1.55:item.kind==='chamber-door'?1.35:item.kind==='mud'?1.25:.62;
+  const ahead=hazardWorldDistance(item,distance)-distance;
+  const previousAhead=hazardWorldDistance(item,oldDistance)-oldDistance;
+  if(previousAhead>=-halfLength){
+    if(ahead < -halfLength)return 'passed';
+    if(ahead<=halfLength)return 'within';
+  }
+  return null;
+}
 /** Mutates only this run. fixedStep is called at 120 Hz; rendering is independent. */
 export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent[]) {
   if(s.mode!=='countdown' && s.mode!=='running') return;
@@ -385,14 +397,13 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
     if(item.d > s.distance+5)break;
     if(item.kind==='bonus-ledge')continue;
     if(item.d < oldDistance-4 || used.has(item.id) || item.route!==s.route)continue;
-    const pose=hazardPose(item,s.time,s.distance), halfLength=item.kind==='gap'?1.55:item.kind==='chamber-door'?1.35:item.kind==='mud'?1.25:.62;
-    const previousPose=hazardPose(item,s.time-STEP,oldDistance);
-    if(pose.ahead < -halfLength && previousPose.ahead >= -halfLength) {
+    const contact=collisionWindow(item,s.distance,oldDistance);
+    if(!contact)continue;
+    const pose=hazardPose(item,s.time,s.distance);
+    if(contact==='passed') {
       if(HAZARDS.has(item.kind) && item.kind!=='mud' && Math.abs(pose.x-s.x)>1.05 && Math.abs(pose.x-s.x)<1.65){s.score+=75;s.nearMisses++;event(s,events,'near','CLOSE CALL +75',75);}
       used.add(item.id);continue;
     }
-    const withinLongitudinal=pose.ahead<=halfLength && previousPose.ahead>=-halfLength;
-    if(!withinLongitudinal)continue;
     const dx=Math.abs(pose.x-s.x), isHazard=HAZARDS.has(item.kind);
     const radius=isHazard?(item.kind==='drone'?.72:.82):.83;
     const attracted=(item.kind==='coin'||item.kind==='gem')&&(s.magnet>0||s.companions.bot.timeLeft>0||((s.metaMagnet??0)>0&&dx<=.83+(s.metaMagnet??0)*.5));
