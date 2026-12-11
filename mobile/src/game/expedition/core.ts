@@ -114,6 +114,10 @@ export const ZONES = [
   { name: 'THE FORGOTTEN WORKS', subtitle: 'Pressure, machinery and buried treasure', color: '#74e5df' },
   { name: 'THE CRYSTAL GROTTO', subtitle: 'Broken bridges and valuable discoveries', color: '#c6a5ff' },
 ] as const;
+// Keep warning distance and the physical rockfall centre on the same formula.
+function hazardWorldDistance(item: CourseItem, distance: number) {
+  return item.kind==='boulder'?item.d+.18*clamp(item.d-distance,-8,32):item.d;
+}
 /** The same motion is used for visible moving traps and their collision centres. */
 export function hazardPose(item: CourseItem, time: number, distance: number) {
   let x = item.lane * LANE_WIDTH, y = 0, active = true;
@@ -121,7 +125,8 @@ export function hazardPose(item: CourseItem, time: number, distance: number) {
   if (item.kind === 'saw') x += Math.sin(time * 1.8 + item.phase) * .28;
   if (item.kind === 'steam') active = ((time + item.phase) % 3.2) > 1.05;
   const ahead=item.d-distance;
-  let worldD=item.d,roll=0;
+  const worldD=hazardWorldDistance(item,distance);
+  let roll=0;
   if(item.kind==='boulder'){
     // A distance-keyed rockfall starts on a visible bank 32m ahead. Its
     // lateral descent finishes before the collision corridor; the same pose
@@ -130,7 +135,6 @@ export function hazardPose(item: CourseItem, time: number, distance: number) {
     const fall=smooth((32-ahead)/22),travel=clamp(32-ahead,0,40);
     x=side*6.6+(item.lane*LANE_WIDTH-side*6.6)*fall;
     y=2.6*(1-fall)+.045*Math.abs(Math.sin(travel*3.1))*fall;
-    worldD=item.d+.18*clamp(ahead,-8,32);
     roll=travel*.62;
   }
   return { x, y, active, ahead: worldD - distance, d:worldD, roll };
@@ -443,9 +447,9 @@ export function advance(s: Expedition, course: CourseItem[], seconds: number, cl
 export function upcomingChallenge(s:Pick<Expedition,'route'|'distance'|'used'|'x'|'time'>,course:CourseItem[]){
  let item:CourseItem|undefined,ahead=32;
  for(const candidate of course){
-  if(candidate.route!==s.route||!HAZARDS.has(candidate.kind)||s.used.includes(candidate.id)||Math.abs(candidate.lane*LANE_WIDTH-s.x)>=1.25)continue;
-  const distance=hazardPose(candidate,s.time,s.distance).ahead;
-  if(distance>0&&distance<ahead){item=candidate;ahead=distance;}
+  if(candidate.route!==s.route||!HAZARDS.has(candidate.kind)||Math.abs(candidate.lane*LANE_WIDTH-s.x)>=1.25)continue;
+  const distance=hazardWorldDistance(candidate,s.distance)-s.distance;
+  if(distance>0&&distance<ahead&&!s.used.includes(candidate.id)){item=candidate;ahead=distance;}
  }
  if(!item)return null;
  return {distance:ahead,kind:item.kind,
