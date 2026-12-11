@@ -263,3 +263,50 @@ for (const routeId of ['WAY-01','WAY-02','WAY-04']) {
     });
   }
 }
+
+
+// A malformed scalar must not be coerced into a live zero-grit run or a
+// nonnumeric lane. Tagged and legacy road pairs fail together on cold load.
+for (const [label, makeRun, routeId, board] of [
+  ['Classic free run',load('core').freshExpedition,undefined,undefined],
+  ['Overgrown legacy WAY01',freshOvergrownExpedition,'WAY-01',undefined],
+  ['WAY02 causeway',freshOvergrownExpedition,'WAY-02',{id:'way02-raised-causeway',revision:1}],
+  ['WAY04 canal road',freshOvergrownExpedition,'WAY-04',{id:'way04-canal-service-road',revision:1}],
+]) {
+  test(label + ' restores only numeric lanes and live integer grit', async () => {
+    const run = Object.assign(makeRun(17,'scalar-guard'),{mode:'running',distance:10,...(board?{transitBoard:board}:{})});
+    const base = emptyExpeditionProfile();
+    base.coins=87; base.runs=2;
+    const at = !routeId || routeId==='WAY-01'?'burrow':'latchford';
+    const origin = {...P.freshWorld(),at,visited:at==='burrow'?['burrow']:['burrow','latchford'],gameDays:4};
+    base.world=routeId?P.beginJourney(origin,routeId,run.id,board):origin;
+    assert(base.world);
+    const restore = async checkpoint => {
+      const store=P.createExpeditionStore({
+        getItem:async()=>JSON.stringify({...base,checkpoint}),
+        setItem:async()=>{throw Error('unexpected write during recovery');},
+      });
+      await store.init(); assert.equal(store.getSnapshot().ready,true);
+      const p=store.getSnapshot().profile; store.dispose(); return p;
+    };
+    for(const hp of [1,2,3])for(const lane of [-1,0,1]){
+      const p=await restore({...run,hp,lane});
+      assert.equal(p.checkpoint.hp,hp);
+      assert.equal(p.checkpoint.lane,lane);
+      assert.equal(p.world.journey?.runId,routeId?run.id:undefined);
+    }
+    const malformed=[
+      ...[undefined,null,false,true,'1','3',[],[2],{},NaN,Infinity,-Infinity,0,-1,4,.5,1.5,2.5].map(hp=>({hp})),
+      ...[undefined,null,false,true,'0','-1','1','',[],[0],{},NaN,Infinity,-Infinity,2,-2,.5].map(lane=>({lane})),
+    ];
+    for(const patch of malformed){
+      const damaged={...run,...patch};
+      assert.equal(P.sanitizeExpedition(damaged),null);
+      const p=await restore(damaged);
+      assert.equal(p.checkpoint,null);
+      assert.equal(p.world.journey,null);
+      assert.equal(p.world.at,at); assert.equal(p.world.gameDays,4);
+      assert.equal(p.coins,87); assert.equal(p.runs,2);
+    }
+  });
+}

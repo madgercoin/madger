@@ -26,8 +26,8 @@ export function sanitizeExpedition(input:unknown):Expedition|null {
   const overgrown=p.board==='overgrown';
   const transit=p.transitBoard===undefined?undefined:parseTransitBoard(p.transitBoard);
   if(!supportedTransitState(p))return null;
-  if(!['countdown','running','paused','upgrade',...(overgrown?['fork','chamber']:[])].includes(p.mode??'')||![-1,0,1].includes(Number(p.lane))||!(overgrown?['main',...OVERGROWN_ROUTES]:['main','hollow','grotto']).includes(p.route??''))return null;
-  if(Number(p.hp)<=0||Number(p.hp)>3)return null;
+  if(!['countdown','running','paused','upgrade',...(overgrown?['fork','chamber']:[])].includes(p.mode??'')||(typeof p.lane!=='number'||![-1,0,1].includes(p.lane))||!(overgrown?['main',...OVERGROWN_ROUTES]:['main','hollow','grotto']).includes(p.route??''))return null;
+  if(typeof p.hp!=='number'||!Number.isSafeInteger(p.hp)||p.hp<1||p.hp>3)return null;
   const s=overgrown?freshOvergrownExpedition(Number(p.seed),p.id):freshExpedition(Number(p.seed),p.id);
   const revision=p.courseRevision===2?2:1;
   if(transit)s.transitBoard=transit;
