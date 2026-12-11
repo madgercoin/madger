@@ -150,12 +150,16 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
   const persist=(onWritten?:()=>void)=>{
     if(!snapshot.ready)return Promise.resolve();
-    const payload=JSON.stringify(snapshot.profile);pending++;snapshot={...snapshot,saving:true};emit();
-    queue=queue.then(async()=>{
+    const payload=JSON.stringify(snapshot.profile);pending++;snapshot={...snapshot,saving:true};
+    // Register this exact write before notifying synchronous subscribers.
+    // A subscriber may immediately flush or enqueue a newer profile.
+    const write=queue=queue.then(async()=>{
       try{await storage.setItem(EXPEDITION_KEY,payload);onWritten?.();snapshot={...snapshot,error:null};}
       catch{snapshot={...snapshot,error:'Progress is in memory only. Retry saving before closing the game.'};}
       finally{pending--;snapshot={...snapshot,saving:pending>0};emit();}
-    });return queue;
+    });
+    emit();
+    return write;
   };
   return {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,

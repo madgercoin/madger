@@ -78,3 +78,58 @@ test('failed queued save leaves an actionable error and prevents hosted exit', a
   const retry = store.retry(); await turn(); writes[1].resolve(); await retry; await store.flush();
   assert.equal(store.getSnapshot().error, null);
 });
+
+test('a synchronous saving subscriber flushes the write being announced', async () => {
+  const { store, writes } = await fixture();
+  let observed, flushed = false;
+  const off = store.subscribe(() => {
+    if (store.getSnapshot().saving && !observed) observed = store.flush().then(() => { flushed = true; });
+  });
+  const first = store.preferences({ sound: false });
+  await turn();
+  assert.equal(flushed, false, 'a saving notification must not expose an older queue barrier');
+  assert.equal(writes.length, 1);
+  writes[0].resolve();
+  await first; await observed;
+  assert.equal(flushed, true);
+  off();
+});
+test('a reentrant workshop purchase cannot be overwritten by an older save', async () => {
+  const { store, writes, durable } = await fixture();
+  let purchase, entered = false;
+  const off = store.subscribe(() => {
+    if (store.getSnapshot().saving && !entered) { entered = true; purchase = store.buy('armor'); }
+  });
+  const first = store.preferences({ sound: false });
+  await turn();
+  assert.equal(writes.length, 1);
+  assert.equal(JSON.parse(writes[0].value).coins, 100);
+  writes[0].resolve(); await turn();
+  assert.equal(writes.length, 2);
+  const newest = JSON.parse(writes[1].value);
+  assert.equal(newest.coins, 82); assert.equal(newest.upgrades.armor, 1);
+  assert.equal(newest.settings.sound, false);
+  writes[1].resolve(); await Promise.all([first, purchase, store.flush()]);
+  assert.equal(JSON.stringify(durable.at(-1)), JSON.stringify(store.getSnapshot().profile));
+  const reloaded = createExpeditionStore({ getItem: async () => JSON.stringify(durable.at(-1)), setItem: async () => { throw Error('unexpected write'); } });
+  await reloaded.init();
+  assert.equal(reloaded.getSnapshot().profile.coins, 82);
+  assert.equal(reloaded.getSnapshot().profile.upgrades.armor, 1);
+  assert.equal(reloaded.getSnapshot().profile.settings.sound, false);
+  off(); reloaded.dispose();
+});
+test('a save promise acknowledges its own write, not a later subscriber write', async () => {
+  const { store, writes } = await fixture();
+  let second, entered = false, firstDone = false;
+  const off = store.subscribe(() => {
+    if (store.getSnapshot().saving && !entered) { entered = true; second = store.preferences({ music: false }); }
+  });
+  const first = store.preferences({ sound: false }).then(() => { firstDone = true; });
+  await turn(); assert.equal(writes.length, 1);
+  writes[0].resolve(); await turn();
+  assert.equal(firstDone, true);
+  assert.equal(writes.length, 2); assert.equal(store.getSnapshot().saving, true);
+  writes[1].resolve(); await Promise.all([first, second, store.flush()]);
+  assert.equal(store.getSnapshot().saving, false);
+  off();
+});
