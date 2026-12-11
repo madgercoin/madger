@@ -174,3 +174,52 @@ for (const [place, method, position, completed, days] of [
     store.dispose();reloaded.dispose();
   });
 }
+
+
+for (const [routeId, place, board] of [
+  ['WAY-01','burrow',undefined],
+  ['WAY-02','latchford',{id:'way02-raised-causeway',revision:1}],
+  ['WAY-04','latchford',{id:'way04-canal-service-road',revision:1}],
+]) {
+  test(routeId + ' rejects foreign run and seed at checkpoint and reward boundaries', async () => {
+    const route = P.routeById(routeId);
+    const run = Object.assign(freshOvergrownExpedition(17,'owned-'+routeId), {mode:'running',distance:10,...(board?{transitBoard:board}:{})});
+    const base = emptyExpeditionProfile();
+    const origin = {...P.freshWorld(),at:place,visited:place==='burrow'?['burrow']:['burrow','latchford'],completed:place==='burrow'?[]:['WAY-01']};
+    base.world = P.beginJourney(origin,routeId,run.id,board);
+    assert(base.world);
+    base.checkpoint = run;
+    let raw = JSON.stringify(base), writes = 0;
+    const storage = {getItem:async()=>raw,setItem:async(_key,value)=>{writes++;raw=value;}};
+    let store = P.createExpeditionStore(storage);
+    await store.init();
+    const original = store.getSnapshot().profile;
+    assert.equal(original.world.journey.runId,run.id);
+    assert.equal(original.checkpoint.seed,17);
+    for(const patch of [{id:'foreign'},{seed:18}]) {
+      await store.checkpoint({...run,...patch,distance:20});
+      await store.finish({...run,...patch,mode:'won',finished:true,distance:1080,coins:9});
+      await store.flush();
+      assert.equal(store.getSnapshot().profile,original,'foreign state must not change the active journey');
+      assert.equal(writes,0);
+    }
+    await store.checkpoint({...run,distance:20});
+    await store.flush();
+    assert.equal(writes,1);
+    store.dispose();store = P.createExpeditionStore(storage);await store.init();
+    assert.equal(store.getSnapshot().profile.checkpoint.distance,20);
+    assert.equal(store.getSnapshot().profile.checkpoint.seed,17);
+    assert.equal(store.getSnapshot().profile.world.journey.runId,run.id);
+    const winner = {...run,mode:'won',finished:true,distance:1080,coins:9};
+    await store.finish(winner);await store.finish(winner);await store.flush();
+    assert.equal(writes,2);
+    const final = JSON.parse(raw);
+    assert.equal(final.world.at,P.destination(place,route));
+    assert.equal(final.world.gameDays,route.days);
+    assert.equal(final.world.journey,null);
+    assert.equal(final.checkpoint,null);
+    assert.equal(final.coins,9);
+    assert.equal(final.runs,1);
+    store.dispose();
+  });
+}
