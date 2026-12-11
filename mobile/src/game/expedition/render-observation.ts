@@ -1,4 +1,9 @@
 import type { Expedition } from './core';
+const renderAction=(s:Pick<Expedition,'y'|'slide'>)=>s.y>.1?'jumping':s.slide>0?'burrowing':'running';
+/** Compute the existing heartbeat identity without copying progress or scanning course hints. */
+export function renderObservationKey(s:Pick<Expedition,'id'|'mode'|'lane'|'y'|'slide'>) {
+  return s.id+':'+s.mode+':'+s.lane+':'+renderAction(s);
+}
 /** Read-only render diagnostics: no setters, commands, checkpoint imports or test hooks. */
 export function renderSnapshot(s: Expedition, hint?: string) {
   // Recovery evidence only: copy already-current/earned values, never a seed,
@@ -11,7 +16,7 @@ export function renderSnapshot(s: Expedition, hint?: string) {
     heroShards:{snow:s.heroShards?.snow??0,gorilla:s.heroShards?.gorilla??0,bot:s.heroShards?.bot??0},
   }:undefined;
   return {runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance),lane:s.lane,
-    action:s.y>.1?'jumping':s.slide>0?'burrowing':'running',route:s.route,score:s.score,...(s.transitBoard?{transitBoard:{...s.transitBoard}}:{}),...(transitProgress?{transitProgress}:{}),...(s.lastJumpAt===undefined?{}:{jumpAt:s.lastJumpAt}),...(hint===undefined?{}:{hint})};
+    action:renderAction(s),route:s.route,score:s.score,...(s.transitBoard?{transitBoard:{...s.transitBoard}}:{}),...(transitProgress?{transitProgress}:{}),...(s.lastJumpAt===undefined?{}:{jumpAt:s.lastJumpAt}),...(hint===undefined?{}:{hint})};
 }
 export type RenderedSnapshot = ReturnType<typeof renderSnapshot> & {at:number};
 
