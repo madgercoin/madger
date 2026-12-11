@@ -50,5 +50,43 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   }
   await observer.evaluate(o=>o.dispose());await observer.dispose();await page.close();
   console.log('PASS real Chromium DOM fixture: canal guidance and countdown remain distinct');
+  // Count only the HUD selector in a controlled DOM, never instrument the game.
+  const cachePage=await browser.newPage();
+  await cachePage.route('http://madger-input.test/**',r=>r.fulfill({contentType:'text/html',body:'<html><body><div id="earlier"></div><div id="hud" aria-label="Expedition distance 1 meters"></div></body></html>'}));
+  await cachePage.goto('http://madger-input.test/');
+  await cachePage.evaluate(()=>{
+   const query=document.querySelector.bind(document);window.hudScans=0;
+   document.querySelector=s=>{if(s==='[aria-label^="Expedition distance"]')window.hudScans++;return query(s);};
+  });
+  const cacheObserver=await installJourneyObserver(cachePage);
+  const cacheProof=await cacheObserver.evaluate(async o=>{
+   const check=(ok,message)=>{if(!ok)throw Error(message);};
+   const frames=async n=>{for(let i=0;i<n;i++)await new Promise(requestAnimationFrame);};
+   await frames(3);const first=o.read(),start=window.hudScans;
+   await frames(12);const idle=o.read(),idleScans=window.hudScans-start;
+   check(idle.hudVersion===first.hudVersion&&idle.hudAt===first.hudAt,'Idle frame refreshed HUD');
+   const node=document.getElementById('hud');
+   node.setAttribute('aria-label','Expedition distance 12 meters');const changed=o.read();
+   check(changed.hudLabel==='Expedition distance 12 meters'&&changed.hudVersion===first.hudVersion+1,'Same-task label change missed');
+   const earlier=document.getElementById('earlier');earlier.setAttribute('aria-label','Expedition distance 5 meters');
+   check(o.read().hudLabel==='Expedition distance 5 meters','Earlier candidate missed');
+   earlier.remove();check(o.read().hudLabel===changed.hudLabel,'Removal missed');
+   node.setAttribute('aria-label','Other');check(o.read().hudLabel==='','Last HUD removal missed');
+   await frames(3);o.read();const absent=window.hudScans;
+   await frames(12);o.read();const absentIdleScans=window.hudScans-absent;
+   const body=document.createElement('body');body.innerHTML='<div aria-label="Expedition distance 99 meters"></div>';document.body.replaceWith(body);
+   check(o.read().hudLabel==='Expedition distance 99 meters','Body replacement missed');
+   body.firstElementChild.setAttribute('aria-label','Expedition distance 100 meters');await Promise.resolve();
+   check(o.read().hudLabel==='Expedition distance 100 meters','Delivered mutation missed');
+   window.madgerForestDiagnostics={drawCalls:1};await frames(2);const draw=o.read();await frames(2);
+   const unchanged=o.read();check(unchanged.drawAt===draw.drawAt&&unchanged.drawFrames===draw.drawFrames,'Unchanged graphics refreshed draw age');
+   o.dispose();body.firstElementChild.setAttribute('aria-label','Expedition distance 101 meters');
+   check(o.read().hudLabel==='Expedition distance 101 meters','Disposed direct read changed');
+   return {idleScans,absentIdleScans};
+  });
+  // Allow an isolated unrelated DOM invalidation, but not a scan each frame.
+  assert(cacheProof.idleScans<=2&&cacheProof.absentIdleScans<=2,JSON.stringify(cacheProof));
+  await cacheObserver.dispose();await cachePage.close();
+  console.log('PASS HUD selector caching and mutation invalidation',cacheProof);
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

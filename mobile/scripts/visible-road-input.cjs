@@ -140,15 +140,25 @@ async function installJourneyObserver(page){
  return page.evaluateHandle(()=>{
   let hudLabel='',hudVersion=0,hudAt=performance.now(),drawAt=0,drawFrames=0,lastGraphics=null,raf=null,stopped=false;
   const inputs=[];let sequence=0;
-  const update=()=>{
-   const label=document.querySelector('[aria-label^="Expedition distance"]')?.getAttribute('aria-label')||'';
+  const hudSelector='[aria-label^="Expedition distance"]';
+  let hudNode=null,hudDirty=true;
+  const update=(records=[])=>{
+   // Avoid a full document selector scan at every rendered frame. Any structural
+   // change or another node's aria-label can change the first matching element.
+   // Drain queued mutations too: read() can run before observer delivery.
+   const invalidates=record=>record.type!=='attributes'||record.target!==hudNode;
+   const queued=mutations.takeRecords();
+   if(records.some(invalidates)||queued.some(invalidates)||
+      (hudNode&&(!hudNode.isConnected||!hudNode.matches(hudSelector))))hudDirty=true;
+   if(hudDirty||stopped){hudNode=document.querySelector(hudSelector);hudDirty=false;}
+   const label=hudNode?.getAttribute('aria-label')||'';
    if(label!==hudLabel){hudLabel=label;hudAt=performance.now();hudVersion++;}
    const graphics=window.madgerForestDiagnostics;
    if(graphics&&graphics!==lastGraphics){lastGraphics=graphics;drawAt=performance.now();drawFrames++;}
   };
   const tick=()=>{if(stopped)return;update();raf=requestAnimationFrame(tick);};
   const mutations=new MutationObserver(update);
-  mutations.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-label']});
+  mutations.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-label']});
   const onKey=event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.code))return;
    const at=performance.now();
    // A trusted browser event can run microtasks between native listeners.
