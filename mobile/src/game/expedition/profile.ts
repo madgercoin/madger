@@ -120,8 +120,15 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
   const arrival=normalizeRiverArrival(d,p.riverArrival);if(arrival)d.riverArrival=arrival;
   d.settings={sound:p.settings?.sound!==false,calm:p.settings?.calm===true,music:p.settings?.music!==false};return d;
 }
+// Physics ticks advance only during countdown/running. Equal ticks remain
+// valid for pause, resume, and other player actions between fixed steps.
+function roadTickIsCurrent(run:Expedition,checkpoint:Expedition|null){
+  return Number.isSafeInteger(run.tick)&&run.tick>=0&&
+    (!checkpoint||checkpoint.id!==run.id||run.tick>=checkpoint.tick);
+}
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
   if(profile.riverJourney||!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;
+  if(!roadTickIsCurrent(run,profile.checkpoint))return profile;
   const journey=profile.world?.journey;
   // Legacy untagged journeys still own their run and deterministic seed.
   if(journey&&(journey.runId!==run.id||(profile.checkpoint&&profile.checkpoint.seed!==run.seed)))return profile;
@@ -168,6 +175,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
   return {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
     checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run))return Promise.resolve();
+      if(!roadTickIsCurrent(run,snapshot.profile.checkpoint))return Promise.resolve();
       const journey=snapshot.profile.world?.journey;
       if(journey&&(journey.runId!==run.id||(snapshot.profile.checkpoint&&snapshot.profile.checkpoint.seed!==run.seed)))return Promise.resolve();
       if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return Promise.resolve();

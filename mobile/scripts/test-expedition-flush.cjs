@@ -310,3 +310,57 @@ for (const [label, makeRun, routeId, board] of [
     }
   });
 }
+
+
+// Stale callbacks from an earlier physics tick must never rewind a saved run
+// or settle the journey. Same-tick player actions are still legitimate.
+for (const [label, routeId, board] of [
+  ['free run',undefined,undefined],
+  ['legacy WAY01','WAY-01',undefined],
+  ['WAY02 causeway','WAY-02',{id:'way02-raised-causeway',revision:1}],
+  ['WAY04 canal road','WAY-04',{id:'way04-canal-service-road',revision:1}],
+]) {
+  test(label + ' rejects older road checkpoints and finish callbacks', async () => {
+    const run = {...freshOvergrownExpedition(17,'tick-guard'),mode:'running',tick:240,distance:18,coins:4,...(board?{transitBoard:board}:{})};
+    const base = emptyExpeditionProfile();
+    const at = !routeId || routeId==='WAY-01'?'burrow':'latchford';
+    const origin = {...P.freshWorld(),at,visited:at==='burrow'?['burrow']:['burrow','latchford'],gameDays:4};
+    base.world=routeId?P.beginJourney(origin,routeId,run.id,board):origin;
+    assert(base.world); base.checkpoint=run;
+    let raw=JSON.stringify(base),writes=0;
+    const storage={getItem:async()=>raw,setItem:async(key,value)=>{raw=value;writes++;}};
+    let store=P.createExpeditionStore(storage);await store.init();
+    const original=store.getSnapshot().profile;
+    assert.equal(original.checkpoint.tick,240);
+    for(const tick of [0,239,-1,1.5,NaN,Infinity,undefined,'241',Number.MAX_SAFE_INTEGER+1]){
+      await store.checkpoint({...run,tick,distance:5,coins:0});
+      await store.finish({...run,tick,mode:'won',finished:true,distance:1080});
+      await store.flush();
+      assert.equal(store.getSnapshot().profile,original);
+      assert.equal(writes,0);
+    }
+    await store.checkpoint({...run,mode:'paused',lane:1});
+    assert.equal(store.getSnapshot().profile.checkpoint.lane,1,'same-tick action remains valid');
+    await store.checkpoint({...run,tick:241,distance:19,coins:5});
+    await store.flush();assert.equal(writes,2);
+    store.dispose();store=P.createExpeditionStore(storage);await store.init();
+    assert.equal(store.getSnapshot().profile.checkpoint.tick,241);
+    assert.equal(store.getSnapshot().profile.checkpoint.coins,5);
+    await store.checkpoint(run);
+    await store.finish({...run,mode:'won',finished:true,distance:1080});
+    await store.flush();assert.equal(writes,2);
+    const winner={...run,tick:242,mode:'won',finished:true,distance:1080,coins:5};
+    await store.finish(winner);await store.finish(winner);await store.flush();
+    assert.equal(writes,3);
+    const final=JSON.parse(raw);
+    assert.equal(final.checkpoint,null);assert.equal(final.runs,1);
+    assert.equal(final.coins,5);
+    if(routeId){
+      const route=P.routeById(routeId);
+      assert.equal(final.world.at,P.destination(at,route));
+      assert.equal(final.world.gameDays,4+route.days);
+      assert.equal(final.world.journey,null);
+    }
+    store.dispose();
+  });
+}
