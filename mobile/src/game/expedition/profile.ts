@@ -209,8 +209,11 @@ export function createExpeditionStore(storage:StorageAdapter) {
     saveHubPosition:(position:HubPosition)=>{
       const p=snapshot.profile,world=p.world??freshWorld();
       if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey)return Promise.resolve();
-      const hub=normalizeHub({...normalizeHub(world.hub),position});
+      const local=normalizeHub(world.hub),hub=normalizeHub({...local,position});
       if(!nearHubStation('gate',hub.position))gateDeparture=false;
+      // Identical stationary samples need no new native save, but still wait
+      // for the queued durable write. Preserve first-time hub initialization.
+      if(world.hub&&JSON.stringify(hub)===JSON.stringify(local))return queue;
       snapshot={...snapshot,profile:{...p,world:{...world,hub}}};return persist();},
     interactHub:(station:HubStation,position:HubPosition):HubReply=>{
       const p=snapshot.profile,world=p.world??freshWorld();
@@ -224,6 +227,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey||!latchfordPositionAllowed(position))return Promise.resolve();
       const local=normalizeLatchford(world.settlements?.latchford),room=latchfordRoomAt(position);
       const next=normalizeLatchford({...local,position,visitedRooms:room?[...local.visitedRooms,room]:local.visitedRooms});
+      if(world.settlements?.latchford&&JSON.stringify(next)===JSON.stringify(local))return queue;
       snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,latchford:next}}}};return persist();},
     interactLatchford:(station:LatchfordStation,position:HubPosition):LatchfordReply=>{
       const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford);
@@ -236,6 +240,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey||!reedbankPositionAllowed(position,local.stage))return Promise.resolve();
       const room=reedbankRoomAt(position)!;
       const next=normalizeReedbank({...local,position,visitedRooms:[...local.visitedRooms,room]});
+      if(world.settlements?.reedbank&&JSON.stringify(next)===JSON.stringify(local))return queue;
       snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,reedbank:next}}}};return persist();},
     interactReedbank:(station:ReedbankStation,position:HubPosition):ReedbankReply=>{
       const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
@@ -248,7 +253,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       if(!snapshot.ready||snapshot.error||!millmereEligible(p)||!millmerePositionAllowed(position))return Promise.resolve();
       const world=p.world!,local=normalizeMillmere(world.settlements?.millmere);
       const next=normalizeMillmere({...local,position,visitedRooms:[...local.visitedRooms,millmereRoomAt(position)!]});
-      if(JSON.stringify(next)===JSON.stringify(local))return Promise.resolve();
+      if(JSON.stringify(next)===JSON.stringify(local))return queue;
       snapshot={...snapshot,profile:{...p,world:{...world,settlements:{...world.settlements,millmere:next}}}};return persist();
     },
     interactMillmere:(station:MillmereStation,position:HubPosition):MillmereReply=>{

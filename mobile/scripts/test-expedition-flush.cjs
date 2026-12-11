@@ -16,8 +16,8 @@ function load(name) {
 }
 const { createExpeditionStore, emptyExpeditionProfile } = load('profile');
 const { freshOvergrownExpedition } = load('core');
-async function fixture() {
-  const writes = [], durable = [], initial = emptyExpeditionProfile(); initial.coins = 100;
+async function fixture(initial = emptyExpeditionProfile()) {
+  const writes = [], durable = []; initial.coins = 100;
   const store = createExpeditionStore({
     getItem: async () => JSON.stringify(initial),
     setItem: (key, value) => new Promise((resolve, reject) => writes.push({ key, value, reject, resolve: () => { durable.push(JSON.parse(value)); resolve(); } })),
@@ -133,3 +133,44 @@ test('a save promise acknowledges its own write, not a later subscriber write', 
   assert.equal(store.getSnapshot().saving, false);
   off();
 });
+
+const P = load('profile');
+const W = load('river').WAY03_RIVER;
+for (const [place, method, position, completed, days] of [
+  ['burrow', 'saveHubPosition', [0,-9,0], [], 0],
+  ['latchford', 'saveLatchfordPosition', P.LATCHFORD_SPAWN, ['WAY-01'], 3],
+  ['reedbank', 'saveReedbankPosition', P.REEDBANK_SPAWN, ['WAY-01','WAY-02'], 5],
+  ['millmere', 'saveMillmerePosition', [-8,-6,1.2], ['WAY-01','WAY-02','WAY-03'], 7],
+]) {
+  test(place + ' identical position samples share the outstanding durable write', async () => {
+    const initial = emptyExpeditionProfile();
+    initial.world = {...P.freshWorld(), at:place, completed, gameDays:days,
+      visited: ['burrow','latchford','reedbank','millmere'].slice(0, completed.length+1)};
+    if (place === 'millmere') initial.riverArrival = {runId:'earned-river',report:{
+      direction:'reedbank-to-millmere',waterMark:{datum:'staged-channel',surfaceY:0},passengers:['MADGER'],
+      berth:{courseId:W.id,x:W.berthX,distance:W.berthStart,dwellTicks:W.dwellTicks}}};
+    const {store,writes,durable} = await fixture(initial);
+    if (place === 'millmere') assert(P.millmereEligible(store.getSnapshot().profile));
+    const first = store[method](position);
+    const duplicates = Array.from({length:50}, () => store[method]([...position]));
+    let completedDuplicate = false;
+    duplicates.at(-1).then(() => {completedDuplicate = true;});
+    await turn();
+    assert.equal(completedDuplicate,false,'duplicate must not acknowledge an uncommitted position');
+    assert.equal(writes.length,1);
+    writes[0].resolve();
+    await turn();
+    assert.equal(writes.length,1,'stationary samples must not queue more storage writes');
+    await Promise.all([first,...duplicates,store.flush()]);
+    const readLocal = p => place === 'burrow' ? p.world.hub : p.world.settlements[place];
+    assert.equal(JSON.stringify(readLocal(durable[0]).position),JSON.stringify(position));
+    const reloaded = P.createExpeditionStore({getItem:async()=>JSON.stringify(durable[0]),setItem:async()=>{throw Error('unexpected write');}});
+    await reloaded.init();
+    assert.equal(JSON.stringify(readLocal(reloaded.getSnapshot().profile)),JSON.stringify(readLocal(durable[0])));
+    assert.equal(reloaded.getSnapshot().profile.world.gameDays,days);
+    assert.equal(reloaded.getSnapshot().profile.coins,100);
+    await store[method](position);
+    assert.equal(writes.length,1,'already durable stationary sample must not write');
+    store.dispose();reloaded.dispose();
+  });
+}
