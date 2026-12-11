@@ -223,3 +223,43 @@ for (const [routeId, place, board] of [
     store.dispose();
   });
 }
+
+
+// Untagged historical road journeys are still atomic pairs on cold recovery.
+for (const routeId of ['WAY-01','WAY-02','WAY-04']) {
+  const route = P.routeById(routeId);
+  for (const [at,to] of [[route.from,route.to],[route.to,route.from]]) {
+    test(routeId + ' from ' + at + ' never restores a broken journey as a free run', async () => {
+      const base = emptyExpeditionProfile();
+      base.coins = 87; base.runs = 2;
+      const origin = {...P.freshWorld(),at,visited:[...new Set(['burrow',at])],gameDays:4};
+      const run = Object.assign(freshOvergrownExpedition(17,'historical-'+routeId),{mode:'running',distance:10});
+      base.world = P.beginJourney(origin,routeId,run.id);
+      assert(base.world); base.checkpoint = run;
+      const reload = async raw => {
+        const store = P.createExpeditionStore({getItem:async()=>JSON.stringify(raw),setItem:async()=>{throw Error('unexpected write');}});
+        await store.init(); assert.equal(store.getSnapshot().ready,true);
+        const p = store.getSnapshot().profile; store.dispose(); return p;
+      };
+      const intact = await reload(base);
+      assert.equal(intact.world.journey.runId,run.id); assert.equal(intact.checkpoint.seed,17);
+      const mutations = [
+        p=>{p.checkpoint.id='foreign';},p=>{p.world.journey.runId='foreign';},
+        p=>{p.world.journey.from=to;},p=>{p.world.journey.to=at;},
+        p=>{p.world.journey.routeId='WAY-03';},p=>{p.world.journey={};},p=>{p.world.journey=false;},
+      ];
+      for (const mutate of mutations) {
+        const broken = JSON.parse(JSON.stringify(base)); mutate(broken);
+        const p = await reload(broken);
+        assert.equal(p.world.journey,null); assert.equal(p.checkpoint,null);
+        assert.equal(p.world.at,at); assert.equal(p.world.gameDays,4);
+        assert.equal(p.coins,87); assert.equal(p.runs,2);
+      }
+      for (const empty of [null,undefined]) {
+        const free = JSON.parse(JSON.stringify(base)); free.world.journey=empty;
+        const p = await reload(free);
+        assert.equal(p.world.journey,null); assert.equal(p.checkpoint.id,run.id);
+      }
+    });
+  }
+}

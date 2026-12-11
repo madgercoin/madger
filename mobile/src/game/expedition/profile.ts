@@ -112,7 +112,9 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
   // A tagged transit checkpoint cannot become an unbound free expedition if
   // its paired journey is absent, damaged, or describes another board.
   if(d.checkpoint?.transitBoard&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
-  if(p.world?.journey?.transitBoard!==undefined&&d.checkpoint&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
+  // Historical untagged road journeys must also restore as an atomic pair.
+  // An invalid recorded intent cannot silently turn its checkpoint into a free run.
+  if(p.world?.journey!=null&&d.checkpoint&&(!d.world?.journey||!sameTransitBoard(d.checkpoint.transitBoard,d.world.journey.transitBoard)))d.checkpoint=null;
   // A malformed competing road record must not become a river departure.
   if(!p.checkpoint&&!p.world?.journey){const river=restoreRiverJourney(d,p.riverJourney);if(river)d.riverJourney=river;}
   const arrival=normalizeRiverArrival(d,p.riverArrival);if(arrival)d.riverArrival=arrival;
