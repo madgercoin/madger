@@ -567,33 +567,38 @@ export function availableForks(s:Expedition):readonly ForkOption[]{
  if(s.forkStage===2)return SUB_FORKS[(s.majorPath==='ridge'||s.majorPath==='deep')?s.majorPath:'rootway'];
  return [];
 }
+// Fork definitions are static canonical data. Share the same geometry lookup
+// across physics, camera and terrain sampling rather than rebuilding route lists.
+const PATH_GEOMETRY = new Map<Route,{option:ForkOption;start:number;end:number;grade:'upper'|'lower'|'tunnel'}>(
+ [...MAJOR_FORKS,...Object.values(SUB_FORKS).flat()].map(option=>{
+  const major=option.id==='rootway'||option.id==='ridge'||option.id==='deep';
+  const grade=['ridge','root-arch','watchtower','crystal-vein'].includes(option.id)?'upper':
+   ['rootway','mosswalk','causeway','mudslide'].includes(option.id)?'lower':'tunnel';
+  return [option.id,{option,start:major?140:455,end:major?450:900,grade}];
+ })
+);
 export function overgrownPathOffset(route:Route,d:number){
- const option=[...MAJOR_FORKS,...Object.values(SUB_FORKS).flat()].find(o=>o.id===route);
- if(!option)return 0;
- const major=option.id==='rootway'||option.id==='ridge'||option.id==='deep';
- const start=major?140:455,end=major?450:900;
+ const path=PATH_GEOMETRY.get(route);
+ if(!path)return 0;
+ const {option,start,end}=path;
  return option.side*(LANE_WIDTH+(8.5-LANE_WIDTH)*smooth((d-start)/24))*smooth((end-d)/24);
 }
 /** Each fork opens from one entrance lane into a three-lane road. */
 export function overgrownPathWidth(route:Route,d:number){
- if(!OVERGROWN_ROUTES.includes(route))return 1;
- const start=['rootway','ridge','deep'].includes(route)?140:455;
- const entry=smooth((d-start)/24);
+ const path=PATH_GEOMETRY.get(route);
+ if(!path)return 1;
+ const entry=smooth((d-path.start)/24);
  // The lower road catches a missed jump or tunnel from either entrance.
- if(['rootway','mosswalk','causeway','mudslide'].includes(route))return 1.5-.5*entry;
+ if(path.grade==='lower')return 1.5-.5*entry;
  return 1/3+2/3*entry;
 }
 /** Metres above the base trail. Upper roads have a real .65m entrance lip;
  * every road eases back to the same elevation before its safe rejoin. */
 export function overgrownPathHeight(route:Route,d:number){
- const major=['rootway','ridge','deep'].includes(route);
- const upper=['ridge','root-arch','watchtower','crystal-vein'].includes(route);
- const lower=['rootway','mosswalk','causeway','mudslide'].includes(route);
- const tunnel=['deep','log-crossing','gearworks','ancient-vault'].includes(route);
- const start=major?140:455,end=major?450:900;
- if(d<start||d>=end||(!upper&&!lower&&!tunnel))return 0;
- const entry=smooth((d-start)/24),exit=smooth((end-d)/28);
- return (upper?.65+1.25*entry:lower?-.30-.55*entry:-.45*entry)*exit;
+ const path=PATH_GEOMETRY.get(route);
+ if(!path||d<path.start||d>=path.end)return 0;
+ const entry=smooth((d-path.start)/24),exit=smooth((path.end-d)/28);
+ return (path.grade==='upper'?.65+1.25*entry:path.grade==='lower'?-.30-.55*entry:-.45*entry)*exit;
 }
 export function freshOvergrownExpedition(seed:number,id:string,shards:Record<CompanionId,number>={snow:0,gorilla:0,bot:0},upgrades:{armor:number;magnet:number;fortune:number}={armor:0,magnet:0,fortune:0},earnedUnlocks:Partial<Record<CompanionId,boolean>>={}):Expedition{
  const s=freshExpedition(seed,id);
