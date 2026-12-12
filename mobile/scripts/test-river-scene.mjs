@@ -121,7 +121,7 @@ test('reduced effects freezes cosmetic water and bobbing while preserving actual
 // save request and cleanup. Only DOM/WebGL/clock dependencies are substituted.
 // This is not a real GPU or a gameplay acceptance test.
 function exerciseRiverFrameFailure(source,stage,assert){
- let mutations=0,receipts=0;const elements=[];
+ let mutations=0,receipts=0,captureFault=false,saveBlocked=false;const elements=[];
  class Element {
   constructor(){this.style={};this.attributes=new Map();this.dataset=new Proxy({},{set:(obj,key,value)=>{if(key==='riverDraw')receipts++;else mutations++;obj[key]=value;return true;}});this.listeners=new Map();this.clientWidth=480;this.clientHeight=960;this._text='';this._disabled=false;elements.push(this);}
   get textContent(){return this._text;}set textContent(value){mutations++;this._text=value;}
@@ -132,6 +132,8 @@ function exerciseRiverFrameFailure(source,stage,assert){
   getAttribute(name){return this.attributes.get(name)??null;}
   addEventListener(name,fn){this.listeners.set(name,fn);}
   removeEventListener(name){this.listeners.delete(name);}
+  setPointerCapture(){if(captureFault)throw Error('pointer no longer active');}
+  getBoundingClientRect(){return {left:0,top:0,width:200,height:100};}
  }
  const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=false;
  const frames=new Map(),saves=[],errors=[],logs=[];let sequence=0,phase='setup',renderer,sceneDisposed=0,rendererDisposed=0,contextLost=0,advances=0,draws=0;
@@ -155,9 +157,37 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},()=>1,()=>null,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
  const physics={WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
  const signal=new Element();signal.aborted=false;
- const surface=mount(host,{physics,session,runId:'fixture',onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint')throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
+ const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint')throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ if(stage==='pointer-recovery'||stage==='save-input-gate'){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),left=elements.find(e=>e.textContent==='RUDDER LEFT'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  assert(toggle&&left&&power&&helm);toggle.listeners.get('click')({isTrusted:true});
+  const pointer=(id,x=200,y=0)=>({isTrusted:true,pointerId:id,clientX:x,clientY:y,preventDefault(){}});
+  const key=code=>({isTrusted:true,code,preventDefault(){}});
+  if(stage==='pointer-recovery'){
+   captureFault=true;
+   assert.doesNotThrow(()=>left.listeners.get('pointerdown')(pointer(1)));
+   assert.equal(helm.dataset.steer,'0');
+   assert.doesNotThrow(()=>helm.listeners.get('pointerdown')(pointer(2)));
+   assert.equal(helm.dataset.throttle,'0');
+   captureFault=false;
+   // The failed pad capture must not monopolize subsequent touches.
+   helm.listeners.get('pointerdown')(pointer(3));assert.equal(helm.dataset.steer,'1');assert.equal(helm.dataset.throttle,'1');
+   left.listeners.get('pointerdown')(pointer(4));assert.equal(helm.dataset.steer,'-1');assert.equal(helm.dataset.throttle,'1');
+   left.listeners.get('lostpointercapture')(pointer(4));assert.equal(helm.dataset.steer,'1');
+   helm.listeners.get('pointercancel')(pointer(3));assert.equal(helm.dataset.steer,'0');assert.equal(helm.dataset.throttle,'0');
+  }else{
+   helm.listeners.get('pointerdown')(pointer(3,100,0));assert.equal(helm.dataset.throttle,'1');
+   saveBlocked=true;
+   helm.listeners.get('pointermove')(pointer(3,0,100));assert.equal(helm.dataset.steer,'0');assert.equal(helm.dataset.throttle,'1');
+   left.listeners.get('pointerdown')(pointer(4));power.listeners.get('pointerdown')(pointer(5));win.listeners.get('keydown')(key('ArrowRight'));
+   assert.equal(left.getAttribute('aria-pressed'),'false');assert.equal(power.getAttribute('aria-pressed'),'false');assert.equal(helm.dataset.steer,'0');
+   deliver();assert.equal(state.mode,'paused');assert.equal(session.pauseReason,'save');assert.equal(helm.dataset.throttle,'0');assert.equal(helm.dataset.steer,'0');
+   saveBlocked=false;toggle.listeners.get('click')({isTrusted:true});assert.equal(state.mode,'running');assert.equal(helm.dataset.throttle,'0');
+  }
+  surface.dispose();return;
+ }
  if(stage==='quiet-hud'){
   const before=mutations,first=receipts;
   for(let i=0;i<120;i++)deliver();
@@ -194,7 +224,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
