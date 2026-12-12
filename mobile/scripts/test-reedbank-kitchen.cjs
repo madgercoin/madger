@@ -93,3 +93,30 @@ test('malformed storage and active journeys refuse interior writes without overw
  let writes=0,value='{invalid';let store=P.createExpeditionStore({getItem:async()=>value,setItem:async()=>{writes++;}});await store.init();store.interactReedbank('serving',[-129.95,-6.9,2.4]);await store.saveReedbankPosition([-120,-6,2.4]);assert.equal(writes,0);assert.equal(store.getSnapshot().ready,false);store.dispose();
  const p=fresh(),run=G.freshOvergrownExpedition(2,'return-run');G.begin(run);p.world=P.beginJourney(p.world,'WAY-02',run.id);p.checkpoint=run;value=JSON.stringify(p);store=P.createExpeditionStore({getItem:async()=>value,setItem:async()=>{writes++;}});await store.init();store.interactReedbank('serving',[-129.95,-6.9,2.4]);await store.saveReedbankPosition([-120,-6,2.4]);assert.equal(writes,0);assert.equal(store.getSnapshot().profile.world.journey.runId,'return-run');store.dispose();
 });
+
+test('allocation-free Reedbank ground queries match original flattened collider rules across every carry phase',()=>{
+ const layout=L.createReedbankLayout(source);
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const original=(x,n,r,[cx,cn,w,d])=>(x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)||Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<r-1e-8;
+ for(let stage=0;stage<=5;stage++){
+  layout.setStage(stage);const solids=layout.solids();
+  for(let x=-132;x<=-108;x+=.5)for(let n=-10;n<=10;n+=.5)for(const r of [0,.05,.37,.52,1.3])for(const ignore of [null,'wall','INT-EXT-01-B01-P04','South entrance']){
+   const publicGround=x>=-132+r&&x<=-108-r&&n>=-10+r&&n<=10-r&&L.REEDBANK_ROOMS.includes(layout.roomAt(x,n));
+   const expected=publicGround&&!solids.some(s=>s.id!==ignore&&original(x,n,r,s.box))?2.4:null;
+   assert.equal(layout.groundAt(x,n,2.4,r,ignore),expected);
+  }
+ }
+});
+test('shared circle-box broad phase skips distant rounded-corner math without changing contact tolerance',()=>{
+ const box=[0,0,2,2],hypot=Math.hypot;let calls=0;
+ Math.hypot=(...args)=>{calls++;return hypot(...args);};
+ try{
+  for(let i=0;i<200;i++)assert.equal(L.reedbankOverlaps(10+i,0,.37,box),false);
+  assert.equal(calls,0);
+  assert.equal(L.reedbankOverlaps(0,0,0,box),true);
+  assert.equal(L.reedbankOverlaps(1.37,0,.37,box),false);
+  assert.equal(L.reedbankOverlaps(1.2,1.2,.37,box),true);
+  assert.equal(L.reedbankOverlaps(1.3,1.3,.37,box),false);
+  assert.equal(calls,2);
+ }finally{Math.hypot=hypot;}
+});

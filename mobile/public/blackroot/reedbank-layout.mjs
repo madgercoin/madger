@@ -31,7 +31,12 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const finite3=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
 export function reedbankOverlaps(x,n,r,box){
  const [cx,cn,w,d]=box;
- return (x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)||Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<r-1e-8;
+ if(x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)return true;
+ const dx=x-clamp(x,cx-w/2,cx+w/2),dn=n-clamp(n,cn-d/2,cn+d/2),limit=r-1e-8;
+ // A circle cannot reach the box if either axis alone exceeds its radius.
+ // Retain the exact rounded-corner test and original strict contact tolerance.
+ if(Math.abs(dx)>=limit||Math.abs(dn)>=limit)return false;
+ return Math.hypot(dx,dn)<limit;
 }
 /** Mesh envelopes stay at the exact source centers. The portable basket is
  * interpreted inside its placement envelope and uses its visible compact hull. */
@@ -56,7 +61,13 @@ export function createReedbankLayout(source){
  const solids=(atStage=stage)=>[...wallSegments.map(w=>({id:'wall',box:w.box})),...closedDoors,...furnishings.filter(p=>!p.id.endsWith('-P04')||!reedbankCarry(atStage))];
  const groundAt=(x,n,h=REEDBANK_FLOOR,radius=reedbankRadius(stage),ignoreProp=null)=>{
   if(![x,n,h,radius].every(Number.isFinite)||radius<0||h!==REEDBANK_FLOOR||x< -132+radius||x> -108-radius||n< -10+radius||n>10-radius||!REEDBANK_ROOMS.includes(roomAt(x,n)))return null;
-  if(solids().some(s=>s.id!==ignoreProp&&reedbankOverlaps(x,n,radius,s.box)))return null;
+  // Physics and station sightlines query this repeatedly. Walk the actual
+  // collider groups without constructing a new flattened list on every query.
+  // The portable basket is still included/excluded from the current carry phase.
+  if(ignoreProp!=='wall')for(const w of wallSegments)if(reedbankOverlaps(x,n,radius,w.box))return null;
+  for(const d of closedDoors)if(d.id!==ignoreProp&&reedbankOverlaps(x,n,radius,d.box))return null;
+  const carrying=reedbankCarry(stage);
+  for(const p of furnishings)if(p.id!==ignoreProp&&(!carrying||!p.id.endsWith('-P04'))&&reedbankOverlaps(x,n,radius,p.box))return null;
   return REEDBANK_FLOOR;
  };
  const traceClear=(a,b,ignoreProp=null)=>{
