@@ -26,4 +26,18 @@ async function observeWithDeadline(operation,timeoutMs=2000,reportTiming){
    ...(deadlineDetectedBy?{deadlineDetectedBy}:{})});}catch{}}
  }
 }
-module.exports={observeWithDeadline};
+// An expired installation can still return a live remote observer. Release
+// that abandoned handle without retrying, delaying, or accepting the failed RPC.
+async function observeOwnedHandle(observe,operation,reportCleanupError){
+ let pending;
+ try{return await observe(()=>pending=Promise.resolve().then(operation));}
+ catch(error){
+  const report=(stage,cause)=>{try{reportCleanupError?.(stage,cause);}catch{}};
+  if(pending)void pending.then(async handle=>{
+   try{await handle.evaluate(o=>o.dispose());}catch(cause){report('observer dispose',cause);}
+   try{await handle.dispose();}catch(cause){report('handle release',cause);}
+  },()=>{});
+  throw error;
+ }
+}
+module.exports={observeWithDeadline,observeOwnedHandle};

@@ -246,7 +246,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
  let observer=null,metrics=null,runId=null,last=null;
  const save=()=>observeWithDeadline(()=>page.evaluate(readWay02SavedProof,{priorRunId,runId}));
  const sample=async()=>{const began=performance.now(),raw=await telemetry.observe(spec.key+'.journey-observer.read',()=>observer.evaluate(readWay02Page,spec)),receivedAt=performance.now();last={...raw,receivedAt,roundTripMs:receivedAt-began,hud:raw.hudLabel?parseHud(raw.hudLabel,raw.scoreLabel):null};assert(!last.error,'Visible save/render recovery error');assertHealthy();return last;};
- const install=async()=>{observer=await telemetry.observe(spec.key+'.journey-observer.install',()=>installJourneyObserver(page));if(runId)metrics=await telemetry.observe(spec.key+'.performance-observer.install',()=>page.evaluateHandle(installWay02PerformanceObserver,{runId,board:spec.board.id,biome:spec.biome}));};
+ const install=async()=>{observer=await telemetry.observeHandle(spec.key+'.journey-observer.install',()=>installJourneyObserver(page));if(runId)metrics=await telemetry.observeHandle(spec.key+'.performance-observer.install',()=>page.evaluateHandle(installWay02PerformanceObserver,{runId,board:spec.board.id,biome:spec.biome}));};
  const remove=async()=>{
   if(metrics){const old=metrics;metrics=null;await telemetry.observe(spec.key+'.performance-observer.read-dispose',async()=>{result.performanceSessions.push(await old.evaluate(o=>{const value=o.read();o.dispose();return value;}));await old.dispose();});record();}
   if(observer){const old=observer;observer=null;await telemetry.observe(spec.key+'.journey-observer.dispose',async()=>{await old.evaluate(o=>o.dispose());await old.dispose();});}
@@ -273,7 +273,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
   await page.getByText(spec.brand,{exact:true}).waitFor({timeout:30000});
   await page.waitForFunction(way02DepartureReady,spec,{timeout:30000});
   const first=await sample();runId=first.draw?.runId;assert(typeof runId==='string'&&runId&&runId!==priorRunId&&!baseline.completedIds.includes(runId),'Departure did not start a genuinely fresh run');validateWay02Observation(first,runId,{spec});
-  result.runId=runId;result.departure=brief(first);metrics=await telemetry.observe(spec.key+'.performance-observer.install',()=>page.evaluateHandle(installWay02PerformanceObserver,{runId,board:spec.board.id,biome:spec.biome}));
+  result.runId=runId;result.departure=brief(first);metrics=await telemetry.observeHandle(spec.key+'.performance-observer.install',()=>page.evaluateHandle(installWay02PerformanceObserver,{runId,board:spec.board.id,biome:spec.biome}));
   const viewport=page.viewportSize();assert.deepEqual(viewport,{width:430,height:920});
   for(const label of ['LEFT','JUMP','BURROW','RIGHT','Pause expedition']){const b=await page.getByRole('button',{name:label,exact:true}).boundingBox();assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=viewport.width+1&&b.y+b.height<=viewport.height+1,'Clipped '+spec.id+' control: '+label);}
   await capture('17-'+spec.key+'-live-departure',await sample());await input('LEFT',await sample());result.checks.push('One real atlas input starts a fresh, saved, actual rendered outward '+spec.id+' with visible narrow-viewport controls');record();

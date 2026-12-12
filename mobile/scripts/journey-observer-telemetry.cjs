@@ -1,7 +1,7 @@
 'use strict';
 /** Bounded host diagnostics only; this module never decides browser acceptance. */
 const {performance}=require('node:perf_hooks');
-const {observeWithDeadline}=require('./visible-road-input.cjs');
+const {observeWithDeadline,observeOwnedHandle}=require('./observer-deadline.cjs');
 const OPERATION_LIMIT=128,LIFECYCLE_LIMIT=32,ERROR_LIMIT=8;
 
 function createObserverTelemetry(page,result,route='WAY-02'){
@@ -42,6 +42,9 @@ function createObserverTelemetry(page,result,route='WAY-02'){
     if(entry.outcome==='pending'){entry.outcome='rejected';entry.hostElapsedMs=performance.now()-entry.hostStartedAtMs;}
     throw error;
    }finally{if(activeOperationId===entry.id)activeOperationId=null;}
+  },
+  observeHandle(label,operation,timeoutMs=2000){
+   return observeOwnedHandle(op=>this.observe(label,op,timeoutMs),operation,(stage,error)=>fault(label+' '+stage,error));
   },
   dispose(){
    if(closed)return;closed=true;
