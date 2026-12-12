@@ -228,11 +228,21 @@ test('settlement hosts read live storage error, show retry, and block known fail
  const screen=fs.readFileSync(new URL('../src/app/expedition.tsx',import.meta.url),'utf8');
  for(const [component,file,leave] of [['BurrowHub','burrow-hub','Hub'],['LatchfordSettlement','latchford-settlement','Latchford'],['ReedbankKitchen','reedbank-kitchen','Reedbank']]){
   const host=fs.readFileSync(new URL('../src/game/expedition/'+file+'.tsx',import.meta.url),'utf8');
-  assert(host.includes('isSaveBlocked:()=>handlers.current.isSaveBlocked()'));
-  assert(host.includes('props.saveError?'));assert(host.includes('Retry settlement save'));
+  assert(host.includes('isSaveBlocked:()=>blocked()||handlers.current.isSaveBlocked()'));
+  assert(host.includes('props.saveError?'));assert(host.includes('Retry settlement save'));assert(host.includes('surface.current=next;'));assert(host.includes('void requestExit(mode)'));assert(host.includes('if(!locked.current)handlers.current.onPosition(p)'));
   const row=screen.split('\n').find(line=>line.includes('<'+component+' '));assert(row?.includes('isSaveBlocked={()=>Boolean(store.getSnapshot().error)}'));
-  assert(row?.includes('saveError={saved.error}'));assert(row?.includes('onRetrySave={()=>{void store.retry();}}'));
+  assert(row?.includes('store={store}'));assert(row?.includes('saveError={saved.error}'));assert(row?.includes('onRetrySave={()=>{void store.retry();}}'));
   const callback=screen.slice(screen.indexOf('const leave'+leave+'=useCallback'),screen.indexOf('},[closeWorldMap,store]);',screen.indexOf('const leave'+leave+'=useCallback')));
   assert(callback.includes('if(store.getSnapshot().error)return;'));
  }
+});
+
+test('native Back delegates to the mounted settlement departure owner',()=>{
+ const screen=fs.readFileSync(new URL('../src/app/expedition.tsx',import.meta.url),'utf8');
+ const hook=fs.readFileSync(new URL('../src/game/expedition/use-settlement-exit.ts',import.meta.url),'utf8');
+ assert(screen.includes('if(riverActive||millmereOpen||hubOpen||latchfordOpen||reedbankOpen)return;'));
+ assert(hook.includes("window.addEventListener('madger-native-back',back)"));
+ assert(hook.includes("window.removeEventListener('madger-native-back',back)"));
+ assert(hook.indexOf('locked.current=true;')<hook.indexOf('await confirmSettlementExit'));
+ assert(hook.indexOf('surface.current?.snapshot()')<hook.indexOf('await confirmSettlementExit'));
 });

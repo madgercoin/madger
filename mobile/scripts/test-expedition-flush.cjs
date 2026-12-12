@@ -437,3 +437,50 @@ test('throwing view cannot turn a failed load into a rejected retry barrier', as
   assert.equal(store.getSnapshot().error,null);assert.equal(writes,0);
   assert.equal(JSON.stringify(seen),JSON.stringify([false,true]));store.dispose();
 });
+
+const {confirmSettlementExit}=load('settlement-boundary');
+for(const [place,position,completed,days] of [
+ ['burrow',[0,-8.95,0],[],0],
+ ['latchford',[-120,-11.05,0],['WAY-01'],3],
+ ['reedbank',[-120,-7.95,2.4],['WAY-01','WAY-02'],5],
+]){
+ test(place+' departure awaits prior quest/profile writes and exact final pose',async()=>{
+  const initial=emptyExpeditionProfile();
+  initial.world={...P.freshWorld(),at:place,completed,gameDays:days,visited:['burrow','latchford','reedbank'].slice(0,completed.length+1)};
+  const {store,writes,durable}=await fixture(initial);
+  void store.preferences({sound:false});let done=false;
+  const departure=confirmSettlementExit(store,place,position).then(value=>{done=true;return value;});
+  await turn();assert.equal(done,false);assert.equal(writes.length,1);
+  writes[0].resolve();await turn();assert.equal(done,false);assert.equal(writes.length,2);
+  const latest=JSON.parse(writes[1].value),local=place==='burrow'?latest.world.hub:latest.world.settlements[place];
+  assert.equal(JSON.stringify(local.position),JSON.stringify(position));assert.equal(latest.settings.sound,false);
+  writes[1].resolve();assert.equal(await departure,true);
+  const cold=createExpeditionStore({getItem:async()=>JSON.stringify(durable.at(-1)),setItem:async()=>{throw Error('unexpected write');}});
+  await cold.init();const restored=cold.getSnapshot().profile;
+  assert.equal(JSON.stringify((place==='burrow'?restored.world.hub:restored.world.settlements[place]).position),JSON.stringify(position));
+  assert.equal(restored.world.at,place);assert.equal(restored.world.gameDays,days);assert.equal(restored.coins,100);
+  cold.dispose();store.dispose();
+ });
+}
+test('settlement departure fails closed on final write error, then confirms after explicit retry',async()=>{
+ const {store,writes,durable}=await fixture();
+ const position=[0,-8.95,0];
+ const departure=confirmSettlementExit(store,'burrow',position);
+ await turn();assert.equal(writes.length,1);writes[0].reject(Error('disk full'));
+ assert.equal(await departure,false);assert.match(store.getSnapshot().error,/Retry saving/);
+ assert.equal(await confirmSettlementExit(store,'burrow',position),false);
+ const retry=store.retry();await turn();writes[1].resolve();await retry;
+ assert.equal(await confirmSettlementExit(store,'burrow',position),true);
+ assert.equal(JSON.stringify(durable.at(-1).world.hub.position),JSON.stringify(position));assert.equal(writes.length,2);
+});
+test('settlement departure cannot confirm a foreign or rejected pose or active journey',async()=>{
+ const {store,writes}=await fixture();
+ assert.equal(await confirmSettlementExit(store,'latchford'),false);
+ assert.equal(await confirmSettlementExit(store,'burrow',[NaN,0,0]),false);
+ assert.equal(await confirmSettlementExit(store,'burrow',[999,0,0]),false);
+ assert.equal(writes.length,0,'invalid pose must not initialize or reset the saved hub');
+ assert.equal(await confirmSettlementExit(store,'burrow'),true);
+ const run=freshOvergrownExpedition(42,'active');run.mode='paused';
+ const write=store.checkpoint(run);await turn();assert.equal(writes.length,1);writes[0].resolve();await write;
+ assert.equal(await confirmSettlementExit(store,'burrow'),false);
+});
