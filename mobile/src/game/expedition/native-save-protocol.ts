@@ -118,7 +118,9 @@ export function createNativeSaveClient(options: ClientOptions) {
     // Local storage is a mirror, never the acknowledgement of native durability.
     let mirrored = true;
     try { options.local.setItem(NATIVE_SAVE_KEY, committed); } catch { mirrored = false; }
-    options.observe(request, mirrored);
+    // Diagnostic logging is not part of the acknowledged commit. A missing
+    // receipt remains missing for QA; it must not turn a durable save into a failure.
+    try { options.observe(request, mirrored); } catch { /* best-effort evidence only */ }
   };
   const initialize = async () => {
     if (loaded) return;

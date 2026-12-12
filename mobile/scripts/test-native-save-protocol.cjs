@@ -14,7 +14,7 @@ function fixture(options={}){
  const storage={getItem:async k=>native.get(k)??null,setItem:async(k,v)=>{if(options.write)await options.write(k,v);writes.push([k,v]);native.set(k,v);}};
  const client=api.createNativeSaveClient({legacyKey:legacy,initial:()=>initial,
   local:{getItem:k=>local.get(k)??null,setItem:(k,v)=>{if(options.mirrorError)throw Error('local quota');local.set(k,v);}},
-  post:message=>requests.push(api.parseSaveRequest(message)),listen:callback=>{receive=callback;},observe:(request,mirrored)=>observations.push(api.nativeSaveObservation(request,1234,mirrored))});
+  post:message=>requests.push(api.parseSaveRequest(message)),listen:callback=>{receive=callback;},observe:(request,mirrored)=>{options.observe?.(request,mirrored);observations.push(api.nativeSaveObservation(request,1234,mirrored));}});
  return {api,client,native,local,requests,writes,observations,timers,
   timeout(){assert.equal(timers.size,1);[...timers.values()][0]();},
   ack(index,changes={}){receive({...api.saveAcknowledgement(requests[index],true),...changes});},
@@ -131,4 +131,40 @@ test('public native ACK receipt copies exact river state without seed or profile
  assert.equal(observed.river.tick,328);assert.equal(observed.generation,4);assert.equal(observed.at,12345);
  for(const forbidden of ['seed','coins','privateNote','payload','envelope'])assert.equal(JSON.stringify(observed).includes('"'+forbidden+'"'),false);
  observed.river.used.push(30001);assert.deepEqual(state.used,[]);
+});
+
+test('diagnostic failure after legacy migration cannot block loading or repeat the restore',async()=>{
+ const native=new Map([[legacy,payload(7)]]);let attempts=0;
+ const f=fixture({native,observe:()=>{attempts++;throw Error('diagnostic failed');}});
+ const read=f.client.getItem();read.catch(()=>{});await turn();assert.equal(f.requests[0].operation,'restore');
+ assert.equal(await f.commit(0),true);assert.equal(await read,payload(7));
+ assert.equal(await f.client.getItem(),payload(7));assert.equal(f.requests.length,1);assert.equal(f.writes.length,1);
+ assert.equal(f.local.get(key),native.get(key));assert.equal(attempts,1);assert.equal(f.observations.length,0);
+});
+test('diagnostic failure after exact ACK preserves queued write ordering and caller success',async()=>{
+ let attempts=0;const f=fixture({observe:()=>{if(++attempts===1)throw Error('diagnostic failed');}});await f.client.getItem();
+ const a=f.client.setItem(payload(1)),b=f.client.setItem(payload(2));a.catch(()=>{});b.catch(()=>{});await turn();
+ assert.equal(f.requests.length,1);assert.equal(await f.commit(0),true);await a;await turn();
+ assert.equal(f.requests.length,2);assert.equal(f.requests[1].expected,f.requests[0].envelope);
+ assert.equal(protocol.parseEnvelope(f.requests[1].envelope).generation,2);assert.equal(await f.commit(1),true);await b;
+ assert.equal(await f.client.getItem(),payload(2));assert.equal(f.writes.length,2);assert.equal(f.timers.size,0);
+ assert.equal(attempts,2);assert.equal(f.observations.length,1);assert.equal(f.observations[0].generation,2);
+});
+test('lost ACK still requires exact reconciliation when the diagnostic subsequently throws',async()=>{
+ const f=fixture({observe:()=>{throw Error('diagnostic failed');}});await f.client.getItem();
+ const failed=assert.rejects(f.client.setItem(payload(8)),/timed out/);await turn();assert.equal(await f.commit(0,false),true);
+ f.timeout();await failed;assert.equal(f.local.has(key),false);
+ const retry=f.client.setItem(payload(8));retry.catch(()=>{});await turn();assert.equal(f.requests[1].envelope,f.requests[0].envelope);
+ assert.notEqual(f.requests[1].requestId,f.requests[0].requestId);assert.equal(await f.commit(1),true);await retry;
+ assert.equal(f.requests.length,2);assert.equal(f.writes.length,1);assert.equal(await f.client.getItem(),payload(8));
+ assert.equal(protocol.parseEnvelope(f.native.get(key)).generation,1);
+});
+test('mirror and diagnostic failures together do not invalidate a committed save or cold restore',async()=>{
+ const old=envelope(1,payload(1)),native=new Map([[key,old]]),local=new Map([[key,old]]),flags=[];
+ const f=fixture({native,local,mirrorError:true,observe:(_request,mirrored)=>{flags.push(mirrored);throw Error('diagnostic failed');}});
+ const read=f.client.getItem();read.catch(()=>{});await turn();assert.equal(await f.commit(0),true);assert.equal(await read,payload(1));
+ const save=f.client.setItem(payload(2));save.catch(()=>{});await turn();assert.equal(await f.commit(1),true);await save;
+ assert.equal(local.get(key),old);assert.deepEqual(flags,[false,false]);assert.equal(f.writes.length,1);assert.equal(f.observations.length,0);
+ const cold=fixture({native,local});const restored=cold.client.getItem();await turn();assert.equal(await cold.commit(0),true);
+ assert.equal(await restored,payload(2));assert.equal(cold.writes.length,0);assert.equal(cold.observations[0].generation,2);
 });
