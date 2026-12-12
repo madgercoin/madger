@@ -44,3 +44,34 @@ test('both new surfaces call native receipt only after completed actual render a
  assert.match(source('src/game/expedition/river-voyage.tsx'),/runId:journey\.runId,onCheckpoint:save/);
  assert.match(river,/runId:options\.runId,revision:s\.revision,cargo:s\.cargo,contactCooldown:s\.contactCooldown,used:\[\.\.\.s\.used\]/);
 });
+
+test('a diagnostic sink failure does not interrupt a completed draw or fabricate a receipt',()=>{
+ const logs=[];let attempts=0;
+ const send=createNativeWorldReceipt('MADGER_OFFLINE_RIVER_FRAME',(marker,body)=>{
+  if(++attempts===1)throw Error('diagnostic sink unavailable');
+  logs.push({marker,...JSON.parse(body)});
+ });
+ assert.equal(send(10,10000,10001,frame(1),true),false);
+ assert.equal(logs.length,0);
+ assert.equal(send(130,10000,10130,frame(1),true),false,'never retry a previous draw');
+ assert.equal(send(129,10119,10120,frame(2),true),false,'failed attempts retain the cadence');
+ assert.equal(send(130,10120,10125,frame(3),true),true);
+ assert.equal(attempts,2);
+ assert.deepEqual(logs.map(l=>[l.rendered.renderedFrames,l.rendered.at,l.observedAt]),[[3,10120,10125]]);
+});
+test('persistent diagnostic failure is bounded for stationary and moving completed draws',()=>{
+ let attempts=0;
+ const send=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',()=>{attempts++;throw Error('sink unavailable');});
+ for(let i=0;i<1000;i++)assert.equal(send(i,10000+i,10001+i,frame(i+1),false),false);
+ assert.equal(attempts,2);
+ for(let i=1000;i<2000;i++)assert.equal(send(i,10000+i,10001+i,frame(i+1),true),false);
+ assert.equal(attempts,11);
+});
+test('an unencodable diagnostic snapshot emits nothing and does not prevent a later real receipt',()=>{
+ const {logs,send}=fixture(),bad={...frame(1)};bad.circular=bad;
+ assert.equal(send(0,10000,10000,bad,true),false);
+ assert.equal(logs.length,0);
+ assert.equal(send(119,10119,10119,frame(2),true),false);
+ assert.equal(send(120,10120,10121,frame(3),true),true);
+ assert.equal(logs.length,1);assert.equal(logs[0].rendered.renderedFrames,3);
+});

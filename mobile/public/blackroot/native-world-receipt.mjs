@@ -8,8 +8,15 @@ export function createNativeWorldReceipt(marker, emit) {
       snapshot.active !== true || !Number.isSafeInteger(snapshot.renderedFrames) ||
       snapshot.renderedFrames <= lastFrame || (last !== null && monotonicAt < last)) return false;
   if (last !== null && monotonicAt - last < (moving ? 120 : 500)) return false;
-  emit(marker, JSON.stringify({observedAt, rendered:{...snapshot,at:renderedAt}, current:snapshot}));
+  // Reserve this draw and cadence before attempting diagnostics. A broken sink
+  // must not stop gameplay or cause a per-frame retry storm. Never replay a
+  // previous draw, and never report a successful emission after an exception.
   last = monotonicAt;lastFrame = snapshot.renderedFrames;
-  return true;
+  try {
+   emit(marker, JSON.stringify({observedAt, rendered:{...snapshot,at:renderedAt}, current:snapshot}));
+   return true;
+  } catch {
+   return false;
+  }
  };
 }
