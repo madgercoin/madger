@@ -164,8 +164,8 @@ export default function ExpeditionScreen(){
    // damage or distance is ever simulated. Keep the 400ms protective pause
    // everywhere else, including all forks and difficult subpaths.
    const introWarmup=was==='running'&&s.board==='overgrown'&&s.distance<53&&seconds>.4;
-   if(seconds>.4&&(was==='running'||was==='countdown')&&!introWarmup)console.warn('MADGER_EXPEDITION_FRAME_STALL',JSON.stringify({frameMs:Math.round(seconds*1000),drawMs:Math.round(lastDrawMs.current),phase:was,...sceneRef.current.stats}));
-   if(introWarmup)console.info('MADGER_INTRO_GPU_WARMUP',Math.round(seconds*1000));
+   if(seconds>.4&&(was==='running'||was==='countdown')&&!introWarmup){try{console.warn('MADGER_EXPEDITION_FRAME_STALL',JSON.stringify({frameMs:Math.round(seconds*1000),drawMs:Math.round(lastDrawMs.current),phase:was,...sceneRef.current.stats}));}catch{/* Diagnostics must not prevent the protective simulation pause. */}}
+   if(introWarmup){try{console.info('MADGER_INTRO_GPU_WARMUP',Math.round(seconds*1000));}catch{/* Warm-up policy is independent of logging. */}}
    if(was==='running'||was==='countdown')advance(s,courseRef.current,(was==='countdown'&&seconds>.4)||introWarmup?0:seconds,clockRef.current,events);
    if(s.mode==='ready'||s.mode==='running'||s.mode==='countdown'||s.mode==='won'||s.mode==='lost')visualTime.current+=Math.min(seconds,.075);
    // Let the final reaction finish; do not continue physics after completion.
@@ -184,14 +184,15 @@ export default function ExpeditionScreen(){
      // Observe this completed draw, never a future simulation state. The
      // detached snapshot has no input, save setter or concealed course data.
      if(typeof window!=='undefined')(window as Window&{madgerRenderedExpedition?:RenderedSnapshot&{frameAt:number;renderedFrames:number;contextGeneration:number}}).madgerRenderedExpedition={...renderedSnapshot.current,frameAt:completedAt,renderedFrames:++renderedFrames.current,contextGeneration:contextGeneration.current};
-     lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm,at:completedAt};const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch(error){raf.current=null;try{stopAndSave();}finally{setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);}try{console.error('MADGER_RENDER_FRAME_ERROR',error);}catch{/* Diagnostic failure cannot revive the frame loop. */}return;}
+     lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm,at:completedAt};// A failed diagnostic sink is not a failed draw. Consume the attempt before emission.
+     try{const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch{/* Missing proof remains missing; QA still requires genuine evidence. */}}catch(error){raf.current=null;try{stopAndSave();}finally{setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);}try{console.error('MADGER_RENDER_FRAME_ERROR',error);}catch{/* Diagnostic failure cannot revive the frame loop. */}return;}
    }
    // Observe submitted pixels without querying the expensive WebView accessibility
    // tree. The separate current/rendered snapshots expose stale or mismatched
    // scenes; live acceptance still requires fresh actual draw and pixel evidence.
    // Frozen geometry is reused between actual draws; a heartbeat never claims to be a draw.
    if(nativeGameHost()&&renderedSnapshot.current){const key=renderObservationKey(s);
-    if(timestamp-lastObservation.current>=renderObservationInterval(s)||key!==lastObservedAction.current){const current=renderSnapshot(s,nearbyHint(s,courseRef.current));lastObservation.current=timestamp;lastObservedAction.current=key;console.info('MADGER_OFFLINE_FRAME',JSON.stringify({observedAt:Date.now(),rendered:renderedSnapshot.current,current}));}
+    if(timestamp-lastObservation.current>=renderObservationInterval(s)||key!==lastObservedAction.current){lastObservation.current=timestamp;lastObservedAction.current=key;try{const current=renderSnapshot(s,nearbyHint(s,courseRef.current));console.info('MADGER_OFFLINE_FRAME',JSON.stringify({observedAt:Date.now(),rendered:renderedSnapshot.current,current}));}catch{/* Never invent a receipt or stop the animation loop for a failed diagnostic. */}}
    }
   }
   raf.current=requestAnimationFrame(tick);
@@ -231,7 +232,7 @@ export default function ExpeditionScreen(){
    sceneRef.current=scene;scene=null;
    setRenderError(null);setReady3d(true);raf.current=requestAnimationFrame(frame);
   }catch(error){
-   if(current()){console.error('MADGER_RENDER_START_ERROR',error);setRenderError(error instanceof Error?error.message:'3D graphics could not start.');setReady3d(false);}
+   if(current()){setRenderError(error instanceof Error?error.message:'3D graphics could not start.');setReady3d(false);try{console.error('MADGER_RENDER_START_ERROR',error);}catch{/* Preserve the original initialization error and recovery UI. */}}
   }finally{
    // Failed or superseded loads never retain a second WebGL scene.
    scene?.dispose();

@@ -163,3 +163,64 @@ for(const [label,scene,frameId,live] of [
   assert.deepEqual(calls,live?['resume','steer','resume','start','upgrade','fork','chamber','summon']:[]);
  });
 }
+
+/** Diagnostics are not authoritative gameplay/render lifecycle operations.
+ * Execute actual screen callbacks with an intentionally failing log sink. */
+function diagnosticFrameHarness(frameSource, state, options={}){
+ const ref=current=>({current}),attempts=[],advances=[],errors=[],ready=[];
+ let now=1000,draws=0,frames=0,stops=0;
+ const env={exports:{},useCallback:fn=>fn,mounted:ref(true),foreground:ref(true),focused:ref(true),
+  runRef:ref(state),courseRef:ref([]),sceneRef:ref({stats:{madgerRig:'authored-3d'},draw(){draws++;}}),
+  lastFrame:ref(options.lastFrame??null),visualTime:ref(0),clockRef:ref({}),audioRef:ref(null),finishedBanked:ref(''),lastFinish:ref(0),
+  lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),lastDrawn:ref({id:'',mode:null,calm:false,at:0}),
+  needsDraw:ref(true),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),
+  rendererEvidence:ref(''),lastObservation:ref(0),lastObservedAction:ref(''),raf:ref(1),
+  window:{madgerActiveRenderer:'pbr'},performance:{now:()=>now},Date,Math,
+  console:{info(tag){attempts.push(tag);throw Error('log sink unavailable');},warn(tag){attempts.push(tag);throw Error('log sink unavailable');},error(){}},
+  nativeGameHost:()=>true,nearbyHint:()=>undefined,environmentZone:()=>0,
+  renderSnapshot:s=>({runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance)}),
+  renderObservationKey:s=>s.id+':'+s.mode,renderObservationInterval:()=>500,pausedCausewayDrawDue:()=>false,
+  advance:(s,c,seconds)=>advances.push(seconds),checkpoint:()=>{},onEvents:()=>{},publish:()=>{},
+  stopAndSave:()=>{stops++;},store:{finish(){throw Error('Unexpected finish');}},
+  setRenderError:e=>errors.push(e),setReady3d:v=>ready.push(v),requestAnimationFrame:()=>++frames+1};
+ frameSource(env);
+ return {env,attempts,advances,errors,ready,get draws(){return draws;},get frames(){return frames;},get stops(){return stops;},
+  tick(t){now=t;env.exports.frame(t);}};
+}
+const diagnosticFrameDeclaration=screen.body.statements.find(node=>declares(node,'frame'));
+const diagnosticFrameCode=ts.transpileModule(diagnosticFrameDeclaration.getText(parsed)+'\nexports.frame=frame;',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+const installDiagnosticFrame=env=>vm.runInNewContext(diagnosticFrameCode,env);
+test('failed post-draw diagnostics cannot interrupt the actual frame or repeat before cadence',()=>{
+ const h=diagnosticFrameHarness(installDiagnosticFrame,{id:'run',mode:'running',board:'overgrown',distance:110,route:'main'});
+ h.tick(1000);h.tick(1016);
+ assert.equal(h.draws,2);assert.equal(h.frames,2);assert.equal(h.stops,0);
+ assert.deepEqual(h.errors,[]);assert.deepEqual(h.ready,[]);
+ assert.equal(h.env.window.madgerRenderedExpedition.frameAt,1016);
+ assert.equal(h.env.window.madgerRenderedExpedition.renderedFrames,2);
+ assert.deepEqual(h.attempts,['MADGER_OFFLINE_RENDER','MADGER_OFFLINE_FRAME']);
+});
+test('failed paused heartbeat cannot stop scheduling or fabricate a draw',()=>{
+ const h=diagnosticFrameHarness(installDiagnosticFrame,{id:'run',mode:'paused',board:'overgrown',distance:110,route:'main'});
+ h.tick(1000);h.tick(1500);h.tick(1516);
+ assert.equal(h.draws,1);assert.equal(h.frames,3);assert.equal(h.stops,0);
+ assert.equal(h.env.window.madgerRenderedExpedition.frameAt,1000);
+ assert.equal(h.env.window.madgerRenderedExpedition.renderedFrames,1);
+ assert.deepEqual(h.attempts,['MADGER_OFFLINE_RENDER','MADGER_OFFLINE_FRAME','MADGER_OFFLINE_FRAME']);
+});
+for(const [distance,tag,seconds] of [[20,'MADGER_INTRO_GPU_WARMUP',0],[110,'MADGER_EXPEDITION_FRAME_STALL',.5]]){
+ test('failed '+tag+' log preserves the simulation time argument',()=>{
+  const h=diagnosticFrameHarness(installDiagnosticFrame,{id:'run',mode:'running',board:'overgrown',distance,route:'main'},{lastFrame:500});
+  h.tick(1000);
+  assert.equal(h.attempts[0],tag);assert.deepEqual(h.advances,[seconds]);
+  assert.equal(h.draws,1);assert.equal(h.frames,1);assert.equal(h.stops,0);
+ });
+}
+test('failed initialization diagnostic still reports original graphics error and disposes scene',async()=>{
+ const h=contextHarness(),scene=h.scene({drawError:true}),load=h.context({});
+ h.env.console.error=()=>{throw Error('log sink unavailable');};
+ h.loads[0].resolve(scene);await load;
+ assert.equal(scene.disposals,1);assert.equal(h.env.sceneRef.current,null);
+ assert.equal(h.frames.length,0);assert.equal(h.ready.at(-1),false);assert.equal(h.errors.at(-1),'draw failed');
+});
