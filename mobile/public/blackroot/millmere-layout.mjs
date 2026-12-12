@@ -90,13 +90,18 @@ export function millmereWalkSegment(layout,a,b){
  }
  return [...layout.wallSegments,...layout.closedDoors].every(({box})=>segmentBoxDistance(a,b,box)>=MILLMERE_RADIUS-1e-8);
 }
-export function millmereObjectiveRoute(layout,position,stage){
+function solveMillmereObjectiveRoute(layout,position,stage,cache){
  if(stage!==0&&stage!==1||!finite3(position)||layout.groundAt(...position)===null)return null;
  const goal=MILLMERE_STATIONS[stage].at;
  const door=layout.plan.floors[0].internal_doors.find(d=>d.rooms.every(r=>MILLMERE_ROOMS.includes(r)));
  // The sole measured public opening. Side approaches are advisory staging.
  const [x,n]=[door.center_m[0]-12,door.center_m[1]-9];
- const nodes=[[...position],[...goal],[x+.7,n,MILLMERE_FLOOR],[x-.7,n,MILLMERE_FLOOR],[0,0,MILLMERE_FLOOR],[-7,-5,MILLMERE_FLOOR]];
+ // Fixed geometry is owned by one mounted Records House. Keep the
+ // directional edge costs per objective so the original ordering and
+ // floating-point distances remain unchanged. The moving start is never cached.
+ const fixed=cache?.[stage]??{points:[[...goal],[x+.7,n,MILLMERE_FLOOR],[x-.7,n,MILLMERE_FLOOR],[0,0,MILLMERE_FLOOR],[-7,-5,MILLMERE_FLOOR]],links:new Map()};
+ if(cache)cache[stage]=fixed;
+ const nodes=[[...position],...fixed.points];
  const distance=Array(nodes.length).fill(Infinity),previous=Array(nodes.length).fill(-1),done=new Set();
  distance[0]=0;
  while(done.size<nodes.length){
@@ -104,14 +109,32 @@ export function millmereObjectiveRoute(layout,position,stage){
   for(let i=0;i<nodes.length;i++)if(!done.has(i)&&(next===-1||distance[i]<distance[next]))next=i;
   if(next===-1||!Number.isFinite(distance[next]))return null;
   if(next===1){
-   const points=[];for(let i=1;i!==-1;i=previous[i])points.unshift(nodes[i]);
+   const points=[];for(let i=1;i!==-1;i=previous[i])points.unshift([...nodes[i]]);
    return {points,distance:distance[1],station:MILLMERE_STATIONS[stage].id};
   }
   done.add(next);
-  for(let i=0;i<nodes.length;i++)if(!done.has(i)&&millmereWalkSegment(layout,nodes[next],nodes[i])){
-   const cost=distance[next]+Math.hypot(nodes[next][0]-nodes[i][0],nodes[next][1]-nodes[i][1]);
+  for(let i=0;i<nodes.length;i++)if(!done.has(i)){
+   const key=next*nodes.length+i;
+   let edge=cache&&next!==0?fixed.links.get(key):undefined;
+   if(edge===undefined){
+    edge=millmereWalkSegment(layout,nodes[next],nodes[i])?Math.hypot(nodes[next][0]-nodes[i][0],nodes[next][1]-nodes[i][1]):Infinity;
+    if(cache&&next!==0)fixed.links.set(key,edge);
+   }
+   const cost=distance[next]+edge;
    if(cost<distance[i]){distance[i]=cost;previous[i]=next;}
   }
  }
  return null;
+}
+
+/** Standalone route calculation for arbitrary layout snapshots. */
+export function millmereObjectiveRoute(layout,position,stage){
+ return solveMillmereObjectiveRoute(layout,position,stage,null);
+}
+/** Reuse only fixed visibility edges for the lifetime of this immutable
+ * measured layout. Every live position is checked again; completed or
+ * invalid objectives still return null. Returned points are caller-owned. */
+export function createMillmereObjectiveGuide(layout){
+ const cache=[null,null];
+ return (position,stage)=>solveMillmereObjectiveRoute(layout,position,stage,cache);
 }

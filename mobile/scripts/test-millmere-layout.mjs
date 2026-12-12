@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,stepMillmere,millmereWalkSegment,millmereObjectiveRoute} from '../public/blackroot/millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide} from '../public/blackroot/millmere-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper} from '../public/blackroot/millmere-scene.mjs';
 const bytes=fs.readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url)),source=JSON.parse(bytes);
 const layout=createMillmereLayout(source);
@@ -192,4 +192,29 @@ test('shared settlement locomotion settles exactly at a valid recoverable public
   stepMillmere(s,{x:0,n:.00001},1/hz,layout);assert(s.vn>0);
   assert.equal(layout.groundAt(s.x,s.n,s.h),1.2);
  }
+});
+
+test('mounted objective guide preserves exact paths while avoiding repeated static collision queries',()=>{
+ let coldChecks=0,warmChecks=0;
+ const cold={...layout,groundAt:(...args)=>{coldChecks++;return layout.groundAt(...args);}};
+ const warm={...layout,groundAt:(...args)=>{warmChecks++;return layout.groundAt(...args);}};
+ const guide=createMillmereObjectiveGuide(warm);
+ for(let x=-12;x<=2;x+=.5)for(let n=-9;n<=9;n+=.5){
+  const p=[x,n,MILLMERE_FLOOR];if(layout.groundAt(...p)===null)continue;
+  for(const stage of [0,1])assert.deepEqual(guide(p,stage),millmereObjectiveRoute(cold,p,stage));
+ }
+ assert(warmChecks<coldChecks*.8,'fixed visibility edges should not be recomputed each HUD update');
+ for(const stage of [2,-1,'0',null])assert.equal(guide(MILLMERE_SPAWN,stage),null);
+ assert.equal(guide([8,-5,MILLMERE_FLOOR],0),null);
+});
+test('mounted guides isolate layout lifetimes and return caller-owned waypoint arrays',()=>{
+ const guide=createMillmereObjectiveGuide(layout);
+ const initial=guide(MILLMERE_SPAWN,0),expected=JSON.parse(JSON.stringify(initial));
+ initial.points[1][0]=999;initial.points.pop();
+ assert.deepEqual(guide(MILLMERE_SPAWN,0),expected);
+ let checks=0;
+ const other=createMillmereObjectiveGuide({...layout,groundAt:(...p)=>{checks++;return layout.groundAt(...p);}});
+ assert.deepEqual(other(MILLMERE_SPAWN,0),expected);
+ assert(checks>0);
+ assert.deepEqual(guide(MILLMERE_STATIONS[0].at,1),millmereObjectiveRoute(layout,MILLMERE_STATIONS[0].at,1));
 });
