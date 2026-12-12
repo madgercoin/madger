@@ -34,6 +34,17 @@ export function mountRiverVoyage(host,options,signal){
  const clear=()=>{held.clear();pressed.clear();resetStick();for(const b of buttons.values())b.setAttribute('aria-pressed','false');if(helm){helm.dataset.steer='0';helm.dataset.throttle='0';}};
  const checkpoint=()=>options.onCheckpoint(session.snapshot());
  const stop=reason=>{clear();session.pause(reason);checkpoint();};
+ // A failed frame cannot leave physics advancing behind a frozen viewport.
+ // Pause first, then request the exact checkpoint; never claim durability here.
+ const failGraphics=error=>{
+  if(dead)return;
+  session.pause('graphics');
+  try{clear();checkpoint();}
+  finally{
+   try{if(error)console.error('MADGER_RIVER_FRAME_ERROR',error);options.onError('River graphics interrupted. Voyage paused. Confirm the save before retrying graphics.');}
+   finally{dispose();}
+  }
+ };
  const controls=()=>{
   const commands=new Set([...held.values(),...[...pressed].map(k=>keys[k])]);
   for(const [name,button] of buttons)button.setAttribute('aria-pressed',String(commands.has(name)));
@@ -102,7 +113,7 @@ export function mountRiverVoyage(host,options,signal){
   listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));
   listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));
   listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>{stop('background');});
-  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();stop('graphics');options.onError('River graphics interrupted. Voyage checkpoint preserved.');dispose();});
+  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics();});
   if(signal)listen(signal,'abort',()=>{stop('background');dispose();},{once:true});
   const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.setDrawingBufferSize(w,h,ratio);};
   resize=new ResizeObserver(size);resize.observe(host);size();
@@ -110,17 +121,20 @@ export function mountRiverVoyage(host,options,signal){
   const tick=now=>{
    if(dead)return;raf=requestAnimationFrame(tick);
    if(!active)return;
-   const elapsed=last?now-last:0;last=now;
-   const p=hubRenderPressure(pressure,elapsed);if(p!==null){const next=hubRenderDensity(density,p);if(next!==density){density=next;size();}}
-   if(options.isSaveBlocked?.()&&session.mode==='running')stop('save');
-   const before=session.mode;
-   const appliedInput=controls();session.advance(now,appliedInput);
-   const s=session.snapshot();
-   if(s.mode!==before){clear();checkpoint();}
-   if(s.mode==='running'&&now-saveAt>=2500){saveAt=now;checkpoint();}
-   river.update(s,Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));
-   renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
-   observeDraw(s,renderedAt,appliedInput);updateHud(s);mode=s.mode;
+   try{
+    const elapsed=last?now-last:0;last=now;
+    const p=hubRenderPressure(pressure,elapsed);if(p!==null){const next=hubRenderDensity(density,p);if(next!==density){density=next;size();}}
+    if(options.isSaveBlocked?.()&&session.mode==='running')stop('save');
+    const before=session.mode;
+    const appliedInput=controls();session.advance(now,appliedInput);
+    const s=session.snapshot();
+    if(s.mode!==before){clear();checkpoint();}
+    if(s.mode==='running'&&now-saveAt>=2500){saveAt=now;checkpoint();}
+    river.update(s,Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));
+    renderer.render(scene,river.camera);if(dead)return;
+    rendered++;const renderedAt=Date.now();frameAt=performance.now();
+    observeDraw(s,renderedAt,appliedInput);updateHud(s);mode=s.mode;
+   }catch(error){failGraphics(error);}
   };
   // Initial actual draw precedes any user input. No hidden time advance.
   river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();

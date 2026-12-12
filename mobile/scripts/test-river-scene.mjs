@@ -115,3 +115,64 @@ test('reduced effects freezes cosmetic water and bobbing while preserving actual
   assert(s.distance>0,'the same physical voyage still advances');
  }finally{normal.dispose();calm.dispose();}
 });
+
+
+// Controlled mount fixture: the real module owns the frame callback, listeners,
+// save request and cleanup. Only DOM/WebGL/clock dependencies are substituted.
+// This is not a real GPU or a gameplay acceptance test.
+function exerciseRiverFrameFailure(source,stage,assert){
+ class Element {
+  constructor(){this.style={};this.dataset={};this.listeners=new Map();this.clientWidth=480;this.clientHeight=960;}
+  append(...nodes){for(const node of nodes)node.parent=this;}
+  remove(){this.removed=true;}
+  setAttribute(){}
+  addEventListener(name,fn){this.listeners.set(name,fn);}
+  removeEventListener(name){this.listeners.delete(name);}
+ }
+ const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=false;
+ const frames=new Map(),saves=[],errors=[],logs=[];let sequence=0,phase='setup',renderer,sceneDisposed=0,rendererDisposed=0,contextLost=0,advances=0,draws=0;
+ const request=fn=>{frames.set(++sequence,fn);return sequence;},cancel=id=>frames.delete(id);
+ const state={seed:29,revision:1,mode:'paused',tick:0,distance:0,x:0,vx:0,speed:0,heading:0,hull:3,berthTicks:0,cargo:0,used:[],contactCooldown:0};
+ const session={get mode(){return state.mode;},pauseReason:'ready',snapshot:()=>({...state}),pause(reason){if(state.mode==='running'){state.mode='paused';this.pauseReason=reason;}},resume(){state.mode='running';return true;},setActive(){},advance(){advances++;state.tick++;state.distance++;if(stage==='advance'&&phase==='frame')throw Error('advance fault');}};
+ class Renderer {
+  constructor(){renderer=this;this.domElement=new Element();this.info={render:{calls:1,triangles:10}};}
+  setDrawingBufferSize(){}
+  render(){draws++;if(phase==='frame'&&(stage==='render'||stage==='reporter'))throw Error('render fault');}
+  dispose(){rendererDisposed++;}
+  forceContextLoss(){contextLost++;}
+ }
+ class Scene {add(){}}
+ class Light {constructor(){this.position={set(){}};}}
+ class River {constructor(){this.camera={};}update(){if(phase==='frame'&&stage==='scene')throw Error('scene fault');}dispose(){sceneDisposed++;}}
+ class Observer {observe(){} disconnect(){}}
+ const T={WebGLRenderer:Renderer,Scene,Color:class{},FogExp2:class{},HemisphereLight:Light,DirectionalLight:Light};
+ // Load the actual module body with explicit, local fixture dependencies.
+ const body=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
+ const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},()=>1,()=>null,win,doc,Observer,request,cancel,{error:(...args)=>logs.push(args)},{now:()=>16});
+ const physics={WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
+ const surface=mount(host,{physics,session,runId:'fixture',onCheckpoint:s=>saves.push(s),onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},null);
+ assert.equal(frames.size,1);assert.equal(draws,1);
+ session.resume();
+ const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ phase='frame';
+ if(stage==='context'){
+  let prevented=false;renderer.domElement.listeners.get('webglcontextlost')({preventDefault(){prevented=true;}});assert.equal(prevented,true);
+ }else if(stage==='reporter'){
+  assert.throws(deliver,/reporter fault/);
+ }else if(stage==='healthy'){
+  deliver();assert.equal(advances,1);assert.equal(draws,2);assert.equal(state.mode,'running');assert.equal(frames.size,1);assert.equal(errors.length,0);
+  surface.dispose();assert.equal(state.mode,'paused');assert.equal(frames.size,0);assert.equal(saves.length,1);assert.equal(sceneDisposed,1);return;
+ }else deliver();
+ assert.equal(state.mode,'paused');assert.equal(session.pauseReason,'graphics');
+ assert.equal(frames.size,0);assert.equal(errors.length,1);assert.match(errors[0],/Voyage paused/);
+ assert.equal(saves.length,1);assert.deepEqual(saves[0],state);
+ assert.equal(sceneDisposed,1);assert.equal(rendererDisposed,1);assert.equal(contextLost,1);
+ assert.equal(renderer.domElement.listeners.size,0);assert.equal(win.listeners.size,0);assert.equal(doc.listeners.size,0);
+ assert.equal(advances,stage==='context'?0:1);
+ assert.equal(logs.length,stage==='context'?0:1);
+ surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
+}
+for(const stage of ['healthy','advance','scene','render','reporter','context'])test('river frame lifecycle: '+stage,()=>{
+ const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
+ exerciseRiverFrameFailure(source,stage,assert);
+});
