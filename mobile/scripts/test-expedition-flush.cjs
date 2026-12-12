@@ -484,3 +484,58 @@ test('settlement departure cannot confirm a foreign or rejected pose or active j
  const write=store.checkpoint(run);await turn();assert.equal(writes.length,1);writes[0].resolve();await write;
  assert.equal(await confirmSettlementExit(store,'burrow'),false);
 });
+
+function earnedMillmereProfile(){
+ const initial=emptyExpeditionProfile();
+ initial.world={...P.freshWorld(),at:'millmere',completed:['WAY-01','WAY-02','WAY-03'],gameDays:7,visited:['burrow','latchford','reedbank','millmere']};
+ initial.riverArrival={runId:'earned-river',report:{direction:'reedbank-to-millmere',waterMark:{datum:'staged-channel',surfaceY:0},passengers:['MADGER'],berth:{courseId:W.id,x:W.berthX,distance:W.berthStart,dwellTicks:W.dwellTicks}}};
+ return initial;
+}
+test('Millmere departure awaits public notices quest and exact final pose, including cold recovery',async()=>{
+ const {store,writes,durable}=await fixture(earnedMillmereProfile());
+ assert(P.millmereEligible(store.getSnapshot().profile));
+ const reply=store.interactMillmere('public-records',[-8,-6,1.2]);assert.equal(reply.stage,1);
+ const position=[-8,-5.95,1.2];assert(P.millmerePositionAllowed(position));let done=false;
+ const departure=confirmSettlementExit(store,'millmere',position).then(ok=>{done=true;return ok;});
+ await turn();assert.equal(done,false);assert.equal(writes.length,1);
+ writes[0].resolve();await turn();assert.equal(done,false);assert.equal(writes.length,2);
+ writes[1].resolve();assert.equal(await departure,true);
+ const cold=createExpeditionStore({getItem:async()=>JSON.stringify(durable.at(-1)),setItem:async()=>{throw Error('unexpected write');}});
+ await cold.init();const p=cold.getSnapshot().profile;
+ assert(P.millmereEligible(p));assert.equal(JSON.stringify(p.world.settlements.millmere.position),JSON.stringify(position));assert.equal(p.world.settlements.millmere.stage,1);assert.equal(p.world.gameDays,7);
+ store.dispose();cold.dispose();
+});
+test('Millmere completed visit returns to atlas only after the quest write, without a duplicate pose write',async()=>{
+ const {store,writes,durable}=await fixture(earnedMillmereProfile());
+ assert.equal(store.interactMillmere('public-records',[-8,-6,1.2]).stage,1);
+ await turn();writes[0].resolve();await store.flush();
+ const position=[0,-7,1.2],reply=store.interactMillmere('departure',position);
+ assert.equal(reply.stage,2);assert.equal(reply.open,'map');let done=false;
+ const departure=confirmSettlementExit(store,'millmere',position).then(ok=>{done=true;return ok;});
+ await turn();assert.equal(done,false);assert.equal(writes.length,2);
+ writes[1].resolve();assert.equal(await departure,true);
+ assert.equal(writes.length,2);assert.equal(durable.at(-1).world.settlements.millmere.stage,2);
+ assert.equal(JSON.stringify(durable.at(-1).world.settlements.millmere.position),JSON.stringify(position));
+ assert.equal(durable.at(-1).world.gameDays,7);store.dispose();
+});
+test('Millmere loading return and restricted or unearned departure fail closed',async()=>{
+ const {store,writes}=await fixture(earnedMillmereProfile());
+ assert.equal(await confirmSettlementExit(store,'millmere'),true);
+ assert.equal(await confirmSettlementExit(store,'millmere',[8,-5,1.2]),false);
+ assert.equal(await confirmSettlementExit(store,'millmere',[-8,-6,0]),false);
+ assert.equal(writes.length,0);
+ const initial=earnedMillmereProfile();delete initial.riverArrival;
+ const unearned=await fixture(initial);
+ assert.equal(await confirmSettlementExit(unearned.store,'millmere'),false);
+ assert.equal(await confirmSettlementExit(unearned.store,'millmere',[-8,-6,1.2]),false);
+ assert.equal(unearned.writes.length,0);store.dispose();unearned.store.dispose();
+});
+test('Millmere failed final departure save retains position until acknowledged retry',async()=>{
+ const {store,writes,durable}=await fixture(earnedMillmereProfile());const position=[-8,-6,1.2];
+ const departure=confirmSettlementExit(store,'millmere',position);
+ await turn();assert.equal(writes.length,1);writes[0].reject(Error('disk full'));
+ assert.equal(await departure,false);assert.equal(await confirmSettlementExit(store,'millmere'),false);
+ const retry=store.retry();await turn();writes[1].resolve();await retry;
+ assert.equal(await confirmSettlementExit(store,'millmere',position),true);
+ assert.equal(JSON.stringify(durable.at(-1).world.settlements.millmere.position),JSON.stringify(position));assert.equal(writes.length,2);store.dispose();
+});

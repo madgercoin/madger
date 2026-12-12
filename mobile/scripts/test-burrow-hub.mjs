@@ -246,3 +246,15 @@ test('native Back delegates to the mounted settlement departure owner',()=>{
  assert(hook.indexOf('locked.current=true;')<hook.indexOf('await confirmSettlementExit'));
  assert(hook.indexOf('surface.current?.snapshot()')<hook.indexOf('await confirmSettlementExit'));
 });
+
+test('Millmere Back ownership lives in its durable host even during loading or graphics recovery',()=>{
+ const host=fs.readFileSync(new URL('../src/game/expedition/millmere-records.tsx',import.meta.url),'utf8');
+ const scene=fs.readFileSync(new URL('../public/blackroot/millmere-visit.mjs',import.meta.url),'utf8');
+ assert(host.includes("useSettlementExit(store,'millmere',onExit)"));
+ assert(host.includes('onExit:mode=>requestExit(mode)'));
+ assert(host.includes('surface.current=next;'));
+ assert(host.includes('isSaveBlocked:blocked'));
+ assert(host.includes('if(!locked.current)void store.saveMillmerePosition(p)'));
+ assert(host.includes("void requestExit('close')"));
+ assert(!scene.includes('madger-native-back'),'no competing viewport Back listener');
+});
