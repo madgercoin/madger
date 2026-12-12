@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,bindSettlementPointer} from '../public/blackroot/hub-layout.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -173,3 +173,29 @@ for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','m
   assert.match(source,/raf=requestAnimationFrame\(tick\)/);
  });
 }
+
+test('settlement pointer capture failures, independent contacts and blocked movement stay neutral',()=>{
+ const handlers=new Map(),captured=new Set(),calls=[];
+ let blocked=false,fail=true,noop=false;
+ const target={setPointerCapture(id){if(fail)throw Error('expired');if(!noop)captured.add(id);},hasPointerCapture:id=>captured.has(id),releasePointerCapture(id){captured.delete(id);calls.push(['release',id]);}};
+ const clear=bindSettlementPointer((t,n,f)=>handlers.set(n,f),target,{
+  blocked:()=>blocked,start:e=>calls.push(['start',e.pointerId]),move:e=>calls.push(['move',e.pointerId]),end:()=>calls.push(['end'])
+ });
+ const event=(name,pointerId)=>handlers.get(name)({pointerId});
+ event('pointerdown',1);event('pointermove',1);assert.deepEqual(calls,[]);
+ fail=false;noop=true;event('pointerdown',2);assert.deepEqual(calls,[]);
+ noop=false;event('pointerdown',3);event('pointerdown',4);event('pointercancel',4);event('lostpointercapture',4);event('pointermove',3);
+ assert.deepEqual(calls,[['start',3],['move',3]]);
+ blocked=true;event('pointermove',3);event('pointerdown',4);event('pointerup',3);clear();
+ assert.deepEqual(calls,[['start',3],['move',3],['release',3],['end']]);assert.equal(captured.size,0);
+ blocked=false;event('pointerdown',5);clear();clear();event('lostpointercapture',5);
+ assert.deepEqual(calls.slice(-3),[['start',5],['release',5],['end']]);assert.equal(captured.size,0);
+});
+test('all four settlement mounts use independent shared pointer bindings',()=>{
+ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+  assert(source.includes('bindSettlementPointer(listen,joystick,'));
+  assert(source.includes('bindSettlementPointer(listen,renderer.domElement,'));
+  assert(!/\b(?:joyId|dragId)\b|\.setPointerCapture\(/.test(source),name+' retains a competing capture owner');
+ }
+});

@@ -6,7 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,bindSettlementPointer } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -207,7 +207,7 @@ export async function mountBurrowHub(host,options,signal){
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
  const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);let nativeHubAt=-Infinity;
- let stage=options.progress?.stage??0,terraceErrand=options.progress?.terraceErrand??0,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},joyId=null,dragId=null,dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=pos(state),uiAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
+ let stage=options.progress?.stage??0,terraceErrand=options.progress?.terraceErrand??0,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=pos(state),uiAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
  const audio={step:null,pickup:null,ambience:null};
  if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.26;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.36;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.15;audio.ambience.loop=true;}
  const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
@@ -265,13 +265,10 @@ export async function mountBurrowHub(host,options,signal){
  root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Move with the stick · Drag to look around':'WASD / arrows · E interact · Shift sprint'));
  const doInteract=()=>{const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
- const clearJoy=()=>{joyId=null;joy={x:0,n:0};knob.style.transform='';};
- listen(joystick,'pointerdown',e=>{if(joyId!==null)return;joyId=e.pointerId;joystick.setPointerCapture(joyId);updateJoy(e);wake();});
- listen(joystick,'pointermove',e=>{if(joyId===e.pointerId)updateJoy(e);});listen(joystick,'pointerup',e=>{if(joyId===e.pointerId)clearJoy();});listen(joystick,'pointercancel',clearJoy);listen(joystick,'lostpointercapture',clearJoy);
- listen(renderer.domElement,'pointerdown',e=>{if(dragId!==null)return;dragId=e.pointerId;renderer.domElement.setPointerCapture(dragId);dragX=e.clientX;dragY=e.clientY;wake();});
- listen(renderer.domElement,'pointermove',e=>{if(e.pointerId!==dragId)return;orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;});
- const endDrag=()=>{dragId=null;};listen(renderer.domElement,'pointerup',endDrag);listen(renderer.domElement,'pointercancel',endDrag);listen(renderer.domElement,'lostpointercapture',endDrag);
- listen(renderer.domElement,'wheel',e=>{e.preventDefault();zoom=clamp(zoom+e.deltaY*.015,7.5,17);},{passive:false});
+ const pointerBlocked=()=>!active||Boolean(options.isSaveBlocked?.());
+ const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
+ const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;}});
+ listen(renderer.domElement,'wheel',e=>{e.preventDefault();if(!pointerBlocked()){zoom=clamp(zoom+e.deltaY*.015,7.5,17);}},{passive:false});
  const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'];
  listen(window,'keydown',e=>{const k=e.key.toLowerCase();if(!active||!moveKeys.includes(k))return;e.preventDefault();keys.add(k);if(k==='e'&&!e.repeat)doInteract();wake();});
  listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);

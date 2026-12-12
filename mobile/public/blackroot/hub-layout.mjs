@@ -928,3 +928,28 @@ export function createSettlementFrameGuard({isDead,pause,checkpoint,onError,disp
   try{frame(now);}catch(error){fail(error);}
  }};
 }
+
+/** Independent pointer ownership for walking and camera controls. Capture must
+ * succeed before input is accepted; another finger's release is not ours. */
+export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>{}}){
+ let owner=null;
+ const clear=()=>{
+  if(owner===null)return;
+  const id=owner;owner=null;
+  try{if(target.hasPointerCapture(id))target.releasePointerCapture(id);}catch{/* Pointer already expired. */}
+  end();
+ };
+ listen(target,'pointerdown',event=>{
+  if(owner!==null||blocked())return;
+  try{target.setPointerCapture(event.pointerId);if(!target.hasPointerCapture(event.pointerId))return;}catch{return;}
+  owner=event.pointerId;
+  try{start(event);}catch(error){clear();throw error;}
+ });
+ listen(target,'pointermove',event=>{
+  if(event.pointerId!==owner)return;
+  if(blocked()){clear();return;}
+  try{move(event);}catch(error){clear();throw error;}
+ });
+ for(const name of ['pointerup','pointercancel','lostpointercapture'])listen(target,name,event=>{if(event.pointerId===owner)clear();});
+ return clear;
+}

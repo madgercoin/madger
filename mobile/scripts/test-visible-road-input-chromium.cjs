@@ -112,5 +112,50 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   assert(cacheProof.idleScans<=2&&cacheProof.absentIdleScans<=2,JSON.stringify(cacheProof));
   await cacheObserver.dispose();await cachePage.close();
   console.log('PASS HUD selector caching and mutation invalidation',cacheProof);
+
+  // Trusted mouse and two-contact input on the production pointer binder.
+  // This is a DOM fixture, not application or renderer acceptance.
+  const controlsPage=await browser.newPage({viewport:{width:480,height:400},hasTouch:true});
+  await controlsPage.setContent('<style>body{margin:0;touch-action:none}div{position:absolute;touch-action:none;top:20px;width:180px;height:180px}#joy{left:20px}#camera{left:240px}</style><div id="joy"></div><div id="camera"></div>');
+  const {bindSettlementPointer}=await import('../public/blackroot/hub-layout.mjs');
+  await controlsPage.addScriptTag({content:bindSettlementPointer.toString()+';window.bindSettlementPointer=bindSettlementPointer;'});
+  await controlsPage.evaluate(()=>{
+   const p=window.pointerProof={blocked:false,joy:{start:0,move:0,end:0},camera:{start:0,move:0,end:0},errors:[]};
+   window.addEventListener('error',e=>p.errors.push(e.message));
+   for(const key of ['joy','camera']){
+    const element=document.getElementById(key),data=p[key];
+    window.bindSettlementPointer((t,n,f)=>t.addEventListener(n,f),element,{
+     blocked:()=>p.blocked,start:e=>{data.start++;data.id=e.pointerId;data.trusted=e.isTrusted;data.x=e.clientX;},
+     move:e=>{data.move++;data.x=e.clientX;},end:()=>{data.end++;data.x=null;}
+    });
+   }
+   const e=document.getElementById('joy'),real=e.setPointerCapture.bind(e);
+   e.setPointerCapture=id=>{e.setPointerCapture=real;throw new DOMException('expired','NotFoundError');};
+  });
+  const proof=()=>controlsPage.evaluate(()=>window.pointerProof);
+  await controlsPage.mouse.move(60,60);await controlsPage.mouse.down();await controlsPage.mouse.move(450,300);await controlsPage.mouse.up();
+  await controlsPage.mouse.move(80,80);await controlsPage.mouse.down();await controlsPage.mouse.move(100,80);await controlsPage.mouse.up();
+  let result=await proof();assert.equal(result.joy.start,1);assert.equal(result.joy.move,1);assert.equal(result.joy.end,1);assert.equal(result.joy.trusted,true);assert.deepEqual(result.errors,[]);
+  const cdp=await controlsPage.context().newCDPSession(controlsPage);
+  const touch=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([id,x,y])=>({id,x,y}))});
+  await touch('touchStart',[[1,65,65]]);await touch('touchStart',[[1,65,65],[2,285,65]]);await touch('touchMove',[[1,115,65],[2,330,75]]);
+  await controlsPage.waitForFunction(()=>window.pointerProof.joy.x===115&&window.pointerProof.camera.x===330,null,{timeout:3000});
+  result=await proof();assert.equal(result.joy.start,2);assert.equal(result.camera.start,1);assert.equal(result.joy.trusted,true);assert.equal(result.camera.trusted,true);
+  // Deliberately injected unrelated cancel/loss (not counted as trusted input).
+  await controlsPage.evaluate(()=>{const p=window.pointerProof,e=document.getElementById('joy');for(const name of ['pointercancel','lostpointercapture'])e.dispatchEvent(new PointerEvent(name,{pointerId:p.camera.id}));});
+  result=await proof();assert.equal(result.joy.end,1);assert.equal(result.camera.end,0);
+  await touch('touchMove',[[1,145,65],[2,360,75]]);
+  await controlsPage.waitForFunction(()=>window.pointerProof.joy.x===145&&window.pointerProof.camera.x===360,null,{timeout:3000});
+  await controlsPage.evaluate(()=>{window.pointerProof.blocked=true;});
+  await touch('touchMove',[[1,175,65],[2,390,75]]);
+  await controlsPage.waitForFunction(()=>window.pointerProof.joy.end===2&&window.pointerProof.camera.end===1,null,{timeout:3000});
+  result=await proof();assert.equal(result.joy.x,null);assert.equal(result.camera.x,null);
+  await touch('touchEnd',[]);await controlsPage.evaluate(()=>{window.pointerProof.blocked=false;});
+  await touch('touchStart',[[3,75,75]]);await touch('touchMove',[[3,105,75]]);
+  await controlsPage.waitForFunction(()=>window.pointerProof.joy.x===105,null,{timeout:3000});await touch('touchEnd',[]);
+  await controlsPage.waitForFunction(()=>window.pointerProof.joy.end===3,null,{timeout:3000});
+  result=await proof();assert.equal(result.joy.start,3);assert.deepEqual(result.errors,[]);
+  await cdp.detach();await controlsPage.close();
+  console.log('PASS trusted mouse and two-contact settlement control fixture: capture recovery, independent ownership, save block and resume');
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -2,7 +2,7 @@
  * material colors, public notice markers and the task are game staging. */
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
-import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard} from './hub-layout.mjs';
+import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,bindSettlementPointer} from './hub-layout.mjs';
 import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
@@ -42,7 +42,7 @@ export async function mountMillmere(host,options,signal){
  renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
  renderer.domElement.setAttribute('aria-label','3D Millmere Records House');root.append(renderer.domElement);host.append(root);
  const camera=new T.PerspectiveCamera(55,1,.08,80),look=new T.Vector3(s.x,F+1.25,-s.n),desired=new T.Vector3(),target=new T.Vector3(),keys=new Set(),listeners=[],materials=new Set(),textures=new Set();
- let hero=null,dead=false,raf=0,resize=null,stage=options.progress.stage,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.9,zoom=6.8,joy={x:0,n:0},joyId=null,dragId=null,dragX=0,dragY=0,sprint=false,last=0,lastSaved=position(s),saveAt=0,lastRoom=layout.roomAt(s.x,s.n),uiAt=0,pressureHistory=[],density=1.5,frames=0,lastInteract=-100,exiting=false;
+ let hero=null,dead=false,raf=0,resize=null,stage=options.progress.stage,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.9,zoom=6.8,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,lastSaved=position(s),saveAt=0,lastRoom=layout.roomAt(s.x,s.n),uiAt=0,pressureHistory=[],density=1.5,frames=0,lastInteract=-100,exiting=false;
  const sessionId='millmere-records-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',(...args)=>console.info(...args));
  const listen=(t,n,f,o)=>{t.addEventListener(n,f,o);listeners.push(()=>t.removeEventListener(n,f,o));};
@@ -73,18 +73,15 @@ export async function mountMillmere(host,options,signal){
   const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;pointer-events:none;');joystick.append(knob);root.append(joystick);
   const controls=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;gap:8px;width:145px;'),interact=button('INTERACT'),run=button('SPRINT'),exit=button('LEAVE RECORDS HOUSE');interact.style.background='linear-gradient(#ffe3a0,#c7953e)';interact.style.color='#16291d';run.setAttribute('aria-pressed','false');controls.append(interact,run,exit);root.append(controls);
   root.append(el('div','position:absolute;bottom:5px;left:10px;right:10px;text-align:center;font-size:10px;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Move with the stick · Drag to look around':'WASD / arrows · E interact · Shift sprint'));
-  const clearJoy=()=>{joyId=null;joy={x:0,n:0};knob.style.transform='';},clearInput=()=>{keys.clear();clearJoy();dragId=null;s.vx=0;s.vn=0;};
+  const clearInput=()=>{keys.clear();clearJoy();endDrag();s.vx=0;s.vn=0;};
   const updateHud=()=>{const station=layout.nearestStation(s),route=guide(position(s),stage);task.textContent=objective(stage);task.dataset.stage=String(stage);location.textContent=layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable');interact.disabled=!station||exiting;interact.setAttribute('aria-label',station?'Interact with '+station.name:'Interact with a nearby station');interact.textContent=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';drawMap(map,layout,s,route);};
   const blocked=()=>exiting||!active||options.isSaveBlocked();
   const leave=async mode=>{if(exiting||options.isSaveBlocked())return;exiting=true;clearInput();try{if(!await options.onExit(mode,position(s))&&!dead){exiting=false;status.textContent='Save not confirmed. Retry before leaving.';}}catch{if(!dead){exiting=false;status.textContent='Save interrupted. Retry before leaving.';}}};
   const doInteract=()=>{if(blocked()||s.clock-lastInteract<.25)return;const station=layout.nearestStation(s);if(!station)return;lastInteract=s.clock;const reply=options.onInteract(station.id,position(s));if(!reply)return;stage=reply.stage;status.textContent=reply.message;updateHud();if(reply.open)void leave(reply.open);};
   const updateJoy=e=>{const b=joystick.getBoundingClientRect(),dx=(e.clientX-b.left-b.width/2)/48,dy=(e.clientY-b.top-b.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
-  listen(joystick,'pointerdown',e=>{if(blocked()||joyId!==null)return;joyId=e.pointerId;joystick.setPointerCapture(joyId);updateJoy(e);});
-  listen(joystick,'pointermove',e=>{if(joyId===e.pointerId)updateJoy(e);});listen(joystick,'pointerup',e=>{if(joyId===e.pointerId)clearJoy();});listen(joystick,'pointercancel',clearJoy);listen(joystick,'lostpointercapture',clearJoy);
-  listen(renderer.domElement,'pointerdown',e=>{if(blocked()||dragId!==null)return;dragId=e.pointerId;renderer.domElement.setPointerCapture(dragId);dragX=e.clientX;dragY=e.clientY;});
-  listen(renderer.domElement,'pointermove',e=>{if(e.pointerId!==dragId)return;orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,4.6,8);dragX=e.clientX;dragY=e.clientY;});
-  for(const name of ['pointerup','pointercancel','lostpointercapture'])listen(renderer.domElement,name,()=>{dragId=null;});
-  listen(renderer.domElement,'wheel',e=>{e.preventDefault();zoom=clamp(zoom+e.deltaY*.015,5.2,9);},{passive:false});
+  const clearJoy=bindSettlementPointer(listen,joystick,{blocked:blocked,start:e=>{updateJoy(e);},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
+  const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:blocked,start:e=>{dragX=e.clientX;dragY=e.clientY;},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,4.6,8);dragX=e.clientX;dragY=e.clientY;}});
+  listen(renderer.domElement,'wheel',e=>{e.preventDefault();if(!blocked()){zoom=clamp(zoom+e.deltaY*.015,5.2,9);}},{passive:false});
   const movementKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'];
   listen(window,'keydown',e=>{if(blocked()||e.target?.closest?.('input,textarea,select'))return;const k=e.key.toLowerCase();if(!movementKeys.includes(k))return;e.preventDefault();keys.add(k);if(k==='e'&&!e.repeat)doInteract();});
   listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);listen(run,'click',()=>{if(blocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';});listen(exit,'click',()=>void leave('close'));listen(window,'madger-native-back',()=>void leave('close'));
