@@ -4,6 +4,12 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import {hubRenderDensity,hubRenderPressure} from './hub-layout.mjs';
 
 const el=(tag,css,text)=>{const a=document.createElement(tag);a.style.cssText=css;if(text)a.textContent=text;return a;};
+// Avoid rebuilding unchanged text nodes and emitting redundant accessibility
+// mutations on every draw. Actual post-draw receipts below remain per-frame.
+const setText=(node,value)=>{if(node.textContent!==value)node.textContent=value;};
+const setAttr=(node,name,value)=>{if(node.getAttribute(name)!==value)node.setAttribute(name,value);};
+const setData=(node,name,value)=>{if(node.dataset[name]!==value)node.dataset[name]=value;};
+const setDisabled=(node,value)=>{if(node.disabled!==value)node.disabled=value;};
 const controlCSS='min-height:48px;min-width:0;touch-action:none;user-select:none;border:1px solid #b8c9af;border-bottom:3px solid #162e37;border-radius:10px;background:linear-gradient(#37616a,#213e4c);color:#fff3d7;font:800 13px system-ui;padding:9px 4px;';
 // A spring-return two-axis helm: independent proportional steering and power.
 export function riverStickInput(clientX,clientY,rect){
@@ -31,7 +37,7 @@ export function mountRiverVoyage(host,options,signal){
  const showStick=()=>{if(knob){knob.style.left=(50+stick.steer*44)+'%';knob.style.top=(50-stick.throttle*40)+'%';}};
  const resetStick=()=>{stickId=null;stick={steer:0,throttle:0};showStick();};
  const listen=(a,n,f,o)=>{a.addEventListener(n,f,o);listeners.push(()=>a.removeEventListener(n,f,o));};
- const clear=()=>{held.clear();pressed.clear();resetStick();for(const b of buttons.values())b.setAttribute('aria-pressed','false');if(helm){helm.dataset.steer='0';helm.dataset.throttle='0';}};
+ const clear=()=>{held.clear();pressed.clear();resetStick();for(const b of buttons.values())setAttr(b,'aria-pressed','false');if(helm){setData(helm,'steer','0');setData(helm,'throttle','0');}};
  const checkpoint=()=>options.onCheckpoint(session.snapshot());
  const stop=reason=>{clear();session.pause(reason);checkpoint();};
  // A failed frame cannot leave physics advancing behind a frozen viewport.
@@ -41,18 +47,18 @@ export function mountRiverVoyage(host,options,signal){
   session.pause('graphics');
   try{clear();checkpoint();}
   finally{
-   try{if(error)console.error('MADGER_RIVER_FRAME_ERROR',error);options.onError('River graphics interrupted. Voyage paused. Confirm the save before retrying graphics.');}
+   try{if(error){try{console.error('MADGER_RIVER_FRAME_ERROR',error);}catch{/* A diagnostic sink must not suppress the recovery UI. */}}options.onError('River graphics interrupted. Voyage paused. Confirm the save before retrying graphics.');}
    finally{dispose();}
   }
  };
  const controls=()=>{
   const commands=new Set([...held.values(),...[...pressed].map(k=>keys[k])]);
-  for(const [name,button] of buttons)button.setAttribute('aria-pressed',String(commands.has(name)));
+  for(const [name,button] of buttons)setAttr(button,'aria-pressed',String(commands.has(name)));
   const input={
    steer:commands.has('right')||commands.has('left')?Number(commands.has('right'))-Number(commands.has('left')):stick.steer,
    throttle:commands.has('throttle')||commands.has('brake')?Number(commands.has('throttle'))-Number(commands.has('brake')):stick.throttle,
   };
-  if(helm){helm.dataset.steer=String(input.steer);helm.dataset.throttle=String(input.throttle);}
+  if(helm){setData(helm,'steer',String(input.steer));setData(helm,'throttle',String(input.throttle));}
   return input;
  };
  const dispose=()=>{if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();for(const remove of listeners.splice(0))remove();clear();river?.dispose();renderer?.dispose();renderer?.forceContextLoss();root?.remove();};
@@ -96,15 +102,16 @@ export function mountRiverVoyage(host,options,signal){
    if(window.MadgerNative)nativeReceipt(frameAt,renderedAt,Date.now(),{...draw,sessionId,runId:options.runId,revision:s.revision,cargo:s.cargo,contactCooldown:s.contactCooldown,used:[...s.used],routeId:physics.WAY03_RIVER.routeId,courseId:physics.WAY03_RIVER.id,active:active&&!document.hidden&&window.__madgerNativeActive!==false,renderedFrames:rendered,input:[input.steer,input.throttle]},s.mode==='running');
   };
   const updateHud=s=>{
-   status.textContent='Channel '+Math.floor(s.distance)+' / '+physics.WAY03_RIVER.length+' m  |  Hull '+s.hull+'/3  |  Cargo '+s.cargo+'  |  Speed '+s.speed.toFixed(1)+' m/s';
+   setText(status,'Channel '+Math.floor(s.distance)+' / '+physics.WAY03_RIVER.length+' m  |  Hull '+s.hull+'/3  |  Cargo '+s.cargo+'  |  Speed '+s.speed.toFixed(1)+' m/s');
    const h=riverHelmReadout(physics,s),remain=physics.WAY03_RIVER.berthStart-s.distance;
    const side=Math.abs(h.offset)<.05?'centred':Math.abs(h.offset).toFixed(1)+' m '+(h.offset<0?'port':'starboard');
-   alignment.textContent=h.approaching?'Berth: '+h.remaining.toFixed(1)+' m ahead | '+side+' of berth | Drift '+Math.abs(h.drift).toFixed(1)+' m/s':'Channel: '+side+' | Upstream current '+h.current.toFixed(1)+' m/s';
-   helm.setAttribute('aria-disabled',String(!active||s.mode!=='running'||Boolean(options.isSaveBlocked?.())));
-   hint.textContent=s.mode==='docked'?'Berth secured. Awaiting voyage settlement.':s.mode==='lost'?'Voyage interrupted. No arrival recorded.':s.mode==='paused'?(session.pauseReason==='stall'?'Graphics interrupted; voyage paused. Resume when ready.':'Voyage paused. Resume to continue.') :remain<45?'Gold berth ahead. Align to starboard, brake and hold still for two seconds.':'Use the helm for fine steering and power, or hold throttle. Avoid driftwood and follow marked banks.';
-   toggle.textContent=s.mode==='running'?'Pause voyage':s.mode==='paused'?(session.pauseReason==='ready'?'Begin voyage':'Resume voyage'):s.mode==='docked'?'Docked':'Voyage lost';
-   toggle.disabled=!active||['docked','lost'].includes(s.mode)||Boolean(options.isSaveBlocked?.());
-   for(const b of buttons.values())b.disabled=s.mode!=='running'||!active||Boolean(options.isSaveBlocked?.());
+   setText(alignment,h.approaching?'Berth: '+h.remaining.toFixed(1)+' m ahead | '+side+' of berth | Drift '+Math.abs(h.drift).toFixed(1)+' m/s':'Channel: '+side+' | Upstream current '+h.current.toFixed(1)+' m/s');
+   const saveBlocked=Boolean(options.isSaveBlocked?.());
+   setAttr(helm,'aria-disabled',String(!active||s.mode!=='running'||saveBlocked));
+   setText(hint,s.mode==='docked'?'Berth secured. Awaiting voyage settlement.':s.mode==='lost'?'Voyage interrupted. No arrival recorded.':s.mode==='paused'?(session.pauseReason==='stall'?'Graphics interrupted; voyage paused. Resume when ready.':'Voyage paused. Resume to continue.') :remain<45?'Gold berth ahead. Align to starboard, brake and hold still for two seconds.':'Use the helm for fine steering and power, or hold throttle. Avoid driftwood and follow marked banks.');
+   setText(toggle,s.mode==='running'?'Pause voyage':s.mode==='paused'?(session.pauseReason==='ready'?'Begin voyage':'Resume voyage'):s.mode==='docked'?'Docked':'Voyage lost');
+   setDisabled(toggle,!active||['docked','lost'].includes(s.mode)||saveBlocked);
+   for(const b of buttons.values())setDisabled(b,s.mode!=='running'||!active||saveBlocked);
   };
   listen(toggle,'click',e=>{if(!e.isTrusted||!active||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());});
   listen(window,'keydown',e=>{if(!e.isTrusted||!keys[e.code]||!active||session.mode!=='running')return;e.preventDefault();pressed.add(e.code);controls();});
@@ -114,7 +121,7 @@ export function mountRiverVoyage(host,options,signal){
   listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));
   listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>{stop('background');});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics();});
-  if(signal)listen(signal,'abort',()=>{stop('background');dispose();},{once:true});
+  if(signal)listen(signal,'abort',()=>{try{stop('background');}finally{dispose();}},{once:true});
   const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.setDrawingBufferSize(w,h,ratio);};
   resize=new ResizeObserver(size);resize.observe(host);size();
   session.setActive(active);
@@ -139,7 +146,7 @@ export function mountRiverVoyage(host,options,signal){
   // Initial actual draw precedes any user input. No hidden time advance.
   river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
   observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());raf=requestAnimationFrame(tick);
-  return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;stop('background');dispose();}};
+  return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;try{stop('background');}finally{dispose();}}};
  }catch(error){dispose();throw error;}
 }
 if(typeof window!=='undefined')window.madgerMountRiverVoyage=mountRiverVoyage;
