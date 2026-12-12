@@ -52,13 +52,29 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   console.log('PASS real Chromium DOM fixture: canal guidance and countdown remain distinct');
   // Count only the HUD selector in a controlled DOM, never instrument the game.
   const cachePage=await browser.newPage();
-  await cachePage.route('http://madger-input.test/**',r=>r.fulfill({contentType:'text/html',body:'<html><body><div id="earlier"></div><div id="hud" aria-label="Expedition distance 1 meters"></div></body></html>'}));
+  await cachePage.route('http://madger-input.test/**',r=>r.fulfill({contentType:'text/html',body:'<html><body><div id="earlier"></div><div id="hud" aria-label="Expedition distance 1 meters"></div><button id="noise">Focus</button><div id="noiseTarget"></div></body></html>'}));
   await cachePage.goto('http://madger-input.test/');
   await cachePage.evaluate(()=>{
    const query=document.querySelector.bind(document);window.hudScans=0;
    document.querySelector=s=>{if(s==='[aria-label^="Expedition distance"]')window.hudScans++;return query(s);};
   });
   const cacheObserver=await installJourneyObserver(cachePage);
+  // Actual trusted clicks cause unrelated label, text and subtree updates,
+  // as ordinary HUD and pickup rendering does. No full HUD query is needed.
+  await cachePage.evaluate(()=>{
+   let n=0;window.trustedNoiseClicks=0;
+   document.getElementById('noise').addEventListener('click',event=>{
+    window.trustedNoiseClicks+=Number(event.isTrusted);
+    const target=document.getElementById('noiseTarget');
+    target.textContent='score '+ ++n;target.setAttribute('aria-label','Score '+n);
+    const span=document.createElement('span');span.textContent='pickup';target.append(span);
+   });
+  });
+  const beforeNoise=await cacheObserver.evaluate(o=>({...o.read(),scans:window.hudScans}));
+  for(let i=0;i<20;i++)await cachePage.getByRole('button',{name:'Focus'}).click();
+  const afterNoise=await cacheObserver.evaluate(o=>({...o.read(),scans:window.hudScans,clicks:window.trustedNoiseClicks}));
+  assert.equal(afterNoise.clicks,20);assert.equal(afterNoise.scans,beforeNoise.scans,'Unrelated mutations scanned the entire HUD document');
+  assert.equal(afterNoise.hudAt,beforeNoise.hudAt);assert.equal(afterNoise.hudVersion,beforeNoise.hudVersion);
   const cacheProof=await cacheObserver.evaluate(async o=>{
    const check=(ok,message)=>{if(!ok)throw Error(message);};
    const frames=async n=>{for(let i=0;i<n;i++)await new Promise(requestAnimationFrame);};
@@ -74,6 +90,14 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
    node.setAttribute('aria-label','Other');check(o.read().hudLabel==='','Last HUD removal missed');
    await frames(3);o.read();const absent=window.hudScans;
    await frames(12);o.read();const absentIdleScans=window.hudScans-absent;
+   const noise=document.getElementById('noiseTarget');
+   noise.innerHTML='<section><div aria-label="Expedition distance 4 meters"></div></section>';
+   check(o.read().hudLabel==='Expedition distance 4 meters','Nested inserted HUD missed');
+   node.setAttribute('aria-label','Expedition distance 5 meters');
+   check(o.read().hudLabel==='Expedition distance 5 meters','Earlier candidate restoration missed');
+   document.body.append(node);
+   check(o.read().hudLabel==='Expedition distance 4 meters','Moving the current HUD after another candidate missed');
+   noise.remove();check(o.read().hudLabel==='Expedition distance 5 meters','Nested HUD removal missed');
    const body=document.createElement('body');body.innerHTML='<div aria-label="Expedition distance 99 meters"></div>';document.body.replaceWith(body);
    check(o.read().hudLabel==='Expedition distance 99 meters','Body replacement missed');
    body.firstElementChild.setAttribute('aria-label','Expedition distance 100 meters');await Promise.resolve();

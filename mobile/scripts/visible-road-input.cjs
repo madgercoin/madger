@@ -143,10 +143,13 @@ async function installJourneyObserver(page){
   const hudSelector='[aria-label^="Expedition distance"]';
   let hudNode=null,hudDirty=true;
   const update=(records=[])=>{
-   // Avoid a full document selector scan at every rendered frame. Any structural
-   // change or another node's aria-label can change the first matching element.
+   // Ordinary score, button and text mutations must not scan the whole DOM.
+   // Only a newly matching element/subtree can precede the cached HUD. Removal
+   // or relabelling of the current HUD is checked below, even within one task.
    // Drain queued mutations too: read() can run before observer delivery.
-   const invalidates=record=>record.type!=='attributes'||record.target!==hudNode;
+   const invalidates=record=>record.type==='attributes'
+    ?record.target!==hudNode&&record.target.matches(hudSelector)
+    :Array.from(record.addedNodes).some(node=>node.nodeType===1&&(node.matches(hudSelector)||node.querySelector(hudSelector)));
    const queued=mutations.takeRecords();
    if(records.some(invalidates)||queued.some(invalidates)||
       (hudNode&&(!hudNode.isConnected||!hudNode.matches(hudSelector))))hudDirty=true;
