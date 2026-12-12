@@ -103,12 +103,12 @@ export default function ExpeditionScreen(){
  const stopAndSave=useCallback(()=>{pause(runRef.current);audioRef.current?.active(false);clockRef.current.accumulator=0;lastFrame.current=null;const saved=checkpoint();publish();return saved;},[checkpoint,publish]);
  // Ref-based ownership also protects input queued before the error UI rerenders.
  const command=useCallback((action:Command)=>{
-  const s=runRef.current;if(!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;
+  const s=runRef.current,save=store.getSnapshot();if(!save.ready||save.error||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;
   const events:GameEvent[]=[];
   if(action==='pause'){if(s.mode==='running'||s.mode==='countdown')stopAndSave();else if(s.mode==='paused'){resume(s);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));}publish();return;}
   if(action==='left')steer(s,-1);if(action==='right')steer(s,1);if(action==='jump')jump(s,events);if(action==='burrow')burrow(s,events);if(action==='burst')burst(s,events);
   onEvents(events);publish();
- },[onEvents,publish,stopAndSave]);
+ },[onEvents,publish,stopAndSave,store]);
  useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;contextGeneration.current++;if(raf.current!==null)cancelAnimationFrame(raf.current);if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store]);
  useEffect(()=>{
   preferences.current={sound:saved.profile.settings.sound,calm:saved.profile.settings.calm,music:saved.profile.settings.music};
@@ -158,15 +158,20 @@ export default function ExpeditionScreen(){
   const s=runRef.current,events:GameEvent[]=[];
   if(foreground.current&&focused.current){
    const was=s.mode;
+   const saveBlocked=(was==='running'||was==='countdown')&&Boolean(store.getSnapshot().error);
+   // A known storage failure must stop physics before the next step, even
+   // if React has not yet published the save-error overlay. The existing
+   // paused transition checkpoints this exact state once, never every frame.
+   if(saveBlocked){pause(s);clockRef.current.accumulator=0;lastFrame.current=null;}
    // New PBR materials may compile in a long first frame. The starting
    // tutorial is guaranteed to have no hazards before metre 63. Discard a
    // warm-up time gap only in that verified hazard-free opening, so no unseen
    // damage or distance is ever simulated. Keep the 400ms protective pause
    // everywhere else, including all forks and difficult subpaths.
-   const introWarmup=was==='running'&&s.board==='overgrown'&&s.distance<53&&seconds>.4;
-   if(seconds>.4&&(was==='running'||was==='countdown')&&!introWarmup){try{console.warn('MADGER_EXPEDITION_FRAME_STALL',JSON.stringify({frameMs:Math.round(seconds*1000),drawMs:Math.round(lastDrawMs.current),phase:was,...sceneRef.current.stats}));}catch{/* Diagnostics must not prevent the protective simulation pause. */}}
+   const introWarmup=!saveBlocked&&was==='running'&&s.board==='overgrown'&&s.distance<53&&seconds>.4;
+   if(!saveBlocked&&seconds>.4&&(was==='running'||was==='countdown')&&!introWarmup){try{console.warn('MADGER_EXPEDITION_FRAME_STALL',JSON.stringify({frameMs:Math.round(seconds*1000),drawMs:Math.round(lastDrawMs.current),phase:was,...sceneRef.current.stats}));}catch{/* Diagnostics must not prevent the protective simulation pause. */}}
    if(introWarmup){try{console.info('MADGER_INTRO_GPU_WARMUP',Math.round(seconds*1000));}catch{/* Warm-up policy is independent of logging. */}}
-   if(was==='running'||was==='countdown')advance(s,courseRef.current,(was==='countdown'&&seconds>.4)||introWarmup?0:seconds,clockRef.current,events);
+   if(!saveBlocked&&(was==='running'||was==='countdown'))advance(s,courseRef.current,(was==='countdown'&&seconds>.4)||introWarmup?0:seconds,clockRef.current,events);
    if(s.mode==='ready'||s.mode==='running'||s.mode==='countdown'||s.mode==='won'||s.mode==='lost')visualTime.current+=Math.min(seconds,.075);
    // Let the final reaction finish; do not continue physics after completion.
    if(s.finished&&finishedBanked.current!==s.id){finishedBanked.current=s.id;lastFinish.current=timestamp;void store.finish(s);}
@@ -290,7 +295,8 @@ export default function ExpeditionScreen(){
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
  },[closeWorldMap]);
  const startRun=(routeId?:RouteId)=>{
-  if(riverActive||!saved.ready||saved.error||saved.saving||!ready3d||!sceneRef.current||raf.current===null)return;
+  const saved=store.getSnapshot();
+  if(riverActive||saved.profile.riverJourney||!saved.ready||saved.error||saved.saving||!ready3d||!sceneRef.current||raf.current===null)return;
   if(routeId&&(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate')return;
   const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
   if(routeId==='WAY-03'){
@@ -306,7 +312,7 @@ export default function ExpeditionScreen(){
   runRef.current=next;courseRef.current=buildExpeditionCourse(next);sceneRef.current?.setCourse(courseRef.current);clockRef.current=createClock();lastFrame.current=null;lastSave.current=0;finishedBanked.current='';setBanner(null);setJournal(false);setCrew(false);setShop(false);closeWorldMap();audioRef.current?.reset();audioRef.current?.active(true,environmentZone(runRef.current));publish();if(!routeId)checkpoint();
  };
  const start=()=>startRun();
- const continueRun=()=>{if(!ready3d||!saved.ready||saved.error||!sceneRef.current||raf.current===null)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
+ const continueRun=()=>{const saved=store.getSnapshot();if(!ready3d||!saved.ready||saved.error||!sceneRef.current||raf.current===null)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
  // A restored voyage owns the viewport before any hub or road UI. Retain
  // its screen until terminal storage has been confirmed, even when the
  // store has already cleared the in-memory intent.
@@ -332,12 +338,12 @@ export default function ExpeditionScreen(){
   if(window.__madgerNativeActive===false){foreground.current=false;stopAndSave();}
   return()=>{window.removeEventListener('madger-native-lifecycle',lifecycle);window.removeEventListener('madger-native-back',back);};
  },[stopAndSave,journal,crew,shop,worldMap,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,leaveHub,leaveLatchford,leaveReedbank,exit,closeWorldMap,riverActive]);
- const upgrade=(choice:Upgrade)=>{if(!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();};
- const fork=(choice:Route)=>{if(!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();}};
- const claimChamber=(choice:'fragment'|'supplies')=>{if(!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;onEvents(events);checkpoint();publish();}};
- const summon=(id:'snow'|'gorilla'|'bot')=>{if(!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){onEvents(events);checkpoint();publish();}};
+ const upgrade=(choice:Upgrade)=>{const save=store.getSnapshot();if(!save.ready||save.error||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();};
+ const fork=(choice:Route)=>{const save=store.getSnapshot();if(!save.ready||save.error||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();}};
+ const claimChamber=(choice:'fragment'|'supplies')=>{const save=store.getSnapshot();if(!save.ready||save.error||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;onEvents(events);checkpoint();publish();}};
+ const summon=(id:'snow'|'gorilla'|'bot')=>{const save=store.getSnapshot();if(!save.ready||save.error||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){onEvents(events);checkpoint();publish();}};
  const buy=(id:MetaUpgrade)=>void store.buy(id);
- const settings=(change:Partial<ExpeditionProfile['settings']>)=>void store.preferences(change);
+ const settings=(change:Partial<ExpeditionProfile['settings']>)=>{if(!store.getSnapshot().error)void store.preferences(change);};
  const phase=ui.mode,active=['running','countdown'].includes(phase),finished=ui.finished,readyToPlay=saved.ready&&!saved.error&&!saved.saving&&ready3d;
  const hint=active?uiHint:'';
  const transit=transitBoardPresentation(ui.transitBoard);
@@ -357,7 +363,6 @@ export default function ExpeditionScreen(){
    {phase!=='ready'?<><View style={styles.scoreRow}><View><Text accessibilityLabel={`Current expedition score ${ui.score}`} style={[styles.score,compactHud&&{fontSize:25}]}>{ui.score.toLocaleString()}</Text><Text accessibilityLabel={`Expedition distance ${Math.floor(ui.distance)} meters; lane ${ui.lane}; ${ui.y>.1?'jumping':ui.slide>0?'burrowing':'running'}; route ${ui.route}`} style={styles.mini}>{Math.floor(ui.distance)} / {TRACK_LENGTH} m {transit?' · '+transit.challenge:ui.board==='overgrown'?' · '+(ui.subPath??ui.majorPath??'OVERGROWN'):(ui.route!=='main'?' · SECRET ROUTE':'')}</Text></View><View style={styles.health}><View style={styles.hearts}>{[0,1,2].map(i=><MaterialCommunityIcons key={i} name={i<ui.hp?'heart':'heart-outline'} color={i<ui.hp?THEME.red:'#76958A'} size={23}/>)}</View><Text style={styles.mini}>{ui.lives?`${ui.lives} EXTRA ${ui.lives===1?'LIFE':'LIVES'}`:compactHud?'':'NO LIFE RESERVE'}</Text></View></View><View style={styles.progress}><View style={[styles.progressFill,{width:`${Math.min(100,ui.distance/TRACK_LENGTH*100)}%`}]}/></View><View style={styles.powers}>{ui.shields>0?<Text style={styles.power}>SHIELD ×{ui.shields}</Text>:null}{ui.magnet>0?<Text style={styles.power}>MAGNET {Math.ceil(ui.magnet)}s</Text>:null}{ui.keys>0?<Text style={styles.power}>VAULT KEY</Text>:null}{ui.combo>=8?<Text style={styles.power}>×{1+Math.min(4,Math.floor(ui.combo/8))} COMBO</Text>:null}</View><View style={[styles.companionDock,ui.board==='overgrown'&&{display:'none'}]}>{COMPANION_IDS.map(id=>{const c=ui.companions[id],meta=COMPANIONS[id],present=c.timeLeft>0;return <View key={id} accessible accessibilityRole="text" accessibilityLabel={meta.name+', '+meta.role+', '+(present?Math.ceil(c.timeLeft)+' seconds remaining'+(id==='gorilla'?', '+c.charges+' guard saves':''):'find this companion on the course')} style={[styles.companionCard,present&&{borderColor:meta.color}]}><Text numberOfLines={1} style={[styles.companionName,{color:present?meta.color:THEME.muted}]}>{meta.name}</Text><Text style={styles.companionDetail}>{present?(id==='gorilla'?c.charges+' SAVES · ':'')+Math.ceil(c.timeLeft)+'s':meta.role}</Text><View style={styles.companionMeter}><View style={{height:2,width:(Math.min(100,c.timeLeft/meta.duration*100)+'%') as `${number}%`,backgroundColor:meta.color}}/></View></View>;})}</View></>:null}
    {ui.board==='overgrown'&&phase!=='ready'?<>{!compactHud?<Text style={[styles.mini,{marginTop:6}]}>HERO ENERGY {Math.floor(ui.heroCharge??0)}% · EARN FRAGMENTS TO UNLOCK SUPPORT</Text>:null}<View style={styles.companionDock}>{COMPANION_IDS.map(id=>{const c=ui.companions[id],meta=COMPANIONS[id],unlocked=ui.heroUnlocked?.[id]===true,charged=(ui.heroCharge??0)>=100,present=c.timeLeft>0,ready=active&&unlocked&&charged&&!COMPANION_IDS.some(hero=>ui.companions[hero].timeLeft>0),target=ui.courseRevision===1?LEGACY_HERO_SHARD_TARGET:HERO_SHARD_TARGET,have=(ui.baseShards?.[id]??0)+(ui.heroShards?.[id]??0);return <Pressable key={id} accessibilityRole="button" accessibilityLabel={ready?'Summon '+meta.name:meta.name+' '+(unlocked?'energy '+Math.floor(ui.heroCharge??0)+' percent':'locked '+have+' of '+target+' fragments')} accessibilityState={{disabled:!ready}} disabled={!ready} onPress={()=>summon(id)} style={[styles.companionCard,{minHeight:compactHud?44:56,paddingVertical:compactHud?5:8,borderColor:ready?meta.color:'#627B7160',backgroundColor:ready?'#16483D':'#08231FE8',opacity:ready||present?1:.78}]}><View style={{flexDirection:'row',alignItems:'center',gap:2}}><RaisedGlyph name={id==='snow'?'paw':id==='gorilla'?'shield-check':'chip'} size={14} color={meta.color}/><Text numberOfLines={1} style={[styles.companionName,{color:meta.color,flexShrink:1,fontSize:compactHud?9:10}]}>{meta.name}</Text></View><Text numberOfLines={1} style={styles.companionDetail}>{present?meta.role+' · '+Math.ceil(c.timeLeft)+'s':!unlocked?have+'/'+target+(compactHud?' SHARDS':' RARE SHARDS'):charged?'SUMMON '+meta.role:'ENERGY '+Math.floor(ui.heroCharge??0)+'%'}</Text><View style={styles.companionMeter}><View style={{height:3,width:((present?c.timeLeft/meta.duration*100:unlocked?(ui.heroCharge??0):have/target*100)+'%') as `${number}%`,backgroundColor:meta.color}}/></View></Pressable>;})}</View></>:null}
 
-   {saved.error?<View style={styles.saveError}><Text accessibilityLiveRegion="polite" style={styles.saveErrorText}>{saved.error}</Text><Button label="Retry save" small secondary onPress={()=>{stopAndSave();void store.retry();}}/></View>:null}
   </View>
   {banner&&!['ready','paused','upgrade'].includes(phase)?<View pointerEvents="none" style={[styles.banner,{top:Math.max(232,insets.top+221)},banner.kind==='hit'&&styles.badBanner]}><Text accessibilityLiveRegion="polite" style={styles.bannerText}>{banner.text}</Text></View>:null}
   {phase==='countdown'?<View pointerEvents="none" style={styles.countdown}><Text style={styles.countNumber}>{Math.max(1,Math.ceil(ui.countdown))}</Text><Text style={styles.countCaption}>FOLLOW THE GOLD</Text></View>:null}
@@ -374,6 +379,7 @@ export default function ExpeditionScreen(){
   {journal?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>DISCOVERY JOURNAL</Text><Text style={styles.dialogTitle}>The world remembers.</Text><Text style={styles.body}>{saved.profile.discoveries.length} discoveries · {saved.profile.gems} banked relics · {saved.profile.coins} coins</Text>{JOURNAL.map(entry=>{const found=saved.profile.discoveries.includes(entry.id);return <View key={entry.id} style={styles.journalEntry}><MaterialCommunityIcons name={found?'check-decagram':'map-marker-question-outline'} size={26} color={found?THEME.gold:THEME.muted}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{entry.name}</Text><Text style={styles.body}>{found?entry.reward:entry.hint}</Text></View></View>;})}<Button label="Back to the expedition" onPress={()=>setJournal(false)}/></View></ScrollView></View>:null}
   {worldMap&&!renderError?<WorldMap world={saved.profile.world??freshWorld()} disabled={!readyToPlay} riverSupported={Platform.OS==='web'} gateRequired={(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate'} onDepart={startRun} onClose={closeWorldMap}/>:null}
   {renderError?<View style={styles.scrim}><View style={styles.dialog}><MaterialCommunityIcons name="image-broken-variant" size={38} color={THEME.gold}/><Text style={styles.dialogTitle}>The 3D view needs a restart.</Text><Text style={styles.body}>Your progress is kept separately from the graphics. Restart the view without deleting game data.</Text><Text style={styles.footnote}>{renderError}</Text><Button label="Restart 3D view" icon="refresh" onPress={retryRender}/><Button label="Return to the Burrow" secondary onPress={exit}/></View></View>:null}
+  {saved.error?<View style={styles.scrim}><View style={styles.dialog}><Text style={styles.dialogTitle}>Expedition save needs attention.</Text><Text accessibilityLiveRegion="polite" style={styles.body}>{saved.error}</Text><Text style={styles.footnote}>Retry before continuing the expedition.</Text><Button label="Retry save" disabled={saved.saving} onPress={()=>{if(store.getSnapshot().saving)return;stopAndSave();void store.retry();}}/></View></View>:null}
  </View>;
 }
 const styles=StyleSheet.create({

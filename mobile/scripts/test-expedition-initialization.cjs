@@ -135,9 +135,10 @@ test('paused causeway draws refresh without advancing, resaving or inventing fra
 
 /** A queued input may retain ready3d=true after a renderer was retired.
  * Execute the real callbacks, not a duplicate guard or simulated click. */
-for(const [label,scene,frameId,live] of [
+for(const [label,scene,frameId,live,saveError=null] of [
  ['retired canvas',null,null,false],['interrupted frame',{},null,false],
  ['live frame ID zero',{},0,true],['replacement scene',{},17,true],
+ ['live store failed before React rerender',{},17,false,'disk full'],
 ]){
  test('gameplay input follows live canvas ownership: '+label,()=>{
   const names=['command','startRun','continueRun','upgrade','fork','claimChamber','summon'];
@@ -151,6 +152,7 @@ for(const [label,scene,frameId,live] of [
    lastFrame:ref(0),clockRef:ref({accumulator:0}),audioRef:ref(null),environmentZone:()=>0,publish:()=>{},
    steer:()=>calls.push('steer'),jump:()=>{},burrow:()=>{},burst:()=>{},onEvents:()=>{},riverActive:false,
    ready3d:true,saved:{ready:true,error:null,saving:false,profile:{}},worldMap:false,
+   store:{getSnapshot:()=>({...env.saved,error:saveError})},
    freshOvergrownExpedition:()=>{calls.push('start');throw sentinel;},
    chooseUpgrade:()=>calls.push('upgrade'),chooseFork:()=>{calls.push('fork');return false;},
    resolveChamber:()=>{calls.push('chamber');return false;},activateHero:()=>{calls.push('summon');return false;},
@@ -168,7 +170,7 @@ for(const [label,scene,frameId,live] of [
  * Execute actual screen callbacks with an intentionally failing log sink. */
 function diagnosticFrameHarness(frameSource, state, options={}){
  const ref=current=>({current}),attempts=[],advances=[],errors=[],ready=[];
- let now=1000,draws=0,frames=0,stops=0;
+ let now=1000,draws=0,frames=0,stops=0,saves=0;
  const env={exports:{},useCallback:fn=>fn,mounted:ref(true),foreground:ref(true),focused:ref(true),
   runRef:ref(state),courseRef:ref([]),sceneRef:ref({stats:{madgerRig:'authored-3d'},draw(){draws++;}}),
   lastFrame:ref(options.lastFrame??null),visualTime:ref(0),clockRef:ref({}),audioRef:ref(null),finishedBanked:ref(''),lastFinish:ref(0),
@@ -180,11 +182,12 @@ function diagnosticFrameHarness(frameSource, state, options={}){
   nativeGameHost:()=>true,nearbyHint:()=>undefined,environmentZone:()=>0,
   renderSnapshot:s=>({runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance)}),
   renderObservationKey:s=>s.id+':'+s.mode,renderObservationInterval:()=>500,pausedCausewayDrawDue:()=>false,
-  advance:(s,c,seconds)=>advances.push(seconds),checkpoint:()=>{},onEvents:()=>{},publish:()=>{},
-  stopAndSave:()=>{stops++;},store:{finish(){throw Error('Unexpected finish');}},
+  advance:(s,c,seconds)=>advances.push(seconds),checkpoint:()=>{saves++;},onEvents:()=>{},publish:()=>{},
+  pause:s=>{if(s.mode==='running'||s.mode==='countdown'){s.resumeMode=s.mode;s.mode='paused';}},
+  storageError:options.saveError??null,stopAndSave:()=>{stops++;},store:{getSnapshot:()=>({error:env.storageError}),finish(){throw Error('Unexpected finish');}},
   setRenderError:e=>errors.push(e),setReady3d:v=>ready.push(v),requestAnimationFrame:()=>++frames+1};
  frameSource(env);
- return {env,attempts,advances,errors,ready,get draws(){return draws;},get frames(){return frames;},get stops(){return stops;},
+ return {env,attempts,advances,errors,ready,get draws(){return draws;},get frames(){return frames;},get stops(){return stops;},get saves(){return saves;},
   tick(t){now=t;env.exports.frame(t);}};
 }
 const diagnosticFrameDeclaration=screen.body.statements.find(node=>declares(node,'frame'));
@@ -223,4 +226,26 @@ test('failed initialization diagnostic still reports original graphics error and
  h.loads[0].resolve(scene);await load;
  assert.equal(scene.disposals,1);assert.equal(h.env.sceneRef.current,null);
  assert.equal(h.frames.length,0);assert.equal(h.ready.at(-1),false);assert.equal(h.errors.at(-1),'draw failed');
+});
+
+for(const phase of ['running','countdown']){
+ test('known save failure freezes '+phase+' before physics and checkpoints once',()=>{
+  const state={id:'save-blocked',mode:phase,board:'overgrown',distance:110,route:'main'};
+  const h=diagnosticFrameHarness(installDiagnosticFrame,state,{lastFrame:984,saveError:'disk full'});
+  h.env.clockRef.current.accumulator=.012;
+  h.tick(1000);
+  assert.equal(state.mode,'paused');assert.equal(state.resumeMode,phase);
+  assert.equal(h.env.clockRef.current.accumulator,0);assert.equal(h.env.lastFrame.current,null);
+  assert.deepEqual(h.advances,[]);assert.equal(h.saves,1);assert.equal(h.draws,1);
+  h.tick(1016);assert.equal(h.saves,1);assert.deepEqual(h.advances,[]);
+  h.env.storageError=null;h.tick(1032);
+  assert.equal(state.mode,'paused','a recovered save must not automatically resume the run');
+  assert.equal(h.saves,1);assert.deepEqual(h.advances,[]);assert.equal(h.frames,3);
+ });
+}
+test('storage recovery overlay follows the graphics and choice overlays',()=>{
+ const errorOverlay=source.indexOf('Expedition save needs attention.');
+ assert(errorOverlay>source.indexOf('The 3D view needs a restart.'));
+ assert(errorOverlay>source.indexOf('Choose your destiny.'));
+ assert.match(source.slice(errorOverlay,errorOverlay+700),/Retry save/);
 });
