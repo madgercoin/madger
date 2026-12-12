@@ -364,3 +364,76 @@ for (const [label, routeId, board] of [
     store.dispose();
   });
 }
+
+
+test('a throwing subscriber cannot prevent load, save or healthy view updates', async () => {
+  let raw=JSON.stringify(emptyExpeditionProfile()), writes=0;
+  const store=createExpeditionStore({getItem:async()=>raw,setItem:async(k,v)=>{raw=v;writes++;}});
+  const seen=[];
+  store.subscribe(()=>{throw Error('view failed');});
+  store.subscribe(()=>seen.push([store.getSnapshot().ready,store.getSnapshot().saving]));
+  await store.init();
+  await store.preferences({sound:false});await store.flush();
+  assert.equal(writes,1);assert.equal(JSON.parse(raw).settings.sound,false);
+  assert.equal(JSON.stringify(seen),JSON.stringify([[true,false],[true,true],[true,false]]));
+  assert.equal(store.getSnapshot().error,null);store.dispose();
+});
+
+test('a throwing completion subscriber cannot poison the next durable write', async () => {
+  let raw=JSON.stringify(emptyExpeditionProfile());const writes=[];
+  const storage={getItem:async()=>raw,setItem:async(k,v)=>{raw=v;writes.push(JSON.parse(v));}};
+  const store=createExpeditionStore(storage);await store.init();
+  store.subscribe(()=>{if(!store.getSnapshot().saving)throw Error('completion view failed');});
+  const first=await Promise.allSettled([store.preferences({sound:false})]);
+  const second=await Promise.allSettled([store.preferences({music:false})]);
+  const barrier=await Promise.allSettled([store.flush()]);
+  assert.equal(writes.length,2,'completion failure must not skip the next write');
+  assert([first[0],second[0],barrier[0]].every(r=>r.status==='fulfilled'));
+  assert.equal(writes[0].settings.music,true);assert.equal(writes[1].settings.sound,false);
+  assert.equal(writes[1].settings.music,false);assert.equal(store.getSnapshot().saving,false);
+  assert.equal(store.getSnapshot().error,null);
+  const reload=createExpeditionStore(storage);await reload.init();
+  assert.equal(reload.getSnapshot().profile.settings.sound,false);
+  assert.equal(reload.getSnapshot().profile.settings.music,false);store.dispose();reload.dispose();
+});
+
+test('subscriber failure never hides a real disk failure or prevents retry', async () => {
+  let raw=JSON.stringify(emptyExpeditionProfile()),fail=false;
+  const storage={getItem:async()=>raw,setItem:async(k,v)=>{if(fail)throw Error('disk');raw=v;}};
+  const store=createExpeditionStore(storage);await store.init();
+  const seen=[];
+  store.subscribe(()=>{throw Error('view failed');});store.subscribe(()=>seen.push(store.getSnapshot().error));
+  const before=raw;fail=true;
+  await store.preferences({sound:false});await store.flush();
+  assert.equal(raw,before);assert.match(store.getSnapshot().error,/Retry saving/);
+  assert.match(seen.at(-1),/Retry saving/);assert.equal(store.getSnapshot().saving,false);
+  fail=false;await store.retry();await store.flush();
+  assert.equal(store.getSnapshot().error,null);assert.equal(seen.at(-1),null);
+  assert.equal(JSON.parse(raw).settings.sound,false);store.dispose();
+});
+
+test('throwing view does not suppress another subscriber queuing a newer save', async () => {
+  let raw=JSON.stringify(emptyExpeditionProfile());const writes=[];
+  const store=createExpeditionStore({getItem:async()=>raw,setItem:async(k,v)=>{raw=v;writes.push(JSON.parse(v));}});
+  await store.init();
+  store.subscribe(()=>{throw Error('view failed');});
+  let second,entered=false;
+  store.subscribe(()=>{if(store.getSnapshot().saving&&!entered){entered=true;second=store.preferences({music:false});}});
+  await store.preferences({sound:false});await second;await store.flush();
+  assert.equal(writes.length,2);assert.equal(writes[0].settings.music,true);
+  assert.equal(writes[1].settings.music,false);assert.equal(writes[1].settings.sound,false);
+  assert.equal(store.getSnapshot().saving,false);assert.equal(store.getSnapshot().error,null);
+  store.dispose();
+});
+
+test('throwing view cannot turn a failed load into a rejected retry barrier', async () => {
+  let fail=true,writes=0;const raw=JSON.stringify(emptyExpeditionProfile());
+  const store=createExpeditionStore({getItem:async()=>{if(fail)throw Error('disk read');return raw;},setItem:async()=>{writes++;}});
+  const seen=[];
+  store.subscribe(()=>{throw Error('view failed');});store.subscribe(()=>seen.push(store.getSnapshot().ready));
+  await store.init();assert.equal(store.getSnapshot().ready,false);
+  assert.match(store.getSnapshot().error,/not been overwritten/);assert.equal(writes,0);
+  fail=false;await store.retry();assert.equal(store.getSnapshot().ready,true);
+  assert.equal(store.getSnapshot().error,null);assert.equal(writes,0);
+  assert.equal(JSON.stringify(seen),JSON.stringify([false,true]));store.dispose();
+});

@@ -148,7 +148,21 @@ export function createExpeditionStore(storage:StorageAdapter) {
   let snapshot:StoreSnapshot={profile:emptyExpeditionProfile(),ready:false,saving:false,error:null};
   let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false,gateDeparture=false;
   const listeners=new Set<()=>void>();
-  const emit=()=>{if(!disposed)for(const listener of listeners)listener();};
+  // View subscribers are not part of the durable storage transaction. In
+  // particular an exception from the completion notification must not reject
+  // the serialized queue and prevent every later checkpoint from being written.
+  const reportedListeners=new WeakSet<()=>void>();
+  const emit=()=>{
+    if(disposed)return;
+    for(const listener of listeners){
+      try{listener();}
+      catch(error){
+        if(reportedListeners.has(listener))continue;
+        reportedListeners.add(listener);
+        try{console.error('Expedition store subscriber failed',error);}catch{/* Diagnostics cannot own the write queue. */}
+      }
+    }
+  };
   const load=()=>{
     if(loadPromise)return loadPromise;
     loadPromise=(async()=>{
