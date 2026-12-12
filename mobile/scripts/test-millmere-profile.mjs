@@ -49,3 +49,26 @@ test('serialized store retains exact position and task through cold reload and f
  const count=writes;store.interactMillmere('departure',exit);await store.saveMillmerePosition(saved);assert.equal(writes,count);
  fail=false;await store.retry();assert.equal(JSON.parse(value).world.settlements.millmere.stage,2);assert.equal(JSON.parse(value).coins,67);assert.equal(JSON.parse(value).world.gameDays,7);assert.equal(store.getSnapshot().error,null);store.dispose();
 });
+
+test('atlas distinguishes an unearned road arrival, earned return, and public visit progression',()=>{
+ const p=p0(),before=JSON.stringify(p);
+ assert.equal(P.recordsHouseAtlasStatus({...p,riverArrival:undefined}),'needs-river');
+ assert.equal(P.recordsHouseAtlasStatus({...p,world:{...p.world,at:'latchford'}}),'earned-away');
+ assert.equal(P.recordsHouseAtlasStatus(p),'ready');
+ const read=P.millmereInteraction(p,'public-records',pos).profile;
+ assert.equal(P.recordsHouseAtlasStatus(read),'notices-read');
+ const complete=P.millmereInteraction(read,'departure',exit).profile;
+ assert.equal(P.recordsHouseAtlasStatus(complete),'complete');
+ assert.equal(P.recordsHouseAtlasStatus(P.normalizeProfile(complete)),'complete');
+ assert.equal(P.recordsHouseAtlasStatus({...complete,world:{...complete.world,at:'latchford'}}),'earned-away');
+ assert.equal(JSON.stringify(p),before);
+});
+test('atlas status never substitutes route flags or quest stage for the retained arrival receipt',()=>{
+ const p=p0(),complete=P.millmereInteraction(P.millmereInteraction(p,'public-records',pos).profile,'departure',exit).profile;
+ for(const bad of [{...complete,riverArrival:undefined},{...complete,world:{...complete.world,completed:['WAY-01','WAY-04']}},{...complete,riverArrival:{...complete.riverArrival,report:{...complete.riverArrival.report,berth:{...complete.riverArrival.report.berth,dwellTicks:0}}}}]){
+  assert.equal(P.recordsHouseAtlasStatus(bad),'needs-river');assert.equal(P.millmereEligible(bad),false);
+ }
+ for(const active of [{...p,checkpoint:G.freshExpedition(1,'road')},{...p,riverJourney:{}},{...p,world:{...p.world,journey:{runId:'road'}}}]){
+  assert.equal(P.recordsHouseAtlasStatus(active),'journey-active');assert.equal(P.millmereEligible(active),false);
+ }
+});

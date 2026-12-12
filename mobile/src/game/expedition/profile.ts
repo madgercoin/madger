@@ -671,6 +671,16 @@ export function millmereEligible(p:ExpeditionProfile){
  const w=p.world;
  return Boolean(w?.at==='millmere'&&w.visited.includes('millmere')&&w.completed.includes('WAY-03')&&!w.journey&&!p.checkpoint&&!p.riverJourney&&normalizeRiverArrival(p,p.riverArrival));
 }
+export type RecordsHouseAtlasStatus='needs-river'|'earned-away'|'ready'|'notices-read'|'complete'|'journey-active';
+/** Presentation only: use the existing retained arrival and public visit rules. */
+export function recordsHouseAtlasStatus(p:ExpeditionProfile):RecordsHouseAtlasStatus{
+ const w=p.world;
+ if(w?.journey||p.checkpoint||p.riverJourney)return 'journey-active';
+ if(!normalizeRiverArrival(p,p.riverArrival))return 'needs-river';
+ if(!millmereEligible(p))return 'earned-away';
+ const stage=normalizeMillmere(w?.settlements?.millmere).stage;
+ return stage===2?'complete':stage===1?'notices-read':'ready';
+}
 export function millmereInteraction(profile:ExpeditionProfile,station:MillmereStation,position:HubPosition):{profile:ExpeditionProfile;reply:MillmereReply}{
  const world=profile.world??freshWorld(),local=normalizeMillmere(world.settlements?.millmere);
  const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});

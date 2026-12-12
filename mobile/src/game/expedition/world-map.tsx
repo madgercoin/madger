@@ -3,15 +3,15 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { planAtlasJourney, planAtlasRiverArrival } from './atlas-plan';
-import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress } from './profile';
+import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress, type RecordsHouseAtlasStatus } from './profile';
 
 const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
 const places=Object.keys(PLACES) as PlaceId[];
 const colors={Road:'#B99359',River:'#69B4D8','Guided forest':'#79BD84',Caravan:'#E2AF77',Sky:'#A9A0E8',Mountain:'#BAC9D4',Descent:'#BA96CB',Boat:'#69B4D8'};
-function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolean}){
+function Atlas({world,riverSupported,recordsHouseStatus}:{world:WorldProgress;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus}){
  const [width,setWidth]=useState(0),[selected,setSelected]=useState<PlaceId>(world.at);
  const plan=planAtlasJourney(world,selected,riverSupported);
- const riverPlan=selected==='millmere'?planAtlasRiverArrival(world,riverSupported):null;
+ const riverPlan=selected==='millmere'&&recordsHouseStatus==='needs-river'?planAtlasRiverArrival(world,riverSupported):null;
  const planEndsByRiver=plan?.legs[plan.legs.length-1]?.routeId==='WAY-03';
  const height=275,scale=Math.min(Math.max(0,width-32)/435,(height-26)/450);
  const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-27.5)*scale,y:height/2-(p.y-45)*scale};};
@@ -40,10 +40,10 @@ function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolea
     <Text style={styles.body}>{plan.days} estimated game days · {plan.km} km · {plan.legs.length} {plan.legs.length===1?'leg':'legs'}</Text>
     {plan.legs.map((leg,i)=><Text key={i} style={styles.small}>{i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
     <Text style={styles.small}>Complete each journey to reach the next stop. Choose a departure below when you are ready.</Text>
-    {selected==='millmere'?<Text style={styles.small}>Reach Millmere by river to unlock the Records House visit.</Text>:null}
+    {selected==='millmere'&&recordsHouseStatus==='needs-river'?<Text style={styles.small}>Reach Millmere by river to unlock the Records House visit.</Text>:null}
    </>:<Text style={styles.small}>No playable route to this destination is available yet.</Text>}
   </View>:null}
-  {selected==='millmere'&&!world.journey?<View style={styles.plan}>
+  {selected==='millmere'&&recordsHouseStatus==='needs-river'?<View style={styles.plan}>
    <Text style={styles.planTitle}>Records House · outward river itinerary</Text>
    {!riverSupported?<Text style={styles.small}>River travel is unavailable in this version. The road does not unlock the Records House.</Text>:riverPlan? <>
     {planEndsByRiver?<Text style={styles.small}>The route plan above already ends with the outward river voyage.</Text>:<>
@@ -53,11 +53,16 @@ function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolea
     <Text style={styles.small}>If you still need to unlock the Records House, follow this itinerary and secure the berth on WAY-03. Planning alone grants no access; complete each leg and use the departure list at each stop.</Text>
    </>:<Text style={styles.small}>No playable outward river itinerary from this location is available yet.</Text>}
   </View>:null}
+  {selected==='millmere'&&recordsHouseStatus!=='needs-river'?<View style={styles.plan}>
+   <Text style={styles.planTitle}>Records House · visit status</Text>
+   <Text style={styles.body}>{recordsHouseStatus==='journey-active'?'Finish or recover your active journey before planning a Records House visit.':!riverSupported?'Records House exploration is unavailable in this version. Your earned progress is retained.':recordsHouseStatus==='earned-away'?'Outward river arrival already earned. Return to Millmere on a playable route; no repeat voyage is required.':recordsHouseStatus==='complete'?'Public records visit complete. You can revisit the public rooms.':recordsHouseStatus==='notices-read'?'Public notices checked. Return to the Records House exit to complete the visit.':'Outward river arrival earned. Enter Millmere Records House from Expedition.'}</Text>
+   {recordsHouseStatus!=='journey-active'&&riverSupported?<Text style={styles.small}>Only the public rooms are open. Locked works and archives remain inaccessible.</Text>:null}
+  </View>:null}
   <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
-export function WorldMap({world,disabled,gateRequired,riverSupported,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;onClose:()=>void;onDepart:(id:RouteId)=>void}){
+export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId)=>void}){
  const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired;
  return <View style={styles.overlay}>
   <ScrollView contentContainerStyle={styles.scroll}>
@@ -66,7 +71,7 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,onClose,onD
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
     <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
-    <Atlas world={world} riverSupported={riverSupported}/>
+    <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={recordsHouseStatus}/>
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
     <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. WAY-04 follows the canal service road toward Millmere, with a recovery stretch before the final approach. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
     {riverSupported?<Text style={styles.small}>Travel upstream from Reedbank to Millmere after completing the causeway. Secure the berth to arrive. The river currently supports this direction only; use the road connections for a return journey.</Text>:null}

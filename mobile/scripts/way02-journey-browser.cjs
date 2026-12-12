@@ -316,7 +316,14 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
     assert.equal(await page.getByRole('button',{name:'Enter Millmere Records House',exact:true}).count(),0,'Road arrival incorrectly grants the Records House');
     assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('madger-expedition-3d-v1')).world.settlements?.millmere??null),null,'Road arrival created unauthorized Millmere quest state');
    }
-   await click('Explore the world map');for(const text of ['Departures from '+spec.name,'3/15 LOCATIONS','2/16 ROUTES','5 GAME DAYS'])await page.getByText(text,{exact:true}).waitFor({timeout:10000});await (spec===WAY04?page.getByText(/^You are in Millmere\. Complete a travel board/):page.getByText(/^You are in Reedbank\. Complete a travel board/)).waitFor({timeout:10000});return validateWay02Arrival(await save(),runId,baseline,result.victory.draw.transitProgress,spec);};
+   await click('Explore the world map');for(const text of ['Departures from '+spec.name,'3/15 LOCATIONS','2/16 ROUTES','5 GAME DAYS'])await page.getByText(text,{exact:true}).waitFor({timeout:10000});await (spec===WAY04?page.getByText(/^You are in Millmere\. Complete a travel board/):page.getByText(/^You are in Reedbank\. Complete a travel board/)).waitFor({timeout:10000});if(spec===WAY04){
+    await page.getByText('Records House · outward river itinerary',{exact:true}).waitFor({timeout:10000});
+    await page.getByText('8 estimated game days · 150 km · 3 legs',{exact:true}).waitFor({timeout:10000});
+    await page.getByText('River leg 1. Millmere → Latchford · WAY-04 · 3 prototype return days',{exact:true}).waitFor({timeout:10000});
+    await page.getByText('River leg 3. Reedbank → Millmere · WAY-03 · 2 planning days',{exact:true}).waitFor({timeout:10000});
+    assert.equal(await page.getByText('Records House · visit status',{exact:true}).count(),0,'Road arrival must not display earned Records House status');
+   }
+   return validateWay02Arrival(await save(),runId,baseline,result.victory.draw.transitProgress,spec);};
   result.atlasArrival=await atlas();assert.deepEqual(result.atlasArrival,result.arrival);await shot('23-'+spec.destination+'-atlas');await remove();validatePerformanceSessions(result.performanceSessions,runId,result.reload.before.observation.documentAt,result.reload.after.observation.documentAt);
   await page.reload({waitUntil:'networkidle',timeout:90000});await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});result.reloadedArrival=await atlas();assert.deepEqual(result.reloadedArrival,result.arrival,'Reload duplicated banking or changed the completed route');await shot('24-'+spec.destination+'-persisted');
   result.checks.push('Actual same-run victory persists '+spec.name+', five days, two routes, three visited places and one exact earned reward transaction across atlas and cold reload');
