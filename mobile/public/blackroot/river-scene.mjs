@@ -60,6 +60,7 @@ export class RiverScene {
   // batches give Three.js conservative frustum bounds without per-plant draws.
   // Keep every plant outside the navigable channel and marked wharf.
   this.bankBatches=[];
+  this.markerBatches=[];
   const reeds=new T.ConeGeometry(.15,1,5),trunk=new T.CylinderGeometry(.10,.16,1,6);
   const canopy=new T.IcosahedronGeometry(1,1);
   for(const g of [reeds,trunk,canopy])this.geometries.add(g);
@@ -109,6 +110,7 @@ export class RiverScene {
     o.position.y=1.18;o.scale.set(.22,.22,.22);o.updateMatrix();caps.setMatrixAt(i++,o.matrix);
    }
    posts.count=caps.count=i;posts.instanceMatrix.needsUpdate=caps.instanceMatrix.needsUpdate=true;
+   this.markerBatches.push(posts,caps);
   }
   // Mooring target is a water-level marker, not solid geometry in the lane.
   const berthLength=this.W.berthEnd-this.W.berthStart,berthD=(this.W.berthStart+this.W.berthEnd)/2;
@@ -157,13 +159,14 @@ export class RiverScene {
   }
   // A fixed offset follows continuous physics, including backwards current.
   // It snaps to the same pose on cold restore instead of interpolating from spawn.
-  this.camera.aspect=Math.max(.2,Math.min(4,aspect));this.camera.updateProjectionMatrix();
+  const nextAspect=Math.max(.2,Math.min(4,aspect));
+  if(this.camera.aspect!==nextAspect){this.camera.aspect=nextAspect;this.camera.updateProjectionMatrix();}
   this.camera.position.set(state.x*.55,6.8,-state.distance+9.8);
   this.camera.lookAt(state.x*.35,.15,-state.distance-9);
  }
  dispose(){
   if(this.dead)return;this.dead=true;this.hero.dispose();
-  this.scene.remove(this.root);for(const a of this.bankBatches)a.dispose();this.bankBatches.length=0;for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
+  this.scene.remove(this.root);for(const a of this.bankBatches)a.dispose();this.bankBatches.length=0;for(const a of this.markerBatches)a.dispose();this.markerBatches.length=0;for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
   this.hazards.clear();
  }
 }

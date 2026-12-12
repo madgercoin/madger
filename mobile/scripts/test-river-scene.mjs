@@ -198,3 +198,30 @@ for(const stage of ['healthy','advance','scene','render','reporter','context','l
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
+
+test('all channel marker instance buffers are disposed exactly once on repeated scene entry',()=>{
+ for(let i=0;i<3;i++){
+  const parent=new T.Scene(),scene=new RiverScene(parent,P,29+i),markers=[];
+  scene.root.traverse(o=>{if(o.isInstancedMesh&&/^CHANNEL_(POSTS|MARKS)_/.test(o.name))markers.push(o);});
+  assert.equal(markers.length,4);
+  const counts=new Map(markers.map(o=>[o,0]));
+  for(const o of markers)o.addEventListener('dispose',()=>counts.set(o,counts.get(o)+1));
+  scene.dispose();scene.dispose();
+  assert.equal(parent.children.length,0);
+  assert([...counts.values()].every(n=>n===1),'marker instance buffers must receive disposal');
+ }
+});
+test('river camera projection is stable across unchanged viewport frames and updates on resize',()=>{
+ const scene=new RiverScene(new T.Scene(),P,29),s=P.freshRiver(29),reference=new T.PerspectiveCamera(54,1,.1,160);
+ let calls=0;const update=scene.camera.updateProjectionMatrix.bind(scene.camera);
+ scene.camera.updateProjectionMatrix=()=>{calls++;return update();};
+ try{
+  for(const aspect of [1,1,.48,.48,.48,9,8,.05,.1,1]){
+   scene.update(s,aspect);
+   reference.aspect=Math.max(.2,Math.min(4,aspect));reference.updateProjectionMatrix();
+   assert.deepEqual(scene.camera.projectionMatrix.toArray(),reference.projectionMatrix.toArray());
+   assert.deepEqual(scene.camera.projectionMatrixInverse.toArray(),reference.projectionMatrixInverse.toArray());
+  }
+  assert.equal(calls,4,'only effective aspect changes require projection recomputation');
+ }finally{scene.dispose();}
+});
