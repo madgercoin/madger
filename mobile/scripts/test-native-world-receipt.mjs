@@ -36,7 +36,7 @@ test('background, invalid clocks, replay and duplicate frame numbers cannot publ
 test('both new surfaces call native receipt only after completed actual render and package the helper',()=>{
  const source=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
  const river=source('public/blackroot/river-voyage.mjs'),mill=source('public/blackroot/millmere-visit.mjs');
- assert.match(river,/renderer\.render\(scene,river\.camera\);rendered\+\+;const renderedAt=Date\.now\(\);frameAt=performance\.now\(\);\s*observeDraw\(s,renderedAt,appliedInput\)/);
+ assert.match(river,/renderer\.render\(scene,river\.camera\);if\(dead\)return;\s*rendered\+\+;const renderedAt=Date\.now\(\);frameAt=performance\.now\(\);\s*observeDraw\(s,renderedAt,appliedInput\)/);
  assert.match(river,/if\(window\.MadgerNative\)nativeReceipt\(frameAt,renderedAt,Date\.now\(\)/);
  assert.match(mill,/renderer\.render\(scene,camera\);frames\+\+;const renderedAt=Date\.now\(\)/);
  assert(mill.indexOf('renderer.render(scene,camera)')<mill.indexOf('if(window.MadgerNative)nativeReceipt'));
