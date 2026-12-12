@@ -199,3 +199,40 @@ test('all four settlement mounts use independent shared pointer bindings',()=>{
   assert(!/\b(?:joyId|dragId)\b|\.setPointerCapture\(/.test(source),name+' retains a competing capture owner');
  }
 });
+
+
+// Execute the mounted controls and frame prelude with controlled DOM/storage
+// fixtures, including failures arriving before a React rerender.
+function settlementSaveFixture(source){
+ const start=source.indexOf('const doInteract=()=>{'),end=source.indexOf('const setActive=',start);
+ const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{'),tickEnd=source.indexOf('const pressure=',tickStart);
+ assert(start>=0&&end>start&&tickStart>=0&&tickEnd>tickStart,'Expected actual control/frame boundaries');
+ const body=source.slice(start,end),prelude=source.slice(tickStart+'const tick=frameGuard.wrap(now=>{'.length,tickEnd);
+ return new Function('bindSettlementPointer', 'const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=new Set();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({preventDefault(){},...e})};')(bindSettlementPointer);
+}
+for(const name of ['hub-scene','latchford-scene','reedbank-scene']){
+ test(name+' stops held movement and actions on a failed save, then resumes on fresh input',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8'),f=settlementSaveFixture(source);
+  f.fire(f.joystick,'pointerdown',{pointerId:1,clientX:90,clientY:48});
+  f.fire(f.renderer.domElement,'pointerdown',{pointerId:2,clientX:20,clientY:20});
+  f.fire(f.window,'keydown',{key:'w'});assert(f.keys.has('w'));assert(f.read().joy.x>0);
+  f.setFailed(true);assert.equal(f.tick(26),undefined);assert.deepEqual([f.state.vx,f.state.vn,f.read().last],[0,0,0]);assert.equal(f.keys.size,0);assert.deepEqual(f.read().joy,{x:0,n:0});assert.equal(f.joystick.capture,null);assert.equal(f.renderer.domElement.capture,null);
+  const before={...f.calls};f.fire(f.window,'keydown',{key:'w'});f.fire(f.window,'keydown',{key:'e'});f.fire(f.interact,'click');f.fire(f.run,'click');f.fire(f.exit,'click');f.fire(f.joystick,'pointerdown',{pointerId:3,clientX:90,clientY:48});
+  assert.deepEqual(f.calls,before);assert.equal(f.keys.size,0);assert.equal(f.read().sprint,false);assert.equal(f.read().lastInteract,-100);assert.equal(f.joystick.capture,null);
+  f.setFailed(false);assert.equal(f.tick(42),true);assert.equal(f.keys.size,0);assert.deepEqual(f.read().joy,{x:0,n:0});
+  f.fire(f.window,'keydown',{key:'w'});f.fire(f.interact,'click');f.fire(f.run,'click');f.fire(f.exit,'click');
+  assert(f.keys.has('w'));assert.equal(f.calls.interact,before.interact+1);assert.equal(f.calls.save,before.save+1);assert.equal(f.calls.exit,before.exit+1);assert.equal(f.read().sprint,true);
+ });
+}
+test('settlement hosts read live storage error, show retry, and block known failed exits',()=>{
+ const screen=fs.readFileSync(new URL('../src/app/expedition.tsx',import.meta.url),'utf8');
+ for(const [component,file,leave] of [['BurrowHub','burrow-hub','Hub'],['LatchfordSettlement','latchford-settlement','Latchford'],['ReedbankKitchen','reedbank-kitchen','Reedbank']]){
+  const host=fs.readFileSync(new URL('../src/game/expedition/'+file+'.tsx',import.meta.url),'utf8');
+  assert(host.includes('isSaveBlocked:()=>handlers.current.isSaveBlocked()'));
+  assert(host.includes('props.saveError?'));assert(host.includes('Retry settlement save'));
+  const row=screen.split('\n').find(line=>line.includes('<'+component+' '));assert(row?.includes('isSaveBlocked={()=>Boolean(store.getSnapshot().error)}'));
+  assert(row?.includes('saveError={saved.error}'));assert(row?.includes('onRetrySave={()=>{void store.retry();}}'));
+  const callback=screen.slice(screen.indexOf('const leave'+leave+'=useCallback'),screen.indexOf('},[closeWorldMap,store]);',screen.indexOf('const leave'+leave+'=useCallback')));
+  assert(callback.includes('if(store.getSnapshot().error)return;'));
+ }
+});

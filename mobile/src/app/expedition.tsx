@@ -250,9 +250,10 @@ export default function ExpeditionScreen(){
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(true);
  },[ready3d,store,closeWorldMap]);
  const leaveHub=useCallback((mode:'close'|'map'|'shop'='close')=>{
+  if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setHubOpen(false);
   if(mode==='map')setWorldMap('gate');else closeWorldMap();if(mode==='shop')setShop(true);
- },[closeWorldMap]);
+ },[closeWorldMap,store]);
  const enterLatchford=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
   if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||world?.at!=='latchford'||world.journey||(s.mode!=='ready'&&!s.finished))return;
@@ -261,9 +262,10 @@ export default function ExpeditionScreen(){
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setLatchfordOpen(true);
  },[ready3d,store,closeWorldMap]);
  const leaveLatchford=useCallback((mode:'close'|'map'='close')=>{
+  if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setLatchfordOpen(false);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
- },[closeWorldMap]);
+ },[closeWorldMap,store]);
  const enterReedbank=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
   if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||world?.at!=='reedbank'||world.journey||(s.mode!=='ready'&&!s.finished))return;
@@ -272,9 +274,10 @@ export default function ExpeditionScreen(){
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setReedbankOpen(true);
  },[ready3d,store,closeWorldMap]);
  const leaveReedbank=useCallback((mode:'close'|'map'='close')=>{
+  if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setReedbankOpen(false);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
- },[closeWorldMap]);
+ },[closeWorldMap,store]);
  const enterMillmere=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current;
   if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||!millmereEligible(snapshot.profile)||(s.mode!=='ready'&&!s.finished))return;
@@ -341,10 +344,10 @@ export default function ExpeditionScreen(){
  const compactHud=phase==='running'||phase==='countdown';
  const retryRender=()=>{contextGeneration.current++;stopAndSave();if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
  if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} calm={saved.profile.settings.calm} saveError={saved.error} onExit={exit} onSettled={leaveRiver}/>;
- if(hubOpen)return <BurrowHub progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveHubPosition(p);}} onInteract={store.interactHub} onExit={leaveHub}/>;
- if(latchfordOpen)return <LatchfordSettlement progress={normalizeLatchford(saved.profile.world?.settlements?.latchford)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveLatchfordPosition(p);}} onInteract={store.interactLatchford} onExit={leaveLatchford} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
+ if(hubOpen)return <BurrowHub progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveHubPosition(p);}} onInteract={store.interactHub} onExit={leaveHub} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
+ if(latchfordOpen)return <LatchfordSettlement progress={normalizeLatchford(saved.profile.world?.settlements?.latchford)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveLatchfordPosition(p);}} onInteract={store.interactLatchford} onExit={leaveLatchford} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
  if(millmereOpen)return <MillmereRecords store={store} progress={normalizeMillmere(saved.profile.world?.settlements?.millmere)} calm={saved.profile.settings.calm} onExit={leaveMillmere} saveError={saved.error}/>;
- if(reedbankOpen)return <ReedbankKitchen progress={normalizeReedbank(saved.profile.world?.settlements?.reedbank)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveReedbankPosition(p);}} onInteract={store.interactReedbank} onExit={leaveReedbank} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
+ if(reedbankOpen)return <ReedbankKitchen progress={normalizeReedbank(saved.profile.world?.settlements?.reedbank)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveReedbankPosition(p);}} onInteract={store.interactReedbank} onExit={leaveReedbank} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
  return <View style={styles.root}>
   <GLView key={contextKey} style={StyleSheet.absoluteFill} onContextCreate={context} onLayout={()=>{needsDraw.current=true;}} msaaSamples={0} {...WEB_GL_PROPS} {...(Platform.OS==='web'?{onContextLost:contextLost}:{})}/>
   <View style={StyleSheet.absoluteFill} {...pan.panHandlers} accessible={false}/>

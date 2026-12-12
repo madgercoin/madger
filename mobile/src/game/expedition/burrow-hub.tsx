@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { HubPosition, HubProgress, HubReply, HubStation } from './profile';
 type ExitMode='close'|'map'|'shop';
-type HubOptions={progress:HubProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:HubStation,p:HubPosition)=>HubReply;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void};
+type HubOptions={progress:HubProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:HubStation,p:HubPosition)=>HubReply;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type HubSession={dispose:()=>void;snapshot:()=>HubPosition};
 declare global {interface Window {madgerMountBurrowHub?:(host:HTMLElement,options:HubOptions,signal:AbortSignal)=>Promise<HubSession>;}}
 let moduleLoad:Promise<void>|null=null;
@@ -16,7 +16,7 @@ function loadHub(){
  });
  return moduleLoad;
 }
-type Props=Omit<HubOptions,'onError'>;
+type Props=Omit<HubOptions,'onError'>&{saveError:string|null;onRetrySave:()=>void};
 export function BurrowHub(props:Props){
  const [initial]=useState(()=>({progress:props.progress,sound:props.sound,calm:props.calm}));
  const [ready,setReady]=useState(false),[error,setError]=useState('');
@@ -30,7 +30,7 @@ export function BurrowHub(props:Props){
    if(controller.signal.aborted)return;
    const host=document.getElementById('madger-burrow-hub-host');
    if(!host||!window.madgerMountBurrowHub)throw Error('The Burrow viewport is unavailable.');
-   const next=await window.madgerMountBurrowHub(host,{...initial,onPosition:p=>handlers.current.onPosition(p),onInteract:(id,p)=>handlers.current.onInteract(id,p),onExit:mode=>handlers.current.onExit(mode),onError:showError},controller.signal);
+   const next=await window.madgerMountBurrowHub(host,{...initial,onPosition:p=>handlers.current.onPosition(p),onInteract:(id,p)=>handlers.current.onInteract(id,p),onExit:mode=>handlers.current.onExit(mode),onError:showError,isSaveBlocked:()=>handlers.current.isSaveBlocked()},controller.signal);
    if(controller.signal.aborted){next.dispose();return;}
    session=next;setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The Burrow scene could not start.'));
@@ -43,6 +43,7 @@ export function BurrowHub(props:Props){
    <Text style={styles.body}>{error||'Preparing the measured settlement, textures and character rig.'}</Text>
    <Pressable accessibilityRole="button" onPress={()=>props.onExit('close')} style={styles.button}><Text style={styles.buttonText}>Return to Expedition</Text></Pressable>
   </View>:null}
+  {props.saveError?<View style={styles.loading}><Text style={styles.title}>Settlement save interrupted</Text><Text style={styles.body}>{props.saveError}</Text><Text style={styles.body}>Your latest progress is held here. Retry the save to continue exploring.</Text><Pressable accessibilityRole="button" onPress={props.onRetrySave} style={styles.button}><Text style={styles.buttonText}>Retry settlement save</Text></Pressable></View>:null}
  </View>;
 }
 const styles=StyleSheet.create({
