@@ -129,6 +129,37 @@ test('paused causeway draws refresh without advancing, resaving or inventing fra
  tick(4534.7);assert.equal(draws,3);assert(4534.7-env.window.madgerRenderedExpedition.frameAt+8.0227<=2000);
  env.foreground.current=false;tick(6500);assert.equal(draws,3);
  env.foreground.current=true;env.focused.current=false;tick(7000);assert.equal(draws,3);
- env.focused.current=true;fail=true;tick(7500);assert.equal(draws,3);assert.equal(env.window.madgerRenderedExpedition.frameAt,4400);assert.equal(stops,1);
+ env.focused.current=true;fail=true;env.console.error=()=>{throw Error('diagnostic unavailable');};tick(7500);assert.equal(draws,3);assert.equal(env.window.madgerRenderedExpedition.frameAt,4400);assert.equal(stops,1);assert.equal(env.raf.current,null);
  assert.equal(advances,0);assert.equal(saves,0);assert.equal(publishes,0);assert.equal(env.visualTime.current,.5);
 });
+
+/** A queued input may retain ready3d=true after a renderer was retired.
+ * Execute the real callbacks, not a duplicate guard or simulated click. */
+for(const [label,scene,frameId,live] of [
+ ['retired canvas',null,null,false],['interrupted frame',{},null,false],
+ ['live frame ID zero',{},0,true],['replacement scene',{},17,true],
+]){
+ test('gameplay input follows live canvas ownership: '+label,()=>{
+  const names=['command','startRun','continueRun','upgrade','fork','claimChamber','summon'];
+  const declarations=names.map(name=>screen.body.statements.find(node=>declares(node,name)));
+  assert(declarations.every(Boolean));
+  const code=ts.transpileModule(declarations.map(node=>node.getText(parsed)).join('\n')+
+   '\nexports.actions={'+names.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const calls=[],ref=current=>({current}),sentinel=Error('course construction');
+  const env={exports:{},useCallback:fn=>fn,runRef:ref({mode:'paused'}),foreground:ref(true),focused:ref(true),
+   sceneRef:ref(scene),raf:ref(frameId),resume:()=>calls.push('resume'),stopAndSave:()=>calls.push('pause'),
+   lastFrame:ref(0),clockRef:ref({accumulator:0}),audioRef:ref(null),environmentZone:()=>0,publish:()=>{},
+   steer:()=>calls.push('steer'),jump:()=>{},burrow:()=>{},burst:()=>{},onEvents:()=>{},riverActive:false,
+   ready3d:true,saved:{ready:true,error:null,saving:false,profile:{}},worldMap:false,
+   freshOvergrownExpedition:()=>{calls.push('start');throw sentinel;},
+   chooseUpgrade:()=>calls.push('upgrade'),chooseFork:()=>{calls.push('fork');return false;},
+   resolveChamber:()=>{calls.push('chamber');return false;},activateHero:()=>{calls.push('summon');return false;},
+   checkpoint:()=>{}};
+  vm.runInNewContext(code,env);
+  const actions=env.exports.actions;
+  actions.command('pause');actions.command('left');actions.continueRun();
+  if(live)assert.throws(()=>actions.startRun(),e=>e===sentinel);else assert.doesNotThrow(()=>actions.startRun());
+  actions.upgrade('test');actions.fork('test');actions.claimChamber('supplies');actions.summon('snow');
+  assert.deepEqual(calls,live?['resume','steer','resume','start','upgrade','fork','chamber','summon']:[]);
+ });
+}

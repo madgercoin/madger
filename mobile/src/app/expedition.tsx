@@ -101,8 +101,9 @@ export default function ExpeditionScreen(){
   }
  },[]);
  const stopAndSave=useCallback(()=>{pause(runRef.current);audioRef.current?.active(false);clockRef.current.accumulator=0;lastFrame.current=null;const saved=checkpoint();publish();return saved;},[checkpoint,publish]);
+ // Ref-based ownership also protects input queued before the error UI rerenders.
  const command=useCallback((action:Command)=>{
-  const s=runRef.current;if(!foreground.current||!focused.current)return;
+  const s=runRef.current;if(!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;
   const events:GameEvent[]=[];
   if(action==='pause'){if(s.mode==='running'||s.mode==='countdown')stopAndSave();else if(s.mode==='paused'){resume(s);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));}publish();return;}
   if(action==='left')steer(s,-1);if(action==='right')steer(s,1);if(action==='jump')jump(s,events);if(action==='burrow')burrow(s,events);if(action==='burst')burst(s,events);
@@ -183,7 +184,7 @@ export default function ExpeditionScreen(){
      // Observe this completed draw, never a future simulation state. The
      // detached snapshot has no input, save setter or concealed course data.
      if(typeof window!=='undefined')(window as Window&{madgerRenderedExpedition?:RenderedSnapshot&{frameAt:number;renderedFrames:number;contextGeneration:number}}).madgerRenderedExpedition={...renderedSnapshot.current,frameAt:completedAt,renderedFrames:++renderedFrames.current,contextGeneration:contextGeneration.current};
-     lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm,at:completedAt};const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch(error){console.error('MADGER_RENDER_FRAME_ERROR',error);stopAndSave();setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);return;}
+     lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm,at:completedAt};const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch(error){raf.current=null;try{stopAndSave();}finally{setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);}try{console.error('MADGER_RENDER_FRAME_ERROR',error);}catch{/* Diagnostic failure cannot revive the frame loop. */}return;}
    }
    // Observe submitted pixels without querying the expensive WebView accessibility
    // tree. The separate current/rendered snapshots expose stale or mismatched
@@ -285,7 +286,7 @@ export default function ExpeditionScreen(){
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
  },[closeWorldMap]);
  const startRun=(routeId?:RouteId)=>{
-  if(riverActive||!saved.ready||saved.error||saved.saving||!ready3d)return;
+  if(riverActive||!saved.ready||saved.error||saved.saving||!ready3d||!sceneRef.current||raf.current===null)return;
   if(routeId&&(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate')return;
   const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
   if(routeId==='WAY-03'){
@@ -301,7 +302,7 @@ export default function ExpeditionScreen(){
   runRef.current=next;courseRef.current=buildExpeditionCourse(next);sceneRef.current?.setCourse(courseRef.current);clockRef.current=createClock();lastFrame.current=null;lastSave.current=0;finishedBanked.current='';setBanner(null);setJournal(false);setCrew(false);setShop(false);closeWorldMap();audioRef.current?.reset();audioRef.current?.active(true,environmentZone(runRef.current));publish();if(!routeId)checkpoint();
  };
  const start=()=>startRun();
- const continueRun=()=>{if(!ready3d||!saved.ready||saved.error)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
+ const continueRun=()=>{if(!ready3d||!saved.ready||saved.error||!sceneRef.current||raf.current===null)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
  // A restored voyage owns the viewport before any hub or road UI. Retain
  // its screen until terminal storage has been confirmed, even when the
  // store has already cleared the in-memory intent.
@@ -327,10 +328,10 @@ export default function ExpeditionScreen(){
   if(window.__madgerNativeActive===false){foreground.current=false;stopAndSave();}
   return()=>{window.removeEventListener('madger-native-lifecycle',lifecycle);window.removeEventListener('madger-native-back',back);};
  },[stopAndSave,journal,crew,shop,worldMap,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,leaveHub,leaveLatchford,leaveReedbank,exit,closeWorldMap,riverActive]);
- const upgrade=(choice:Upgrade)=>{const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();};
- const fork=(choice:Route)=>{const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();}};
- const claimChamber=(choice:'fragment'|'supplies')=>{const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;onEvents(events);checkpoint();publish();}};
- const summon=(id:'snow'|'gorilla'|'bot')=>{const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){onEvents(events);checkpoint();publish();}};
+ const upgrade=(choice:Upgrade)=>{if(!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();};
+ const fork=(choice:Route)=>{if(!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();}};
+ const claimChamber=(choice:'fragment'|'supplies')=>{if(!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;onEvents(events);checkpoint();publish();}};
+ const summon=(id:'snow'|'gorilla'|'bot')=>{if(!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){onEvents(events);checkpoint();publish();}};
  const buy=(id:MetaUpgrade)=>void store.buy(id);
  const settings=(change:Partial<ExpeditionProfile['settings']>)=>void store.preferences(change);
  const phase=ui.mode,active=['running','countdown'].includes(phase),finished=ui.finished,readyToPlay=saved.ready&&!saved.error&&!saved.saving&&ready3d;
