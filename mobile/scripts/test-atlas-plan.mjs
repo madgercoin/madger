@@ -55,3 +55,39 @@ test('every proposed leg obeys the actual existing departure selector at its hyp
   assert.equal(state.at,target);assert.equal(plan.km,km);assert.equal(plan.days,days);assert.equal(JSON.stringify(w),before);
  }
 });
+
+test('Records House planning offers an outward river itinerary instead of the shorter road',()=>{
+ const w=P.freshWorld(),before=JSON.stringify(w);
+ assert.deepEqual(ids(A.planAtlasJourney(w,'millmere',true)),['WAY-01','WAY-04']);
+ const p=A.planAtlasRiverArrival(w,true);
+ assert.deepEqual(ids(p),['WAY-01','WAY-02','WAY-03']);assert.equal(p.days,7);assert.equal(p.km,140);
+ assert.equal(JSON.stringify(w),before);
+});
+test('a road arrival at Millmere can plan a fresh outward voyage without reverse river travel',()=>{
+ const w={...P.freshWorld(),at:'millmere',visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5};
+ const p=A.planAtlasRiverArrival(w,true);
+ assert.deepEqual(ids(p),['WAY-04','WAY-02','WAY-03']);assert.equal(p.days,8);assert.equal(p.km,150);
+ assert.equal(p.legs[0].prototypeReturn,true);assert.equal(p.legs[2].prototypeReturn,false);
+ assert.equal(w.completed.includes('WAY-03'),false);
+});
+test('eligible Reedbank has a direct river itinerary; unavailable support and pending road journeys remain blocked',()=>{
+ const w=reedbank();assert.deepEqual(ids(A.planAtlasRiverArrival(w,true)),['WAY-03']);
+ assert.equal(A.planAtlasRiverArrival(w,false),null);
+ assert.equal(A.planAtlasRiverArrival({...w,journey:{runId:'r',routeId:'WAY-02',from:'reedbank',to:'latchford'}},true),null);
+ assert.equal(A.planAtlasRiverArrival({...w,at:'bellwater'},true),null);
+});
+test('every proposed Records House itinerary ends in the legal outward river and preserves source progress',()=>{
+ for(const at of Object.keys(P.PLACES))for(const earned of [false,true]){
+  const w={...P.freshWorld(),at,visited:['burrow',at],completed:earned?['WAY-02']:[]};
+  const before=JSON.stringify(w),p=A.planAtlasRiverArrival(w,true);
+  if(!p){assert.equal(P.availableMapJourneys(w,true).length,0);continue;}
+  let state=w,km=0,days=0;
+  for(const leg of p.legs){
+   const route=P.availableMapJourneys(state,true).find(r=>r.id===leg.routeId);assert(route);
+   assert.equal(leg.from,state.at);assert.equal(leg.to,P.destination(state.at,route));assert.equal(leg.prototypeReturn,leg.from===route.to);
+   km+=route.km;days+=route.days;state={...state,at:leg.to,visited:[...new Set([...state.visited,leg.to])],completed:[...new Set([...state.completed,leg.routeId])]};
+  }
+  assert.equal(p.legs.at(-1).routeId,'WAY-03');assert.equal(p.legs.at(-1).from,'reedbank');assert.equal(state.at,'millmere');
+  assert.equal(p.km,km);assert.equal(p.days,days);assert.equal(JSON.stringify(w),before);
+ }
+});

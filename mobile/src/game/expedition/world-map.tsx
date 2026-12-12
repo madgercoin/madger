@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { planAtlasJourney } from './atlas-plan';
+import { planAtlasJourney, planAtlasRiverArrival } from './atlas-plan';
 import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress } from './profile';
 
 const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
@@ -11,6 +11,8 @@ const colors={Road:'#B99359',River:'#69B4D8','Guided forest':'#79BD84',Caravan:'
 function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolean}){
  const [width,setWidth]=useState(0),[selected,setSelected]=useState<PlaceId>(world.at);
  const plan=planAtlasJourney(world,selected,riverSupported);
+ const riverPlan=selected==='millmere'?planAtlasRiverArrival(world,riverSupported):null;
+ const planEndsByRiver=plan?.legs[plan.legs.length-1]?.routeId==='WAY-03';
  const height=275,scale=Math.min(Math.max(0,width-32)/435,(height-26)/450);
  const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-27.5)*scale,y:height/2-(p.y-45)*scale};};
  return <>
@@ -40,6 +42,16 @@ function Atlas({world,riverSupported}:{world:WorldProgress;riverSupported:boolea
     <Text style={styles.small}>Complete each journey to reach the next stop. Choose a departure below when you are ready.</Text>
     {selected==='millmere'?<Text style={styles.small}>Reach Millmere by river to unlock the Records House visit.</Text>:null}
    </>:<Text style={styles.small}>No playable route to this destination is available yet.</Text>}
+  </View>:null}
+  {selected==='millmere'&&!world.journey?<View style={styles.plan}>
+   <Text style={styles.planTitle}>Records House · outward river itinerary</Text>
+   {!riverSupported?<Text style={styles.small}>River travel is unavailable in this version. The road does not unlock the Records House.</Text>:riverPlan? <>
+    {planEndsByRiver?<Text style={styles.small}>The route plan above already ends with the outward river voyage.</Text>:<>
+     <Text style={styles.body}>{riverPlan.days} estimated game days · {riverPlan.km} km · {riverPlan.legs.length} {riverPlan.legs.length===1?'leg':'legs'}</Text>
+     {riverPlan.legs.map((leg,i)=><Text key={i} style={styles.small}>River leg {i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
+    </>}
+    <Text style={styles.small}>If you still need to unlock the Records House, follow this itinerary and secure the berth on WAY-03. Planning alone grants no access; complete each leg and use the departure list at each stop.</Text>
+   </>:<Text style={styles.small}>No playable outward river itinerary from this location is available yet.</Text>}
   </View>:null}
   <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>

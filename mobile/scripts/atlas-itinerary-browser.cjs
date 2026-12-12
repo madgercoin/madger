@@ -59,13 +59,23 @@ const server=http.createServer((req,res)=>{try{
     await page.getByText('1. The Burrow → Latchford · WAY-01 · 2 planning days',{exact:true}).waitFor();
     await page.getByText('2. Latchford → Millmere · WAY-04 · 3 planning days',{exact:true}).waitFor();
     await page.getByText('Reach Millmere by river to unlock the Records House visit.',{exact:true}).waitFor();
+    await page.getByText('Records House · outward river itinerary',{exact:true}).waitFor();
+    await page.getByText('7 estimated game days · 140 km · 3 legs',{exact:true}).waitFor();
+    await page.getByText('River leg 1. The Burrow → Latchford · WAY-01 · 2 planning days',{exact:true}).waitFor();
+    await page.getByText('River leg 2. Latchford → Reedbank · WAY-02 · 3 planning days',{exact:true}).waitFor();
+    await page.getByText('River leg 3. Reedbank → Millmere · WAY-03 · 2 planning days',{exact:true}).waitFor();
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true','Planning must not bypass the East Gate');
     await page.getByText('Route plan · Millmere',{exact:true}).scrollIntoViewIfNeeded();
     await layout('Millmere');
+    await page.getByText('Records House · outward river itinerary',{exact:true}).scrollIntoViewIfNeeded();
+    await layout('Millmere river itinerary');
+    await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-millmere-river.png')});
+    await page.getByText('Route plan · Millmere',{exact:true}).scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-millmere.png')});
     await tap('Select Lumen Tide');
     assert.equal(await button('Select Lumen Tide').getAttribute('aria-pressed'),'true');
     assert.equal(await button('Select Millmere').getAttribute('aria-pressed'),'false');
+    assert.equal(await page.getByText('Records House · outward river itinerary',{exact:true}).count(),0);
     await page.getByText('No playable route to this destination is available yet.',{exact:true}).waitFor();
     assert.equal(await button('Travel to Latchford').count(),1,'An unreachable selection must retain the current departure list');
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true');
@@ -79,6 +89,7 @@ const server=http.createServer((req,res)=>{try{
     assert.equal(await button('Select Millmere').getAttribute('aria-pressed'),'true');
     await page.getByText('5 estimated game days · 78 km · 2 legs',{exact:true}).waitFor();
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true');
+    await page.getByText('7 estimated game days · 140 km · 3 legs',{exact:true}).waitFor();
     assert.equal(await profile(),before);result.status='PASS';record();
    }finally{record();await context.close();}
   }
