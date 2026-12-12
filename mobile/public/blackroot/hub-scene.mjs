@@ -6,7 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -212,7 +212,7 @@ export async function mountBurrowHub(host,options,signal){
  if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.26;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.36;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.15;audio.ambience.loop=true;}
  const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
  const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
- const save=()=>{const p=pos(state);if(Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1],p[2]-lastPos[2])>.25){lastPos=p;options.onPosition(p);}};
+ const save=(force=false)=>{const p=pos(state);if(force===true||Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1],p[2]-lastPos[2])>.25){lastPos=p;options.onPosition(p);}};
  const dispose=()=>{
   if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});
   hero?.dispose();hero=null;const geos=new Set(),mats=new Set();
@@ -278,7 +278,8 @@ export async function mountBurrowHub(host,options,signal){
  listen(run,'click',()=>{sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{save();options.onExit('close');});
  const setActive=value=>{active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save();audio.ambience?.pause();}};
  listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));
- listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();save();options.onError('The Burrow graphics context was interrupted. Your checkpoint is preserved.');dispose();});
+ const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Burrow graphics interrupted. '+message),dispose});
+ listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
  const viewSize=new T.Vector2();
  const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
   renderer.getSize(viewSize);
@@ -291,7 +292,7 @@ export async function mountBurrowHub(host,options,signal){
  const look=new T.Vector3(state.x,state.h+1.45,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,state.h+pitch,-state.n+zoom);
  let lastHeading=state.heading,rendered=0,lastMap=null;
  const hud={interact,location,minimap};
- const tick=now=>{
+ const tick=frameGuard.wrap(now=>{
   if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;
   if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
   const pressure=hubRenderPressure(timing,raw);
@@ -323,8 +324,8 @@ export async function mountBurrowHub(host,options,signal){
    console.info('MADGER_OFFLINE_HUB_FRAME',JSON.stringify({observedAt:Date.now(),rendered:{at:renderedAt,...snapshot},current:snapshot}));
   }
   if(now-saveAt>10000){saveAt=now;save();}
- };
- raf=requestAnimationFrame(tick);return {dispose:()=>{save();dispose();},snapshot:()=>pos(state)};
+ });
+ raf=requestAnimationFrame(tick);return {dispose:()=>{if(dead)return;try{save();}finally{dispose();}},snapshot:()=>pos(state)};
  }catch(e){dispose();throw e;}
 }
 window.madgerMountBurrowHub=mountBurrowHub;

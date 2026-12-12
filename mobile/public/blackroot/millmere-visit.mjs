@@ -2,7 +2,7 @@
  * material colors, public notice markers and the task are game staging. */
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
-import {hubFrameSeconds,hubRenderDensity,hubRenderPressure} from './hub-layout.mjs';
+import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard} from './hub-layout.mjs';
 import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,millmereObjectiveRoute} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
@@ -89,10 +89,11 @@ export async function mountMillmere(host,options,signal){
   listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);listen(run,'click',()=>{if(blocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';});listen(exit,'click',()=>void leave('close'));listen(window,'madger-native-back',()=>void leave('close'));
   const setActive=value=>{active=value;last=0;pressureHistory=[];clearInput();if(!active)save(true);};
   listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>save(true));
-  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();save(true);options.onError('Millmere graphics interrupted. Your latest checkpoint is held.');dispose();});
+  const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Millmere graphics interrupted. '+message),dispose});
+  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
   const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};
   resize=new ResizeObserver(size);resize.observe(host);size();camera.position.set(s.x,F+pitch,-s.n+zoom);updateHud();
-  const tick=now=>{
+  const tick=frameGuard.wrap(now=>{
    if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;if(blocked()||raw>1500){clearInput();last=0;if(blocked())return;}
    const pressure=hubRenderPressure(pressureHistory,raw);if(pressure!==null){const next=hubRenderDensity(pressure>100?Math.min(density,renderer.getPixelRatio()):density,pressure);if(next!==density){density=next;size();}}
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=s.distance;
@@ -106,8 +107,8 @@ export async function mountMillmere(host,options,signal){
    window.madgerSettlementDiagnostics={...snapshot,heading:s.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),{...snapshot,active:active&&!document.hidden&&window.__madgerNativeActive!==false},Math.hypot(s.vx,s.vn)>.01||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
-  };
-  raf=requestAnimationFrame(tick);return {dispose:()=>{save(true);dispose();},snapshot:()=>position(s)};
+  });
+  raf=requestAnimationFrame(tick);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>position(s)};
  }catch(e){dispose();throw e;}
 }
 if(typeof window!=='undefined')window.madgerMountMillmere=mountMillmere;

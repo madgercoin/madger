@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure} from '../public/blackroot/hub-layout.mjs';
+import fs from 'node:fs';
+import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard} from '../public/blackroot/hub-layout.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -130,3 +131,45 @@ test('released movement reaches exact rest, remains save-stable, and preserves g
   assert(s.vx>0,'nonzero analog input must not be dead-zoned');
  }
 });
+
+function frameFailureFixture({badFrame=false,badSave=false,badReporter=false,badDispose=false}={}){
+ const events=[];let dead=false,active=true,queued=null,ticks=0,position=0;
+ const guard=createSettlementFrameGuard({
+  isDead:()=>dead,pause:()=>{active=false;events.push('pause');},
+  checkpoint:()=>{assert.equal(active,false);events.push('save:'+position);if(badSave)throw Error('storage');},
+  onError:message=>{events.push(message);if(badReporter)throw Error('reporter');},
+  dispose:()=>{dead=true;queued=null;events.push('dispose');if(badDispose)throw Error('dispose');},
+ });
+ const tick=guard.wrap(()=>{queued=tick;ticks++;position++;if(badFrame)throw Error('draw failure');});
+ return {guard,tick,events,read:()=>({dead,active,queued,ticks,position}),externalDispose:()=>{dead=true;queued=null;}};
+}
+test('settlement guard preserves healthy continuous frame scheduling',()=>{
+ const f=frameFailureFixture();f.tick();f.read().queued();assert.equal(f.read().ticks,2);assert.equal(f.read().active,true);assert.deepEqual(f.events,[]);
+});
+test('failed draw stops future simulation and requests the latest exact position before notifying the host',()=>{
+ const f=frameFailureFixture({badFrame:true});f.tick();assert.deepEqual(f.events.slice(0,3),['pause','save:1','dispose']);assert.match(f.events[3],/draw failure/);assert.match(f.events[3],/Check save status/);
+ f.tick();f.guard.fail('late loss');assert.equal(f.read().ticks,1);assert.equal(f.read().queued,null);assert.equal(f.events.length,4);
+});
+test('settlement checkpoint exception cannot prevent teardown or honest error reporting',()=>{
+ const f=frameFailureFixture({badFrame:true,badSave:true});f.tick();assert.equal(f.read().dead,true);assert.match(f.events[3],/draw failure/);assert.match(f.events[3],/save request failed/);
+});
+test('throwing error reporter cannot leave a hidden settlement running',()=>{
+ const f=frameFailureFixture({badFrame:true,badReporter:true});assert.throws(()=>f.tick(),/reporter/);assert.equal(f.read().dead,true);f.tick();assert.equal(f.read().ticks,1);
+});
+test('disposer failure still reaches the original graphics error reporter',()=>{
+ const f=frameFailureFixture({badFrame:true,badDispose:true});assert.throws(()=>f.tick(),/dispose/);assert.match(f.events[3],/draw failure/);f.tick();assert.equal(f.read().ticks,1);
+});
+test('context loss is idempotent and disposed scenes cannot restart movement',()=>{
+ const f=frameFailureFixture();f.tick();f.guard.fail('WebGL context lost.');f.guard.fail('second loss');f.tick();assert.equal(f.read().ticks,1);assert.equal(f.events.length,4);assert.match(f.events[3],/WebGL context lost/);
+ const g=frameFailureFixture();g.externalDispose();g.tick();g.guard.fail('late loss');assert.deepEqual(g.events,[]);assert.equal(g.read().ticks,0);
+});
+for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
+ test(file+' mounts the shared fail-closed frame and context-loss boundary',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+file,import.meta.url),'utf8');
+  assert.match(source,/const frameGuard=createSettlementFrameGuard\(\{isDead:\(\)=>dead,pause:\(\)=>\{active=false;\},checkpoint:\(\)=>save\(true\),onError:message=>options\.onError\(/);
+  assert.match(source,/const tick=frameGuard\.wrap\(now=>\{/);
+  assert.match(source,/webglcontextlost',e=>\{e\.preventDefault\(\);frameGuard\.fail\('WebGL context lost\.'\);\}/);
+  assert.match(source,/dispose:\(\)=>\{if\(dead\)return;try\{save\((?:true)?\);\}finally\{dispose\(\);\}\}/);
+  assert.match(source,/raf=requestAnimationFrame\(tick\)/);
+ });
+}

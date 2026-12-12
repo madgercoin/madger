@@ -906,3 +906,25 @@ export function hubRenderPressure(samples,rawMs){
  samples.length=0;
  return sorted[Math.floor(sorted.length*.75)];
 }
+
+/** Keep an interrupted settlement frame from advancing invisible gameplay.
+ * The checkpoint callback requests persistence; it is not a durable-save ACK.
+ * Stop before notifying the host, including when the save or reporter throws. */
+export function createSettlementFrameGuard({isDead,pause,checkpoint,onError,dispose}){
+ let failed=false;
+ const fail=reason=>{
+  if(failed||isDead())return;
+  failed=true;
+  let message=(reason instanceof Error?reason.message:String(reason))+' Check save status before reentering.';
+  try{
+   pause();
+   try{checkpoint();}catch{message+=' Latest position save request failed.';}
+  }finally{
+   try{dispose();}finally{onError(message);}
+  }
+ };
+ return {fail,wrap:frame=>now=>{
+  if(failed||isDead())return;
+  try{frame(now);}catch(error){fail(error);}
+ }};
+}
