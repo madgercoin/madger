@@ -129,12 +129,12 @@ test('actual metrics cleanup bounds a non-returning handle disposal and retains 
  const fn=parsed.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='verifyWay02Journey');
  const declaration=fn.body.statements.filter(ts.isVariableStatement).flatMap(n=>[...n.declarationList.declarations]).find(d=>d.name.getText(parsed)==='remove');assert(declaration);
  let reads=0,disposals=0;const stats={observedSamples:123},labels=[];
- const env={exports:{},spec:W.WAY02,metrics:{async evaluate(){reads++;return stats;},dispose(){disposals++;return new Promise(()=>{});}},observer:null,result:{performanceSessions:[]},record(){},telemetry:{observe(label,operation){labels.push(label);return observeWithDeadline(operation,20);}}};
+ const env={exports:{},removeWay02Observers:W.removeWay02Observers,spec:W.WAY02,metrics:{async evaluate(){reads++;return stats;},dispose(){disposals++;return new Promise(()=>{});}},observer:null,result:{performanceSessions:[]},record(){},telemetry:{observe(label,operation){labels.push(label);return observeWithDeadline(operation,20);}}};
  vm.runInNewContext('exports.remove='+declaration.initializer.getText(parsed),env);
  const outcome=await Promise.race([env.exports.remove().then(()=>({done:true}),error=>({error})),new Promise(resolve=>setTimeout(()=>resolve({stranded:true}),100))]);
  assert.equal(outcome.stranded,undefined,'A handle disposal stranded outer failure/browser cleanup');assert.match(String(outcome.error),/did not return within 20 ms/);
  assert.equal(reads,1);assert.equal(disposals,1);assert.equal(env.metrics,null);assert.deepEqual(env.result.performanceSessions,[stats]);
- assert.deepEqual(labels,['way02.performance-observer.read-dispose']);
+ assert.deepEqual(labels,['way02.performance-observer.read-dispose','way02.performance-observer.release']);
 });
 test('the opt-in driver retains original scopes and proof order before it can report WAY-02 success',()=>{
  const source=fs.readFileSync(path.join(__dirname,'world-journey-browser-smoke.cjs'),'utf8');
@@ -349,4 +349,48 @@ test('WAY04 ordinary road guidance cannot impersonate the actual countdown',()=>
    document.body.innerText=text;assert(!W.way02DepartureReady(W.WAY04));
   }
  }finally{for(const [name,prior]of [['window',priorWindow],['document',priorDocument]]){if(prior)Object.defineProperty(globalThis,name,prior);else delete globalThis[name];}}
+});
+
+test('cleanup releases both linked-road observers even when a read or listener removal fails',async()=>{
+ for(const spec of [W.WAY02,W.WAY04]){
+  const primary=Error('performance read failed'),secondary=Error('journey listener failed'),calls=[],result={performanceSessions:[]};
+  const metrics={async evaluate(){calls.push('metrics-read');throw primary;},async dispose(){calls.push('metrics-release');}};
+  const observer={async evaluate(){calls.push('journey-dispose');throw secondary;},async dispose(){calls.push('journey-release');}};
+  const telemetry={async observe(label,operation,timeout){assert(timeout>0&&timeout<=2000);return operation();}};
+  await assert.rejects(W.removeWay02Observers({metrics,observer,telemetry,spec,result,record(){calls.push('record');}}),error=>error===primary);
+  assert.deepEqual(calls,['metrics-read','metrics-release','journey-dispose','journey-release','record']);
+  assert.deepEqual(result.performanceSessions,[]);
+  assert.deepEqual(result.cleanupErrors,[{label:spec.key+'.performance-observer.read-dispose',error:String(primary)},{label:spec.key+'.journey-observer.dispose',error:String(secondary)}]);
+ }
+});
+test('cleanup does not extend an observer budget after its read uses the deadline',async()=>{
+ let now=0;const calls=[],clock={now:()=>now},result={performanceSessions:[]};
+ const metrics={async evaluate(){now=2001;return {observedSamples:4};},async dispose(){calls.push('release');}};
+ const observer={async evaluate(){calls.push('dispose second');},async dispose(){calls.push('release second');}};
+ const budgets=[];
+ const telemetry={async observe(label,operation,timeout){budgets.push(timeout);return operation();}};
+ await assert.rejects(W.removeWay02Observers({metrics,observer,telemetry,spec:W.WAY04,result,record(){},clock}),/existing deadline/);
+ assert.deepEqual(budgets,[2000,1,2000,2000]);
+ assert.deepEqual(calls,['release','dispose second','release second']);
+ assert.equal(result.performanceSessions.length,0,'Late evidence cannot be accepted');
+});
+test('cleanup retains valid timing evidence and still rejects a failed handle release',async()=>{
+ const result={performanceSessions:[]},stats={observedSamples:9},primary=Error('release failed');let other=0;
+ const metrics={async evaluate(){return stats;},async dispose(){throw primary;}};
+ const observer={async evaluate(){other++;},async dispose(){other++;}};
+ const telemetry={async observe(label,operation){return operation();}};
+ await assert.rejects(W.removeWay02Observers({metrics,observer,telemetry,spec:W.WAY02,result,record(){}}),error=>error===primary);
+ assert.deepEqual(result.performanceSessions,[stats]);assert.equal(other,2);
+});
+test('expired resume observer installation releases the late handle without clicking',async()=>{
+ const paused=observation('paused'),entry={label:'Resume expedition',attempt:1},calls=[];
+ let resolveInstall,resolveRelease;
+ const installed=new Promise(resolve=>{resolveInstall=resolve;});
+ const released=new Promise(resolve=>{resolveRelease=resolve;});
+ const page={evaluateHandle(){calls.push('install');return installed;},getByRole(){throw Error('Unexpected resume click');}};
+ await assert.rejects(W.resumeWay02Journey({page,paused,entry,record(){}}),/within 2000 ms/);
+ assert.equal(entry.status,'FAIL');assert.deepEqual(calls,['install']);
+ resolveInstall({async evaluate(fn){fn({dispose(){calls.push('listener-dispose');}});},async dispose(){calls.push('handle-release');resolveRelease();}});
+ let timer;try{await Promise.race([released,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Late resume observer leaked')),250);})]);}finally{clearTimeout(timer);}
+ assert.deepEqual(calls,['install','listener-dispose','handle-release']);assert.equal(entry.status,'FAIL');
 });
