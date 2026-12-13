@@ -273,8 +273,8 @@ export async function mountBurrowHub(host,options,signal){
  listen(window,'keydown',e=>{if(e.target?.closest?.('input,textarea,select'))return;const k=e.key.toLowerCase();if(pointerBlocked()||!moveKeys.includes(k))return;e.preventDefault();if(e.repeat&&!keys.has(k))return;keys.add(k);if(k==='e'&&!e.repeat)doInteract();wake();});
  listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);
  listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(options.isSaveBlocked?.())return;save();options.onExit('close');});
- const setActive=value=>{active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save();audio.ambience?.pause();}};
- listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));
+ const setActive=value=>{active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save(true);audio.ambience?.pause();}};
+ listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>save(true));
  const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Burrow graphics interrupted. '+message),dispose});
  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
  const viewSize=new T.Vector2();
@@ -323,7 +323,7 @@ export async function mountBurrowHub(host,options,signal){
   }
   if(now-saveAt>10000){saveAt=now;save();}
  });
- raf=requestAnimationFrame(tick);return {dispose:()=>{if(dead)return;try{save();}finally{dispose();}},snapshot:()=>pos(state)};
+ raf=requestAnimationFrame(tick);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>pos(state)};
  }catch(e){dispose();throw e;}
 }
 window.madgerMountBurrowHub=mountBurrowHub;

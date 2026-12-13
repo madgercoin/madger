@@ -295,3 +295,23 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   f.fire('keyup','e');f.fire('keydown','w',false,{closest:()=>true});assert.equal(f.keys.size,0);
  });
 }
+
+function settlementLifecycleFixture(source){
+ const saveStart=source.indexOf('const save=(force=false)=>'),saveEnd=source.indexOf('const dispose=',saveStart);
+ const lifecycleStart=source.indexOf('const setActive=value=>'),lifecycleEnd=source.indexOf('const frameGuard=',lifecycleStart);
+ const exitStart=source.indexOf('return {dispose:()=>{if(dead)return;try{save('),exitEnd=source.indexOf(';',source.indexOf('snapshot:()=>',exitStart));
+ if([saveStart,saveEnd,lifecycleStart,lifecycleEnd,exitStart,exitEnd].some(v=>v<0))throw Error('Missing production lifecycle boundary');
+ return new Function("const window={},document={hidden:false},listeners=new Map(),writes=[],state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};let active=true,last=100,timing=[],pressureHistory=[],lastPos=[0,0,0],lastSaved=[0,0,0],current=[0,0,0],dead=false,exiting=false;const options={onPosition:p=>writes.push(p.slice())},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;},listen=(t,n,f)=>listeners.set(n,f),dispose=()=>{dead=true;};"+source.slice(saveStart,saveEnd)+source.slice(lifecycleStart,lifecycleEnd)+"const session=(()=>{"+source.slice(exitStart,exitEnd)+"})();return {writes,move:p=>current=p,hide:()=>{document.hidden=true;},save,fire:(n,e={})=>listeners.get(n)?.(e),dispose:session.dispose};")();
+}
+for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+ for(const boundary of ['blur','visibilitychange','madger-native-lifecycle','pagehide','dispose']){
+  test(name+' captures exact subthreshold pose on '+boundary,()=>{
+   const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+   const f=settlementLifecycleFixture(source),p=[.01,.01,0];f.move(p);f.save();assert.equal(f.writes.length,0,'periodic movement threshold remains');
+   if(boundary==='dispose')f.dispose();else if(boundary==='visibilitychange'){f.hide();f.fire('visibilitychange');}else f.fire(boundary,{detail:{active:false}});
+   assert.deepEqual(f.writes,[p],boundary+' must capture the exact pose');
+   if(boundary==='dispose')f.dispose();else f.save();
+   assert.deepEqual(f.writes,[p],'disposal remains idempotent and periodic sampling remains thresholded');
+  });
+ }
+}
