@@ -245,3 +245,51 @@ for(const outcome of ['lost','docked'])test('explicit screen Retry recovers exac
  assert.deepEqual(store.getSnapshot().profile,persisted);
  assert.equal(await B.createRiverBoundary(store,runId)(state,true,true),false);
 });
+
+
+test('identical river lifecycle saves share only their exact durable acknowledgement',async()=>{
+ let text=JSON.stringify(fresh()),writes=0,hold=false,fail=false,release;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{
+  writes++;if(hold)await new Promise(r=>{release=r;});if(fail)throw Error('disk');text=v;
+ }});
+ await store.init();assert(store.departRiver('shared-river',29));await store.flush();
+ const initial=store.getSnapshot().profile.riverJourney.state;
+ assert.equal(await store.saveRiverCheckpoint('shared-river',initial),true);
+ assert.equal(writes,1,'initial intent already acknowledged');
+ const state={...initial,tick:328};hold=true;let settled=0;
+ const duplicate=()=>store.saveRiverCheckpoint('shared-river',state).then(value=>{settled++;return value;});
+ const a=duplicate(),b=duplicate(),c=duplicate();
+ await new Promise(r=>setImmediate(r));assert.equal(settled,0);assert.equal(writes,2);
+ hold=false;release();assert.deepEqual(await Promise.all([a,b,c]),[true,true,true]);
+ assert.equal(writes,2);assert.deepEqual(JSON.parse(text).riverJourney.state,state);
+ const newer={...state,tick:329};hold=true;fail=true;
+ const d=store.saveRiverCheckpoint('shared-river',newer),e=store.saveRiverCheckpoint('shared-river',newer);
+ await new Promise(r=>setImmediate(r));hold=false;release();
+ assert.deepEqual(await Promise.all([d,e]),[false,false]);assert.equal(writes,3);
+ assert(store.getSnapshot().error);assert.deepEqual(JSON.parse(text).riverJourney.state,state);
+ fail=false;assert.equal(await store.saveRiverCheckpoint('shared-river',newer),true);
+ assert.equal(writes,4);assert.deepEqual(JSON.parse(text).riverJourney.state,newer);
+ assert.equal(await store.saveRiverCheckpoint('shared-river',state),false);
+ assert.equal(await store.saveRiverCheckpoint('other',newer),false);assert.equal(writes,4);
+});
+test('river ACK is registered before subscribers and cannot survive a new load',async()=>{
+ let text=JSON.stringify(fresh()),writes=0,joined;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{writes++;text=v;}});
+ await store.init();assert(store.departRiver('subscriber-river',29));await store.flush();
+ const state={...store.getSnapshot().profile.riverJourney.state,tick:328};
+ const unsubscribe=store.subscribe(()=>{if(store.getSnapshot().saving){unsubscribe();joined=store.saveRiverCheckpoint('subscriber-river',state);}});
+ assert.equal(await store.saveRiverCheckpoint('subscriber-river',state),true);
+ assert.equal(await joined,true);assert.equal(writes,2);
+ await store.init();assert.equal(await store.saveRiverCheckpoint('subscriber-river',state),true);assert.equal(writes,3);
+});
+test('distinct river checkpoints preserve ordered acknowledgements and exact latest recovery',async()=>{
+ let text=JSON.stringify(fresh()),writes=0,hold=false,release;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{writes++;if(hold)await new Promise(r=>{release=r;});text=v;}});
+ await store.init();assert(store.departRiver('ordered-river',29));await store.flush();
+ const state={...store.getSnapshot().profile.riverJourney.state,tick:328},newer={...state,tick:329};
+ hold=true;const a=store.saveRiverCheckpoint('ordered-river',state),b=store.saveRiverCheckpoint('ordered-river',newer);
+ assert.equal(await store.saveRiverCheckpoint('ordered-river',state),false);
+ await new Promise(r=>setImmediate(r));hold=false;release();
+ assert.deepEqual(await Promise.all([a,b]),[true,true]);assert.equal(writes,3);
+ assert.deepEqual(JSON.parse(text).riverJourney.state,newer);
+});

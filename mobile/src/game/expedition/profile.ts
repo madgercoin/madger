@@ -147,6 +147,9 @@ export type StoreSnapshot={profile:ExpeditionProfile;ready:boolean;saving:boolea
 export function createExpeditionStore(storage:StorageAdapter) {
   let snapshot:StoreSnapshot={profile:emptyExpeditionProfile(),ready:false,saving:false,error:null};
   let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false,gateDeparture=false;
+  // The most recent exact payload owns its durable acknowledgement. Identical
+  // river lifecycle callbacks can join it without issuing another native write.
+  let lastWrite:{payload:string;acknowledged:boolean;completion:Promise<void>}|null=null;
   const listeners=new Set<()=>void>();
   // View subscribers are not part of the durable storage transaction. In
   // particular an exception from the completion notification must not reject
@@ -165,6 +168,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
   const load=()=>{
     if(loadPromise)return loadPromise;
+    lastWrite=null;
     loadPromise=(async()=>{
       try{const text=await storage.getItem(EXPEDITION_KEY);const parsed=text?JSON.parse(text):null;
         if(text&&(!parsed||parsed.version!==1))throw Error('Unsupported saved record');
@@ -178,11 +182,13 @@ export function createExpeditionStore(storage:StorageAdapter) {
     const payload=JSON.stringify(snapshot.profile);pending++;snapshot={...snapshot,saving:true};
     // Register this exact write before notifying synchronous subscribers.
     // A subscriber may immediately flush or enqueue a newer profile.
+    const receipt={payload,acknowledged:false,completion:Promise.resolve()};
     const write=queue=queue.then(async()=>{
-      try{await storage.setItem(EXPEDITION_KEY,payload);onWritten?.();snapshot={...snapshot,error:null};}
+      try{await storage.setItem(EXPEDITION_KEY,payload);receipt.acknowledged=true;onWritten?.();snapshot={...snapshot,error:null};}
       catch{snapshot={...snapshot,error:'Progress is in memory only. Retry saving before closing the game.'};}
       finally{pending--;snapshot={...snapshot,saving:pending>0};emit();}
     });
+    receipt.completion=write;lastWrite=receipt;
     emit();
     return write;
   };
@@ -207,8 +213,14 @@ export function createExpeditionStore(storage:StorageAdapter) {
       if(!snapshot.ready||!p.riverJourney)return Promise.resolve(false);
       const journey=checkpointRiverJourney(p,p.riverJourney,runId,state);
       if(!journey)return Promise.resolve(false);
+      const profile={...p,riverJourney:journey};
+      const previous=lastWrite;
+      // Compare the whole serialized profile, not just tick or river mode.
+      // A failed write must still be retried; an in-flight duplicate must wait
+      // for that exact receipt, not infer success from a later queue write.
+      if(!snapshot.error&&previous?.payload===JSON.stringify(profile))return previous.completion.then(()=>previous.acknowledged);
       let written=false;
-      snapshot={...snapshot,profile:{...p,riverJourney:journey}};
+      snapshot={...snapshot,profile};
       return persist(()=>{written=true;}).then(()=>written);
     },
     // Only a terminal checkpoint already bound to this store can settle.
