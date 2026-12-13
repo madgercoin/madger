@@ -55,7 +55,7 @@ function fixture(t) {
   writeFileSync(join(root, 'tsconfig.json'), '{}\n');
   const required = ['expedition.html', 'blackroot/renderer.mjs', 'blackroot/canal-road-environment.mjs', 'blackroot/forest.pack', 'blackroot/madger-hero.mjs',
     'blackroot/river-scene.mjs', 'blackroot/river-voyage.mjs', 'blackroot/native-world-receipt.mjs',
-    'blackroot/millmere-visit.mjs', 'blackroot/millmere-scene.mjs', 'blackroot/millmere-art.mjs',
+    'blackroot/hub-scene.mjs', 'blackroot/hub-layout.mjs', 'blackroot/latchford-scene.mjs', 'blackroot/latchford-layout.mjs', 'blackroot/reedbank-scene.mjs', 'blackroot/reedbank-layout.mjs', 'blackroot/settlement-texture-lifetime.mjs', 'blackroot/millmere-visit.mjs', 'blackroot/millmere-scene.mjs', 'blackroot/millmere-art.mjs',
     'blackroot/millmere-layout.mjs', 'blackroot/canon/millmere-3.0.json', 'blackroot/vendor/build/three.module.js'];
   for (const name of required) {
     const file = join(root, 'public', name); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, 'fixture:' + name);
@@ -147,4 +147,13 @@ test('the documented prebuild package-script transform still requires and accept
   passed(f.run(['--verify']));
   writeFileSync(join(f.root, '.offline-game/blackroot/renderer.mjs'), 'tampered export');
   failed(f.run(['--verify']), /contents differ/);
+});
+
+test('offline exporter rejects an incomplete settlement module set before writing a manifest', t => {
+  for (const name of ['hub-scene.mjs','hub-layout.mjs','latchford-scene.mjs','latchford-layout.mjs','reedbank-scene.mjs','reedbank-layout.mjs','settlement-texture-lifetime.mjs']) {
+    const f = fixture(t);
+    rmSync(join(f.root,'public','blackroot',name));
+    failed(f.run(), new RegExp('Missing authored offline resource: blackroot/'+name.replaceAll('.','\\.')));
+    assert.equal(existsSync(f.manifestPath),false);
+  }
 });

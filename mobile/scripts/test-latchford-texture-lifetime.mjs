@@ -5,7 +5,7 @@ import * as T from '../public/blackroot/vendor/build/three.module.js';
 // DOM, renderer or game session. The temporary window only accepts registration.
 const previousWindow=globalThis.window;globalThis.window={};
 const {createTextureLifetime,loadLatchfordMaterialMaps,loadAll}=await import('../public/blackroot/latchford-scene.mjs');
-const {loadBurrowMaterialMaps}=await import('../public/blackroot/hub-scene.mjs');
+const {loadBurrowMaterialMaps,createBurrowMeshLifetime}=await import('../public/blackroot/hub-scene.mjs');
 if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
 function texture(){const t=new T.Texture();let disposals=0;t.addEventListener('dispose',()=>disposals++);return {t,count:()=>disposals};}
 function loaders(resources,loadMaps){
@@ -41,3 +41,37 @@ test(settlement+': partial load failure preserves its original error and dispose
  assert.equal(resources.size,8);assert(textures.every(t=>t.count()===0));resources.dispose();assert(textures.every(t=>t.count()===1));assert.equal(resources.size,0);
 });
 }
+
+// Source GLTF and its rendered instanced tiles may share all their resources.
+function meshFixture(){
+ const counters=new Map();
+ const resource=(extra={})=>{const value={...extra,dispose(){counters.set(value,(counters.get(value)||0)+1);}};return value;};
+ const count=value=>counters.get(value)||0;
+ const texture=resource({isTexture:true}),geometry=resource(),material=resource({map:texture,normalMap:texture});
+ const unusedTexture=resource({isTexture:true}),unusedGeometry=resource(),unusedMaterial=resource({map:unusedTexture});
+ const tile=resource({isInstancedMesh:true,geometry,material}),tile2=resource({isInstancedMesh:true,geometry,material:[material]});
+ const root=(...nodes)=>({traverse(fn){nodes.forEach(fn);}});
+ const source=root({geometry,material},{geometry,material:[material,material]},{geometry:unusedGeometry,material:unusedMaterial});
+ const rendered=root(tile,tile2);
+ return {count,texture,geometry,material,unusedTexture,unusedGeometry,unusedMaterial,tile,tile2,source,rendered};
+}
+test('Burrow scan: source and rendered tile resources share one lifetime, including uninstanced source nodes',()=>{
+ const f=meshFixture(),textures=createTextureLifetime(),owner=createBurrowMeshLifetime(textures);
+ owner.add(f.source);owner.add(f.rendered);owner.addMaterial(f.material);
+ for(const v of [f.texture,f.geometry,f.material,f.unusedTexture,f.unusedGeometry,f.unusedMaterial,f.tile,f.tile2])assert.equal(f.count(v),0);
+ owner.dispose();owner.dispose();
+ for(const v of [f.texture,f.geometry,f.material,f.unusedTexture,f.unusedGeometry,f.unusedMaterial,f.tile,f.tile2])assert.equal(f.count(v),1);
+ assert.equal(textures.size,0);
+});
+test('Burrow scan: late aborted GLTF with aliased maps and materials releases every resource once',()=>{
+ const f=meshFixture(),textures=createTextureLifetime(),owner=createBurrowMeshLifetime(textures);
+ owner.dispose();owner.add(f.source);owner.add(f.source);owner.dispose();
+ for(const v of [f.texture,f.geometry,f.material,f.unusedTexture,f.unusedGeometry,f.unusedMaterial])assert.equal(f.count(v),1);
+ assert.equal(textures.size,0);
+});
+test('Burrow scan: failed construction releases unmounted authored materials and partial source assets',()=>{
+ const f=meshFixture(),textures=createTextureLifetime(),owner=createBurrowMeshLifetime(textures);
+ owner.addMaterial(f.unusedMaterial);owner.add(f.source);owner.add(f.rendered);owner.dispose();
+ for(const v of [f.texture,f.geometry,f.material,f.unusedTexture,f.unusedGeometry,f.unusedMaterial,f.tile,f.tile2])assert.equal(f.count(v),1);
+ assert.equal(textures.size,0);
+});

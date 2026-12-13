@@ -21,6 +21,18 @@ export async function loadBurrowMaterialMaps(loader,name,resources,aniso){
  })));
  return {map,normalMap,roughnessMap,normalScale:new T.Vector2(.83,.83)};
 }
+// Keep the original scan's resources even when a source mesh is not instanced.
+ // Shared geometry, material and texture identities are released once, including
+ // a scan that resolves after an aborted mount has already closed ownership.
+export function createBurrowMeshLifetime(textures){
+ const instances=createTextureLifetime(),geometries=createTextureLifetime(),materials=createTextureLifetime();
+ const addMaterial=m=>{for(const v of Object.values(m))if(v?.isTexture)textures.add(v);materials.add(m);};
+ return {
+  addMaterial,
+  add(root){root.traverse(o=>{if(o.isInstancedMesh)instances.add(o);if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(addMaterial);});},
+  dispose(){instances.dispose();materials.dispose();geometries.dispose();textures.dispose();}
+ };
+}
 function strip(a,b,width,offset=.045){
  const len=Math.hypot(b[0]-a[0],b[1]-a[1])||1,dx=-(b[1]-a[1])/len*width/2,dn=(b[0]-a[0])/len*width/2;
  const p=[a[0]+dx,a[2]+offset,-a[1]-dn,a[0]-dx,a[2]+offset,-a[1]+dn,b[0]+dx,b[2]+offset,-b[1]-dn,b[0]-dx,b[2]+offset,-b[1]+dn];
@@ -204,7 +216,7 @@ export async function mountBurrowHub(host,options,signal){
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18342b;touch-action:none;font-family:system-ui;color:'+CREAM);
  renderer.domElement.style.cssText='position:absolute;width:100%;height:100%;inset:0;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Burrow settlement');root.append(renderer.domElement);host.append(root);
- const textures=createTextureLifetime(),keys=new Set(),listeners=[];let hero=null,dead=false,raf=0,resize=null;
+ const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=new Set(),listeners=[];let hero=null,dead=false,raf=0,resize=null;
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
  const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);let nativeHubAt=-Infinity;
@@ -216,9 +228,7 @@ export async function mountBurrowHub(host,options,signal){
  const save=(force=false)=>{const p=pos(state);if(force===true||Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1],p[2]-lastPos[2])>.25){lastPos=p;options.onPosition(p);}};
  const dispose=()=>{
   if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});
-  hero?.dispose();hero=null;const geos=new Set(),mats=new Set();
-  scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geos.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>mats.add(m));});
-  for(const m of mats){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geos)g.dispose();textures.dispose();
+  hero?.dispose();hero=null;meshResources.add(scene);meshResources.dispose();
   renderer.dispose();renderer.forceContextLoss();root.remove();
  };
  listen(signal,'abort',dispose,{once:true});
@@ -234,11 +244,13 @@ export async function mountBurrowHub(host,options,signal){
   cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#317b81',roughness:.22,metalness:.35,side:T.DoubleSide}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
+ Object.values(m).forEach(meshResources.addMaterial);
  buildGround(scene,m);const town=buildTown(scene,m),npcs=STATIONS.map((st,i)=>resident(scene,st,i,m));
  let scanMeshes=0;
  try{
   const gltf=await new GLTFLoader().loadAsync(ASSET+'island_tree_02/island_tree_02_mobile.glb');
-  if(dead){gltf.scene.traverse(o=>{o.geometry?.dispose();if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{for(const v of Object.values(m))if(v?.isTexture)v.dispose();m.dispose();});});throw Error('Hub loading cancelled');}
+  meshResources.add(gltf.scene);
+  if(dead)throw Error('Hub loading cancelled');
   scanMeshes=scannedTrees(scene,gltf.scene,town.trees);
  }catch(e){
   if(dead)throw e;console.warn('MADGER_HUB_SCAN_FALLBACK',String(e));
