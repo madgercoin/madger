@@ -274,3 +274,24 @@ for(const pointerType of ['mouse','pen']){
   assert.deepEqual(calls.slice(-3),['start','move','end']);assert.equal(captures.size,0);
  });
 }
+
+// Real keydown auto-repeat must not re-arm input after a save, focus or
+// suspension boundary cleared the held-key set. Ordinary held keys still work.
+for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+ test(name+' requires a fresh keyboard press after movement is cleared',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+  const start=source.indexOf("listen(window,'keydown',"),end=source.indexOf(";listen(interact,'click',doInteract)",start);
+  assert(start>=0&&end>start,'Expected mounted keyboard handlers');
+  const f=new Function("const handlers=new Map(),keys=new Set(),window={};let locked=false,actions=0;const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'],movementKeys=moveKeys;const blocked=()=>locked,pointerBlocked=blocked,doInteract=()=>actions++,wake=()=>{},listen=(t,n,f)=>handlers.set(n,f);"+source.slice(start,end)+";return {keys,actions:()=>actions,block:v=>locked=v,fire:(n,key,repeat=false,target)=>handlers.get(n)({key,repeat,target,preventDefault(){}})}")();
+  f.fire('keydown','w');f.fire('keydown','w',true);assert(f.keys.has('w'));
+  f.block(true);f.keys.clear();f.fire('keydown','w',true);assert.equal(f.keys.size,0);
+  f.block(false);f.fire('keydown','w',true);assert.equal(f.keys.size,0,'held key rearmed after recovery');
+  f.fire('keyup','w');f.fire('keydown','w');assert(f.keys.has('w'));f.fire('keyup','w');
+  f.fire('keydown','Shift',true);assert(!f.keys.has('shift'));
+  f.fire('keyup','Shift');f.fire('keydown','Shift');assert(f.keys.has('shift'));f.fire('keyup','Shift');
+  f.fire('keydown','e');f.fire('keydown','e',true);assert.equal(f.actions(),1);
+  f.keys.clear();f.fire('keydown','e',true);assert.equal(f.keys.size,0);assert.equal(f.actions(),1);
+  f.fire('keyup','e');f.fire('keydown','e');assert.equal(f.actions(),2);
+  f.fire('keyup','e');f.fire('keydown','w',false,{closest:()=>true});assert.equal(f.keys.size,0);
+ });
+}
