@@ -72,7 +72,7 @@ export default function ExpeditionScreen(){
  if(runRef.current===null)runRef.current=freshOvergrownExpedition(4242,'lobby');
  if(courseRef.current===null)courseRef.current=buildOvergrownCourse(4242);
  if(clockRef.current===null)clockRef.current=createClock();
- const sceneRef=useRef<ExpeditionScene|null>(null),audioRef=useRef<ExpeditionAudio|null>(null);
+ const sceneRef=useRef<(ExpeditionScene&{setAtlasIdle?:(idle:boolean)=>void})|null>(null),audioRef=useRef<ExpeditionAudio|null>(null);
  const contextGeneration=useRef(0);
  const booted=useRef(false),mounted=useRef(true),foreground=useRef(AppState.currentState==='active'),focused=useRef(true);
  const preferences=useRef({sound:true,calm:false,music:true});
@@ -83,6 +83,10 @@ export default function ExpeditionScreen(){
  const [ui,setUi]=useState(()=>snapshotRun(runRef.current));
  const [ready3d,setReady3d]=useState(false),[renderError,setRenderError]=useState<string|null>(null),[contextKey,setContextKey]=useState(0),[journal,setJournal]=useState(false),[crew,setCrew]=useState(false),[shop,setShop]=useState(false);
  const [worldMap,setWorldMap]=useState<false|'atlas'|'gate'>(false),[hubOpen,setHubOpen]=useState(false),[latchfordOpen,setLatchfordOpen]=useState(false),[reedbankOpen,setReedbankOpen]=useState(false),[millmereOpen,setMillmereOpen]=useState(false);
+ // The atlas is a full-screen planning surface. Keep the hidden idle road
+ // viewport responsive without submitting an animated PBR scene every frame.
+ const atlasVisible=useRef(false);
+ useEffect(()=>{atlasVisible.current=Boolean(worldMap);needsDraw.current=true;},[worldMap]);
  const [riverScreen,setRiverScreen]=useState<RiverJourney|null>(null);
  const riverActive=riverScreen??saved.profile.riverJourney;
  const [uiHint,setUiHint]=useState('');
@@ -172,7 +176,8 @@ export default function ExpeditionScreen(){
    if(!saveBlocked&&seconds>.4&&(was==='running'||was==='countdown')&&!introWarmup){try{console.warn('MADGER_EXPEDITION_FRAME_STALL',JSON.stringify({frameMs:Math.round(seconds*1000),drawMs:Math.round(lastDrawMs.current),phase:was,...sceneRef.current.stats}));}catch{/* Diagnostics must not prevent the protective simulation pause. */}}
    if(introWarmup){try{console.info('MADGER_INTRO_GPU_WARMUP',Math.round(seconds*1000));}catch{/* Warm-up policy is independent of logging. */}}
    if(!saveBlocked&&(was==='running'||was==='countdown'))advance(s,courseRef.current,(was==='countdown'&&seconds>.4)||introWarmup?0:seconds,clockRef.current,events);
-   if(s.mode==='ready'||s.mode==='running'||s.mode==='countdown'||s.mode==='won'||s.mode==='lost')visualTime.current+=Math.min(seconds,.075);
+   const atlasIdle=atlasVisible.current&&s.mode==='ready'&&typeof sceneRef.current.setAtlasIdle==='function';
+   if(!atlasIdle&&(s.mode==='ready'||s.mode==='running'||s.mode==='countdown'||s.mode==='won'||s.mode==='lost'))visualTime.current+=Math.min(seconds,.075);
    // Let the final reaction finish; do not continue physics after completion.
    if(s.finished&&finishedBanked.current!==s.id){finishedBanked.current=s.id;lastFinish.current=timestamp;void store.finish(s);}
    audioRef.current?.active(s.mode==='running'||s.mode==='countdown'||s.mode==='upgrade'||((s.mode==='won'||s.mode==='lost')&&timestamp-lastFinish.current<1250),environmentZone(s));
@@ -184,8 +189,11 @@ export default function ExpeditionScreen(){
    // A paused run has no changing geometry. Redraw once for state, settings,
    // layout, or lifecycle changes. WAY02 additionally refreshes the actual frozen viewport at a bounded cadence.
    const calm=preferences.current.calm,previous=lastDrawn.current;
-   if((s.mode!=='paused'&&s.mode!=='upgrade'&&s.mode!=='fork'&&s.mode!=='chamber')||needsDraw.current||previous.id!==s.id||previous.mode!==s.mode||previous.calm!==calm||pausedCausewayDrawDue(s,previous.at,performance.now())){
-    try{const started=performance.now();sceneRef.current.draw(s,visualTime.current,calm);const completedAt=performance.now();renderedSnapshot.current={at:Date.now(),...renderSnapshot(s,nearbyHint(s,courseRef.current))};
+   // Refresh real idle pixels at a bounded cadence behind the atlas; the
+   // first draw, changed state, settings and active gameplay are never throttled.
+   const continuous=s.mode!=='paused'&&s.mode!=='upgrade'&&s.mode!=='fork'&&s.mode!=='chamber'&&(!atlasIdle||performance.now()-previous.at>=500);
+   if(continuous||needsDraw.current||previous.id!==s.id||previous.mode!==s.mode||previous.calm!==calm||pausedCausewayDrawDue(s,previous.at,performance.now())){
+    try{const started=performance.now();sceneRef.current.setAtlasIdle?.(atlasIdle);sceneRef.current.draw(s,visualTime.current,calm);const completedAt=performance.now();renderedSnapshot.current={at:Date.now(),...renderSnapshot(s,nearbyHint(s,courseRef.current))};
      // Observe this completed draw, never a future simulation state. The
      // detached snapshot has no input, save setter or concealed course data.
      if(typeof window!=='undefined')(window as Window&{madgerRenderedExpedition?:RenderedSnapshot&{frameAt:number;renderedFrames:number;contextGeneration:number}}).madgerRenderedExpedition={...renderedSnapshot.current,frameAt:completedAt,renderedFrames:++renderedFrames.current,contextGeneration:contextGeneration.current};

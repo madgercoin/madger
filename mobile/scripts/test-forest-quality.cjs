@@ -203,3 +203,27 @@ test('graphics cache rejects malformed or out-of-range data and storage failures
  assert.equal(readMobileSceneBudget(denied,now),null);
  assert.doesNotThrow(()=>rememberMobileSceneBudget(denied,base,now));
 });
+
+test('deliberate atlas cadence cannot downgrade graphics or disguise subsequent active pressure',async()=>{
+ const fs=require('node:fs'),q=await quality;
+ const source=fs.readFileSync(path.join(__dirname,'../public/blackroot/renderer.mjs'),'utf8');
+ const signature='  render(eye,target,time,zone,travel=0) {';
+ const start=source.indexOf(signature)+signature.length;
+ const end=source.indexOf('    // UI remains at native resolution;',start);
+ assert(start>=signature.length&&end>start);
+ let now=1000;
+ const timing=new Function('performance','document','console',...Object.keys(q),
+   'return function(){'+source.slice(start,end)+'}')({now:()=>now},{visibilityState:'visible'},{info:()=>{}},...Object.values(q));
+ const renderer={run:{mode:'ready'},renderedFrames:5,previousFrame:984,previousFrameMode:'ready',frameSamples:[],budget:{scenery:2,scale:1,fastFrames:0},quality:1,sceneryQuality:1,detailTier:{high:true,fast:180,slow:0}};
+ renderer.atlasIdle=true;
+ for(let i=0;i<8;i++){now+=500;timing.call(renderer);}
+ assert.equal(renderer.budget.scenery,2);assert.equal(renderer.quality,1);
+ assert.equal(renderer.detailTier.high,true);assert.deepEqual(renderer.frameSamples,[]);
+ renderer.atlasIdle=false;renderer.run.mode='countdown';now+=500;timing.call(renderer);
+ assert.deepEqual(renderer.frameSamples,[],'The first foreground draw follows an intentional wait');
+ renderer.run.mode='running';
+ now+=550;timing.call(renderer);assert.deepEqual(renderer.frameSamples,[550]);
+ renderer.run.mode='paused';now+=550;timing.call(renderer);
+ assert.equal(renderer.budget.scenery,1,'Two genuine slow intervals must still reduce distant detail through a safety pause');
+ assert.equal(renderer.quality,1);
+});

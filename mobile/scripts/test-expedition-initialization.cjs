@@ -115,7 +115,7 @@ test('paused causeway draws refresh without advancing, resaving or inventing fra
  const env={exports:{},mounted:ref(true),sceneRef:ref({stats:{},draw(s,time){assert.equal(s,state);assert.equal(time,.5);if(fail)throw Error('draw interrupted');draws++;}}),
  lastFrame:ref(null),runRef:ref(state),courseRef:ref([]),foreground:ref(true),focused:ref(true),visualTime:ref(.5),
  finishedBanked:ref(''),lastFinish:ref(0),audioRef:ref(null),clockRef:ref({}),lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),
- lastDrawn:ref({id:'',mode:null,calm:false,at:0}),needsDraw:ref(true),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),rendererEvidence:ref(''),raf:ref(null),
+ lastDrawn:ref({id:'',mode:null,calm:false,at:0}),needsDraw:ref(true),atlasVisible:ref(false),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),rendererEvidence:ref(''),raf:ref(null),
  window:{},performance:{now:()=>now},Date,Math,console:{warn(){},error(){}},nativeGameHost:()=>false,nearbyHint:()=>undefined,environmentZone:()=>0,
  renderSnapshot:s=>({runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance)}),pausedCausewayDrawDue:obsEnv.exports.pausedCausewayDrawDue,
  advance:()=>{advances++;},checkpoint:()=>{saves++;},onEvents:()=>{},publish:()=>{publishes++;},stopAndSave:()=>{stops++;},store:{finish(){throw Error('Unexpected finish');}},
@@ -172,10 +172,10 @@ function diagnosticFrameHarness(frameSource, state, options={}){
  const ref=current=>({current}),attempts=[],advances=[],errors=[],ready=[];
  let now=1000,draws=0,frames=0,stops=0,saves=0;
  const env={exports:{},useCallback:fn=>fn,mounted:ref(true),foreground:ref(true),focused:ref(true),
-  runRef:ref(state),courseRef:ref([]),sceneRef:ref({stats:{madgerRig:'authored-3d'},draw(){draws++;}}),
+  runRef:ref(state),courseRef:ref([]),sceneRef:ref({stats:{madgerRig:'authored-3d'},setAtlasIdle(idle){this.atlasIdle=idle;},draw(){draws++;}}),
   lastFrame:ref(options.lastFrame??null),visualTime:ref(0),clockRef:ref({}),audioRef:ref(null),finishedBanked:ref(''),lastFinish:ref(0),
   lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),lastDrawn:ref({id:'',mode:null,calm:false,at:0}),
-  needsDraw:ref(true),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),
+  needsDraw:ref(true),atlasVisible:ref(options.atlasVisible??false),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),
   rendererEvidence:ref(''),lastObservation:ref(0),lastObservedAction:ref(''),raf:ref(1),
   window:{madgerActiveRenderer:'pbr'},performance:{now:()=>now},Date,Math,
   console:{info(tag){attempts.push(tag);throw Error('log sink unavailable');},warn(tag){attempts.push(tag);throw Error('log sink unavailable');},error(){}},
@@ -248,4 +248,43 @@ test('storage recovery overlay follows the graphics and choice overlays',()=>{
  assert(errorOverlay>source.indexOf('The 3D view needs a restart.'));
  assert(errorOverlay>source.indexOf('Choose your destiny.'));
  assert.match(source.slice(errorOverlay,errorOverlay+700),/Retry save/);
+});
+
+test('idle atlas retains real bounded draws without animating the obscured lobby',()=>{
+ const state={id:'lobby',mode:'ready',board:'overgrown',distance:0,route:'main'};
+ const h=diagnosticFrameHarness(installDiagnosticFrame,state,{atlasVisible:true});
+ for(let time=1000;time<=2000;time+=20)h.tick(time);
+ assert.equal(h.draws,3);assert.equal(h.frames,51);assert.equal(h.env.visualTime.current,0);assert.equal(h.env.sceneRef.current.atlasIdle,true);
+ assert.equal(h.env.window.madgerRenderedExpedition.frameAt,2000);
+ assert.equal(h.env.window.madgerRenderedExpedition.renderedFrames,3);
+ assert.deepEqual(h.advances,[]);assert.equal(h.saves,0);
+ h.tick(2020);assert.equal(h.draws,3);
+ h.env.needsDraw.current=true;h.tick(2040);assert.equal(h.draws,4);
+ h.env.preferences.current.calm=true;h.tick(2060);assert.equal(h.draws,5);
+ h.env.atlasVisible.current=false;h.tick(2080);h.tick(2100);assert.equal(h.draws,7);
+ assert(h.env.visualTime.current>0);assert.equal(h.env.sceneRef.current.atlasIdle,false);
+});
+for(const phase of ['running','countdown']){
+ test('atlas idle cadence cannot suppress '+phase+' physics or draw',()=>{
+  const state={id:'active',mode:phase,board:'overgrown',distance:110,route:'main'};
+  const h=diagnosticFrameHarness(installDiagnosticFrame,state,{atlasVisible:true});
+  h.tick(1000);h.tick(1020);h.tick(1040);
+  assert.equal(h.draws,3);assert.deepEqual(h.advances,[0,.02,.02]);
+  assert.equal(h.env.window.madgerRenderedExpedition.renderedFrames,3);
+ });
+}
+test('idle atlas does not fabricate receipts when foreground is lost or the next draw fails',()=>{
+ const h=diagnosticFrameHarness(installDiagnosticFrame,{id:'lobby',mode:'ready',board:'overgrown',distance:0,route:'main'},{atlasVisible:true});
+ h.tick(1000);h.env.foreground.current=false;h.tick(1500);
+ assert.equal(h.draws,1);assert.equal(h.env.window.madgerRenderedExpedition.frameAt,1000);
+ h.env.foreground.current=true;h.env.sceneRef.current.draw=()=>{throw Error('draw interrupted');};
+ h.tick(1520);assert.equal(h.env.window.madgerRenderedExpedition.frameAt,1000);
+ assert.equal(h.stops,1);assert.equal(h.env.raf.current,null);
+});
+
+test('renderer without atlas-aware timing retains its existing draw cadence',()=>{
+ const h=diagnosticFrameHarness(installDiagnosticFrame,{id:'lobby',mode:'ready',board:'overgrown',distance:0,route:'main'},{atlasVisible:true});
+ delete h.env.sceneRef.current.setAtlasIdle;
+ h.tick(1000);h.tick(1020);h.tick(1040);
+ assert.equal(h.draws,3);assert(h.env.visualTime.current>0);
 });

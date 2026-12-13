@@ -676,7 +676,10 @@ export class ForestRenderer {
     // 500-1000ms frames (the old <350ms filter never adapted to those).
     const elapsed=now-(this.previousFrame??now);
     const visible=typeof document==='undefined'||document.visibilityState==='visible';
-    if(isActiveSceneTimingSample(this.previousFrameMode,elapsed,visible,this.renderedFrames)){
+    // A deliberately sparse, obscured atlas draw is not measured GPU load.
+    // Exclude the transition out too; every later active interval still counts.
+    const timingVisible=visible&&!this.atlasIdle&&!this.previousAtlasIdle;
+    if(isActiveSceneTimingSample(this.previousFrameMode,elapsed,timingVisible,this.renderedFrames)){
       this.frameSamples.push(elapsed);
       if(this.frameSamples.length>=3||hasSevereScenePressure(this.frameSamples)){
         const previous=this.budget;
@@ -697,8 +700,8 @@ export class ForestRenderer {
         this.frameSamples=hasSevereScenePressure(this.frameSamples)?this.frameSamples.slice(-1):[];
       }
     }
-    this.detailTier=updateDetailTier(this.detailTier,elapsed,this.previousFrameMode,visible,this.quality,this.budget.scenery);
-    this.previousFrame=now;this.previousFrameMode=this.run?.mode;this.renderedFrames++;
+    this.detailTier=updateDetailTier(this.detailTier,elapsed,this.previousFrameMode,timingVisible,this.quality,this.budget.scenery);
+    this.previousFrame=now;this.previousFrameMode=this.run?.mode;this.previousAtlasIdle=Boolean(this.atlasIdle);this.renderedFrames++;
     // UI remains at native resolution; lower only the 3D buffer on slow devices.
     const buffer=sceneBufferSize(this.gl.canvas.clientWidth||this.gl.drawingBufferWidth,this.gl.canvas.clientHeight||this.gl.drawingBufferHeight,typeof window!=='undefined'?window.devicePixelRatio:1,this.quality,this.detailTier.high,this.budget.pressureScale??1);const w=buffer.width,h=buffer.height;
     if(this.width!==w||this.height!==h){this.width=w;this.height=h;this.gpu.setSize(w,h,false);this.camera.aspect=w/h;this.camera.fov=T.MathUtils.radToDeg(2*Math.atan(Math.max(Math.tan(33*Math.PI/180),Math.tan(17*Math.PI/180)/(w/h))));this.camera.updateProjectionMatrix();}
@@ -812,6 +815,7 @@ window.madgerOvergrownScene=async gl=> {
     if(typeof window!=='undefined')window.madgerHeroDiagnostics=hero.lastPose;
   };
   const draw=scene.draw.bind(scene);
+  scene.setAtlasIdle=idle=>{scene.renderer.atlasIdle=Boolean(idle);};
   scene.draw=(s,time,calm)=>{scene.renderer.run=s;draw(s,time,calm);};
   const setCourse=scene.setCourse.bind(scene);
   scene.setCourse=course=>{scene.renderer.course=course;scene.renderer.gaps=course.filter(i=>i.kind==='gap');setCourse(course);};
