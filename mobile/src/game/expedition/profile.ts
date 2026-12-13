@@ -120,11 +120,14 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
   const arrival=normalizeRiverArrival(d,p.riverArrival);if(arrival)d.riverArrival=arrival;
   d.settings={sound:p.settings?.sound!==false,calm:p.settings?.calm===true,music:p.settings?.music!==false};return d;
 }
-// Physics ticks advance only during countdown/running. Equal ticks remain
-// valid for pause, resume, and other player actions between fixed steps.
+// An active checkpoint owns the run, deterministic course and timeline.
+// Equal ticks remain valid for pause, resume and other actions between steps.
+// Older overgrown saves without a revision use the established revision 1.
 function roadTickIsCurrent(run:Expedition,checkpoint:Expedition|null){
   return Number.isSafeInteger(run.tick)&&run.tick>=0&&
-    (!checkpoint||checkpoint.id!==run.id||run.tick>=checkpoint.tick);
+    (!checkpoint||(checkpoint.id===run.id&&checkpoint.seed===run.seed&&
+      checkpoint.board===run.board&&(checkpoint.courseRevision??1)===(run.courseRevision??1)&&
+      run.tick>=checkpoint.tick));
 }
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
   if(profile.riverJourney||!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;

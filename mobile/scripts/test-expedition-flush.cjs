@@ -539,3 +539,63 @@ test('Millmere failed final departure save retains position until acknowledged r
  assert.equal(await confirmSettlementExit(store,'millmere',position),true);
  assert.equal(JSON.stringify(durable.at(-1).world.settlements.millmere.position),JSON.stringify(position));assert.equal(writes.length,2);store.dispose();
 });
+
+test('free road checkpoint owns the run and course through cold recovery and once-only banking',async()=>{
+ const run={...freshOvergrownExpedition(17,'owned-free'),mode:'running',tick:240,distance:18,coins:4};
+ let raw=JSON.stringify({...emptyExpeditionProfile(),checkpoint:run}),writes=0;
+ const storage={getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;writes++;}};
+ let store=createExpeditionStore(storage);await store.init();
+ const original=store.getSnapshot().profile;
+ assert.equal(original.checkpoint.id,run.id);
+ for(const patch of [{id:'foreign'},{seed:18},{board:undefined},{courseRevision:1}]){
+   const foreign={...run,...patch,tick:241,distance:19};
+   const winner={...foreign,mode:'won',finished:true,distance:1080};
+   assert.equal(P.bankExpedition(original,winner),original);
+   await store.finish(winner);await store.checkpoint(foreign);await store.flush();
+   assert.equal(store.getSnapshot().profile,original);
+   assert.equal(writes,0);
+ }
+ await store.checkpoint({...run,mode:'paused',lane:1});
+ await store.checkpoint({...run,tick:241,distance:19,coins:5});
+ assert.equal(writes,2);store.dispose();store=createExpeditionStore(storage);await store.init();
+ assert.equal(store.getSnapshot().profile.checkpoint.tick,241);
+ assert.equal(store.getSnapshot().profile.checkpoint.seed,17);
+ assert.equal(store.getSnapshot().profile.checkpoint.courseRevision,2);
+ const winner={...run,tick:242,mode:'won',finished:true,distance:1080,coins:5};
+ await store.finish(winner);await store.finish(winner);await store.flush();
+ const result=JSON.parse(raw);
+ assert.equal(result.checkpoint,null);assert.equal(result.runs,1);assert.equal(result.coins,5);
+ assert.equal(writes,3);
+ await store.checkpoint({...freshOvergrownExpedition(18,'next-free'),mode:'running'});
+ assert.equal(JSON.parse(raw).checkpoint.id,'next-free');assert.equal(writes,4);
+ store.dispose();
+});
+
+test('a held free-road write cannot be replaced or rewarded by a delayed foreign callback',async()=>{
+ const run={...freshOvergrownExpedition(17,'owned-held'),mode:'running',tick:240,distance:18};
+ let raw=JSON.stringify({...emptyExpeditionProfile(),checkpoint:run}),writes=0,release,hold=true;
+ const store=createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{
+   writes++;if(hold)await new Promise(resolve=>{release=resolve;});raw=value;
+ }});
+ await store.init();
+ const current=store.checkpoint({...run,tick:241,distance:19});
+ await turn();assert.equal(writes,1);
+ const delayed=store.checkpoint({...run,id:'delayed',tick:242});
+ const finish=store.finish({...run,id:'delayed',tick:243,mode:'won',finished:true,distance:1080});
+ hold=false;release();await Promise.all([current,delayed,finish]);await store.flush();
+ const saved=JSON.parse(raw);
+ assert.equal(writes,1);assert.equal(saved.checkpoint.id,run.id);assert.equal(saved.checkpoint.tick,241);
+ assert.equal(saved.runs,0);assert.equal(saved.completedIds.length,0);store.dispose();
+});
+
+test('legacy untagged course revision one remains compatible with its historical missing tag',async()=>{
+ let raw=null,writes=0;
+ const store=createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;writes++;}});
+ await store.init();
+ const run={...freshOvergrownExpedition(17,'legacy-free'),courseRevision:undefined,mode:'running',tick:240,distance:18};
+ await store.checkpoint(run);
+ await store.checkpoint({...run,courseRevision:1,tick:241});
+ assert.equal(writes,2);assert.equal(JSON.parse(raw).checkpoint.courseRevision,1);
+ await store.checkpoint({...run,courseRevision:2,tick:242});
+ assert.equal(writes,2);assert.equal(JSON.parse(raw).checkpoint.tick,241);store.dispose();
+});
