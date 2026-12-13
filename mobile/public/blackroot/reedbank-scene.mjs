@@ -6,7 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 import { MadgerHero } from './madger-hero.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,bindSettlementPointer } from './hub-layout.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer } from './hub-layout.mjs';
 import { createTextureLifetime,loadAll,loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
 import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank } from './reedbank-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5',F=REEDBANK_FLOOR;
@@ -112,7 +112,7 @@ export async function mountReedbank(host,options,signal){
  const scene=new T.Scene();scene.background=new T.Color('#b4c6d0');scene.fog=new T.FogExp2('#b4c6d0',.005);
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Reedbank Kitchen');root.append(renderer.domElement);host.append(root);
- const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,80),textures=createTextureLifetime(),ownedMaterials=new Set(),listeners=[],keys=new Set();let hero=null,dead=false,raf=0,resize=null;
+ const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,80),textures=createTextureLifetime(),ownedMaterials=new Set(),listeners=[],keys=new Set();let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const sessionId='reedbank-kitchen-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  let stage=options.progress?.stage??0,active=false,orbit=0,pitch=5.2,zoom=6.2,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=reedbankPosition(state),lastRoom=layout.roomAt(state.x,state.n),uiAt=0,lastMap=null,timing=[],density=1.5,rendered=0,nativeAt=-Infinity,lastInteract=-100,lastStep=0;
@@ -121,7 +121,7 @@ export async function mountReedbank(host,options,signal){
  const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
  const save=(force=false)=>{const p=reedbankPosition(state);if(force===true||Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1])>.06){lastPos=p;options.onPosition(p);}};
  const dispose=()=>{
-  if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});hero?.dispose();hero=null;
+  if(dead)return;dead=true;frameLoop?.dispose();resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});hero?.dispose();hero=null;
   const geometries=new Set(),materials=new Set(ownedMaterials);ownedMaterials.clear();scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>materials.add(m));});
   for(const m of materials){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geometries)g.dispose();textures.dispose();renderer.dispose();renderer.forceContextLoss();root.remove();if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;
  };
@@ -162,13 +162,13 @@ export async function mountReedbank(host,options,signal){
   const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'];listen(window,'keydown',e=>{const target=e.target;if(target?.closest?.('input,textarea,select'))return;const k=e.key.toLowerCase();if(pointerBlocked()||!moveKeys.includes(k))return;e.preventDefault();if(e.repeat&&!keys.has(k))return;keys.add(k);if(k==='e'&&!e.repeat)doInteract();wake();});listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(options.isSaveBlocked?.())return;save(true);options.onExit('close');});
   // Assets can finish after a native suspend/resume or visibility change.
   active=!document.hidden&&window.__madgerNativeActive!==false;
-  const setActive=value=>{active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();if(!active){save(true);audio.ambience?.pause();}};listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>save(true));
+  const setActive=value=>{active=value&&!pageHidden;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>{pageHidden=true;setActive(false);});listen(window,'pageshow',()=>{pageHidden=false;setActive(!document.hidden&&window.__madgerNativeActive!==false);});
   const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Reedbank graphics interrupted. '+message),dispose});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
   const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};resize=new ResizeObserver(size);resize.observe(host);size();
   const look=new T.Vector3(state.x,F+1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,F+pitch,-state.n+zoom);updateHud();
   const tick=frameGuard.wrap(now=>{
-   if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
+   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
    const pressure=hubRenderPressure(timing,raw);if(pressure!==null){const base=pressure>100?Math.min(density,renderer.getPixelRatio()):density,next=hubRenderDensity(base,pressure);if(next!==density){density=next;size();}}
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
    if(dt>0)stepReedbank(state,{x:ix*Math.cos(orbit)-yn*Math.sin(orbit),n:ix*Math.sin(orbit)+yn*Math.cos(orbit),sprint:sprint||keys.has('shift')},dt,layout);
@@ -184,7 +184,7 @@ export async function mountReedbank(host,options,signal){
    if(window.MadgerNative&&now-nativeAt>=(moving||Math.hypot(ix,yn)>.01?120:500)){nativeAt=now;console.info('MADGER_OFFLINE_SETTLEMENT_FRAME',JSON.stringify({observedAt:Date.now(),rendered:{at:renderedAt,...snapshot},current:snapshot}));}
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
   });
-  raf=requestAnimationFrame(tick);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>reedbankPosition(state)};
+  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>reedbankPosition(state)};
  }catch(e){dispose();throw e;}
 }
 window.madgerMountReedbank=mountReedbank;

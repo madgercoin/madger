@@ -170,11 +170,9 @@ for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','m
   assert.match(source,/const tick=frameGuard\.wrap\(now=>\{/);
   assert.match(source,/webglcontextlost',e=>\{e\.preventDefault\(\);frameGuard\.fail\('WebGL context lost\.'\);\}/);
   assert.match(source,/dispose:\(\)=>\{if\(dead\)return;try\{save\((?:true)?\);\}finally\{dispose\(\);\}\}/);
-  if(file==='millmere-visit.mjs'){
-   assert.match(source,/frameLoop=createSettlementFrameLoop\(tick,requestAnimationFrame\.bind\(window\),cancelAnimationFrame\.bind\(window\)\);frameLoop\.setActive\(active\)/);
-   assert.match(source,/dead=true;frameLoop\?\.dispose\(\)/);
-   assert.doesNotMatch(source,/raf=requestAnimationFrame\(tick\)/);
-  }else assert.match(source,/raf=requestAnimationFrame\(tick\)/);
+  assert.match(source,/frameLoop=createSettlementFrameLoop\(tick,requestAnimationFrame\.bind\(window\),cancelAnimationFrame\.bind\(window\)\);frameLoop\.setActive\(active\)/);
+  assert.match(source,/dead=true;frameLoop\?\.dispose\(\)/);
+  assert.doesNotMatch(source,/raf=requestAnimationFrame\(tick\)/);
  });
 }
 
@@ -212,7 +210,7 @@ function settlementSaveFixture(source){
  const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{'),tickEnd=source.indexOf('const pressure=',tickStart);
  assert(start>=0&&end>start&&tickStart>=0&&tickEnd>tickStart,'Expected actual control/frame boundaries');
  const body=source.slice(start,end),prelude=source.slice(tickStart+'const tick=frameGuard.wrap(now=>{'.length,tickEnd);
- return new Function('bindSettlementPointer', 'const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=new Set();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({preventDefault(){},...e})};')(bindSettlementPointer);
+ return new Function('bindSettlementPointer', 'const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=new Set();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({preventDefault(){},...e})};')(bindSettlementPointer);
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene']){
  test(name+' stops held movement and actions on a failed save, then resumes on fresh input',()=>{
@@ -379,17 +377,19 @@ test('settlement frame ownership cannot reschedule after disposal inside a faili
  f.loop.setActive(true);f.fire(0,10);assert.deepEqual(f.draws,[10]);assert.equal(f.pending.size,0);
  f.loop.setActive(true);assert.equal(f.pending.size,0);
 });
-test('Millmere pagehide suspends frame ownership and ignores foreground hints until pageshow',()=>{
- const source=fs.readFileSync(new URL('../public/blackroot/millmere-visit.mjs',import.meta.url),'utf8'),f=settlementLifecycleFixture(source),p=[.01,.01,1.2];
- f.move(p);f.fire('pagehide');assert.equal(f.active(),false);assert.deepEqual(f.writes,[p]);assert.deepEqual(f.frameStates,[false]);
- f.fire('focus');f.fire('visibilitychange');f.fire('madger-native-lifecycle',{detail:{active:true}});
- assert.equal(f.active(),false);assert(f.frameStates.every(v=>v===false));
- f.fire('pageshow');assert.equal(f.active(),true);assert.equal(f.frameStates.at(-1),true);
-});
-test('Millmere pageshow does not reopen movement while document or native host remains inactive',()=>{
- const source=fs.readFileSync(new URL('../public/blackroot/millmere-visit.mjs',import.meta.url),'utf8'),f=settlementLifecycleFixture(source);
- f.fire('pagehide');f.hide();f.native(false);f.fire('pageshow');assert.equal(f.active(),false);
- f.show();f.fire('visibilitychange');assert.equal(f.active(),false);
- f.native(true);f.fire('madger-native-lifecycle',{detail:{active:true}});assert.equal(f.active(),true);
- assert.deepEqual(f.frameStates,[false,false,false,true]);
-});
+for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+ test(name+' pagehide suspends frame ownership and ignores foreground hints until pageshow',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8'),f=settlementLifecycleFixture(source),p=[.01,.01,1.2];
+  f.move(p);f.fire('pagehide');assert.equal(f.active(),false);assert.deepEqual(f.writes,[p]);assert.deepEqual(f.frameStates,[false]);
+  f.fire('focus');f.fire('visibilitychange');f.fire('madger-native-lifecycle',{detail:{active:true}});
+  assert.equal(f.active(),false);assert(f.frameStates.every(v=>v===false));
+  f.fire('pageshow');assert.equal(f.active(),true);assert.equal(f.frameStates.at(-1),true);
+ });
+ test(name+' pageshow does not reopen movement while document or native host remains inactive',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8'),f=settlementLifecycleFixture(source);
+  f.fire('pagehide');f.hide();f.native(false);f.fire('pageshow');assert.equal(f.active(),false);
+  f.show();f.fire('visibilitychange');assert.equal(f.active(),false);
+  f.native(true);f.fire('madger-native-lifecycle',{detail:{active:true}});assert.equal(f.active(),true);
+  assert.deepEqual(f.frameStates,[false,false,false,true]);
+ });
+}
