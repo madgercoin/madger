@@ -41,6 +41,15 @@ test('HUD rerenders construct the lobby once and preserve mutable recovery refs'
  assert.deepEqual(independent.calls,{run:[[4242,'lobby']],course:[4242],clock:1});
 });
 
+// Use the actual single-owner scheduler in the canvas and lifecycle fixtures.
+const schedulerNames=['cancelFrame','retireFrame','scheduleFrame'];
+const schedulerCode=ts.transpileModule(schedulerNames.map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+'\nexports.scheduler={'+schedulerNames.join(',')+'};',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+function installScheduler(env){
+ vm.runInNewContext(schedulerCode,env);
+ Object.assign(env,env.exports.scheduler);
+}
 /** Run the actual async canvas initialization with deferred factories. */
 const contextDeclaration=screen.body.statements.find(node=>declares(node,'context'));
 assert(contextDeclaration,'Expected canvas initialization callback');
@@ -49,7 +58,7 @@ const contextCode=ts.transpileModule(contextDeclaration.getText(parsed)+'\nexpor
 }).outputText;
 function contextHarness(){
  const ref=current=>({current}),loads=[],frames=[],cancelled=[],errors=[],ready=[];
- const env={exports:{},mounted:ref(true),contextGeneration:ref(0),raf:ref(null),sceneRef:ref(null),
+ const env={exports:{},mounted:ref(true),contextGeneration:ref(0),raf:ref(null),sceneRef:ref(null),foreground:ref(true),focused:ref(true),frameTask:ref(null),frameTicket:ref(0),
   courseRef:ref([]),runRef:ref({}),visualTime:ref(0),preferences:ref({calm:false}),renderedSnapshot:ref({old:true}),
   rendererEvidence:ref('old'),lastObservedAction:ref('old'),lastObservation:ref(123),needsDraw:ref(false),lastFrame:ref(50),
   Platform:{OS:'web'},window:{madgerActiveRenderer:'pbr'},nativeGameHost:()=>({}),frame:()=>{},
@@ -57,6 +66,7 @@ function contextHarness(){
   setRenderError:e=>errors.push(e),setReady3d:v=>ready.push(v),console:{error(){}},Error,
   createWebExpeditionScene:()=>new Promise((resolve,reject)=>loads.push({resolve,reject})),
  };
+ installScheduler(env);
  vm.runInNewContext(contextCode,env);
  function scene({drawError=false,authored=true}={}){return {disposals:0,draws:0,stats:{madgerRig:authored?'authored-3d':'fallback'},
   setCourse(){},draw(){this.draws++;if(drawError)throw Error('draw failed');},dispose(){this.disposals++;}};}
@@ -119,7 +129,7 @@ test('paused causeway draws refresh without advancing, resaving or inventing fra
  window:{},performance:{now:()=>now},Date,Math,console:{warn(){},error(){}},nativeGameHost:()=>false,nearbyHint:()=>undefined,environmentZone:()=>0,
  renderSnapshot:s=>({runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance)}),pausedCausewayDrawDue:obsEnv.exports.pausedCausewayDrawDue,
  advance:()=>{advances++;},checkpoint:()=>{saves++;},onEvents:()=>{},publish:()=>{publishes++;},stopAndSave:()=>{stops++;},store:{finish(){throw Error('Unexpected finish');}},
- setRenderError:()=>{},setReady3d:()=>{},useCallback:fn=>fn,requestAnimationFrame:()=>1};
+ setRenderError:()=>{},setReady3d:()=>{},useCallback:fn=>fn,scheduleFrame:()=>{env.raf.current=1;},retireFrame:()=>{env.raf.current=null;}};
  vm.runInNewContext(code,env);
  const tick=t=>{now=t;env.exports.frame(t);};
  tick(now);assert.equal(draws,1);assert.equal(env.window.madgerRenderedExpedition.frameAt,2289.6);
@@ -187,7 +197,7 @@ function diagnosticFrameHarness(frameSource, state, options={}){
   advance:(s,c,seconds)=>advances.push(seconds),checkpoint:()=>{saves++;},onEvents:()=>{},publish:()=>{},
   pause:s=>{if(s.mode==='running'||s.mode==='countdown'){s.resumeMode=s.mode;s.mode='paused';}},
   storageError:options.saveError??null,stopAndSave:()=>{stops++;},store:{getSnapshot:()=>({error:env.storageError}),finish(){throw Error('Unexpected finish');}},
-  setRenderError:e=>errors.push(e),setReady3d:v=>ready.push(v),requestAnimationFrame:()=>++frames+1};
+  setRenderError:e=>errors.push(e),setReady3d:v=>ready.push(v),scheduleFrame:()=>{env.raf.current=++frames+1;},retireFrame:()=>{env.raf.current=null;}};
  frameSource(env);
  return {env,attempts,advances,errors,ready,get draws(){return draws;},get frames(){return frames;},get stops(){return stops;},get saves(){return saves;},
   tick(t){now=t;env.exports.frame(t);}};
@@ -301,18 +311,18 @@ const lifecycleCode=ts.transpileModule(syncDeclaration.getText(parsed)+'\n'+life
 }).outputText;
 function roadLifecycle(install,{host=true,initialNative=true,initialApp='active',initialHidden=false}={}){
  const ref=current=>({current}),listeners=new Map(),appListeners=new Set();
- let stops=0,cleanup;
+ let stops=0,cancels=0,schedules=0,cleanup;
  const makeTarget=prefix=>({addEventListener:(key,fn)=>{assert(!listeners.has(prefix+key));listeners.set(prefix+key,fn);},removeEventListener:(key,fn)=>{assert.equal(listeners.get(prefix+key),fn);listeners.delete(prefix+key);}});
  const window={...makeTarget('w:'),__madgerNativeActive:initialNative},document={...makeTarget('d:'),hidden:initialHidden};
  const AppState={currentState:initialApp,addEventListener(_key,fn){appListeners.add(fn);return {remove:()=>appListeners.delete(fn)};}};
  const env={window,document,AppState,Platform:{OS:'web'},nativeGameHost:()=>host?{}:undefined,
   foreground:ref(initialApp==='active'&&initialNative&&!initialHidden),appActive:ref(initialApp==='active'),nativeActive:ref(initialNative),pageHidden:ref(false),
   lastFrame:ref(123),needsDraw:ref(false),runRef:ref({mode:'running'}),
-  stopAndSave:()=>{stops++;},useCallback:fn=>fn,useEffect:fn=>{cleanup=fn();},
+  stopAndSave:()=>{stops++;},cancelFrame:()=>{cancels++;},scheduleFrame:()=>{schedules++;},useCallback:fn=>fn,useEffect:fn=>{cleanup=fn();},
   BackHandler:{addEventListener:()=>({remove(){}})}};
  install(env);
  const emit=(key,event={})=>{const fn=listeners.get(key);assert(fn,key);fn(event);};
- return {env,get stops(){return stops;},get active(){return env.foreground.current;},
+ return {env,get stops(){return stops;},get cancels(){return cancels;},get schedules(){return schedules;},get active(){return env.foreground.current;},
   native(active){window.__madgerNativeActive=active;emit('w:madger-native-lifecycle',{detail:{active}});},
   visibility(hidden){document.hidden=hidden;emit('d:visibilitychange');},
   app(state){AppState.currentState=state;for(const fn of appListeners)fn(state);},
@@ -340,4 +350,40 @@ test('initially suspended native road cannot activate from a document event',()=
 test('ordinary browser page lifecycle still vetoes visible AppState and cleans all handlers',()=>{
  const h=mountRoad({host:false});h.hide();h.app('active');assert.equal(h.active,false);h.show();assert.equal(h.active,true);
  h.visibility(true);h.app('active');assert.equal(h.active,false);h.visibility(false);assert.equal(h.active,true);assert.equal(h.stops,2);h.dispose();
+});
+
+test('road foreground cancels once and only the last independent veto schedules recovery',()=>{
+ const h=mountRoad();
+ h.native(false);h.hide();h.app('background');assert.equal(h.cancels,1);assert.equal(h.schedules,0);
+ h.native(true);h.show();assert.equal(h.schedules,0);
+ h.app('active');assert.equal(h.schedules,1);assert.equal(h.stops,1);h.dispose();
+});
+test('hidden canvas completion owns no scheduled frame until visible',async()=>{
+ const h=contextHarness();h.env.foreground.current=false;
+ const load=h.context({});h.loads[0].resolve(h.scene());await load;
+ assert.equal(h.frames.length,0);assert.equal(h.env.raf.current,null);assert.equal(h.ready.at(-1),true);
+ h.env.foreground.current=true;h.env.scheduleFrame();h.env.scheduleFrame();
+ assert.equal(h.frames.length,1);
+});
+test('canceled and duplicate road callbacks cannot consume a new frame or restart the loop',async()=>{
+ const h=contextHarness(),load=h.context({});h.loads[0].resolve(h.scene());await load;
+ let ticks=0;h.env.frameTask.current=()=>{ticks++;h.env.scheduleFrame();};
+ h.env.foreground.current=false;h.env.cancelFrame();const stale=h.frames[0];
+ assert.deepEqual(h.cancelled,[1]);assert.equal(h.env.raf.current,null);
+ h.env.foreground.current=true;h.env.scheduleFrame();assert.equal(h.env.raf.current,2);
+ stale(10);assert.equal(ticks,0);assert.equal(h.env.raf.current,2);
+ h.frames[1](20);assert.equal(ticks,1);assert.equal(h.env.raf.current,3);
+ h.frames[1](30);assert.equal(ticks,1);assert.equal(h.env.raf.current,3);
+});
+test('retired road canvas cannot resume on later foreground or focus',async()=>{
+ const h=contextHarness(),load=h.context({});h.loads[0].resolve(h.scene());await load;
+ h.env.retireFrame();h.env.scheduleFrame();h.frames[0](10);
+ assert.equal(h.frames.length,1);assert.equal(h.env.raf.current,null);assert.equal(h.env.frameTask.current,null);
+});
+test('unfocused road does not schedule until focus returns, including frame ID zero',()=>{
+ const h=contextHarness();let ticks=0;h.env.sceneRef.current=h.scene();h.env.frameTask.current=()=>{ticks++;};
+ h.env.focused.current=false;h.env.scheduleFrame();assert.equal(h.frames.length,0);
+ h.env.focused.current=true;h.env.requestAnimationFrame=fn=>{h.frames.push(fn);return 0;};
+ h.env.scheduleFrame();h.env.scheduleFrame();assert.equal(h.frames.length,1);assert.equal(h.env.raf.current,0);
+ h.env.cancelFrame();assert.deepEqual(h.cancelled,[0]);h.frames[0](10);assert.equal(ticks,0);
 });

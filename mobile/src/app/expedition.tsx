@@ -78,6 +78,25 @@ export default function ExpeditionScreen(){
  const appActive=useRef(AppState.currentState==='active'),nativeActive=useRef(typeof window==='undefined'||window.__madgerNativeActive!==false),pageHidden=useRef(false);
  const preferences=useRef({sound:true,calm:false,music:true});
  const visualTime=useRef(0),lastFrame=useRef<number|null>(null),raf=useRef<number|null>(null),lastSnapshot=useRef(0),lastSave=useRef(0),lastFinish=useRef(-10000),finishedBanked=useRef('');
+ const frameTask=useRef<((timestamp:number)=>void)|null>(null),frameTicket=useRef(0);
+ // A scheduled callback belongs to exactly one live canvas and lifecycle.
+ // Cancellation invalidates even a callback already queued by the host.
+ const cancelFrame=useCallback(()=>{
+  frameTicket.current++;
+  const pending=raf.current;raf.current=null;
+  if(pending!==null)cancelAnimationFrame(pending);
+ },[]);
+ const retireFrame=useCallback(()=>{frameTask.current=null;cancelFrame();},[cancelFrame]);
+ const scheduleFrame=useCallback(()=>{
+  const task=frameTask.current;
+  if(!task||!mounted.current||!sceneRef.current||!foreground.current||!focused.current||raf.current!==null)return;
+  const ticket=++frameTicket.current;
+  raf.current=requestAnimationFrame(timestamp=>{
+   if(ticket!==frameTicket.current)return;
+   frameTicket.current++;raf.current=null;
+   if(mounted.current&&sceneRef.current&&foreground.current&&focused.current&&frameTask.current===task)task(timestamp);
+  });
+ },[]);
  const needsDraw=useRef(true),lastDrawn=useRef<{id:string;mode:Expedition['mode']|null;calm:boolean;at:number}>({id:'',mode:null,calm:false,at:0});
  const lastDrawMs=useRef(0),rendererEvidence=useRef('');
  const renderedSnapshot=useRef<RenderedSnapshot|null>(null),renderedFrames=useRef(0),lastObservation=useRef(0),lastObservedAction=useRef('');
@@ -114,21 +133,21 @@ export default function ExpeditionScreen(){
   if(action==='left')steer(s,-1);if(action==='right')steer(s,1);if(action==='jump')jump(s,events);if(action==='burrow')burrow(s,events);if(action==='burst')burst(s,events);
   onEvents(events);publish();
  },[onEvents,publish,stopAndSave,store]);
- useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;contextGeneration.current++;if(raf.current!==null)cancelAnimationFrame(raf.current);if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store]);
+ useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;contextGeneration.current++;retireFrame();if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store,retireFrame]);
  useEffect(()=>{
   preferences.current={sound:saved.profile.settings.sound,calm:saved.profile.settings.calm,music:saved.profile.settings.music};
   audioRef.current?.settings(preferences.current.sound,preferences.current.music);
   if(saved.ready&&!booted.current){booted.current=true;const checkpoint=saved.profile.checkpoint;if(checkpoint){runRef.current=JSON.parse(JSON.stringify(checkpoint)) as Expedition;courseRef.current=buildExpeditionCourse(checkpoint);sceneRef.current?.setCourse(courseRef.current);publish();}}
  },[saved.ready,saved.profile.settings,saved.profile.checkpoint,publish]);
- useFocusEffect(useCallback(()=>{focused.current=true;lastFrame.current=null;needsDraw.current=true;return()=>{focused.current=false;stopAndSave();};},[stopAndSave]));
+ useFocusEffect(useCallback(()=>{focused.current=true;lastFrame.current=null;needsDraw.current=true;scheduleFrame();return()=>{focused.current=false;cancelFrame();stopAndSave();};},[stopAndSave,cancelFrame,scheduleFrame]));
  // AppState, the host and document visibility are independent vetoes.
  // A late positive hint cannot clear another source's suspension.
  const syncForeground=useCallback(()=>{
   const active=appActive.current&&nativeActive.current&&!pageHidden.current&&(Platform.OS!=='web'||typeof document==='undefined'||!document.hidden);
   if(active===foreground.current)return;
   foreground.current=active;lastFrame.current=null;needsDraw.current=true;
-  if(!active)stopAndSave();
- },[stopAndSave]);
+  if(!active){cancelFrame();stopAndSave();}else scheduleFrame();
+ },[stopAndSave,cancelFrame,scheduleFrame]);
  useEffect(()=>{
   const state=AppState.addEventListener('change',next=>{appActive.current=next==='active';syncForeground();});
   const back=BackHandler.addEventListener('hardwareBackPress',()=>{if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return true;}return false;});
@@ -172,7 +191,7 @@ export default function ExpeditionScreen(){
  });
 
  const frame=useCallback(function tick(timestamp:number){
-  if(!mounted.current||!sceneRef.current)return;
+  if(!mounted.current||!sceneRef.current||!foreground.current||!focused.current)return;
   const seconds=lastFrame.current===null?0:(timestamp-lastFrame.current)/1000;lastFrame.current=timestamp;
   const s=runRef.current,events:GameEvent[]=[];
   if(foreground.current&&focused.current){
@@ -213,7 +232,7 @@ export default function ExpeditionScreen(){
      // detached snapshot has no input, save setter or concealed course data.
      if(typeof window!=='undefined')(window as Window&{madgerRenderedExpedition?:RenderedSnapshot&{frameAt:number;renderedFrames:number;contextGeneration:number}}).madgerRenderedExpedition={...renderedSnapshot.current,frameAt:completedAt,renderedFrames:++renderedFrames.current,contextGeneration:contextGeneration.current};
      lastDrawMs.current=performance.now()-started;needsDraw.current=false;lastDrawn.current={id:s.id,mode:s.mode,calm,at:completedAt};// A failed diagnostic sink is not a failed draw. Consume the attempt before emission.
-     try{const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch{/* Missing proof remains missing; QA still requires genuine evidence. */}}catch(error){raf.current=null;try{stopAndSave();}finally{setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);}try{console.error('MADGER_RENDER_FRAME_ERROR',error);}catch{/* Diagnostic failure cannot revive the frame loop. */}return;}
+     try{const proof=sceneRef.current.stats as Record<string,unknown>;const proofKey=s.route+':'+Math.floor(s.distance/50);if(nativeGameHost()&&proof.madgerRig==='authored-3d'&&rendererEvidence.current!==proofKey){rendererEvidence.current=proofKey;console.info('MADGER_OFFLINE_RENDER',JSON.stringify({renderer:window.madgerActiveRenderer,distance:Math.floor(s.distance),route:s.route,...proof}));}}catch{/* Missing proof remains missing; QA still requires genuine evidence. */}}catch(error){retireFrame();try{stopAndSave();}finally{setRenderError(error instanceof Error?error.message:'The 3D view was interrupted.');setReady3d(false);}try{console.error('MADGER_RENDER_FRAME_ERROR',error);}catch{/* Diagnostic failure cannot revive the frame loop. */}return;}
    }
    // Observe submitted pixels without querying the expensive WebView accessibility
    // tree. The separate current/rendered snapshots expose stale or mismatched
@@ -223,9 +242,9 @@ export default function ExpeditionScreen(){
     if(timestamp-lastObservation.current>=renderObservationInterval(s)||key!==lastObservedAction.current){lastObservation.current=timestamp;lastObservedAction.current=key;try{const current=renderSnapshot(s,nearbyHint(s,courseRef.current));console.info('MADGER_OFFLINE_FRAME',JSON.stringify({observedAt:Date.now(),rendered:renderedSnapshot.current,current}));}catch{/* Never invent a receipt or stop the animation loop for a failed diagnostic. */}}
    }
   }
-  raf.current=requestAnimationFrame(tick);
- },[checkpoint,onEvents,publish,stopAndSave,store]);
- const contextLost=useCallback(()=>{contextGeneration.current++;if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;stopAndSave();setReady3d(false);setRenderError('The graphics context was interrupted. Your run is paused.');},[stopAndSave]);
+  scheduleFrame();
+ },[checkpoint,onEvents,publish,stopAndSave,store,scheduleFrame,retireFrame]);
+ const contextLost=useCallback(()=>{contextGeneration.current++;retireFrame();raf.current=null;stopAndSave();setReady3d(false);setRenderError('The graphics context was interrupted. Your run is paused.');},[stopAndSave,retireFrame]);
  // A retired canvas can finish loading after Retry, context loss or hub
  // travel. Only the latest live request owns the scene and animation loop.
  const context=useCallback(async (gl:ExpoWebGLRenderingContext)=>{
@@ -234,7 +253,7 @@ export default function ExpeditionScreen(){
   const current=()=>mounted.current&&contextGeneration.current===generation;
   let scene:ExpeditionScene|null=null;
   try{
-   if(raf.current!==null)cancelAnimationFrame(raf.current);
+   retireFrame();
    raf.current=null;setReady3d(false);
    const previous=sceneRef.current;sceneRef.current=null;previous?.dispose();
    scene=Platform.OS==='web'?await createWebExpeditionScene(gl as unknown as GL):new ExpeditionScene(gl as unknown as GL);
@@ -258,14 +277,14 @@ export default function ExpeditionScreen(){
    renderedSnapshot.current=null;rendererEvidence.current='';lastObservedAction.current='';lastObservation.current=0;
    needsDraw.current=true;lastFrame.current=null;
    sceneRef.current=scene;scene=null;
-   setRenderError(null);setReady3d(true);raf.current=requestAnimationFrame(frame);
+   setRenderError(null);setReady3d(true);frameTask.current=frame;scheduleFrame();
   }catch(error){
    if(current()){setRenderError(error instanceof Error?error.message:'3D graphics could not start.');setReady3d(false);try{console.error('MADGER_RENDER_START_ERROR',error);}catch{/* Preserve the original initialization error and recovery UI. */}}
   }finally{
    // Failed or superseded loads never retain a second WebGL scene.
    scene?.dispose();
   }
- },[frame]);
+ },[frame,retireFrame,scheduleFrame]);
  useEffect(()=>{if(riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,riverActive]);
  // Only one heavy 3D scene is alive. Android uses this bundled web
  // screen inside its offline native host, not a remote page.
@@ -273,10 +292,10 @@ export default function ExpeditionScreen(){
  const enterHub=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,at=snapshot.profile.world?.at??'burrow';
   if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||at!=='burrow'||(s.mode!=='ready'&&!s.finished))return;
-  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(true);
- },[ready3d,store,closeWorldMap]);
+ },[ready3d,store,closeWorldMap,retireFrame]);
  const leaveHub=useCallback((mode:'close'|'map'|'shop'='close')=>{
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setHubOpen(false);
@@ -285,10 +304,10 @@ export default function ExpeditionScreen(){
  const enterLatchford=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
   if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||world?.at!=='latchford'||world.journey||(s.mode!=='ready'&&!s.finished))return;
-  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setLatchfordOpen(true);
- },[ready3d,store,closeWorldMap]);
+ },[ready3d,store,closeWorldMap,retireFrame]);
  const leaveLatchford=useCallback((mode:'close'|'map'='close')=>{
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setLatchfordOpen(false);
@@ -297,10 +316,10 @@ export default function ExpeditionScreen(){
  const enterReedbank=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
   if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||snapshot.profile.checkpoint||world?.at!=='reedbank'||world.journey||(s.mode!=='ready'&&!s.finished))return;
-  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setReedbankOpen(true);
- },[ready3d,store,closeWorldMap]);
+ },[ready3d,store,closeWorldMap,retireFrame]);
  const leaveReedbank=useCallback((mode:'close'|'map'='close')=>{
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setReedbankOpen(false);
@@ -309,10 +328,10 @@ export default function ExpeditionScreen(){
  const enterMillmere=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current;
   if(Platform.OS!=='web'||!ready3d||!snapshot.ready||snapshot.error||snapshot.saving||!millmereEligible(snapshot.profile)||(s.mode!=='ready'&&!s.finished))return;
-  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setMillmereOpen(true);
- },[ready3d,store,closeWorldMap]);
+ },[ready3d,store,closeWorldMap,retireFrame]);
  const leaveMillmere=useCallback((mode:'close'|'map'='close')=>{
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setMillmereOpen(false);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
@@ -341,11 +360,11 @@ export default function ExpeditionScreen(){
  // store has already cleared the in-memory intent.
  useEffect(()=>{
   if(!saved.profile.riverJourney||riverScreen)return;
-  if(raf.current!==null)cancelAnimationFrame(raf.current);
+  retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);setRenderError(null);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(false);setLatchfordOpen(false);setReedbankOpen(false);setMillmereOpen(false);
   setRiverScreen(saved.profile.riverJourney);
- },[saved.profile.riverJourney,riverScreen,closeWorldMap]);
+ },[saved.profile.riverJourney,riverScreen,closeWorldMap,retireFrame]);
  const leaveRiver=useCallback(()=>{
   // A previous road victory must not reappear as the result of a river voyage.
   runRef.current=freshOvergrownExpedition(4242,'lobby');courseRef.current=buildOvergrownCourse(4242);
@@ -383,7 +402,7 @@ export default function ExpeditionScreen(){
  const hint=active?uiHint:'';
  const transit=transitBoardPresentation(ui.transitBoard);
  const compactHud=phase==='running'||phase==='countdown';
- const retryRender=()=>{contextGeneration.current++;stopAndSave();if(raf.current!==null)cancelAnimationFrame(raf.current);raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
+ const retryRender=()=>{contextGeneration.current++;stopAndSave();retireFrame();raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
  if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} calm={saved.profile.settings.calm} saveError={saved.error} onExit={exit} onSettled={leaveRiver}/>;
  if(hubOpen)return <BurrowHub store={store} progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveHubPosition(p);}} onInteract={store.interactHub} onExit={leaveHub} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
  if(latchfordOpen)return <LatchfordSettlement store={store} progress={normalizeLatchford(saved.profile.world?.settlements?.latchford)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveLatchfordPosition(p);}} onInteract={store.interactLatchford} onExit={leaveLatchford} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error} onRetrySave={()=>{void store.retry();}}/>;
