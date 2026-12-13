@@ -183,6 +183,24 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   await controlsPage.waitForFunction(()=>window.pointerProof.joy.x===105,null,{timeout:3000});await touch('touchEnd',[]);
   await controlsPage.waitForFunction(()=>window.pointerProof.joy.end===3,null,{timeout:3000});
   result=await proof();assert.equal(result.joy.start,3);assert.deepEqual(result.errors,[]);
+  // A mouse release can be a pointermove while another button remains held.
+  // Check immediately before releasing the other button, not only at pointerup.
+  await controlsPage.evaluate(()=>document.addEventListener('contextmenu',e=>e.preventDefault()));
+  const mouseBase=(await proof()).joy;
+  await controlsPage.mouse.move(65,65);await controlsPage.mouse.down({button:'right'});
+  await controlsPage.mouse.move(100,80);await controlsPage.mouse.up({button:'right'});
+  assert.deepEqual((await proof()).joy,mouseBase,'secondary mouse button started settlement input');
+  await controlsPage.mouse.move(65,65);await controlsPage.mouse.down({button:'left'});
+  await controlsPage.mouse.move(100,80);await controlsPage.mouse.down({button:'right'});
+  await controlsPage.mouse.up({button:'left'});
+  const released=(await proof()).joy;
+  assert.equal(released.start,mouseBase.start+1);assert.equal(released.end,mouseBase.end+1);assert.equal(released.x,null);
+  assert.equal(released.trusted,true);
+  await controlsPage.mouse.move(130,90);await controlsPage.mouse.up({button:'right'});
+  assert.deepEqual((await proof()).joy,released,'secondary button continued input after primary release');
+  await controlsPage.mouse.move(65,65);await controlsPage.mouse.down();await controlsPage.mouse.move(100,80);await controlsPage.mouse.up();
+  result=await proof();assert.equal(result.joy.start,released.start+1);assert.equal(result.joy.end,released.end+1);assert.equal(result.joy.trusted,true);assert.deepEqual(result.errors,[]);
+  console.log('PASS trusted settlement mouse: secondary inert, primary chord release, fresh drag recovery');
   await cdp.detach();await controlsPage.close();
   console.log('PASS trusted mouse and two-contact settlement control fixture: capture recovery, independent ownership, save block and resume');
  }finally{await browser.close();}

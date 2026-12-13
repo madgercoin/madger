@@ -258,3 +258,19 @@ test('Millmere Back ownership lives in its durable host even during loading or g
  assert(host.includes("void requestExit('close')"));
  assert(!scene.includes('madger-native-back'),'no competing viewport Back listener');
 });
+
+for(const pointerType of ['mouse','pen']){
+ test('settlement '+pointerType+' needs primary contact and clears on chorded release',()=>{
+  const handlers=new Map(),captures=new Set(),calls=[];
+  const target={setPointerCapture:id=>captures.add(id),hasPointerCapture:id=>captures.has(id),releasePointerCapture:id=>captures.delete(id)};
+  const clear=bindSettlementPointer((t,n,f)=>handlers.set(n,f),target,{blocked:()=>false,start:()=>calls.push('start'),move:()=>calls.push('move'),end:()=>calls.push('end')});
+  const fire=(name,button,buttons)=>handlers.get(name)({pointerId:7,pointerType,button,buttons});
+  fire('pointerdown',2,2);fire('pointermove',-1,2);fire('pointerup',2,0);
+  assert.deepEqual(calls,[]);assert.equal(captures.size,0);
+  fire('pointerdown',0,1);fire('pointermove',-1,1);fire('pointermove',2,3);
+  fire('pointermove',0,2);fire('pointermove',-1,2);fire('pointerup',2,0);clear();
+  assert.deepEqual(calls,['start','move','move','end']);assert.equal(captures.size,0);
+  fire('pointerdown',0,1);fire('pointermove',-1,1);fire('pointerup',0,0);
+  assert.deepEqual(calls.slice(-3),['start','move','end']);assert.equal(captures.size,0);
+ });
+}

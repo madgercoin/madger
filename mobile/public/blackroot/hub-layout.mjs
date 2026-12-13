@@ -933,6 +933,9 @@ export function createSettlementFrameGuard({isDead,pause,checkpoint,onError,disp
  * succeed before input is accepted; another finger's release is not ours. */
 export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>{}}){
  let owner=null;
+ // Mouse/pen pointerup only fires after the final chorded button is released.
+ // A secondary button must never start or keep a walking/camera drag alive.
+ const contact=e=>e.pointerType==='mouse'||e.pointerType==='pen';
  const clear=()=>{
   if(owner===null)return;
   const id=owner;owner=null;
@@ -940,14 +943,14 @@ export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>
   end();
  };
  listen(target,'pointerdown',event=>{
-  if(owner!==null||blocked())return;
+  if(owner!==null||blocked()||(contact(event)&&event.button!==0))return;
   try{target.setPointerCapture(event.pointerId);if(!target.hasPointerCapture(event.pointerId))return;}catch{return;}
   owner=event.pointerId;
   try{start(event);}catch(error){clear();throw error;}
  });
  listen(target,'pointermove',event=>{
   if(event.pointerId!==owner)return;
-  if(blocked()){clear();return;}
+  if(blocked()||(contact(event)&&(event.buttons&1)===0)){clear();return;}
   try{move(event);}catch(error){clear();throw error;}
  });
  for(const name of ['pointerup','pointercancel','lostpointercapture'])listen(target,name,event=>{if(event.pointerId===owner)clear();});
