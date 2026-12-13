@@ -151,7 +151,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
   let snapshot:StoreSnapshot={profile:emptyExpeditionProfile(),ready:false,saving:false,error:null};
   let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false,gateDeparture=false;
   // The most recent exact payload owns its durable acknowledgement. Identical
-  // river lifecycle callbacks can join it without issuing another native write.
+  // road and river lifecycle callbacks can join it without another native write.
   let lastWrite:{payload:string;acknowledged:boolean;completion:Promise<void>}|null=null;
   const listeners=new Set<()=>void>();
   // View subscribers are not part of the durable storage transaction. In
@@ -197,12 +197,19 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
   return {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
-    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run))return Promise.resolve();
-      if(!roadTickIsCurrent(run,snapshot.profile.checkpoint))return Promise.resolve();
+    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run))return Promise.resolve(false);
+      if(!roadTickIsCurrent(run,snapshot.profile.checkpoint))return Promise.resolve(false);
       const journey=snapshot.profile.world?.journey;
-      if(journey&&(journey.runId!==run.id||(snapshot.profile.checkpoint&&snapshot.profile.checkpoint.seed!==run.seed)))return Promise.resolve();
-      if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return Promise.resolve();
-      const copy=JSON.parse(JSON.stringify(run)) as Expedition;snapshot={...snapshot,profile:{...snapshot.profile,checkpoint:copy}};return persist();},
+      if(journey&&(journey.runId!==run.id||(snapshot.profile.checkpoint&&snapshot.profile.checkpoint.seed!==run.seed)))return Promise.resolve(false);
+      if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return Promise.resolve(false);
+      const copy=JSON.parse(JSON.stringify(run)) as Expedition;
+      const profile={...snapshot.profile,checkpoint:copy},previous=lastWrite;
+      // Duplicate lifecycle samples share only the exact full-profile receipt.
+      if(!snapshot.error&&previous?.payload===JSON.stringify(profile))return previous.completion.then(()=>previous.acknowledged);
+      let written=false;
+      snapshot={...snapshot,profile};
+      return persist(()=>{written=true;}).then(()=>written);
+    },
     // Separate river transaction; never route this through the road board.
     departRiver:(runId:string,seed:number)=>{
       const p=snapshot.profile;
@@ -319,6 +326,21 @@ export function createExpeditionStore(storage:StorageAdapter) {
     flush:()=>queue,
     dispose:()=>{disposed=true;listeners.clear();},
   };
+}
+/** An exit needs the exact paused road checkpoint, not merely an empty
+ * error field after a later save. A resumed/replaced run must stay open. */
+export async function confirmRoadExit(
+  store:Pick<ReturnType<typeof createExpeditionStore>,'flush'|'getSnapshot'>,
+  write:Promise<boolean>,getRun:()=>Expedition
+):Promise<boolean>{
+  const expected=JSON.stringify(getRun());
+  const written=await write;
+  await store.flush();
+  const current=getRun(),saved=store.getSnapshot();
+  if(!written||saved.error||saved.saving||JSON.stringify(current)!==expected)return false;
+  if(current.mode==='ready')return true;
+  return saved.ready&&(current.finished?saved.profile.completedIds.includes(current.id):
+    JSON.stringify(saved.profile.checkpoint)===expected);
 }
 export function isActive(mode:Mode) {return ['running','countdown','paused','fork','chamber','upgrade'].includes(mode);}
 

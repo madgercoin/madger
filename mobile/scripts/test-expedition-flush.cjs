@@ -599,3 +599,53 @@ test('legacy untagged course revision one remains compatible with its historical
  await store.checkpoint({...run,courseRevision:2,tick:242});
  assert.equal(writes,2);assert.equal(JSON.parse(raw).checkpoint.tick,241);store.dispose();
 });
+
+test('road recovery acknowledgement belongs to the exact full profile and deduplicates lifecycle saves', async()=>{
+ const run={...freshOvergrownExpedition(17,'road-ack'),mode:'paused',tick:240,distance:18};
+ const {store,writes,durable}=await fixture();
+ const first=store.checkpoint(run),second=store.checkpoint({...run});
+ let exited=false;const boundary=P.confirmRoadExit(store,second,()=>run).then(value=>{exited=value;return value;});
+ await turn();assert.equal(writes.length,1);assert.equal(exited,false);
+ writes[0].resolve();assert.equal(await first,true);assert.equal(await boundary,true);
+ assert.equal(await store.checkpoint({...run}),true);assert.equal(writes.length,1);
+ assert.equal(JSON.stringify(durable.at(-1).checkpoint),JSON.stringify(run));
+ const changed={...run,tick:241,distance:19};
+ const third=store.checkpoint(changed);await turn();writes[1].reject(Error('disk full'));
+ assert.equal(await third,false);assert.equal(await P.confirmRoadExit(store,Promise.resolve(false),()=>changed),false);
+ const retry=store.checkpoint(changed);await turn();writes[2].resolve();assert.equal(await retry,true);
+ assert.equal(await P.confirmRoadExit(store,Promise.resolve(true),()=>changed),true);
+ assert.equal(await store.checkpoint({...changed,id:'foreign'}),false);
+ assert.equal(await store.checkpoint(run),false);assert.equal(writes.length,3);store.dispose();
+});
+
+test('road exit rejects stale or rejected checkpoints even after unrelated successful persistence',async()=>{
+ const run={...freshOvergrownExpedition(17,'road-exit'),mode:'paused',tick:240,distance:18};
+ const {store,writes}=await fixture();
+ const saved=store.checkpoint(run);await turn();writes[0].resolve();assert.equal(await saved,true);
+ const newer={...run,tick:241,distance:19};let active=run;
+ const old=store.checkpoint(run);
+ const boundary=P.confirmRoadExit(store,old,()=>active);
+ const update=store.checkpoint(newer);active=newer;
+ await turn();writes[1].resolve();await update;assert.equal(await boundary,false);
+ const foreign={...newer,id:'foreign'};
+ assert.equal(await P.confirmRoadExit(store,store.checkpoint(foreign),()=>foreign),false);
+ // A terminal result must actually be banked; lobby departure has no run to save.
+ const terminal={...newer,finished:true,mode:'won',distance:1080};
+ assert.equal(await P.confirmRoadExit(store,Promise.resolve(true),()=>terminal),false);
+ const finish=store.finish(terminal);await turn();writes[2].resolve();await finish;
+ assert.equal(await P.confirmRoadExit(store,Promise.resolve(true),()=>terminal),true);
+ assert.equal(await P.confirmRoadExit(store,Promise.resolve(true),()=>freshOvergrownExpedition(17,'lobby')),true);
+ store.dispose();
+});
+
+test('cold-loaded road recovery needs a fresh exact acknowledgement before hosted exit',async()=>{
+ const run={...freshOvergrownExpedition(17,'road-cold'),mode:'paused',tick:240,distance:18};
+ const initial={...emptyExpeditionProfile(),checkpoint:run};
+ const {store,writes}=await fixture(initial);
+ const restored=store.getSnapshot().profile.checkpoint;
+ const first=store.checkpoint(restored);
+ const boundary=P.confirmRoadExit(store,first,()=>restored);
+ await turn();assert.equal(writes.length,1);
+ writes[0].resolve();assert.equal(await boundary,true);
+ store.dispose();
+});
