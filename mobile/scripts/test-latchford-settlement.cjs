@@ -96,3 +96,30 @@ test('settlement storage refuses position/quest writes during transit and preser
  let writes=0,value='{invalid';const store=P.createExpeditionStore({getItem:async()=>value,setItem:async()=>{writes++;}});await store.init();await store.saveLatchfordPosition([-120,0,0]);store.interactLatchford('arrival',[-120,-5.2,0]);assert.equal(writes,0);assert.equal(store.getSnapshot().ready,false);store.dispose();
  const p=profile(),run=G.freshOvergrownExpedition(2,'outbound');G.begin(run);p.world=P.beginJourney(p.world,'WAY-02',run.id);p.checkpoint=run;value=JSON.stringify(p);const active=P.createExpeditionStore({getItem:async()=>value,setItem:async()=>{writes++;}});await active.init();await active.saveLatchfordPosition([-120,0,0]);active.interactLatchford('arrival',[-120,-5.2,0]);assert.equal(writes,0);assert.equal(active.getSnapshot().profile.world.journey.runId,'outbound');active.dispose();
 });
+
+test('Latchford broad phase preserves measured surfaces, corner contacts and swept locomotion',()=>{
+ const boxes=[...layout.buildings.filter(b=>b.id!==layout.accord.id).map(b=>[b.center_m[0],b.center_m[1],b.width_m,b.depth_m]),...layout.furnishings.map(f=>f.box),...layout.wallSegments.map(w=>w.box)];
+ const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+ const [minX,minN,maxX,maxN]=layout.bounds;
+ const reference=(x,n,h=0,r=.37)=>{
+  if(![x,n,h,r].every(Number.isFinite)||r<0||h!==0||x<minX+r||x>maxX-r||n<minN+r||n>maxN-r)return null;
+  return boxes.some(([cx,cn,w,d])=>(x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)||Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<r-1e-8)?null:0;
+ };
+ const check=(x,n,r,h=0)=>assert.equal(layout.groundAt(x,n,h,r),reference(x,n,h,r),String([x,n,h,r]));
+ for(let x=minX;x<=maxX;x+=10)for(let n=minN;n<=maxN;n+=10)check(x,n,.37);
+ for(const [cx,cn,w,d] of boxes)for(const r of [0,1e-9,1e-8,.05,.37,.52,2])for(const u of [-1,0,1])for(const v of [-1,0,1])for(const e of [-1e-7,0,1e-7]){
+  check(cx+u*(w/2+r+e),cn+v*(d/2+r+e),r);
+  check(cx+u*(w/2+r/Math.SQRT2+e),cn+v*(d/2+r/Math.SQRT2+e),r);
+ }
+ for(const h of [-1,1,NaN,Infinity])check(-120,-5,.37,h);
+ for(const r of [-1,NaN,Infinity])check(-120,-5,r);
+ const referenceLayout={...layout,groundAt:reference};
+ for(const p of [L.LATCHFORD_SPAWN,...L.LATCHFORD_STATIONS.map(s=>s.at),[-132,0,0],[-15,0,0]]){
+  const actual=layout.spawnAt(p),expected={...actual};
+  for(let i=0;i<1440;i++){
+   const input={x:Math.sin(i/35),n:Math.cos(i/51),sprint:i%300<150};
+   L.stepLatchford(actual,input,1/60,layout);L.stepLatchford(expected,input,1/60,referenceLayout);
+   assert.deepEqual(actual,expected);
+  }
+ }
+});

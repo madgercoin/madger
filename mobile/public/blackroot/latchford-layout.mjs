@@ -34,7 +34,14 @@ export const latchfordObjective=stage=>LATCHFORD_OBJECTIVES[stage]??LATCHFORD_OB
 export const latchfordPosition=s=>[s.x,s.n,s.h];
 function overlapsCircle(x,n,r,box){
  const [cx,cn,w,d]=box;
- return (x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)||Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<r-1e-8;
+ // Keep point-in-box blocking even for radius zero. Reject distant axes
+ // before the rounded-corner calculation, with the same strict tolerance.
+ if(x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)return true;
+ const limit=r-1e-8,dx=x-clamp(x,cx-w/2,cx+w/2);
+ if(Math.abs(dx)>=limit)return false;
+ const dn=n-clamp(n,cn-d/2,cn+d/2);
+ if(Math.abs(dn)>=limit)return false;
+ return Math.hypot(dx,dn)<limit;
 }
 function roomEdges(room){
  const {x,y,w,d}=room;
