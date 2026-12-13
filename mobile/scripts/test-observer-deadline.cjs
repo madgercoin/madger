@@ -80,3 +80,31 @@ test('linked-route telemetry keeps the failed install receipt after a late handl
  assert.equal(trace.operations[0].outcome,'timed_out');assert.equal(trace.operations[0].timeoutMs,10);assert.deepEqual(trace.diagnosticErrors,[]);
  assert.equal(page.listenerCount('close'),0);
 });
+
+const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
+// Deterministic clock runs exact production module, not a replacement deadline implementation.
+function fixture(){
+ let now=1000,next=0;const timers=new Map(),calls=[],errors=[];
+ const context={module:{exports:{}},require:id=>id==='node:perf_hooks'?{performance:{now:()=>now}}:require(id),
+  setTimeout:(callback,delay)=>{const id=++next;timers.set(id,{callback,delay});return id;},clearTimeout:id=>timers.delete(id)};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'observer-deadline.cjs'),'utf8'),context);
+ const {observeOwnedHandle,observeWithDeadline}=context.module.exports;
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ const fire=async delay=>{const entries=[...timers.values()];assert.equal(entries.length,1);assert.equal(entries[0].delay,delay);now+=delay;entries[0].callback();await flush();};
+ const start=async handle=>{let resolve;const late=new Promise(yes=>{resolve=yes;});const p=observeOwnedHandle(op=>observeWithDeadline(op,10),()=>{calls.push('install');return late;},(stage,error)=>errors.push([stage,error.message]));const rejection=assert.rejects(p,/did not return within 10 ms/);await flush();await fire(10);await rejection;resolve(handle);await flush();};
+ return {timers,calls,errors,start,fire,flush};
+}
+test('hung late observer disposal cannot prevent independent bounded handle release',async()=>{
+ const h=fixture();let resolve;
+ await h.start({evaluate(){h.calls.push('evaluate');return new Promise(yes=>{resolve=yes;});},dispose(){h.calls.push('release');}});
+ assert.deepEqual(h.calls,['install','evaluate']);await h.fire(2000);
+ assert.deepEqual(h.calls,['install','evaluate','release']);assert.equal(h.timers.size,0);
+ assert.deepEqual(h.errors,[['observer dispose','Journey observation did not return within 2000 ms']]);
+ resolve();await h.flush();assert.equal(h.calls.length,3);assert.equal(h.errors.length,1);
+});
+test('hung late handle release is recorded and its deadline timer is cleared',async()=>{
+ const h=fixture();let reject;
+ await h.start({evaluate(){h.calls.push('evaluate');},dispose(){h.calls.push('release');return new Promise((_,no)=>{reject=no;});}});
+ assert.deepEqual(h.calls,['install','evaluate','release']);await h.fire(2000);assert.equal(h.timers.size,0);
+ assert.deepEqual(h.errors,[['handle release','Journey observation did not return within 2000 ms']]);reject(Error('late transport'));await h.flush();assert.equal(h.errors.length,1);
+});

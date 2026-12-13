@@ -34,8 +34,10 @@ async function observeOwnedHandle(observe,operation,reportCleanupError){
  catch(error){
   const report=(stage,cause)=>{try{reportCleanupError?.(stage,cause);}catch{}};
   if(pending)void pending.then(async handle=>{
-   try{await handle.evaluate(o=>o.dispose());}catch(cause){report('observer dispose',cause);}
-   try{await handle.dispose();}catch(cause){report('handle release',cause);}
+   // Each cleanup stage has its own unchanged two-second maximum. A hung
+   // remote dispose must not prevent an attempt to release its handle.
+   try{await observeWithDeadline(()=>handle.evaluate(o=>o.dispose()));}catch(cause){report('observer dispose',cause);}
+   try{await observeWithDeadline(()=>handle.dispose());}catch(cause){report('handle release',cause);}
   },()=>{});
   throw error;
  }

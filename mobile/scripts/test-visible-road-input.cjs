@@ -235,7 +235,7 @@ function deadlineTimingHarness(){
  let now=1000,next=0;const timers=new Map();
  const context={module:{exports:{}},require:id=>id==='node:perf_hooks'?{performance:{now:()=>now}}:require(id),
   setTimeout:(callback,delay)=>{const id=++next;timers.set(id,{callback,delay});return id;},clearTimeout:id=>timers.delete(id)};
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,'visible-road-input.cjs'),'utf8'),context);
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'observer-deadline.cjs'),'utf8'),context);
  return {observe:context.module.exports.observeWithDeadline,timers,setNow:value=>{now=value;},fire:()=>{const pending=[...timers.values()];for(const timer of pending)timer.callback();}};
 }
 
