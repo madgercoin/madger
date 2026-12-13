@@ -15,12 +15,11 @@ export async function confirmSettlementExit(store:Store,place:SettlementPlace,po
  await store.flush();
  if(!allowed())return false;
  if(!expected)return true;
- if(place==='burrow')await store.saveHubPosition(expected);
- else if(place==='latchford')await store.saveLatchfordPosition(expected);
- else if(place==='reedbank')await store.saveReedbankPosition(expected);
- else await store.saveMillmerePosition(expected);
+ const written=await (place==='burrow'?store.saveHubPosition(expected):
+  place==='latchford'?store.saveLatchfordPosition(expected):
+  place==='reedbank'?store.saveReedbankPosition(expected):store.saveMillmerePosition(expected));
  await store.flush();
- if(!allowed())return false;
+ if(!written||!allowed())return false;
  const world=store.getSnapshot().profile.world;
  const stored=place==='burrow'?world?.hub?.position:world?.settlements?.[place]?.position;
  return Boolean(stored&&expected.length===3&&expected.every((n,i)=>Number.isFinite(n)&&n===stored[i]));

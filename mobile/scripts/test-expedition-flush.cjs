@@ -161,7 +161,9 @@ for (const [place, method, position, completed, days] of [
     writes[0].resolve();
     await turn();
     assert.equal(writes.length,1,'stationary samples must not queue more storage writes');
-    await Promise.all([first,...duplicates,store.flush()]);
+    const receipts=await Promise.all([first,...duplicates]);
+    assert(receipts.every(value=>value===true),'each duplicate must acknowledge the exact durable pose');
+    await store.flush();
     const readLocal = p => place === 'burrow' ? p.world.hub : p.world.settlements[place];
     assert.equal(JSON.stringify(readLocal(durable[0]).position),JSON.stringify(position));
     const reloaded = P.createExpeditionStore({getItem:async()=>JSON.stringify(durable[0]),setItem:async()=>{throw Error('unexpected write');}});
@@ -649,3 +651,35 @@ test('cold-loaded road recovery needs a fresh exact acknowledgement before hoste
  writes[0].resolve();assert.equal(await boundary,true);
  store.dispose();
 });
+
+for(const [place,method,position] of [
+ ['burrow','saveHubPosition',[0,-8.95,0]],
+ ['latchford','saveLatchfordPosition',[-120,-11.05,0]],
+ ['reedbank','saveReedbankPosition',[-120,-7.95,2.4]],
+ ['millmere','saveMillmerePosition',[-8,-5.95,1.2]],
+]){
+ test(place+' failed pose receipt cannot be replaced by a later unrelated successful save',async()=>{
+  const initial=place==='millmere'?earnedMillmereProfile():emptyExpeditionProfile();
+  if(place!=='millmere'){
+   const index=['burrow','latchford','reedbank'].indexOf(place);
+   initial.world={...P.freshWorld(),at:place,completed:['WAY-01','WAY-02'].slice(0,index),visited:['burrow','latchford','reedbank'].slice(0,index+1),gameDays:[0,3,5][index]};
+  }
+  const {store,writes,durable}=await fixture(initial);
+  const departure=confirmSettlementExit(store,place,position);
+  await turn();assert.equal(writes.length,1);
+  const duplicate=store[method](position);
+  const other=store.preferences({music:false});
+  writes[0].reject(Error('pose write failed'));await turn();
+  assert.equal(await duplicate,false);assert.equal(writes.length,2);
+  writes[1].resolve();await other;
+  assert.equal(await departure,false);
+  assert.equal(store.getSnapshot().error,null);
+  assert.equal(await confirmSettlementExit(store,place,position),true);
+  assert.equal(writes.length,2,'retry reuses the matching durable receipt');
+  const cold=createExpeditionStore({getItem:async()=>JSON.stringify(durable.at(-1)),setItem:async(_key,value)=>{durable.push(JSON.parse(value));}});
+  await cold.init();const count=durable.length;
+  assert.equal(await confirmSettlementExit(cold,place,position),true);
+  assert.equal(durable.length,count+1,'cold pose obtains a fresh receipt');
+  cold.dispose();store.dispose();
+ });
+}
