@@ -132,7 +132,8 @@ function exerciseRiverFrameFailure(source,stage,assert){
   getAttribute(name){return this.attributes.get(name)??null;}
   addEventListener(name,fn){this.listeners.set(name,fn);}
   removeEventListener(name){this.listeners.delete(name);}
-  setPointerCapture(){if(captureFault)throw Error('pointer no longer active');}
+  setPointerCapture(id){if(captureFault==='silent')return;if(captureFault)throw Error('pointer no longer active');this.captured=id;}
+  hasPointerCapture(id){return this.captured===id;}
   getBoundingClientRect(){return {left:0,top:0,width:200,height:100};}
  }
  const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=false;
@@ -160,12 +161,39 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint')throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
- if(stage==='pointer-recovery'||stage==='save-input-gate'){
+ if(['pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed'].includes(stage)){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),left=elements.find(e=>e.textContent==='RUDDER LEFT'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   assert(toggle&&left&&power&&helm);toggle.listeners.get('click')({isTrusted:true});
   const pointer=(id,x=200,y=0)=>({isTrusted:true,pointerId:id,clientX:x,clientY:y,preventDefault(){}});
   const key=code=>({isTrusted:true,code,preventDefault(){}});
-  if(stage==='pointer-recovery'){
+  if(stage==='chorded-button'||stage==='chorded-helm'){
+   const node=stage==='chorded-button'?power:helm;
+   const event=(button,buttons,id=7,type='mouse')=>({...pointer(id,100,0),pointerType:type,button,buttons});
+   for(const type of ['mouse','pen']){
+    node.listeners.get('pointerdown')(event(2,2,7,type));assert.equal(helm.dataset.throttle,'0');
+    node.listeners.get('pointerdown')(event(0,1,7,type));assert.equal(helm.dataset.throttle,'1');
+    node.listeners.get('pointermove')(event(-1,3,7,type));assert.equal(helm.dataset.throttle,'1');
+    node.listeners.get('pointermove')(event(0,2,7,type));assert.equal(helm.dataset.throttle,'0');
+    node.listeners.get('pointermove')(event(0,3,7,type));assert.equal(helm.dataset.throttle,'0');
+    node.listeners.get('pointerup')(event(2,0,7,type));
+   }
+   node.listeners.get('pointerdown')(event(0,1,8,'touch'));assert.equal(helm.dataset.throttle,'1');
+   node.listeners.get('pointercancel')(event(0,0,8,'touch'));assert.equal(helm.dataset.throttle,'0');
+  }else if(stage==='keyboard-recovery'){
+   win.listeners.get('keydown')(key('ArrowUp'));assert.equal(helm.dataset.throttle,'1');
+   toggle.listeners.get('click')({isTrusted:true});toggle.listeners.get('click')({isTrusted:true});
+   assert.equal(helm.dataset.throttle,'0');
+   win.listeners.get('keydown')({...key('ArrowUp'),repeat:true});assert.equal(helm.dataset.throttle,'0');
+   win.listeners.get('keyup')(key('ArrowUp'));win.listeners.get('keydown')(key('ArrowUp'));assert.equal(helm.dataset.throttle,'1');
+   win.listeners.get('keyup')(key('ArrowUp'));assert.equal(helm.dataset.throttle,'0');
+  }else if(stage==='capture-unconfirmed'){
+   captureFault='silent';
+   power.listeners.get('pointerdown')(pointer(10));assert.equal(helm.dataset.throttle,'0');
+   helm.listeners.get('pointerdown')(pointer(11,100,0));assert.equal(helm.dataset.throttle,'0');
+   captureFault=false;
+   helm.listeners.get('pointerdown')(pointer(12,100,0));assert.equal(helm.dataset.throttle,'1');
+   helm.listeners.get('pointerup')(pointer(12));assert.equal(helm.dataset.throttle,'0');
+  }else if(stage==='pointer-recovery'){
    captureFault=true;
    assert.doesNotThrow(()=>left.listeners.get('pointerdown')(pointer(1)));
    assert.equal(helm.dataset.steer,'0');
@@ -224,7 +252,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });

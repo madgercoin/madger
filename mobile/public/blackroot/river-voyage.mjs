@@ -54,7 +54,12 @@ export function mountRiverVoyage(host,options,signal){
  const canDrive=()=>!dead&&active&&session.mode==='running'&&!options.isSaveBlocked?.();
  // Do not retain a command unless the pointer is actually captured. A stale
  // or cancelled pointer can throw here, particularly during WebView focus loss.
- const capture=(node,id)=>{try{node.setPointerCapture(id);return true;}catch{return false;}};
+ const capture=(node,id)=>{try{node.setPointerCapture(id);return node.hasPointerCapture(id);}catch{return false;}};
+ // Chorded mouse/pen buttons do not emit pointerup until the final button
+ // releases. Never let a secondary button start or sustain power or rudder.
+ const contact=e=>e.pointerType==='mouse'||e.pointerType==='pen';
+ const primaryDown=e=>!contact(e)||e.button===0;
+ const primaryHeld=e=>!contact(e)||(e.buttons&1)!==0;
  const controls=()=>{
   const commands=new Set([...held.values(),...[...pressed].map(k=>keys[k])]);
   for(const [name,button] of buttons)setAttr(button,'aria-pressed',String(commands.has(name)));
@@ -81,8 +86,9 @@ export function mountRiverVoyage(host,options,signal){
   const panel=el('div','position:absolute;left:8px;right:8px;bottom:12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;');
   for(const [name,label] of [['left','RUDDER LEFT'],['throttle','THROTTLE'],['brake','BRAKE'],['right','RUDDER RIGHT']]){
    const b=el('button',controlCSS,label);b.type='button';b.setAttribute('aria-pressed','false');buttons.set(name,b);panel.append(b);
-   listen(b,'pointerdown',e=>{if(!e.isTrusted||!canDrive())return;e.preventDefault();if(!capture(b,e.pointerId))return;held.set(e.pointerId,name);controls();});
-   const release=e=>{held.delete(e.pointerId);controls();};for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(b,event,release);
+   listen(b,'pointerdown',e=>{if(!e.isTrusted||!primaryDown(e)||!canDrive())return;e.preventDefault();if(!capture(b,e.pointerId))return;held.set(e.pointerId,name);controls();});
+   const release=e=>{if(held.get(e.pointerId)!==name)return;held.delete(e.pointerId);controls();};
+   listen(b,'pointermove',e=>{if(!primaryHeld(e))release(e);});for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(b,event,release);
   }
   // The full-width pad gives touch players fractional rudder and power
   // without removing the existing independent buttons and keyboard controls.
@@ -93,8 +99,8 @@ export function mountRiverVoyage(host,options,signal){
   knob=el('div','position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;border:2px solid #fff1cd;background:#d8ac5d;box-shadow:0 2px 7px #0008;pointer-events:none;');
   helm.append(knob);panel.append(helm);controls();
   const moveStick=e=>{stick=riverStickInput(e.clientX,e.clientY,helm.getBoundingClientRect());showStick();controls();};
-  listen(helm,'pointerdown',e=>{if(!e.isTrusted||stickId!==null||!canDrive())return;e.preventDefault();if(!capture(helm,e.pointerId))return;stickId=e.pointerId;moveStick(e);});
-  listen(helm,'pointermove',e=>{if(e.isTrusted&&e.pointerId===stickId&&canDrive())moveStick(e);});
+  listen(helm,'pointerdown',e=>{if(!e.isTrusted||!primaryDown(e)||stickId!==null||!canDrive())return;e.preventDefault();if(!capture(helm,e.pointerId))return;stickId=e.pointerId;moveStick(e);});
+  listen(helm,'pointermove',e=>{if(!e.isTrusted||e.pointerId!==stickId)return;if(!primaryHeld(e)){releaseStick(e);return;}if(canDrive())moveStick(e);});
   const releaseStick=e=>{if(e.pointerId===stickId){resetStick();controls();}};
   for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(helm,event,releaseStick);
   const toggle=el('button',controlCSS+'grid-column:span 4;background:linear-gradient(#d7ac60,#a87c36);color:#172a31;','Begin voyage');toggle.type='button';panel.append(toggle);root.append(panel);
@@ -118,7 +124,7 @@ export function mountRiverVoyage(host,options,signal){
    for(const b of buttons.values())setDisabled(b,s.mode!=='running'||!active||saveBlocked);
   };
   listen(toggle,'click',e=>{if(!e.isTrusted||!active||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());});
-  listen(window,'keydown',e=>{if(!e.isTrusted||!keys[e.code]||!canDrive())return;e.preventDefault();pressed.add(e.code);controls();});
+  listen(window,'keydown',e=>{if(!e.isTrusted||!keys[e.code]||!canDrive())return;e.preventDefault();if(e.repeat&&!pressed.has(e.code))return;pressed.add(e.code);controls();});
   listen(window,'keyup',e=>{if(keys[e.code]){pressed.delete(e.code);controls();}});
   const setActive=value=>{active=value;session.setActive(value);last=0;pressure=[];clear();if(!value)checkpoint();updateHud(session.snapshot());};
   listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));
