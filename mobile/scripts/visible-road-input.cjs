@@ -138,7 +138,7 @@ async function installJourneyObserver(page){
  // All retained state below belongs to this observer. The application, storage,
  // renderer functions and inputs are never replaced or called from evaluate().
  return page.evaluateHandle(()=>{
-  let hudLabel='',hudVersion=0,hudAt=performance.now(),drawAt=0,drawFrames=0,lastGraphics=null,raf=null,stopped=false;
+  let hudLabel='',hudVersion=0,hudAt=performance.now(),drawAt=null,drawFrames=0,lastGraphics=null,raf=null,stopped=false;
   const inputs=[];let sequence=0;
   const hudSelector='[aria-label^="Expedition distance"]';
   let hudNode=null,hudDirty=true;
@@ -157,7 +157,13 @@ async function installJourneyObserver(page){
    const label=hudNode?.getAttribute('aria-label')||'';
    if(label!==hudLabel){hudLabel=label;hudAt=performance.now();hudVersion++;}
    const graphics=window.madgerForestDiagnostics;
-   if(graphics&&graphics!==lastGraphics){lastGraphics=graphics;drawAt=performance.now();drawFrames++;}
+   if((graphics??null)!==lastGraphics){
+    lastGraphics=graphics??null;
+    // A late observer must never refresh an old GPU submission. Count only
+    // producer-timed receipts; missing/invalid timestamps are not draw proof.
+    drawAt=Number.isFinite(graphics?.submittedAt)&&graphics.submittedAt>=0&&graphics.submittedAt<=performance.now()?graphics.submittedAt:null;
+    if(drawAt!==null)drawFrames++;
+   }
   };
   const tick=()=>{if(stopped)return;update();raf=requestAnimationFrame(tick);};
   const mutations=new MutationObserver(update);
@@ -193,13 +199,14 @@ async function installJourneyObserver(page){
     /(?:^|\n)(?:GO! )?FOLLOW THE GOLD\s*$/m.test(text)?'countdown':has('Pause expedition')?'running':has('Start expedition')?'ready':'other';
    const left=document.querySelector('[role="button"][aria-label="LEFT"]');
    const hint=left?.parentElement?.previousElementSibling?.lastElementChild?.textContent?.trim()||'';
-   const saved=identity();
+   const saved=identity(),runId=saved.checkpointId||saved.result?.id||null;
+   const graphics=drawAt!==null&&runId&&lastGraphics?.runId===runId?lastGraphics:null;
    return {at:performance.now(),hudAt,hudVersion,hudLabel,drawAt,drawFrames,mode,hint,
     scoreLabel:document.querySelector('[aria-label^="Current expedition score"]')?.getAttribute('aria-label')||'',
-    runId:saved.checkpointId||saved.result?.id||null,identity:saved,buttons,
+    runId,identity:saved,buttons,
     focused:document.hasFocus(),hidden:document.hidden,renderer:window.madgerActiveRenderer,
-    graphics:lastGraphics?{route:lastGraphics.route,biome:lastGraphics.biome,drawCalls:lastGraphics.drawCalls,triangles:lastGraphics.triangles,
-     scanCpuMs:lastGraphics.scanCpuMs,webglSubmitMs:lastGraphics.webglSubmitMs,resolutionScale:lastGraphics.resolutionScale}:null,
+    graphics:graphics?{route:graphics.route,biome:graphics.biome,drawCalls:graphics.drawCalls,triangles:graphics.triangles,
+     scanCpuMs:graphics.scanCpuMs,webglSubmitMs:graphics.webglSubmitMs,resolutionScale:graphics.resolutionScale}:null,
     inputs:inputs.filter(({event})=>event.eventPhase===0).map(({sequence,event,at})=>({sequence,type:event.type,key:event.key,code:event.code,trusted:event.isTrusted,prevented:event.defaultPrevented,repeat:event.repeat,at})),inputSequence:sequence,
     error:/The 3D view (did not start|needs a restart)|Progress is in memory only|Saved expedition could not be loaded|Save needs attention\./.test(text)};
   };

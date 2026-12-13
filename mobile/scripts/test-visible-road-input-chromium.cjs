@@ -102,7 +102,7 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
    check(o.read().hudLabel==='Expedition distance 99 meters','Body replacement missed');
    body.firstElementChild.setAttribute('aria-label','Expedition distance 100 meters');await Promise.resolve();
    check(o.read().hudLabel==='Expedition distance 100 meters','Delivered mutation missed');
-   window.madgerForestDiagnostics={drawCalls:1};await frames(2);const draw=o.read();await frames(2);
+   window.madgerForestDiagnostics={submittedAt:performance.now(),runId:'cache-fixture',drawCalls:1};await frames(2);const draw=o.read();await frames(2);
    const unchanged=o.read();check(unchanged.drawAt===draw.drawAt&&unchanged.drawFrames===draw.drawFrames,'Unchanged graphics refreshed draw age');
    o.dispose();body.firstElementChild.setAttribute('aria-label','Expedition distance 101 meters');
    check(o.read().hudLabel==='Expedition distance 101 meters','Disposed direct read changed');
@@ -112,6 +112,34 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   assert(cacheProof.idleScans<=2&&cacheProof.absentIdleScans<=2,JSON.stringify(cacheProof));
   await cacheObserver.dispose();await cachePage.close();
   console.log('PASS HUD selector caching and mutation invalidation',cacheProof);
+
+  // Producer-timed diagnostics: a late observer cannot rejuvenate an old
+  // submission or borrow geometry from another run. Synthetic isolated DOM
+  // fixture only; this does not write a game profile or claim a gameplay pass.
+  const drawPage=await browser.newPage();
+  await drawPage.route('http://madger-draw-fixture.test/**',r=>r.fulfill({contentType:'text/html',body:'<html><body><button aria-label="Pause expedition">Pause</button></body></html>'}));
+  await drawPage.goto('http://madger-draw-fixture.test/');
+  const submitted=await drawPage.evaluate(()=>{
+   localStorage.setItem('madger-expedition-3d-v1',JSON.stringify({checkpoint:{id:'fixture-run'}}));
+   window.madgerForestDiagnostics={submittedAt:performance.now(),runId:'fixture-run',drawCalls:2,triangles:3};
+   return window.madgerForestDiagnostics.submittedAt;
+  });
+  await drawPage.waitForFunction(at=>performance.now()-at>2000,submitted,{timeout:5000});
+  const drawObserver=await installJourneyObserver(drawPage);
+  let receipt=await drawObserver.evaluate(o=>o.read());
+  assert.equal(receipt.drawAt,submitted);assert(receipt.at-receipt.drawAt>2000,'Late install refreshed stale geometry');
+  await drawPage.evaluate(()=>{window.madgerForestDiagnostics={submittedAt:performance.now(),runId:'different-run',drawCalls:2,triangles:3};});
+  assert.equal((await drawObserver.evaluate(o=>o.read())).graphics,null);
+  for(const invalid of ['missing','future','negative']){
+   await drawPage.evaluate(kind=>{window.madgerForestDiagnostics={runId:'fixture-run',drawCalls:2,triangles:3,...(kind==='missing'?{}:{submittedAt:kind==='future'?performance.now()+10000:-1})};},invalid);
+   receipt=await drawObserver.evaluate(o=>o.read());assert.equal(receipt.drawAt,null);assert.equal(receipt.graphics,null);
+  }
+  const fresh=await drawPage.evaluate(()=>{window.madgerForestDiagnostics={submittedAt:performance.now(),runId:'fixture-run',drawCalls:2,triangles:3};return window.madgerForestDiagnostics.submittedAt;});
+  receipt=await drawObserver.evaluate(o=>o.read());assert.equal(receipt.drawAt,fresh);assert.equal(receipt.graphics.drawCalls,2);
+  await drawPage.evaluate(()=>{delete window.madgerForestDiagnostics;});
+  receipt=await drawObserver.evaluate(o=>o.read());assert.equal(receipt.drawAt,null);assert.equal(receipt.graphics,null);
+  await drawObserver.evaluate(o=>o.dispose());await drawObserver.dispose();await drawPage.close();
+  console.log('PASS producer-timed draw freshness, run isolation and invalid/removed receipt rejection');
 
   // Trusted mouse and two-contact input on the production pointer binder.
   // This is a DOM fixture, not application or renderer acceptance.
