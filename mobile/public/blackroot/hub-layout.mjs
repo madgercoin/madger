@@ -799,6 +799,19 @@ function project(x,n,a,b){
  const dx=b[0]-a[0],dn=b[1]-a[1],t=clamp(((x-a[0])*dx+(n-a[1])*dn)/(dx*dx+dn*dn||1),0,1);
  return {d:Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t),h:a[2]+(b[2]-a[2])*t,t};
 }
+// Reject distant segments before the expensive projection/hypot. The tiny
+// conservative padding only admits extra candidates; it never widens a path.
+function segmentMayReach(x,n,a,b,reach){
+ return !(reach<0||x<Math.min(a[0],b[0])-reach-EPS||x>Math.max(a[0],b[0])+reach+EPS||
+  n<Math.min(a[1],b[1])-reach-EPS||n>Math.max(a[1],b[1])+reach+EPS);
+}
+function waterWithin(x,n,reach){
+ for(let i=1;i<CANON.water.length;i++){
+  const a=CANON.water[i-1],b=CANON.water[i];
+  if(segmentMayReach(x,n,a,b,reach)&&project(x,n,a,b).d<reach)return true;
+ }
+ return false;
+}
 export function waterAt(x,n){
  let nearest={d:Infinity,h:-3};
  for(let i=1;i<CANON.water.length;i++){const p=project(x,n,CANON.water[i-1],CANON.water[i]);if(p.d<nearest.d)nearest=p;}
@@ -814,15 +827,17 @@ export function bridgeAt(x,n,margin=0){
  * external threshold. Elevation comes from the closest reachable road surface. */
 export function groundAt(x,n,previousHeight=0,margin=.37){
  if(![x,n,previousHeight].every(Number.isFinite)||x>292.7||x*x/90000+n*n/48400>1)return null;
- if(waterAt(x,n).d<3+margin&&!bridgeAt(x,n,margin))return null;
+ if(!bridgeAt(x,n,margin)&&waterWithin(x,n,3+margin))return null;
  if(Math.hypot(x,n)<4+margin)return null;
  if(STALLS.some(([sx,sn,w,d])=>Math.abs(x-sx)<w/2+margin&&Math.abs(n-sn)<d/2+margin))return null;
  let best=null,cost=Infinity;
  const offer=(h,d)=>{const c=Math.abs(h-previousHeight)*4+d*.04;if(c<cost){best=h;cost=c;}};
  for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin)offer(c.h,0);
  for(const e of CANON.routes){
-  const p=project(x,n,CANON.nodes[e.a],CANON.nodes[e.b]);
-  if(p.d<=e.width/2-margin)offer(p.h,p.d);
+  const a=CANON.nodes[e.a],b=CANON.nodes[e.b],reach=e.width/2-margin;
+  if(!segmentMayReach(x,n,a,b,reach))continue;
+  const p=project(x,n,a,b);
+  if(p.d<=reach)offer(p.h,p.d);
  }
  // An overlapping upper path is not a teleport elevator.
  return best!==null&&Math.abs(best-previousHeight)<1.1?best:null;

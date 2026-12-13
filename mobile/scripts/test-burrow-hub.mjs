@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {CANON,SPAWN,STATIONS,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer} from '../public/blackroot/hub-layout.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -393,3 +393,33 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   assert.deepEqual(f.frameStates,[false,false,false,true]);
  });
 }
+
+test('Burrow broad phase preserves exhaustive measured surface decisions',()=>{
+ const reference=(x,n,h,margin=.37)=>{
+  if(![x,n,h].every(Number.isFinite)||x>292.7||x*x/90000+n*n/48400>1)return null;
+  if(waterAt(x,n).d<3+margin&&!bridgeAt(x,n,margin))return null;
+  if(Math.hypot(x,n)<4+margin)return null;
+  if(STALLS.some(([sx,sn,w,d])=>Math.abs(x-sx)<w/2+margin&&Math.abs(n-sn)<d/2+margin))return null;
+  let best=null,cost=Infinity;
+  const offer=(height,d)=>{const c=Math.abs(height-h)*4+d*.04;if(c<cost){best=height;cost=c;}};
+  for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin)offer(c.h,0);
+  for(const e of CANON.routes){
+   const a=CANON.nodes[e.a],b=CANON.nodes[e.b],dx=b[0]-a[0],dn=b[1]-a[1];
+   const t=Math.max(0,Math.min(1,((x-a[0])*dx+(n-a[1])*dn)/(dx*dx+dn*dn||1)));
+   const d=Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t);
+   if(d<=e.width/2-margin)offer(a[2]+(b[2]-a[2])*t,d);
+  }
+  return best!==null&&Math.abs(best-h)<1.1?best:null;
+ };
+ const check=(x,n,h,m)=>assert.equal(groundAt(x,n,h,m),reference(x,n,h,m),JSON.stringify([x,n,h,m]));
+ for(let x=-300;x<=300;x+=7)for(let n=-220;n<=220;n+=7)for(const h of [0,6,12,18])check(x,n,h,.37);
+ // Probe the true collision edge, route endpoints and elevation transitions.
+ for(const e of CANON.routes){
+  const a=CANON.nodes[e.a],b=CANON.nodes[e.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn)||1;
+  for(const t of [0,.1,.5,.9,1])for(const m of [0,.37,.8])for(const delta of [-1e-7,0,1e-7])for(const side of [-1,1]){
+   const offset=(e.width/2-m+delta)*side;
+   check(a[0]+dx*t-dn/len*offset,a[1]+dn*t+dx/len*offset,a[2]+(b[2]-a[2])*t,m);
+  }
+ }
+ for(const [x,n,h] of CANON.crossings.map(c=>c.at))for(let dx=-7;dx<=7;dx+=.5)for(let dn=-7;dn<=7;dn+=.5)check(x+dx,n+dn,h,.37);
+});
