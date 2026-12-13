@@ -15,7 +15,7 @@ export function createRiverBoundary(store: Store, runId: string) {
     const terminal = expected.mode === 'docked' || expected.mode === 'lost';
     if (settle && !terminal) return false;
     const matchesSettlement = (current: ReturnType<Store['getSnapshot']>) =>
-      current.ready && terminal && same(terminalAttempt, expected) &&
+      current.ready && !current.saving && terminal && same(terminalAttempt, expected) &&
       !current.profile.riverJourney && current.profile.completedIds.includes(runId) &&
       (expected.mode === 'docked'
         ? current.profile.world?.at === 'millmere' && current.profile.riverArrival?.runId === runId &&
@@ -37,20 +37,22 @@ export function createRiverBoundary(store: Store, runId: string) {
       }
       return !current.error && matchesSettlement(current);
     }
-    if (!current.ready || current.error) return false;
+    if (!current.ready || current.saving || current.error) return false;
     if (current.profile.riverJourney?.runId === runId) {
-      if (!same(current.profile.riverJourney.state, expected)) {
-        await store.saveRiverCheckpoint(runId, expected);
-        await store.flush();
-        current = store.getSnapshot();
-      }
-      if (current.error || current.profile.riverJourney?.runId !== runId ||
+      // Even a matching in-memory checkpoint is not a durable ACK. The store
+      // coalesces identical exact payloads; a cold load has no cached receipt.
+      const written = await store.saveRiverCheckpoint(runId, expected);
+      await store.flush();
+      current = store.getSnapshot();
+      if (!written || !current.ready || current.saving || current.error ||
+          current.profile.riverJourney?.runId !== runId ||
           !same(current.profile.riverJourney.state, expected)) return false;
       if (!settle) return true;
       terminalAttempt = expected;
-      await store.finishRiver(runId);
+      const finished = await store.finishRiver(runId);
       await store.flush();
       current = store.getSnapshot();
+      if (!finished) return false;
     }
     return !current.error && matchesSettlement(current);
   };

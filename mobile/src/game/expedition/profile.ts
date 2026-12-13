@@ -227,12 +227,14 @@ export function createExpeditionStore(storage:StorageAdapter) {
     // One serialized profile write removes intent and records the outcome.
     finishRiver:(runId:string)=>{
       const p=snapshot.profile;
-      if(!snapshot.ready||!p.riverJourney)return Promise.resolve();
-      const result=settleRiverJourney(p,p.riverJourney,runId);if(!result)return Promise.resolve();
+      // The terminal checkpoint must be durable before it can grant arrival.
+      if(!snapshot.ready||snapshot.error||snapshot.saving||!p.riverJourney)return Promise.resolve(false);
+      const result=settleRiverJourney(p,p.riverJourney,runId);if(!result)return Promise.resolve(false);
       const {riverJourney:completed,...profile}=result.profile;
       void completed;
+      let written=false;
       snapshot={...snapshot,profile:{...profile,...(result.report?{riverArrival:{runId,report:result.report}}:{})}};
-      return persist();
+      return persist(()=>{written=true;}).then(()=>written);
     },
     cancelGateDeparture:()=>{gateDeparture=false;},
     depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run))return false;

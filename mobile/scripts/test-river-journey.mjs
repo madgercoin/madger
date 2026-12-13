@@ -293,3 +293,73 @@ test('distinct river checkpoints preserve ordered acknowledgements and exact lat
  assert.deepEqual(await Promise.all([a,b]),[true,true]);assert.equal(writes,3);
  assert.deepEqual(JSON.parse(text).riverJourney.state,newer);
 });
+
+function earnedTerminalForAckTest(seed=29){
+ const s=R.freshRiver(seed),course=R.riverObstacles(seed);
+ for(let i=0;i<22000&&s.mode==='running';i++){
+  const c=R.riverChannel(s.distance),target=s.distance>670?R.WAY03_RIVER.berthX:c.centre;
+  const steer=Math.max(-1,Math.min(1,(target-s.x)*.7-s.vx*.35-c.crossCurrent*.22));
+  const throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+  const stable=s.distance>=R.WAY03_RIVER.berthStart&&Math.abs(s.x-R.WAY03_RIVER.berthX)<.35&&Math.abs(s.vx)<.2;
+  R.stepRiver(s,{steer:stable?0:steer,throttle},course);
+ }
+ assert.equal(s.mode,'docked');return s;
+}
+test('terminal arrival cannot be granted while the exact docking checkpoint is awaiting storage',async()=>{
+ let text=JSON.stringify(fresh()),hold=false,release,writes=0;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{
+  writes++;if(hold)await new Promise(r=>{release=r;});text=v;
+ }});
+ await store.init();assert(store.departRiver('held-berth',29));await store.flush();
+ const terminal=earnedTerminalForAckTest();hold=true;
+ const checkpoint=store.saveRiverCheckpoint('held-berth',terminal);
+ await Promise.resolve();
+ const early=store.finishRiver('held-berth'),before=store.getSnapshot().profile;
+ hold=false;release();const [checkpointAck,earlyAck]=await Promise.all([checkpoint,early]);
+ assert.equal(before.world.at,'reedbank');assert.equal(before.riverJourney.state.mode,'docked');
+ assert.equal(checkpointAck,true);assert.equal(earlyAck,false);assert.equal(writes,2);
+ assert.equal(await store.finishRiver('held-berth'),true);
+ assert.equal(await store.finishRiver('held-berth'),false);
+ const after=JSON.parse(text);assert.equal(after.world.at,'millmere');assert.equal(after.world.gameDays,7);
+ assert.equal(after.completedIds.filter(id=>id==='held-berth').length,1);assert.equal(writes,3);
+});
+test('a failed docking checkpoint cannot grant arrival until its own save is recovered',async()=>{
+ let text=JSON.stringify(fresh()),fail=false,writes=0;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{
+  writes++;if(fail)throw Error('disk');text=v;
+ }});
+ await store.init();assert(store.departRiver('failed-berth',29));await store.flush();
+ const terminal=earnedTerminalForAckTest();fail=true;
+ assert.equal(await store.saveRiverCheckpoint('failed-berth',terminal),false);assert(store.getSnapshot().error);
+ fail=false;assert.equal(await store.finishRiver('failed-berth'),false);
+ assert.equal(writes,2);assert.equal(store.getSnapshot().profile.world.at,'reedbank');
+ assert.equal(JSON.parse(text).riverJourney.state.tick,0);
+ assert.equal(await store.saveRiverCheckpoint('failed-berth',terminal),true);
+ assert.equal(await store.finishRiver('failed-berth'),true);
+ assert.equal(JSON.parse(text).world.gameDays,7);assert.equal(writes,4);
+});
+test('cold-loaded matching river boundary obtains an exact ACK and rejects a failed rewrite',async()=>{
+ let text=JSON.stringify(fresh()),fail=false,writes=0;
+ const adapter={getItem:async()=>text,setItem:async(k,v)=>{writes++;if(fail)throw Error('disk');text=v;}};
+ let store=P.createExpeditionStore(adapter);await store.init();assert(store.departRiver('cold-ack',29));await store.flush();
+ const state={...store.getSnapshot().profile.riverJourney.state,tick:328};
+ assert.equal(await store.saveRiverCheckpoint('cold-ack',state),true);store.dispose();
+ store=P.createExpeditionStore(adapter);await store.init();
+ const boundary=B.createRiverBoundary(store,'cold-ack');fail=true;
+ assert.equal(await boundary(state,false),false);assert(store.getSnapshot().error);assert.equal(writes,3);
+ fail=false;assert.equal(await store.saveRiverCheckpoint('cold-ack',state),true);
+ assert.equal(await boundary(state,false),true);assert.equal(writes,4,'reuse the exact acknowledged payload');
+ assert.deepEqual(JSON.parse(text).riverJourney.state,state);
+});
+test('river boundary requires the checkpoint ACK even when the in-memory terminal state matches',async()=>{
+ let text=JSON.stringify(fresh()),writes=0;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{writes++;text=v;}});
+ await store.init();assert(store.departRiver('rejected-ack',29));await store.flush();
+ const terminal=earnedTerminalForAckTest();assert.equal(await store.saveRiverCheckpoint('rejected-ack',terminal),true);
+ const boundary=B.createRiverBoundary({...store,saveRiverCheckpoint:async()=>false},'rejected-ack');
+ assert.equal(await boundary(terminal,true),false);
+ assert.equal(writes,2);assert.equal(store.getSnapshot().profile.world.at,'reedbank');
+ assert.equal(store.getSnapshot().profile.riverJourney.state.mode,'docked');
+ assert.equal(await B.createRiverBoundary(store,'rejected-ack')(terminal,true),true);
+ assert.equal(JSON.parse(text).world.gameDays,7);assert.equal(writes,3);
+});
