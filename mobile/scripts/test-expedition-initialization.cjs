@@ -135,10 +135,12 @@ test('paused causeway draws refresh without advancing, resaving or inventing fra
 
 /** A queued input may retain ready3d=true after a renderer was retired.
  * Execute the real callbacks, not a duplicate guard or simulated click. */
-for(const [label,scene,frameId,live,saveError=null] of [
+for(const [label,scene,frameId,live,saveError=null,foregroundActive=true,focusActive=true] of [
  ['retired canvas',null,null,false],['interrupted frame',{},null,false],
  ['live frame ID zero',{},0,true],['replacement scene',{},17,true],
  ['live store failed before React rerender',{},17,false,'disk full'],
+ ['backgrounded with live canvas',{},17,false,null,false,true],
+ ['unfocused with live canvas',{},17,false,null,true,false],
 ]){
  test('gameplay input follows live canvas ownership: '+label,()=>{
   const names=['command','startRun','continueRun','upgrade','fork','claimChamber','summon'];
@@ -147,7 +149,7 @@ for(const [label,scene,frameId,live,saveError=null] of [
   const code=ts.transpileModule(declarations.map(node=>node.getText(parsed)).join('\n')+
    '\nexports.actions={'+names.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const calls=[],ref=current=>({current}),sentinel=Error('course construction');
-  const env={exports:{},useCallback:fn=>fn,runRef:ref({mode:'paused'}),foreground:ref(true),focused:ref(true),
+  const env={exports:{},useCallback:fn=>fn,runRef:ref({mode:'paused'}),foreground:ref(foregroundActive),focused:ref(focusActive),
    sceneRef:ref(scene),raf:ref(frameId),resume:()=>calls.push('resume'),stopAndSave:()=>calls.push('pause'),
    lastFrame:ref(0),clockRef:ref({accumulator:0}),audioRef:ref(null),environmentZone:()=>0,publish:()=>{},
    steer:()=>calls.push('steer'),jump:()=>{},burrow:()=>{},burst:()=>{},onEvents:()=>{},riverActive:false,
@@ -287,4 +289,55 @@ test('renderer without atlas-aware timing retains its existing draw cadence',()=
  delete h.env.sceneRef.current.setAtlasIdle;
  h.tick(1000);h.tick(1020);h.tick(1040);
  assert.equal(h.draws,3);assert(h.env.visualTime.current>0);
+});
+
+/** Independently ordered native, document and AppState events must not
+ * revive a suspended road or accept queued commands before foreground. */
+const syncDeclaration=screen.body.statements.find(node=>declares(node,'syncForeground'));
+const lifecycleEffect=screen.body.statements.find(node=>ts.isExpressionStatement(node)&&node.getText(parsed).includes("AppState.addEventListener('change'"));
+assert(syncDeclaration&&lifecycleEffect,'Expected the live road lifecycle effect');
+const lifecycleCode=ts.transpileModule(syncDeclaration.getText(parsed)+'\n'+lifecycleEffect.getText(parsed),{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+function roadLifecycle(install,{host=true,initialNative=true,initialApp='active',initialHidden=false}={}){
+ const ref=current=>({current}),listeners=new Map(),appListeners=new Set();
+ let stops=0,cleanup;
+ const makeTarget=prefix=>({addEventListener:(key,fn)=>{assert(!listeners.has(prefix+key));listeners.set(prefix+key,fn);},removeEventListener:(key,fn)=>{assert.equal(listeners.get(prefix+key),fn);listeners.delete(prefix+key);}});
+ const window={...makeTarget('w:'),__madgerNativeActive:initialNative},document={...makeTarget('d:'),hidden:initialHidden};
+ const AppState={currentState:initialApp,addEventListener(_key,fn){appListeners.add(fn);return {remove:()=>appListeners.delete(fn)};}};
+ const env={window,document,AppState,Platform:{OS:'web'},nativeGameHost:()=>host?{}:undefined,
+  foreground:ref(initialApp==='active'&&initialNative&&!initialHidden),appActive:ref(initialApp==='active'),nativeActive:ref(initialNative),pageHidden:ref(false),
+  lastFrame:ref(123),needsDraw:ref(false),runRef:ref({mode:'running'}),
+  stopAndSave:()=>{stops++;},useCallback:fn=>fn,useEffect:fn=>{cleanup=fn();},
+  BackHandler:{addEventListener:()=>({remove(){}})}};
+ install(env);
+ const emit=(key,event={})=>{const fn=listeners.get(key);assert(fn,key);fn(event);};
+ return {env,get stops(){return stops;},get active(){return env.foreground.current;},
+  native(active){window.__madgerNativeActive=active;emit('w:madger-native-lifecycle',{detail:{active}});},
+  visibility(hidden){document.hidden=hidden;emit('d:visibilitychange');},
+  app(state){AppState.currentState=state;for(const fn of appListeners)fn(state);},
+  hide(){emit('w:pagehide');},show(){emit('w:pageshow');},
+  dispose(){cleanup();assert.equal(listeners.size,0);assert.equal(appListeners.size,0);}};
+}
+const mountRoad=options=>roadLifecycle(env=>vm.runInNewContext(lifecycleCode,env),options);
+test('native and document suspension cannot be overridden by another positive lifecycle hint',()=>{
+ const h=mountRoad();h.native(false);assert.equal(h.active,false);assert.equal(h.stops,1);
+ h.visibility(false);h.app('active');assert.equal(h.active,false);assert.equal(h.stops,1);
+ h.visibility(true);h.native(true);assert.equal(h.active,false);assert.equal(h.stops,1);
+ h.visibility(false);assert.equal(h.active,true);assert.equal(h.stops,1);assert.equal(h.env.lastFrame.current,null);assert.equal(h.env.needsDraw.current,true);
+ h.app('background');h.native(true);assert.equal(h.active,false);assert.equal(h.stops,2);
+ h.app('active');assert.equal(h.active,true);h.dispose();
+});
+test('pagehide veto holds through native and AppState activity until pageshow',()=>{
+ const h=mountRoad();h.hide();assert.equal(h.active,false);assert.equal(h.stops,1);
+ h.app('active');h.native(true);h.visibility(false);assert.equal(h.active,false);
+ h.native(false);h.show();assert.equal(h.active,false);h.native(true);assert.equal(h.active,true);assert.equal(h.stops,1);h.dispose();
+});
+test('initially suspended native road cannot activate from a document event',()=>{
+ const h=mountRoad({initialNative:false});h.visibility(false);h.app('active');assert.equal(h.active,false);assert.equal(h.stops,0);
+ h.native(true);assert.equal(h.active,true);h.dispose();
+});
+test('ordinary browser page lifecycle still vetoes visible AppState and cleans all handlers',()=>{
+ const h=mountRoad({host:false});h.hide();h.app('active');assert.equal(h.active,false);h.show();assert.equal(h.active,true);
+ h.visibility(true);h.app('active');assert.equal(h.active,false);h.visibility(false);assert.equal(h.active,true);assert.equal(h.stops,2);h.dispose();
 });

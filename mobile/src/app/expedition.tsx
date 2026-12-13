@@ -74,7 +74,8 @@ export default function ExpeditionScreen(){
  if(clockRef.current===null)clockRef.current=createClock();
  const sceneRef=useRef<(ExpeditionScene&{setAtlasIdle?:(idle:boolean)=>void})|null>(null),audioRef=useRef<ExpeditionAudio|null>(null);
  const contextGeneration=useRef(0);
- const booted=useRef(false),mounted=useRef(true),foreground=useRef(AppState.currentState==='active'),focused=useRef(true);
+ const booted=useRef(false),mounted=useRef(true),foreground=useRef(AppState.currentState==='active'&&(Platform.OS!=='web'||(typeof document==='undefined'||!document.hidden)&&(typeof window==='undefined'||window.__madgerNativeActive!==false))),focused=useRef(true);
+ const appActive=useRef(AppState.currentState==='active'),nativeActive=useRef(typeof window==='undefined'||window.__madgerNativeActive!==false),pageHidden=useRef(false);
  const preferences=useRef({sound:true,calm:false,music:true});
  const visualTime=useRef(0),lastFrame=useRef<number|null>(null),raf=useRef<number|null>(null),lastSnapshot=useRef(0),lastSave=useRef(0),lastFinish=useRef(-10000),finishedBanked=useRef('');
  const needsDraw=useRef(true),lastDrawn=useRef<{id:string;mode:Expedition['mode']|null;calm:boolean;at:number}>({id:'',mode:null,calm:false,at:0});
@@ -120,13 +121,27 @@ export default function ExpeditionScreen(){
   if(saved.ready&&!booted.current){booted.current=true;const checkpoint=saved.profile.checkpoint;if(checkpoint){runRef.current=JSON.parse(JSON.stringify(checkpoint)) as Expedition;courseRef.current=buildExpeditionCourse(checkpoint);sceneRef.current?.setCourse(courseRef.current);publish();}}
  },[saved.ready,saved.profile.settings,saved.profile.checkpoint,publish]);
  useFocusEffect(useCallback(()=>{focused.current=true;lastFrame.current=null;needsDraw.current=true;return()=>{focused.current=false;stopAndSave();};},[stopAndSave]));
- useEffect(()=>{
-  const state=AppState.addEventListener('change',next=>{foreground.current=next==='active';lastFrame.current=null;needsDraw.current=true;if(!foreground.current)stopAndSave();});
-  const back=BackHandler.addEventListener('hardwareBackPress',()=>{if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return true;}return false;});
-  const onHide=()=>{if(typeof document!=='undefined'&&document.hidden){foreground.current=false;stopAndSave();}else{foreground.current=true;lastFrame.current=null;needsDraw.current=true;}};
-  if(Platform.OS==='web'&&typeof document!=='undefined')document.addEventListener('visibilitychange',onHide);
-  return()=>{state.remove();back.remove();if(Platform.OS==='web'&&typeof document!=='undefined')document.removeEventListener('visibilitychange',onHide);};
+ // AppState, the host and document visibility are independent vetoes.
+ // A late positive hint cannot clear another source's suspension.
+ const syncForeground=useCallback(()=>{
+  const active=appActive.current&&nativeActive.current&&!pageHidden.current&&(Platform.OS!=='web'||typeof document==='undefined'||!document.hidden);
+  if(active===foreground.current)return;
+  foreground.current=active;lastFrame.current=null;needsDraw.current=true;
+  if(!active)stopAndSave();
  },[stopAndSave]);
+ useEffect(()=>{
+  const state=AppState.addEventListener('change',next=>{appActive.current=next==='active';syncForeground();});
+  const back=BackHandler.addEventListener('hardwareBackPress',()=>{if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return true;}return false;});
+  const onHide=()=>syncForeground();
+  const onPageHide=()=>{pageHidden.current=true;syncForeground();};
+  const onPageShow=()=>{pageHidden.current=false;syncForeground();};
+  const lifecycle=(event:Event)=>{nativeActive.current=(event as CustomEvent<{active:boolean}>).detail.active===true;syncForeground();};
+  const web=Platform.OS==='web'&&typeof window!=='undefined'&&typeof document!=='undefined',host=Boolean(nativeGameHost());
+  if(web){document.addEventListener('visibilitychange',onHide);window.addEventListener('pagehide',onPageHide);window.addEventListener('pageshow',onPageShow);}
+  if(host){nativeActive.current=window.__madgerNativeActive!==false;window.addEventListener('madger-native-lifecycle',lifecycle);}
+  appActive.current=AppState.currentState==='active';syncForeground();
+  return()=>{state.remove();back.remove();if(web){document.removeEventListener('visibilitychange',onHide);window.removeEventListener('pagehide',onPageHide);window.removeEventListener('pageshow',onPageShow);}if(host)window.removeEventListener('madger-native-lifecycle',lifecycle);};
+ },[stopAndSave,syncForeground]);
  useEffect(()=>{
   if(Platform.OS!=='web'||typeof window==='undefined')return;
   const onKey=(event:KeyboardEvent)=>{if(riverActive||millmereOpen)return;const target=event.target as HTMLElement|null;if(target&&(['INPUT','TEXTAREA'].includes(target.tagName)||(event.key===' '&&target.closest('button,[role=button]'))))return;if(['ready','upgrade','fork','chamber','won','lost'].includes(runRef.current.mode))return;const map:Record<string,Command>={ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right',ArrowUp:'jump',w:'jump',' ':'jump',ArrowDown:'burrow',s:'burrow',b:'burst',p:'pause',Escape:'pause'};const a=map[event.key];if(!a||event.repeat)return;event.preventDefault();command(a);};
@@ -304,7 +319,7 @@ export default function ExpeditionScreen(){
  },[closeWorldMap]);
  const startRun=(routeId?:RouteId)=>{
   const saved=store.getSnapshot();
-  if(riverActive||saved.profile.riverJourney||!saved.ready||saved.error||saved.saving||!ready3d||!sceneRef.current||raf.current===null)return;
+  if(riverActive||saved.profile.riverJourney||!saved.ready||saved.error||saved.saving||!ready3d||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;
   if(routeId&&(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate')return;
   const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
   if(routeId==='WAY-03'){
@@ -320,7 +335,7 @@ export default function ExpeditionScreen(){
   runRef.current=next;courseRef.current=buildExpeditionCourse(next);sceneRef.current?.setCourse(courseRef.current);clockRef.current=createClock();lastFrame.current=null;lastSave.current=0;finishedBanked.current='';setBanner(null);setJournal(false);setCrew(false);setShop(false);closeWorldMap();audioRef.current?.reset();audioRef.current?.active(true,environmentZone(runRef.current));publish();if(!routeId)checkpoint();
  };
  const start=()=>startRun();
- const continueRun=()=>{const saved=store.getSnapshot();if(!ready3d||!saved.ready||saved.error||!sceneRef.current||raf.current===null)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
+ const continueRun=()=>{const saved=store.getSnapshot();if(!ready3d||!saved.ready||saved.error||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
  // A restored voyage owns the viewport before any hub or road UI. Retain
  // its screen until terminal storage has been confirmed, even when the
  // store has already cleared the in-memory intent.
@@ -352,16 +367,14 @@ export default function ExpeditionScreen(){
  },[stopAndSave,router,store]);
  useEffect(()=>{
   if(!nativeGameHost())return;
-  const lifecycle=(event:Event)=>{const active=(event as CustomEvent<{active:boolean}>).detail.active;foreground.current=active;lastFrame.current=null;needsDraw.current=true;if(!active)stopAndSave();};
   const back=()=>{if(riverActive||millmereOpen||hubOpen||latchfordOpen||reedbankOpen)return;if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return;}if(worldMap){closeWorldMap();return;}if(journal){setJournal(false);return;}if(crew){setCrew(false);return;}if(shop){setShop(false);return;}exit();};
-  window.addEventListener('madger-native-lifecycle',lifecycle);window.addEventListener('madger-native-back',back);
-  if(window.__madgerNativeActive===false){foreground.current=false;stopAndSave();}
-  return()=>{window.removeEventListener('madger-native-lifecycle',lifecycle);window.removeEventListener('madger-native-back',back);};
+  window.addEventListener('madger-native-back',back);
+  return()=>{window.removeEventListener('madger-native-back',back);};
  },[stopAndSave,journal,crew,shop,worldMap,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,exit,closeWorldMap,riverActive]);
- const upgrade=(choice:Upgrade)=>{const save=store.getSnapshot();if(!save.ready||save.error||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();};
- const fork=(choice:Route)=>{const save=store.getSnapshot();if(!save.ready||save.error||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();}};
- const claimChamber=(choice:'fragment'|'supplies')=>{const save=store.getSnapshot();if(!save.ready||save.error||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;onEvents(events);checkpoint();publish();}};
- const summon=(id:'snow'|'gorilla'|'bot')=>{const save=store.getSnapshot();if(!save.ready||save.error||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){onEvents(events);checkpoint();publish();}};
+ const upgrade=(choice:Upgrade)=>{const save=store.getSnapshot();if(!save.ready||save.error||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();};
+ const fork=(choice:Route)=>{const save=store.getSnapshot();if(!save.ready||save.error||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));onEvents(events);checkpoint();publish();}};
+ const claimChamber=(choice:'fragment'|'supplies')=>{const save=store.getSnapshot();if(!save.ready||save.error||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){lastFrame.current=null;clockRef.current.accumulator=0;onEvents(events);checkpoint();publish();}};
+ const summon=(id:'snow'|'gorilla'|'bot')=>{const save=store.getSnapshot();if(!save.ready||save.error||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){onEvents(events);checkpoint();publish();}};
  const buy=(id:MetaUpgrade)=>void store.buy(id);
  const settings=(change:Partial<ExpeditionProfile['settings']>)=>{if(!store.getSnapshot().error)void store.preferences(change);};
  const phase=ui.mode,active=['running','countdown'].includes(phase),finished=ui.finished,readyToPlay=saved.ready&&!saved.error&&!saved.saving&&ready3d;
