@@ -363,3 +363,46 @@ test('river boundary requires the checkpoint ACK even when the in-memory termina
  assert.equal(await B.createRiverBoundary(store,'rejected-ack')(terminal,true),true);
  assert.equal(JSON.parse(text).world.gameDays,7);assert.equal(writes,3);
 });
+
+
+// Fault injection at the boundary observation, not a save import or a voyage
+// completion shortcut. The full suite earns the actual terminal physics state.
+for(const fault of ['days','route','visited','report','checkpoint','retry-days','preferences','exact'])test('river settlement verifies transaction-owned progress: '+fault,async()=>{
+ const runId='receipt-'+fault,original=fresh(),terminal=earnedTerminalForAckTest();
+ const initial=J.beginRiverJourney(original,runId,terminal.seed);
+ const journey=J.checkpointRiverJourney(original,initial,runId,terminal);
+ assert(journey);
+ let profile={...original,riverJourney:journey},error=null,finished=false,retries=0,inject=true;
+ const result=J.settleRiverJourney(profile,journey,runId);assert(result);
+ const {riverJourney,...rest}=result.profile;
+ const settled={...rest,riverArrival:{runId,report:result.report}};
+ const store={
+  getSnapshot:()=>{
+   const view=round(profile);
+   if(finished&&inject){
+    if(fault==='days'||fault==='retry-days')view.world.gameDays--;
+    if(fault==='route')view.world.completed=view.world.completed.filter(id=>id!=='WAY-03');
+    if(fault==='visited')view.world.visited=view.world.visited.filter(id=>id!=='millmere');
+    if(fault==='report')view.riverArrival.report.passengers=['OTHER'];
+    if(fault==='checkpoint')view.checkpoint={id:'unrelated-road'};
+    if(fault==='preferences')view.settings.sound=!view.settings.sound;
+   }
+   return {ready:true,saving:false,error,profile:view};
+  },
+  flush:async()=>{},
+  saveRiverCheckpoint:async()=>true,
+  finishRiver:async()=>{profile=settled;finished=true;if(fault==='retry-days'){error='disk';return false;}return true;},
+  retry:async()=>{retries++;error=null;},
+ };
+ const boundary=B.createRiverBoundary(store,runId);
+ if(fault==='retry-days'){
+  assert.equal(await boundary(terminal,true),false);
+  assert.equal(await boundary(terminal,true,true),false,'a changed settlement cannot be retried');
+  assert.equal(retries,0);inject=false;
+  assert.equal(await boundary(terminal,true,true),true);
+  assert.equal(retries,1);
+ }else{
+  assert.equal(await boundary(terminal,true),fault==='preferences'||fault==='exact');
+  inject=false;assert.equal(await boundary(terminal,true),true);
+ }
+});

@@ -1,5 +1,6 @@
 import { restoreRiver, type RiverState } from './river';
-import type { createExpeditionStore } from './profile';
+import { settleRiverJourney } from './river-journey';
+import type { createExpeditionStore, ExpeditionProfile } from './profile';
 
 type Store = Pick<ReturnType<typeof createExpeditionStore>, 'getSnapshot' | 'saveRiverCheckpoint' | 'finishRiver' | 'flush' | 'retry'>;
 
@@ -7,7 +8,13 @@ type Store = Pick<ReturnType<typeof createExpeditionStore>, 'getSnapshot' | 'sav
  * write may remove the in-memory intent before becoming durable; only an
  * exact terminal state previously verified by this boundary can be retried. */
 export function createRiverBoundary(store: Store, runId: string) {
-  let terminalAttempt: RiverState | null = null;
+  // Capture the transaction-owned fields before the store begins settlement.
+  // Preferences may change independently; they are not an arrival receipt.
+  const progress = (p: ExpeditionProfile) => JSON.stringify({
+    world: p.world, completedIds: p.completedIds, checkpoint: p.checkpoint,
+    riverArrival: p.riverArrival,
+  });
+  let terminalAttempt: { state: RiverState; progress: string } | null = null;
   const same = (a: unknown,b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   return async (state: RiverState, settle: boolean, retryTerminalWrite = false): Promise<boolean> => {
     const expected = restoreRiver(state);
@@ -15,14 +22,9 @@ export function createRiverBoundary(store: Store, runId: string) {
     const terminal = expected.mode === 'docked' || expected.mode === 'lost';
     if (settle && !terminal) return false;
     const matchesSettlement = (current: ReturnType<Store['getSnapshot']>) =>
-      current.ready && !current.saving && terminal && same(terminalAttempt, expected) &&
-      !current.profile.riverJourney && current.profile.completedIds.includes(runId) &&
-      (expected.mode === 'docked'
-        ? current.profile.world?.at === 'millmere' && current.profile.riverArrival?.runId === runId &&
-          current.profile.riverArrival.report.berth.x === expected.x &&
-          current.profile.riverArrival.report.berth.distance === expected.distance &&
-          current.profile.riverArrival.report.berth.dwellTicks === expected.berthTicks
-        : current.profile.world?.at === 'reedbank');
+      current.ready && !current.saving && terminal && terminalAttempt !== null &&
+      same(terminalAttempt.state, expected) && !current.profile.riverJourney &&
+      progress(current.profile) === terminalAttempt.progress;
     await store.flush();
     let current = store.getSnapshot();
     // An explicit Retry after a terminal write failure must rewrite the
@@ -48,7 +50,12 @@ export function createRiverBoundary(store: Store, runId: string) {
           current.profile.riverJourney?.runId !== runId ||
           !same(current.profile.riverJourney.state, expected)) return false;
       if (!settle) return true;
-      terminalAttempt = expected;
+      const result = settleRiverJourney(current.profile, current.profile.riverJourney, runId);
+      if (!result) return false;
+      terminalAttempt = { state: expected, progress: progress({
+        ...result.profile,
+        ...(result.report ? { riverArrival: { runId, report: result.report } } : {}),
+      }) };
       const finished = await store.finishRiver(runId);
       await store.flush();
       current = store.getSnapshot();
