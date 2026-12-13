@@ -6,6 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
+import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,bindSettlementPointer } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
@@ -14,8 +15,8 @@ const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssTe
 function button(label,style=''){
  const e=el('button','font:800 13px system-ui;color:'+CREAM+';background:linear-gradient(#345b4a,#142f26);border:1px solid #a39c73;border-bottom:3px solid #071b15;border-radius:12px;min-height:46px;padding:9px 13px;touch-action:none;-webkit-user-select:none;user-select:none;cursor:pointer;pointer-events:auto;'+style,label);e.type='button';return e;
 }
-async function maps(loader,name,resources,aniso){
- const [map,normalMap,roughnessMap]=await Promise.all(['diff','nor_gl','rough'].map(key=>loader.loadAsync(ASSET+name+'/'+name+'_'+key+'_1k.jpg').then(t=>{
+export async function loadBurrowMaterialMaps(loader,name,resources,aniso){
+ const [map,normalMap,roughnessMap]=await loadAll(['diff','nor_gl','rough'].map(key=>loader.loadAsync(ASSET+name+'/'+name+'_'+key+'_1k.jpg').then(t=>{
   t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=aniso;resources.add(t);if(key==='diff')t.colorSpace=T.SRGBColorSpace;return t;
  })));
  return {map,normalMap,roughnessMap,normalScale:new T.Vector2(.83,.83)};
@@ -203,7 +204,7 @@ export async function mountBurrowHub(host,options,signal){
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18342b;touch-action:none;font-family:system-ui;color:'+CREAM);
  renderer.domElement.style.cssText='position:absolute;width:100%;height:100%;inset:0;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Burrow settlement');root.append(renderer.domElement);host.append(root);
- const textures=new Set(),keys=new Set(),listeners=[];let hero=null,dead=false,raf=0,resize=null;
+ const textures=createTextureLifetime(),keys=new Set(),listeners=[];let hero=null,dead=false,raf=0,resize=null;
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
  const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);let nativeHubAt=-Infinity;
@@ -217,15 +218,15 @@ export async function mountBurrowHub(host,options,signal){
   if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});
   hero?.dispose();hero=null;const geos=new Set(),mats=new Set();
   scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geos.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>mats.add(m));});
-  for(const m of mats){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geos)g.dispose();for(const t of textures)t.dispose();
+  for(const m of mats){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geos)g.dispose();textures.dispose();
   renderer.dispose();renderer.forceContextLoss();root.remove();
  };
  listen(signal,'abort',dispose,{once:true});
  try{
  const hemi=new T.HemisphereLight('#d9edf5','#5c6245',2.2),sun=new T.DirectionalLight('#ffe2ac',3.35);sun.position.set(-120,150,65);scene.add(hemi,sun);
  const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy());
- const [ground,stone,wood]=await Promise.all(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>maps(loader,n,textures,aniso)));
- if(dead){for(const t of textures)t.dispose();throw Error('Hub loading cancelled');}
+ const [ground,stone,wood]=await loadAll(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>loadBurrowMaterialMaps(loader,n,textures,aniso)));
+ if(dead){textures.dispose();throw Error('Hub loading cancelled');}
  const std=p=>new T.MeshStandardMaterial(p),m={
   ground:std({...ground,vertexColors:true,roughness:1,color:'#d4c9ad'}),paving:std({...stone,color:'#dfcba8',roughness:.96,normalScale:new T.Vector2(.62,.62)}),
   stone:std({...stone,color:'#c8ba98',roughness:.91}),cliff:std({...stone,color:'#b4b09a',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),

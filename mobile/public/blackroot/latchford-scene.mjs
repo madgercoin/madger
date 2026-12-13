@@ -5,25 +5,12 @@
 import * as T from './vendor/build/three.module.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
+import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
 import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,bindSettlementPointer } from './hub-layout.mjs';
 import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford } from './latchford-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-// Settle every texture request before disposing a partial scene. A late load
-// must not create an orphan GPU resource after another request has failed.
-export async function loadAll(promises){const results=await Promise.allSettled(promises),failed=results.find(r=>r.status==='rejected');if(failed)throw failed.reason;return results.map(r=>r.value);}
-/** Abort may finish the scene before an uncancellable image request settles.
- * Closed ownership immediately disposes late textures, even if another loader
- * rejects and the already-dead scene's catch cannot repeat its teardown. */
-export function createTextureLifetime(){
- const retained=new Set(),disposed=new WeakSet();let closed=false;
- const release=texture=>{if(disposed.has(texture))return;disposed.add(texture);texture.dispose();};
- return {
-  add(texture){if(disposed.has(texture))return;if(closed)release(texture);else retained.add(texture);},
-  dispose(){if(closed)return;closed=true;for(const texture of retained)release(texture);retained.clear();},
-  get size(){return retained.size;},
- };
-}
+export { createTextureLifetime,loadAll };
 const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssText=style;if(text)e.textContent=text;return e;};
 function button(label,style=''){
  const e=el('button','font:800 13px system-ui;color:'+CREAM+';background:linear-gradient(#416274,#203641);border:1px solid #a1b4b2;border-bottom:3px solid #0b1c23;border-radius:12px;min-height:45px;padding:9px 10px;touch-action:none;-webkit-user-select:none;user-select:none;cursor:pointer;pointer-events:auto;'+style,label);e.type='button';return e;
