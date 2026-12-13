@@ -29,7 +29,7 @@ export function mountRiverVoyage(host,options,signal){
  if(signal?.aborted)throw Error('River mount aborted');
  const {physics,session}=options;
  let dead=false,raf=0,resize=null,renderer=null,river=null,root=null,active=!document.hidden&&window.__madgerNativeActive!==false;
- let last=0,saveAt=0,mode=null,rendered=0,density=1.4,pressure=[],frameAt=0;
+ let last=0,saveAt=0,mode=null,rendered=0,density=1.4,pressure=[],frameAt=0,pageHidden=false;
  const listeners=[],held=new Map(),pressed=new Set(),buttons=new Map();
  const sessionId='way03-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_RIVER_FRAME',(...args)=>console.info(...args));
@@ -126,18 +126,23 @@ export function mountRiverVoyage(host,options,signal){
   listen(toggle,'click',e=>{if(!e.isTrusted||!active||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());});
   listen(window,'keydown',e=>{if(!e.isTrusted||!keys[e.code]||!canDrive())return;e.preventDefault();if(e.repeat&&!pressed.has(e.code))return;pressed.add(e.code);controls();});
   listen(window,'keyup',e=>{if(keys[e.code]){pressed.delete(e.code);controls();}});
-  const setActive=value=>{active=value;session.setActive(value);last=0;pressure=[];clear();if(!value)checkpoint();updateHud(session.snapshot());};
+  // Own at most one frame request, and none while suspended. Foreground
+  // paused voyages still draw fresh receipts; resuming the page never resumes power.
+  const schedule=()=>{if(!dead&&active&&!raf)raf=requestAnimationFrame(tick);};
+  const setActive=value=>{active=value&&!pageHidden;session.setActive(active);last=0;pressure=[];clear();if(!active){cancelAnimationFrame(raf);raf=0;checkpoint();}updateHud(session.snapshot());schedule();};
   listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));
   listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));
-  listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>{stop('background');});
+  listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));
+  listen(window,'pagehide',()=>{pageHidden=true;setActive(false);});
+  listen(window,'pageshow',()=>{pageHidden=false;setActive(!document.hidden&&window.__madgerNativeActive!==false);});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics();});
   if(signal)listen(signal,'abort',()=>{try{stop('background');}finally{dispose();}},{once:true});
   const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.setDrawingBufferSize(w,h,ratio);};
   resize=new ResizeObserver(size);resize.observe(host);size();
   session.setActive(active);
   const tick=now=>{
-   if(dead)return;raf=requestAnimationFrame(tick);
-   if(!active)return;
+   raf=0;
+   if(dead||!active)return;
    try{
     const elapsed=last?now-last:0;last=now;
     const p=hubRenderPressure(pressure,elapsed);if(p!==null){const next=hubRenderDensity(density,p);if(next!==density){density=next;size();}}
@@ -152,10 +157,11 @@ export function mountRiverVoyage(host,options,signal){
     rendered++;const renderedAt=Date.now();frameAt=performance.now();
     observeDraw(s,renderedAt,appliedInput);updateHud(s);mode=s.mode;
    }catch(error){failGraphics(error);}
+   schedule();
   };
   // Initial actual draw precedes any user input. No hidden time advance.
   river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
-  observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());raf=requestAnimationFrame(tick);
+  observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());schedule();
   return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;try{stop('background');}finally{dispose();}}};
  }catch(error){dispose();throw error;}
 }

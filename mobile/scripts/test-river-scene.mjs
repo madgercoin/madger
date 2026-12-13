@@ -136,11 +136,11 @@ function exerciseRiverFrameFailure(source,stage,assert){
   hasPointerCapture(id){return this.captured===id;}
   getBoundingClientRect(){return {left:0,top:0,width:200,height:100};}
  }
- const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=false;
+ const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=stage==='initial-inactive';
  const frames=new Map(),saves=[],errors=[],logs=[];let sequence=0,phase='setup',renderer,sceneDisposed=0,rendererDisposed=0,contextLost=0,advances=0,draws=0;
  const request=fn=>{frames.set(++sequence,fn);return sequence;},cancel=id=>frames.delete(id);
  const state={seed:29,revision:1,mode:'paused',tick:0,distance:0,x:0,vx:0,speed:0,heading:0,hull:3,berthTicks:0,cargo:0,used:[],contactCooldown:0};
- const session={get mode(){return state.mode;},pauseReason:'ready',snapshot:()=>({...state}),pause(reason){if(state.mode==='running'){state.mode='paused';this.pauseReason=reason;}},resume(){state.mode='running';return true;},setActive(){},advance(){advances++;if(state.mode==='running'){state.tick++;state.distance++;}if(stage==='advance'&&phase==='frame')throw Error('advance fault');}};
+ const session={get mode(){return state.mode;},pauseReason:'ready',snapshot:()=>({...state}),pause(reason){if(state.mode==='running'){state.mode='paused';this.pauseReason=reason;}},resume(){state.mode='running';return true;},setActive(value){if(!value)this.pause('background');},advance(){advances++;if(state.mode==='running'){state.tick++;state.distance++;}if(stage==='advance'&&phase==='frame')throw Error('advance fault');}};
  class Renderer {
   constructor(){renderer=this;this.domElement=new Element();this.info={render:{calls:1,triangles:10}};}
   setDrawingBufferSize(){}
@@ -159,8 +159,37 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const physics={WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
  const signal=new Element();signal.aborted=false;
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint')throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
- assert.equal(frames.size,1);assert.equal(draws,1);
+ assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ if(['initial-inactive','native-suspend','page-cache'].includes(stage)){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  const click=()=>toggle.listeners.get('click')({isTrusted:true});
+  const visibility=()=>doc.listeners.get('visibilitychange')();
+  const native=value=>{win.__madgerNativeActive=value;win.listeners.get('madger-native-lifecycle')({detail:{active:value}});};
+  if(stage==='initial-inactive'){
+   assert.equal(toggle.disabled,true);
+   doc.hidden=false;visibility();assert.equal(frames.size,1);
+   visibility();assert.equal(frames.size,1);
+   deliver();assert.equal(state.tick,0);assert.equal(frames.size,1);
+  }else{
+   click();win.listeners.get('keydown')({isTrusted:true,code:'ArrowUp',preventDefault(){}});
+   deliver();assert.equal(state.tick,1);assert.equal(helm.dataset.throttle,'1');
+   const frozen=state.tick;
+   if(stage==='native-suspend'){
+    native(false);assert.equal(frames.size,0);assert.equal(state.mode,'paused');
+    win.listeners.get('focus')();assert.equal(frames.size,0);
+    native(true);assert.equal(frames.size,1);native(true);assert.equal(frames.size,1);
+   }else{
+    win.listeners.get('pagehide')();assert.equal(frames.size,0);assert.equal(state.mode,'paused');
+    win.listeners.get('focus')();visibility();native(true);assert.equal(frames.size,0);
+    win.listeners.get('pageshow')();assert.equal(frames.size,1);
+   }
+   assert.equal(helm.dataset.throttle,'0');assert.equal(saves.at(-1).tick,frozen);
+   deliver();assert.equal(state.tick,frozen);assert.equal(state.mode,'paused');
+   click();deliver();assert.equal(state.tick,frozen+1);
+  }
+  surface.dispose();assert.equal(frames.size,0);assert.equal(win.listeners.size,0);return;
+ }
  if(['pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed'].includes(stage)){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),left=elements.find(e=>e.textContent==='RUDDER LEFT'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   assert(toggle&&left&&power&&helm);toggle.listeners.get('click')({isTrusted:true});
@@ -252,7 +281,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed','initial-inactive','native-suspend','page-cache'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
