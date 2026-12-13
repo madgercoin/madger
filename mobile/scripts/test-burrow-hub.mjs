@@ -315,3 +315,37 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   });
  }
 }
+
+function settlementStartupFixture(source){
+ const start=source.indexOf('export async function mount'),end=source.indexOf('const setActive=value=>',start);
+ assert(start>=0&&end>start,'Expected settlement mount and lifecycle handlers');
+ const setup=source.slice(start,end),loadBoundary=setup.lastIndexOf('await ');
+ const samples=[...setup.matchAll(/\bactive=(?:false|!document\.hidden&&window\.__madgerNativeActive!==false)(?=[,;])/g)];
+ assert(samples.length>=1&&loadBoundary>samples[0].index,'Expected deferred settlement asset loading');
+ const before=samples.filter(m=>m.index<loadBoundary).map(m=>m[0]).join(';');
+ const after=samples.filter(m=>m.index>loadBoundary).map(m=>m[0]).join(';');
+ // Execute the exact production activation expressions on each side of
+ // an asynchronous asset-load barrier, not an invented activation rule.
+ return new Function('document','window','load','return (async()=>{let '+before+';await load();'+after+';return active;})();');
+}
+for(const name of ['hub-scene','latchford-scene','reedbank-scene']){
+ for(const [label,initialHidden,initialNative,finalHidden,finalNative] of [
+  ['native suspend during load',false,true,false,false],
+  ['native resume during load',false,false,false,true],
+  ['hidden during load',false,true,true,true],
+  ['visible during load',true,true,false,true],
+  ['resume while still hidden',true,false,true,true],
+  ['visible while still native-paused',true,false,false,false],
+  ['unchanged active',false,true,false,true],
+  ['unchanged inactive',true,false,true,false],
+ ]){
+  test(name+' samples current lifecycle after deferred assets: '+label,async()=>{
+   const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+   const start=settlementStartupFixture(source),doc={hidden:initialHidden},win={__madgerNativeActive:initialNative};
+   let release;const loading=new Promise(resolve=>{release=resolve;});
+   const active=start(doc,win,()=>loading);
+   doc.hidden=finalHidden;win.__madgerNativeActive=finalNative;release();
+   assert.equal(await active,!finalHidden&&finalNative,'first frame must reflect current lifecycle');
+  });
+ }
+}
