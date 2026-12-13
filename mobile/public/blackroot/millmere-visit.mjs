@@ -2,7 +2,7 @@
  * material colors, public notice markers and the task are game staging. */
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
-import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,bindSettlementPointer} from './hub-layout.mjs';
+import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer} from './hub-layout.mjs';
 import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
@@ -42,13 +42,13 @@ export async function mountMillmere(host,options,signal){
  renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
  renderer.domElement.setAttribute('aria-label','3D Millmere Records House');root.append(renderer.domElement);host.append(root);
  const camera=new T.PerspectiveCamera(55,1,.08,80),look=new T.Vector3(s.x,F+1.25,-s.n),desired=new T.Vector3(),target=new T.Vector3(),keys=new Set(),listeners=[],materials=new Set(),textures=new Set();
- let hero=null,dead=false,raf=0,resize=null,stage=options.progress.stage,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.9,zoom=6.8,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,lastSaved=position(s),saveAt=0,lastRoom=layout.roomAt(s.x,s.n),uiAt=0,pressureHistory=[],density=1.5,frames=0,lastInteract=-100,exiting=false;
+ let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null,stage=options.progress.stage,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.9,zoom=6.8,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,lastSaved=position(s),saveAt=0,lastRoom=layout.roomAt(s.x,s.n),uiAt=0,pressureHistory=[],density=1.5,frames=0,lastInteract=-100,exiting=false;
  const sessionId='millmere-records-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',(...args)=>console.info(...args));
  const listen=(t,n,f,o)=>{t.addEventListener(n,f,o);listeners.push(()=>t.removeEventListener(n,f,o));};
  const save=(force=false)=>{if(exiting)return;const p=position(s);if(force||Math.hypot(p[0]-lastSaved[0],p[1]-lastSaved[1])>.06){lastSaved=p;options.onPosition(p);}};
  const dispose=()=>{
-  if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();listeners.splice(0).forEach(f=>f());hero?.dispose();hero=null;
+  if(dead)return;dead=true;frameLoop?.dispose();resize?.disconnect();listeners.splice(0).forEach(f=>f());hero?.dispose();hero=null;
   const geometry=new Set();scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geometry.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>materials.add(m));});geometry.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());renderer.dispose();renderer.forceContextLoss();root.remove();
   if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;
  };
@@ -85,14 +85,14 @@ export async function mountMillmere(host,options,signal){
   const movementKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'];
   listen(window,'keydown',e=>{if(blocked()||e.target?.closest?.('input,textarea,select'))return;const k=e.key.toLowerCase();if(!movementKeys.includes(k))return;e.preventDefault();if(e.repeat&&!keys.has(k))return;keys.add(k);if(k==='e'&&!e.repeat)doInteract();});
   listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);listen(run,'click',()=>{if(blocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';});listen(exit,'click',()=>void leave('close'));
-  const setActive=value=>{active=value;last=0;pressureHistory=[];clearInput();if(!active)save(true);};
-  listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>save(true));
+  const setActive=value=>{active=value&&!pageHidden;last=0;pressureHistory=[];clearInput();frameLoop?.setActive(active);if(!active)save(true);};
+  listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>{pageHidden=true;setActive(false);});listen(window,'pageshow',()=>{pageHidden=false;setActive(!document.hidden&&window.__madgerNativeActive!==false);});
   const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Millmere graphics interrupted. '+message),dispose});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
   const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};
   resize=new ResizeObserver(size);resize.observe(host);size();camera.position.set(s.x,F+pitch,-s.n+zoom);updateHud();
   const tick=frameGuard.wrap(now=>{
-   if(dead)return;raf=requestAnimationFrame(tick);const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(!active)return;if(blocked()||raw>1500){clearInput();last=0;if(blocked())return;}
+   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(blocked()||raw>1500){clearInput();last=0;if(blocked())return;}
    const pressure=hubRenderPressure(pressureHistory,raw);if(pressure!==null){const next=hubRenderDensity(pressure>100?Math.min(density,renderer.getPixelRatio()):density,pressure);if(next!==density){density=next;size();}}
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=s.distance;
    if(dt>0)stepMillmere(s,{x:ix*Math.cos(orbit)-yn*Math.sin(orbit),n:ix*Math.sin(orbit)+yn*Math.cos(orbit),sprint:sprint||keys.has('shift')},dt,layout);
@@ -106,7 +106,7 @@ export async function mountMillmere(host,options,signal){
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),{...snapshot,active:active&&!document.hidden&&window.__madgerNativeActive!==false},Math.hypot(s.vx,s.vn)>.01||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
   });
-  raf=requestAnimationFrame(tick);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>position(s)};
+  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>position(s)};
  }catch(e){dispose();throw e;}
 }
 if(typeof window!=='undefined')window.madgerMountMillmere=mountMillmere;

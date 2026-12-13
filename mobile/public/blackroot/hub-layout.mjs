@@ -956,3 +956,28 @@ export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>
  for(const name of ['pointerup','pointercancel','lostpointercapture'])listen(target,name,event=>{if(event.pointerId===owner)clear();});
  return clear;
 }
+
+/** Own one animation callback for an active settlement. Cancelled callbacks
+ * cannot advance simulation or replace a newer frame after a lifecycle race. */
+export function createSettlementFrameLoop(tick,requestFrame,cancelFrame){
+ let active=false,closed=false,pending=null;
+ const stop=()=>{
+  const ticket=pending;pending=null;
+  if(ticket)cancelFrame(ticket.id);
+ };
+ const schedule=()=>{
+  if(closed||!active||pending)return;
+  const ticket={id:null};pending=ticket;
+  ticket.id=requestFrame(now=>{
+   if(pending!==ticket)return;
+   pending=null;
+   if(closed||!active)return;
+   tick(now);
+   schedule();
+  });
+ };
+ return {
+  setActive(value){if(closed)return;active=Boolean(value);if(active)schedule();else stop();},
+  dispose(){if(closed)return;closed=true;active=false;stop();}
+ };
+}
