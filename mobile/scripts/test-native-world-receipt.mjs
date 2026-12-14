@@ -75,3 +75,45 @@ test('an unencodable diagnostic snapshot emits nothing and does not prevent a la
  assert.equal(send(120,10120,10121,frame(3),true),true);
  assert.equal(logs.length,1);assert.equal(logs[0].rendered.renderedFrames,3);
 });
+
+test('Burrow, Latchford and Reedbank use the same guarded post-draw receipt without interrupting gameplay',()=>{
+ const source=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+ for(const [name,marker] of [['hub-scene','MADGER_OFFLINE_HUB_FRAME'],['latchford-scene','MADGER_OFFLINE_SETTLEMENT_FRAME'],['reedbank-scene','MADGER_OFFLINE_SETTLEMENT_FRAME']]){
+  const s=source('public/blackroot/'+name+'.mjs');
+  const init=s.match(/const nativeReceipt=createNativeWorldReceipt\('[^']+',\(marker,body\)=>console\.info\(marker,body\)\);/)?.[0];
+  const call=s.match(/if\(window\.MadgerNative\)nativeReceipt\(now,renderedAt,Date\.now\(\),snapshot,moving\|\|Math\.hypot\(ix,yn\)>\.01\);/)?.[0];
+  assert(init&&call,name+' must use the production guard');
+  assert(init.includes(marker));
+  assert(s.indexOf('renderer.render(scene,camera);rendered++;const renderedAt=Date.now();')>=0);
+  assert(s.indexOf('renderer.render(scene,camera);rendered++;const renderedAt=Date.now();')<s.indexOf(call));
+  const mount=new Function('createNativeWorldReceipt','console','window','Date',init+'return (now,renderedAt,snapshot,moving,ix,yn)=>{'+call+'};');
+  const logs=[];let fail=false,clock=10000;
+  const run=mount(createNativeWorldReceipt,{info:(tag,body)=>{if(fail)throw Error('sink failed');logs.push({tag,...JSON.parse(body)});}}, {MadgerNative:true},{now:()=>clock});
+  run(0,9999,frame(1),false,0,0);
+  clock+=119;run(119,clock-1,frame(2),false,1,0);
+  clock++;run(120,clock-1,frame(3),false,1,0);
+  fail=true;clock+=120;run(240,clock-1,frame(4),true,0,0);
+  fail=false;clock+=120;run(360,clock-1,frame(4),true,0,0);
+  run(360,clock-1,frame(5,false),true,0,0);
+  run(360,clock-1,frame(6),true,0,0);
+  assert.deepEqual(logs.map(l=>[l.tag,l.rendered.renderedFrames,l.rendered.at,l.observedAt]),[[marker,1,9999,10000],[marker,3,10119,10120],[marker,6,10359,10360]]);
+ }
+});
+test('Burrow diagnostics belong to a single mounted session and reentry waits for a new active draw',()=>{
+ const source=name=>readFileSync(new URL('../'+name,import.meta.url),'utf8');
+ const s=source('public/blackroot/hub-scene.mjs'), browser=source('scripts/openways-hub-browser-smoke.cjs');
+ assert.match(s,/const snapshot=\{sessionId:nativeHubSession,mode:'hub',active:/);
+ assert.match(s,/window\.madgerHubDiagnostics=\{\.\.\.snapshot,/);
+ const cleanup=s.match(/if\(window\.madgerHubDiagnostics\?\.sessionId===nativeHubSession\)delete window\.madgerHubDiagnostics;/)?.[0];
+ assert(cleanup);
+ const dispose=new Function('window','nativeHubSession',cleanup),current={sessionId:'new',renderedFrames:4},w={madgerHubDiagnostics:current};
+ dispose(w,'old');assert.equal(w.madgerHubDiagnostics,current);
+ dispose(w,'new');assert.equal(w.madgerHubDiagnostics,undefined);
+ const predicate=browser.match(/await page\.waitForFunction\((previous=>\{const d=window\.madgerHubDiagnostics;[^}]+\}),previousHubSession/)?.[1];
+ assert(predicate);
+ const accepts=new Function('window','return '+predicate)(w);
+ assert(!accepts('old'));w.madgerHubDiagnostics={sessionId:'old',active:true,renderedFrames:100};assert(!accepts('old'));
+ w.madgerHubDiagnostics={sessionId:'new',active:false,renderedFrames:100};assert(!accepts('old'));
+ w.madgerHubDiagnostics={sessionId:'new',active:true,renderedFrames:1};assert(!accepts('old'));
+ w.madgerHubDiagnostics.renderedFrames=2;assert(accepts('old'));
+});

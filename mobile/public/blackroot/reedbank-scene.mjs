@@ -6,6 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 import { MadgerHero } from './madger-hero.mjs';
+import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache } from './hub-layout.mjs';
 import { createTextureLifetime,loadAll,loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
 import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide } from './reedbank-layout.mjs';
@@ -115,7 +116,8 @@ export async function mountReedbank(host,options,signal){
  const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,80),textures=createTextureLifetime(),ownedMaterials=new Set(),listeners=[],keys=new Set();let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const sessionId='reedbank-kitchen-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
- let stage=options.progress?.stage??0,active=false,orbit=0,pitch=5.2,zoom=6.2,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=reedbankPosition(state),lastRoom=layout.roomAt(state.x,state.n),uiAt=0,lastMap=null,timing=[],density=1.5,rendered=0,nativeAt=-Infinity,lastInteract=-100,lastStep=0;
+ const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',(marker,body)=>console.info(marker,body));
+ let stage=options.progress?.stage??0,active=false,orbit=0,pitch=5.2,zoom=6.2,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=reedbankPosition(state),lastRoom=layout.roomAt(state.x,state.n),uiAt=0,lastMap=null,timing=[],density=1.5,rendered=0,lastInteract=-100,lastStep=0;
  const audio={step:null,pickup:null,ambience:null};if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.23;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.33;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.12;audio.ambience.loop=true;}
  const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
  const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
@@ -185,7 +187,7 @@ export async function mountReedbank(host,options,signal){
    if(now-uiAt>150){uiAt=now;updateHud();}
    const snapshot={sessionId,mode:'settlement',place:'reedbank',space:'kitchen',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:reedbankPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,carrying:reedbankCarry(stage),station:layout.nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,footprints:1,measuredDoors:8,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
    window.madgerSettlementDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
-   if(window.MadgerNative&&now-nativeAt>=(moving||Math.hypot(ix,yn)>.01?120:500)){nativeAt=now;console.info('MADGER_OFFLINE_SETTLEMENT_FRAME',JSON.stringify({observedAt:Date.now(),rendered:{at:renderedAt,...snapshot},current:snapshot}));}
+   if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
   });
   frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>reedbankPosition(state)};

@@ -6,6 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
+import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
 import { hubObjectiveRoute } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer } from './hub-layout.mjs';
@@ -223,7 +224,7 @@ export async function mountBurrowHub(host,options,signal){
  const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=new Set(),listeners=[];let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
- const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);let nativeHubAt=-Infinity;
+ const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_HUB_FRAME',(marker,body)=>console.info(marker,body));
  let stage=options.progress?.stage??0,terraceErrand=options.progress?.terraceErrand??0,active=false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=pos(state),uiAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
  const audio={step:null,pickup:null,ambience:null};
  if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.26;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.36;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.15;audio.ambience.loop=true;}
@@ -233,7 +234,7 @@ export async function mountBurrowHub(host,options,signal){
  const dispose=()=>{
   if(dead)return;dead=true;frameLoop?.dispose();resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});
   hero?.dispose();hero=null;meshResources.add(scene);meshResources.dispose();
-  renderer.dispose();renderer.forceContextLoss();root.remove();
+  renderer.dispose();renderer.forceContextLoss();root.remove();if(window.madgerHubDiagnostics?.sessionId===nativeHubSession)delete window.madgerHubDiagnostics;
  };
  listen(signal,'abort',dispose,{once:true});
  try{
@@ -336,14 +337,10 @@ export async function mountBurrowHub(host,options,signal){
   renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   if(now-uiAt>150){uiAt=now;lastMap=refreshHubHud(hud,state,stage,lastMap,terraceErrand);}
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
-  window.madgerHubDiagnostics={position:pos(state),heading:state.heading,velocity:[state.vx,state.vn],distance:state.distance,stage,terraceErrand,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameAt:performance.now(),frameMs:raw,simulationSeconds:dt,input:[ix,yn],pixelRatio:renderer.getPixelRatio(),landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
-  // Native QA observes the same completed draw through the existing console
-  // bridge. It receives snapshots only; no commands or state setters exist.
-  if(window.MadgerNative&&now-nativeHubAt>=(moving||Math.hypot(ix,yn)>.01?120:500)){
-   nativeHubAt=now;
-   const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
-   console.info('MADGER_OFFLINE_HUB_FRAME',JSON.stringify({observedAt:Date.now(),rendered:{at:renderedAt,...snapshot},current:snapshot}));
-  }
+  const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+  window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
+  // Emit only completed, active draws; diagnostic sink failure must not end gameplay.
+  if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
   if(now-saveAt>10000){saveAt=now;save();}
  });
  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>pos(state)};

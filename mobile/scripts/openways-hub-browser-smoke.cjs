@@ -26,7 +26,8 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   const shot=name=>page.screenshot({path:path.join(out,name+'.png')});
   const click=(name,timeout=90000)=>page.getByRole('button',{name,exact:true}).click({timeout});
   const diag=()=>page.evaluate(()=>window.madgerHubDiagnostics);
-  const enter=async()=>{await click('Enter the 3D Burrow');await page.getByLabel('3D Burrow settlement',{exact:true}).waitFor({timeout:90000});await page.waitForFunction(()=>window.madgerHubDiagnostics?.renderedFrames>=2,null,{timeout:90000});const d=await diag();assert.equal(d.landmarks,16);assert.equal(d.bridges,3);assert(d.scanMeshes>0&&d.triangles>0&&d.drawCalls>0,'Expected real scanned 3D scenery');return d;};
+  let previousHubSession=null;
+  const enter=async()=>{await click('Enter the 3D Burrow');await page.getByLabel('3D Burrow settlement',{exact:true}).waitFor({timeout:90000});await page.waitForFunction(previous=>{const d=window.madgerHubDiagnostics;return typeof d?.sessionId==='string'&&d.sessionId!==previous&&d.active===true&&d.renderedFrames>=2;},previousHubSession,{timeout:90000});const d=await diag();assert(d.sessionId!==previousHubSession);previousHubSession=d.sessionId;assert.equal(d.landmarks,16);assert.equal(d.bridges,3);assert(d.scanMeshes>0&&d.triangles>0&&d.drawCalls>0,'Expected real scanned 3D scenery');return d;};
   const walk=async(target)=>{
    report.activeTarget=target;record();
    const initial=await diag(),distance=Math.hypot(target[0]-initial.position[0],target[1]-initial.position[1]);
