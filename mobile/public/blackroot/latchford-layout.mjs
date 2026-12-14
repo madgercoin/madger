@@ -165,3 +165,97 @@ export function latchfordRoadPieces(layout){
  }
  return pieces;
 }
+
+/** Advisory arrival route: measured walls, furniture and other footprints
+ * remain solid. The exact swept circle test uses the movement body radius;
+ * graph corners add 2 cm of clearance. No pose or quest state is changed. */
+function segmentBoxDistance(a,b,box){
+ const [x,n,w,d]=box,lo=[x-w/2,n-d/2],hi=[x+w/2,n+d/2],delta=[b[0]-a[0],b[1]-a[1]];
+ let enter=0,exit=1;
+ for(let k=0;k<2;k++){
+  if(delta[k]===0){if(a[k]<lo[k]||a[k]>hi[k]){enter=1;exit=0;break;}continue;}
+  const t0=(lo[k]-a[k])/delta[k],t1=(hi[k]-a[k])/delta[k];
+  enter=Math.max(enter,Math.min(t0,t1));exit=Math.min(exit,Math.max(t0,t1));
+ }
+ if(enter<=exit)return 0;
+ const pointBox=p=>Math.hypot(p[0]-clamp(p[0],lo[0],hi[0]),p[1]-clamp(p[1],lo[1],hi[1]));
+ const length2=delta[0]**2+delta[1]**2;
+ const cornerDistance=(x,n)=>{
+  const t=length2===0?0:clamp(((x-a[0])*delta[0]+(n-a[1])*delta[1])/length2,0,1);
+  return Math.hypot(x-a[0]-t*delta[0],n-a[1]-t*delta[1]);
+ };
+ return Math.min(pointBox(a),pointBox(b),cornerDistance(lo[0],lo[1]),cornerDistance(lo[0],hi[1]),cornerDistance(hi[0],lo[1]),cornerDistance(hi[0],hi[1]));
+}
+
+export function createLatchfordObjectiveGuide(layout){
+ const radius=.37,localBoxes=[...layout.wallSegments.map(w=>w.box),...layout.furnishings.map(f=>f.box)],
+  distantBoxes=layout.buildings.filter(b=>b.id!==layout.accord.id).map(b=>[b.center_m[0],b.center_m[1],b.width_m,b.depth_m]),
+  boxes=[...localBoxes,...distantBoxes];
+ const clear=(a,b)=>{
+  if(layout.groundAt(...a,radius)===null||layout.groundAt(...b,radius)===null)return false;
+  const minX=Math.min(a[0],b[0]),maxX=Math.max(a[0],b[0]),minN=Math.min(a[1],b[1]),maxN=Math.max(a[1],b[1]);
+  for(const box of boxes){
+   const [x,n,w,d]=box;
+   if(minX-(x+w/2)>radius||(x-w/2)-maxX>radius||minN-(n+d/2)>radius||(n-d/2)-maxN>radius)continue;
+   if(segmentBoxDistance(a,b,box)<radius-1e-8)return false;
+  }
+  return true;
+ };
+ const length=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+ const graphs=new Map();
+ const makeGraph=wide=>{
+  const nodes=[],keys=new Set(),add=(x,n)=>{
+   const key=x+','+n;if(keys.has(key)||layout.groundAt(x,n,0,radius)===null)return;
+   keys.add(key);nodes.push([x,n,0]);
+  };
+  for(const station of LATCHFORD_STATIONS)add(...station.at);
+  const plan=layout.accord,[cx,cn]=plan.center_m;
+  for(const door of plan.floors[0].internal_doors){
+   const x=cx-plan.width_m/2+door.center_m[0],n=cn-plan.depth_m/2+door.center_m[1];
+   for(const offset of [-.8,0,.8])add(x+(door.orientation==='V'?offset:0),n+(door.orientation==='H'?offset:0));
+  }
+  for(const door of [plan.entry,plan.secondary_exit]){
+   const n=cn+(door.side==='S'?-1:1)*plan.depth_m/2;
+   for(const offset of [-.8,0,.8])add(cx+door.offset_m,n+offset);
+  }
+  for(const [x,n,w,d] of wide?boxes:localBoxes)for(const sx of [-1,1])for(const sn of [-1,1])add(x+sx*(w/2+radius+.02),n+sn*(d/2+radius+.02));
+  return {nodes,edges:new Map(),routes:new Map()};
+ };
+ const route=(position,goal,wide)=>{
+  let graph=graphs.get(wide);if(!graph){graph=makeGraph(wide);graphs.set(wide,graph);}
+  const {nodes,edges,routes}=graph,key=goal.join(',');
+  let paths=routes.get(key);
+  if(!paths){
+   const target=nodes.findIndex(p=>p.join(',')===key);if(target<0)return null;
+   const distance=Array(nodes.length).fill(Infinity),next=Array(nodes.length).fill(-1),done=new Set();distance[target]=0;
+   while(done.size<nodes.length){
+    let i=-1;for(let j=0;j<nodes.length;j++)if(!done.has(j)&&(i<0||distance[j]<distance[i]))i=j;
+    if(i<0||!Number.isFinite(distance[i]))break;done.add(i);
+    for(let j=0;j<nodes.length;j++)if(!done.has(j)){
+     const pair=Math.min(i,j)*nodes.length+Math.max(i,j);
+     if(!edges.has(pair))edges.set(pair,clear(nodes[i],nodes[j])?length(nodes[i],nodes[j]):Infinity);
+     const cost=distance[i]+edges.get(pair);
+     if(cost<distance[j]){distance[j]=cost;next[j]=i;}
+    }
+   }
+   paths={distance,next};routes.set(key,paths);
+  }
+  let best=-1,total=Infinity;
+  for(let i=0;i<nodes.length;i++){
+   const cost=paths.distance[i]+length(position,nodes[i]);
+   if(cost<total&&clear(position,nodes[i])){total=cost;best=i;}
+  }
+  if(best<0)return null;
+  const points=[[...position]];for(let i=best;i!==-1;i=paths.next[i])points.push([...nodes[i]]);
+  return {points,distance:total};
+ };
+ return (position,stage)=>{
+  if(!Number.isInteger(stage)||stage<0||stage>=4||!finite3(position)||layout.groundAt(...position,radius)===null)return null;
+  const station=latchfordObjective(stage).station,goal=LATCHFORD_STATIONS.find(s=>s.id===station).at;
+  if(clear(position,goal))return {points:[[...position],[...goal]],distance:length(position,goal),station};
+  // The common Accord round needs only its compact graph. A distant
+  // obstruction can fall back to the full measured civic footprint graph.
+  const result=route(position,goal,false)??route(position,goal,true);
+  return result?{...result,station}:null;
+ };
+}

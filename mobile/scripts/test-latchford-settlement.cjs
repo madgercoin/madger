@@ -123,3 +123,32 @@ test('Latchford broad phase preserves measured surfaces, corner contacts and swe
   }
  }
 });
+
+test('arrival guidance uses walkable measured paths, clears completed tasks and owns cached coordinates',()=>{
+ const guide=L.createLatchfordObjectiveGuide(layout),positions=[];
+ for(let x=-135;x<=-105;x+=1)for(let n=-13;n<=13;n+=1)positions.push([x,n,0]);
+ for(let x=-790;x<=790;x+=137)for(let n=-620;n<=620;n+=149)positions.push([x,n,0]);
+ let count=0,detours=0;
+ for(const p of positions){
+  if(layout.groundAt(...p)===null)continue;
+  for(let stage=0;stage<4;stage++){
+   const g=guide(p,stage),goal=L.LATCHFORD_STATIONS.find(s=>s.id===L.latchfordObjective(stage).station);
+   assert(g,'No walkable route '+JSON.stringify({p,stage}));
+   assert.equal(g.station,goal.id);assert.deepEqual(g.points[0],p);assert.deepEqual(g.points.at(-1),goal.at);
+   assert.equal(layout.nearestStation(layout.spawnAt(goal.at))?.id,goal.id);
+   let total=0;
+   for(let i=1;i<g.points.length;i++){
+    const a=g.points[i-1],b=g.points[i],d=Math.hypot(b[0]-a[0],b[1]-a[1]);total+=d;
+    const steps=Math.max(1,Math.ceil(d/(d>70?1:.18)));
+    for(let j=0;j<=steps;j++)assert.equal(layout.groundAt(a[0]+(b[0]-a[0])*j/steps,a[1]+(b[1]-a[1])*j/steps,0),0,'Guidance crossed a solid');
+   }
+   assert(Math.abs(total-g.distance)<1e-7);if(g.points.length>2)detours++;count++;
+  }
+ }
+ assert(count>3000&&detours>1000);
+ const position=[-126,-3,0],g=guide(position,2),saved=JSON.stringify(g);
+ assert(g.distance>Math.hypot(12,8));g.points.forEach(p=>p[0]=9999);
+ assert.equal(JSON.stringify(guide(position,2)),saved);
+ for(const stage of [-1,4,5,NaN,1.5])assert.equal(guide(position,stage),null);
+ for(const p of [[-122,0,0],[-120,-5,2],[999,0,0],[NaN,0,0],null])assert.equal(guide(p,2),null);
+});
