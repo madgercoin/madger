@@ -147,8 +147,21 @@ export function mountRiverVoyage(host,options,signal){
   listen(window,'pageshow',()=>{pageHidden=false;syncActivity();});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics();});
   if(signal)listen(signal,'abort',()=>{try{stop('background');}finally{dispose();}},{once:true});
-  const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.setDrawingBufferSize(w,h,ratio);};
-  resize=new ResizeObserver(size);resize.observe(host);size();
+  // Repeated layout notifications must not reallocate the same drawing
+  // buffer. Keep the existing pixel budget and adaptive density unchanged.
+  let sizedWidth=0,sizedHeight=0,sizedRatio=0;
+  const size=()=>{
+   if(dead)return;
+   const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
+   if(w===sizedWidth&&h===sizedHeight&&ratio===sizedRatio)return;
+   renderer.setDrawingBufferSize(w,h,ratio);
+   sizedWidth=w;sizedHeight=h;sizedRatio=ratio;
+  };
+  // ResizeObserver runs outside the frame's try/catch. A failed allocation
+  // must pause/checkpoint and retire the same graphics session, not leave
+  // propulsion active behind a broken viewport.
+  resize=new ResizeObserver(()=>{try{size();}catch(error){failGraphics(error);}});
+  resize.observe(host);size();
   session.setActive(active);
   const tick=now=>{
    if(dead||!active)return;

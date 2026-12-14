@@ -138,13 +138,13 @@ function exerciseRiverFrameFailure(source,stage,assert){
   getBoundingClientRect(){return {left:0,top:0,width:200,height:100};}
  }
  const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=stage==='initial-inactive';
- const frames=new Map(),saves=[],errors=[],logs=[];let sequence=0,phase='setup',renderer,sceneDisposed=0,rendererDisposed=0,contextLost=0,advances=0,draws=0;
+ const frames=new Map(),saves=[],errors=[],logs=[],sizes=[];let sequence=0,phase='setup',renderer,resizeCallback,resizeDisconnected=0,pressure=null,sceneDisposed=0,rendererDisposed=0,contextLost=0,advances=0,draws=0;
  const request=fn=>{frames.set(++sequence,fn);return sequence;},cancel=id=>frames.delete(id);
  const state={seed:29,revision:1,mode:'paused',tick:0,distance:0,x:0,vx:0,speed:0,heading:0,hull:3,berthTicks:0,cargo:0,used:[],contactCooldown:0};
  const session={get mode(){return state.mode;},pauseReason:'ready',snapshot:()=>({...state}),pause(reason){if(state.mode==='running'){state.mode='paused';this.pauseReason=reason;}},resume(){state.mode='running';return true;},setActive(value){if(!value)this.pause('background');},advance(){advances++;if(state.mode==='running'){state.tick++;state.distance++;}if(stage==='advance'&&phase==='frame')throw Error('advance fault');}};
  class Renderer {
   constructor(){renderer=this;this.domElement=new Element();this.info={render:{calls:1,triangles:10}};}
-  setDrawingBufferSize(){}
+  setDrawingBufferSize(...args){sizes.push(args);if(phase==='resize-fault')throw Error('buffer allocation fault');}
   render(){draws++;if(phase==='frame'&&(stage==='render'||stage==='reporter'||stage==='logger'))throw Error('render fault');}
   dispose(){rendererDisposed++;}
   forceContextLoss(){contextLost++;}
@@ -152,16 +152,51 @@ function exerciseRiverFrameFailure(source,stage,assert){
  class Scene {add(){}}
  class Light {constructor(){this.position={set(){}};}}
  class River {constructor(){this.camera={};}update(){if(phase==='frame'&&stage==='scene')throw Error('scene fault');}dispose(){sceneDisposed++;}}
- class Observer {observe(){} disconnect(){}}
+ class Observer {constructor(callback){resizeCallback=callback;}observe(){} disconnect(){resizeDisconnected++;}}
  const T={WebGLRenderer:Renderer,Scene,Color:class{},FogExp2:class{},HemisphereLight:Light,DirectionalLight:Light};
  // Load the actual module body with explicit, local fixture dependencies.
  const body=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
- const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','createSettlementFrameLoop','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},()=>1,()=>null,createSettlementFrameLoop,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
+ const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','createSettlementFrameLoop','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},()=>1,()=>pressure,createSettlementFrameLoop,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
  const physics={WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
  const signal=new Element();signal.aborted=false;
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint')throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ if(['resize-stability','resize-running-fault','resize-paused-fault'].includes(stage)){
+  assert.equal(sizes.length,1);assert.deepEqual(sizes[0],[480,960,1]);
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  if(stage==='resize-stability'){
+   for(let i=0;i<100;i++)resizeCallback();
+   assert.equal(sizes.length,1,'identical layout notifications must not reallocate');
+   win.devicePixelRatio=2;resizeCallback();assert.deepEqual(sizes.at(-1),[480,960,1.4]);
+   for(let i=0;i<100;i++)resizeCallback();
+   assert.equal(sizes.length,2);
+   pressure=1;deliver();pressure=null;
+   assert.deepEqual(sizes.at(-1),[480,960,1]);assert.equal(sizes.length,3);
+   resizeCallback();assert.equal(sizes.length,3,'adaptive resize and observer must share the cache');
+   host.clientWidth=1920;host.clientHeight=1080;resizeCallback();
+   assert.deepEqual(sizes.at(-1),[1920,1080,Math.sqrt(1450000/(1920*1080))]);
+   for(let i=0;i<100;i++)resizeCallback();
+   assert.equal(sizes.length,4);
+   surface.dispose();resizeCallback();assert.equal(sizes.length,4);assert.equal(resizeDisconnected,1);return;
+  }
+  if(stage==='resize-running-fault'){
+   toggle.listeners.get('click')({isTrusted:true});
+   win.listeners.get('keydown')({isTrusted:true,code:'ArrowUp',preventDefault(){}});
+   deliver();assert.equal(state.tick,1);assert.equal(helm.dataset.throttle,'1');
+  }
+  const count=saves.length,frozen=state.tick,drawCount=draws,retired=frames.values().next().value;
+  host.clientWidth=320;phase='resize-fault';
+  assert.doesNotThrow(()=>resizeCallback());
+  assert.equal(state.mode,'paused');assert.equal(state.tick,frozen);
+  assert.equal(saves.length,count+1);assert.deepEqual(saves.at(-1),state);
+  assert.equal(helm.dataset.throttle,'0');assert.equal(errors.length,1);assert.match(errors[0],/Voyage paused/);
+  assert.equal(logs.length,1);assert.equal(frames.size,0);assert.equal(resizeDisconnected,1);
+  assert.equal(sceneDisposed,1);assert.equal(rendererDisposed,1);assert.equal(contextLost,1);
+  assert.equal(win.listeners.size,0);assert.equal(signal.listeners.size,0);
+  retired(16);resizeCallback();surface.dispose();assert.equal(draws,drawCount);
+  assert.equal(saves.length,count+1);assert.equal(sizes.length,2);return;
+ }
  if(['independent-activity','duplicate-activity','stale-frame','native-event-authority'].includes(stage)){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   const click=()=>toggle.listeners.get('click')({isTrusted:true});
@@ -316,7 +351,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
