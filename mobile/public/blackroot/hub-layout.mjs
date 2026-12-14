@@ -877,9 +877,13 @@ export function stepHub(s,input,seconds){
  const x=Number.isFinite(input?.x)?input.x:0,n=Number.isFinite(input?.n)?input.n:0;
  const strength=Math.min(1,Math.hypot(x,n)),norm=Math.max(1,Math.hypot(x,n));
  const speed=input?.sprint?14:7.2;
- let left=seconds;
+ let left=seconds,idleStable=false;
  while(left>EPS){
   const dt=Math.min(1/120,left);left-=dt;s.clock+=dt;
+  // The previous substep confirmed this exact stationary pose on the current
+  // surface. Keep the fixed-step clock, but do not rescan unchanged colliders.
+  // The flag is local to this call: stage/geometry changes are checked again.
+  if(idleStable)continue;
   const alpha=1-Math.exp(-dt*(strength?7:13));
   s.vx+=(x/norm*speed-s.vx)*alpha;s.vn+=(n/norm*speed-s.vn)*alpha;
   // Released input brakes to exact rest; keep even tiny deliberate analog input.
@@ -887,7 +891,7 @@ export function stepHub(s,input,seconds){
   if(strength===0&&Math.hypot(s.vx,s.vn)<.001){s.vx=0;s.vn=0;}
   const oldX=s.x,oldN=s.n,tx=s.x+s.vx*dt,tn=s.n+s.vn*dt;
   const full=groundAt(tx,tn,s.h);
-  if(full!==null){s.x=tx;s.n=tn;s.h=full;}
+  if(full!==null){idleStable=strength===0&&s.vx===0&&s.vn===0&&s.h===full;s.x=tx;s.n=tn;s.h=full;}
   else{
    const hx=groundAt(tx,s.n,s.h);if(hx!==null){s.x=tx;s.h=hx;}else s.vx=0;
    const hn=groundAt(s.x,tn,s.h);if(hn!==null){s.n=tn;s.h=hn;}else s.vn=0;

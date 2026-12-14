@@ -125,15 +125,19 @@ export function createLatchfordLayout(source){
 export function stepLatchford(s,input,seconds,layout){
  if(!Number.isFinite(seconds)||seconds<=0||seconds>.25)return s;
  const x=Number.isFinite(input?.x)?input.x:0,n=Number.isFinite(input?.n)?input.n:0,strength=Math.min(1,Math.hypot(x,n)),norm=Math.max(1,Math.hypot(x,n)),speed=input?.sprint?14:7.2;
- let left=seconds;
+ let left=seconds,idleStable=false;
  while(left>1e-8){
   const dt=Math.min(1/120,left);left-=dt;s.clock+=dt;
+  // The previous substep confirmed this exact stationary pose on the current
+  // surface. Keep the fixed-step clock, but do not rescan unchanged colliders.
+  // The flag is local to this call: stage/geometry changes are checked again.
+  if(idleStable)continue;
   const alpha=1-Math.exp(-dt*(strength?7:13));s.vx+=(x/norm*speed-s.vx)*alpha;s.vn+=(n/norm*speed-s.vn)*alpha;
   // Released input brakes to exact rest; keep even tiny deliberate analog input.
   // The omitted exponential tail is less than 0.08 mm at this threshold.
   if(strength===0&&Math.hypot(s.vx,s.vn)<.001){s.vx=0;s.vn=0;}
   const oldX=s.x,oldN=s.n,tx=s.x+s.vx*dt,tn=s.n+s.vn*dt;
-  if(layout.groundAt(tx,tn,s.h)!==null){s.x=tx;s.n=tn;}
+  if(layout.groundAt(tx,tn,s.h)!==null){idleStable=strength===0&&s.vx===0&&s.vn===0;s.x=tx;s.n=tn;}
   else{
    if(layout.groundAt(tx,s.n,s.h)!==null)s.x=tx;else s.vx=0;
    if(layout.groundAt(s.x,tn,s.h)!==null)s.n=tn;else s.vn=0;

@@ -5,8 +5,9 @@ import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spaw
 import {hubObjectiveRoute,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
-import {LATCHFORD_STATIONS,latchfordObjective} from '../public/blackroot/latchford-layout.mjs';
-import {REEDBANK_STATIONS,reedbankObjective} from '../public/blackroot/reedbank-layout.mjs';
+import {LATCHFORD_STATIONS,latchfordObjective,createLatchfordLayout,stepLatchford} from '../public/blackroot/latchford-layout.mjs';
+import {REEDBANK_STATIONS,reedbankObjective,createReedbankLayout,stepReedbank} from '../public/blackroot/reedbank-layout.mjs';
+import {MILLMERE_STATIONS,createMillmereLayout,stepMillmere} from '../public/blackroot/millmere-layout.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -742,4 +743,43 @@ test('settlement objective art only changes on earned stage transitions, not eve
  }
  let attempts=0;const retry=createSettlementStageUpdater(()=>{if(++attempts===1)throw Error('paint');});
  assert.throws(()=>retry(0),/paint/);retry(0);retry(0);assert.equal(attempts,2);
+});
+
+test('stationary settlement substeps preserve the exact clock, pose and live surface validation',()=>{
+ const read=name=>JSON.parse(fs.readFileSync(new URL('../public/blackroot/canon/'+name,import.meta.url),'utf8'));
+ const clockAfter=(clock,seconds)=>{let left=seconds;while(left>1e-8){const dt=Math.min(1/120,left);left-=dt;clock+=dt;}return clock;};
+ const layoutCases=[
+  [createLatchfordLayout(read('latchford-3.0.json')),stepLatchford,LATCHFORD_STATIONS],
+  [createReedbankLayout(read('reedbank-kitchen-3.1.json')),stepReedbank,REEDBANK_STATIONS],
+  [createMillmereLayout(read('millmere-3.0.json')),stepMillmere,MILLMERE_STATIONS],
+ ];
+ const idle={x:0,n:0,sprint:true};
+ for(const [layout,step,stations] of layoutCases){
+  for(const stage of layout.setStage?[0,1,2,3,4,5]:[0]){
+   layout.setStage?.(stage);
+   for(const start of [undefined,...stations.map(st=>st.at)]){
+    const s=layout.spawnAt(start);
+    let calls=0;
+    const live={...layout,groundAt(...args){calls++;return layout.groundAt(...args);}};
+    for(const seconds of [.25,1/30,1/60,1/120]){
+     const expected={...s,clock:clockAfter(s.clock,seconds)};
+     calls=0;step(s,idle,seconds,live);
+     assert.deepEqual(s,expected);
+     assert.equal(calls,1,'Each new frame must check the current surface exactly once at rest');
+    }
+    // A new frame can see changed collision rules; never reuse a prior frame's
+    // successful result, even if the player has not moved.
+    calls=0;const invalid={...live,groundAt(){calls++;return null;}};
+    const expected={...s,clock:clockAfter(s.clock,.25)};
+    step(s,idle,.25,invalid);assert.deepEqual(s,expected);assert(calls>1);
+   }
+  }
+ }
+ for(const start of [SPAWN,...STATIONS.map(st=>st.at),CANON.nodes.garden_mid,CANON.nodes.home_entry]){
+  const s=spawnAt(start);
+  for(const seconds of [.25,1/30,1/60,1/120]){
+   const expected={...s,clock:clockAfter(s.clock,seconds)};
+   stepHub(s,idle,seconds);assert.deepEqual(s,expected);
+  }
+ }
 });
