@@ -2,7 +2,7 @@
  * material colors, public notice markers and the task are game staging. */
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
-import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer} from './hub-layout.mjs';
+import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache} from './hub-layout.mjs';
 import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
@@ -34,7 +34,7 @@ export async function mountMillmere(host,options,signal){
  const response=await fetch('/blackroot/canon/millmere-3.0.json',{signal});
  if(!response.ok)throw Error('The bundled Records House plan is unavailable.');
  const layout=createMillmereLayout(await response.json());if(signal.aborted)throw Error('Millmere loading cancelled.');
- const guide=createMillmereObjectiveGuide(layout);
+ const guide=createSettlementGuideCache(createMillmereObjectiveGuide(layout));
  const s=layout.spawnAt(options.progress.position),scene=new T.Scene();scene.background=new T.Color('#96aeb5');
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});
  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.16;
@@ -74,7 +74,21 @@ export async function mountMillmere(host,options,signal){
   const controls=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;gap:8px;width:145px;'),interact=button('INTERACT'),run=button('SPRINT'),exit=button('LEAVE RECORDS HOUSE');interact.style.background='linear-gradient(#ffe3a0,#c7953e)';interact.style.color='#16291d';run.setAttribute('aria-pressed','false');controls.append(interact,run,exit);root.append(controls);
   root.append(el('div','position:absolute;bottom:5px;left:10px;right:10px;text-align:center;font-size:10px;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Move with the stick · Drag to look around':'WASD / arrows · E interact · Shift sprint'));
   const clearInput=()=>{keys.clear();clearJoy();endDrag();s.vx=0;s.vn=0;};
-  const updateHud=()=>{const station=layout.nearestStation(s),route=guide(position(s),stage);task.textContent=objective(stage);task.dataset.stage=String(stage);location.textContent=layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable');interact.disabled=!station||exiting;interact.setAttribute('aria-label',station?'Interact with '+station.name:'Interact with a nearby station');interact.textContent=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';drawMap(map,layout,s,route);};
+  let lastMap=null;
+  const updateHud=()=>{
+   const station=layout.nearestStation(s),sample=guide(position(s),stage),route=sample.route,title=objective(stage);
+   if(task.textContent!==title)task.textContent=title;
+   if(task.dataset.stage!==String(stage))task.dataset.stage=String(stage);
+   const where=layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable');
+   if(location.textContent!==where)location.textContent=where;
+   const disabled=!station||exiting,label=station?'Interact with '+station.name:'Interact with a nearby station',action=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';
+   if(interact.disabled!==disabled)interact.disabled=disabled;
+   if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);
+   if(interact.textContent!==action)interact.textContent=action;
+   if(!lastMap||lastMap.sample!==sample||lastMap.w!==map.width||lastMap.h!==map.height){
+    drawMap(map,layout,s,route);lastMap={sample,w:map.width,h:map.height};
+   }
+  };
   const blocked=()=>exiting||!active||options.isSaveBlocked();
   const leave=async mode=>{if(exiting||options.isSaveBlocked())return;exiting=true;clearInput();try{if(!await options.onExit(mode,position(s))&&!dead){exiting=false;status.textContent='Save not confirmed. Retry before leaving.';}}catch{if(!dead){exiting=false;status.textContent='Save interrupted. Retry before leaving.';}}};
   const doInteract=()=>{if(blocked()||s.clock-lastInteract<.25)return;const station=layout.nearestStation(s);if(!station)return;lastInteract=s.clock;const reply=options.onInteract(station.id,position(s));if(!reply)return;stage=reply.stage;status.textContent=reply.message;updateHud();if(reply.open)void leave(reply.open);};

@@ -964,6 +964,19 @@ export function createSettlementFrameGuard({isDead,pause,checkpoint,onError,disp
  }};
 }
 
+/** One exact position/stage sample per mounted objective guide. The private
+ * HUD consumer can reuse its read-only route until movement or progression
+ * actually changes; no quantisation or cross-session cache is permitted. */
+export function createSettlementGuideCache(guide){
+ let previous=null;
+ return (position,stage)=>{
+  const [x,n,h]=position;
+  if(previous&&previous.x===x&&previous.n===n&&previous.h===h&&previous.stage===stage)return previous;
+  const route=guide(position,stage);
+  return previous={x,n,h,stage,route};
+ };
+}
+
 /** Independent pointer ownership for walking and camera controls. Capture must
  * succeed before input is accepted; another finger's release is not ours. */
 export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>{}}){

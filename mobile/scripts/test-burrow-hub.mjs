@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -524,4 +524,23 @@ test('Burrow priority fields preserve exact measured costs, predecessor ties and
  assert.deepEqual(field,reference(synthetic,0));
  assert.deepEqual([...field.costs],[0,1,1,2,Infinity]);
  assert.deepEqual([...field.next],[-1,0,0,1,-1]);
+});
+
+test('settlement objective sample is cached only at the exact current pose and stage',()=>{
+ let calls=0,fail=false;
+ const read=createSettlementGuideCache((p,stage)=>{
+  calls++;if(fail)throw Error('guide failed');
+  return stage===2?null:{points:[p.slice(),[0,0,p[2]]],distance:Math.hypot(p[0],p[1])};
+ });
+ const pose=[-8,-6,1.2],first=read(pose,0);
+ for(let i=0;i<100;i++)assert.equal(read([...pose],0),first);
+ assert.equal(calls,1);
+ pose[0]+=1e-10;const moved=read(pose,0);assert.notEqual(moved,first);assert.equal(moved.x,pose[0]);assert.equal(calls,2);
+ assert.deepEqual(first.route.points[0],[-8,-6,1.2]);
+ pose[2]+=1e-10;const floor=read(pose,0);assert.notEqual(floor,moved);assert.equal(calls,3);
+ const next=read(pose,1);assert.notEqual(next,floor);assert.equal(calls,4);
+ const complete=read(pose,2);assert.equal(complete.route,null);assert.equal(read([...pose],2),complete);assert.equal(calls,5);
+ fail=true;assert.throws(()=>read(pose,0),/guide failed/);assert.equal(read(pose,2),complete);
+ fail=false;assert.notEqual(read(pose,0),first);assert.equal(calls,7);
+ const separate=createSettlementGuideCache(()=>null);assert.notEqual(separate(pose,2),complete);
 });

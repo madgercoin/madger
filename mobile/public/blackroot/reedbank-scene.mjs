@@ -6,7 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 import { MadgerHero } from './madger-hero.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer } from './hub-layout.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache } from './hub-layout.mjs';
 import { createTextureLifetime,loadAll,loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
 import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide } from './reedbank-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5',F=REEDBANK_FLOOR;
@@ -108,7 +108,7 @@ function drawMap(canvas,state,stage,layout,guide){
 export async function mountReedbank(host,options,signal){
  if(signal.aborted)throw Error('Reedbank loading cancelled');
  const response=await fetch('/blackroot/canon/reedbank-kitchen-3.1.json',{signal});if(!response.ok)throw Error('The bundled Reedbank Kitchen plan is unavailable.');const layout=createReedbankLayout(await response.json());if(signal.aborted)throw Error('Reedbank loading cancelled');
- layout.setStage(options.progress?.stage??0);const objectiveGuide=createReedbankObjectiveGuide(layout);
+ layout.setStage(options.progress?.stage??0);const objectiveGuide=createSettlementGuideCache(createReedbankObjectiveGuide(layout));
  const scene=new T.Scene();scene.background=new T.Color('#b4c6d0');scene.fog=new T.FogExp2('#b4c6d0',.005);
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Reedbank Kitchen');root.append(renderer.domElement);host.append(root);
@@ -146,11 +146,11 @@ export async function mountReedbank(host,options,signal){
   // Objective, counter, distance and map must describe the same stage even
   // between the regular movement HUD refreshes after a contextual action.
   const updateHud=()=>{
-   const room=layout.roomAt(state.x,state.n),objective=reedbankObjective(stage),station=layout.nearestStation(state),guide=objectiveGuide(reedbankPosition(state),stage);
-   if(quest.textContent!==objective.text)quest.textContent=objective.text;quest.dataset.stage=String(stage);
+   const room=layout.roomAt(state.x,state.n),objective=reedbankObjective(stage),station=layout.nearestStation(state),guide=objectiveGuide(reedbankPosition(state),stage).route;
+   if(quest.textContent!==objective.text)quest.textContent=objective.text;if(quest.dataset.stage!==String(stage))quest.dataset.stage=String(stage);
    const where=room+' · +2.4 m · '+(stage===5?'Free exploration':guide?Math.ceil(guide.distance)+' m walking to task':'Find a clear public path');if(location.textContent!==where)location.textContent=where;
    const carry=reedbankCarry(stage),counter=(stage===5?'KITCHEN CARRY COMPLETE':'OPTIONAL CARRY '+stage+' / 5')+(carry?' · BASKET '+(carry==='prepared'?'PREPARED':'IN HAND'):'');if(progress.textContent!==counter)progress.textContent=counter;
-   interact.disabled=!station;const label=station?'Interact with '+station.name:'Interact with a nearby furnishing';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);interact.style.opacity=station?'1':'.45';interact.textContent=station?.id==='basket'&&(stage===1||stage===3)?(stage===1?'PICK UP':'RETURN BASKET'):station?'READ / USE':'INTERACT';
+   if(interact.disabled!==!station)interact.disabled=!station;const label=station?'Interact with '+station.name:'Interact with a nearby furnishing';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);const opacity=station?'1':'0.45';if(interact.style.opacity!==opacity)interact.style.opacity=opacity;const action=station?.id==='basket'&&(stage===1||stage===3)?(stage===1?'PICK UP':'RETURN BASKET'):station?'READ / USE':'INTERACT';if(interact.textContent!==action)interact.textContent=action;
    if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>.035){drawMap(minimap,state,stage,layout,guide);lastMap={stage,room,x:state.x,n:state.n};}
   };
   const doInteract=()=>{if(pointerBlocked())return;const station=layout.nearestStation(state);if(!station||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(station.id,reedbankPosition(state));if(!reply)return;stage=reply.stage??stage;layout.setStage(stage);updateHud();msg.textContent=reply.message;play(audio.pickup);if(reply.open){save(true);options.onExit(reply.open);}};
