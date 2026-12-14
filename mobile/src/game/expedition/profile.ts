@@ -272,7 +272,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       snapshot={...snapshot,profile:{...snapshot.profile,world,checkpoint:copy}};void persist();return true;},
     saveHubPosition:(position:HubPosition)=>{
       const p=snapshot.profile,world=p.world??freshWorld();
-      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey)return Promise.resolve(false);
+      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey||!hubPositionAllowed(position))return Promise.resolve(false);
       const local=normalizeHub(world.hub),hub=normalizeHub({...local,position});
       if(!nearHubStation('gate',hub.position))gateDeparture=false;
       return persistPosition({...p,world:{...world,hub}});},
@@ -457,10 +457,14 @@ export const HUB_STATIONS=['market','workshop','records','training','care','tabl
 export type HubStation=typeof HUB_STATIONS[number];
 export type HubProgress={position:HubPosition;stage:0|1|2|3;terraceErrand:0|1|2|3;visited:HubStation[]};
 export type HubReply={message:string;stage:HubProgress['stage'];terraceErrand?:HubProgress['terraceErrand'];open?:'map'|'shop'};
+// Live samples must satisfy the same bounds as restored positions; only migration may fall back to spawn.
+export function hubPositionAllowed(v:unknown):v is HubPosition {
+ return Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&Math.abs(v[0])<=293&&Math.abs(v[1])<=220&&v[2]>=0&&v[2]<=18;
+}
 export function normalizeHub(input:unknown):HubProgress {
  const p=input&&typeof input==='object'?input as Partial<HubProgress>:{};
  const v=p.position;
- const position:HubPosition=Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&Math.abs(v[0])<=293&&Math.abs(v[1])<=220&&v[2]>=0&&v[2]<=18
+ const position:HubPosition=hubPositionAllowed(v)
   ?[v[0],v[1],v[2]]:[0,-9,0];
  const stage=([0,1,2,3].includes(p.stage??-1)?p.stage:0) as HubProgress['stage'];
  const terraceErrand=([0,1,2,3].includes(p.terraceErrand??-1)?p.terraceErrand:0) as HubProgress['terraceErrand'];
@@ -472,7 +476,7 @@ export function normalizeHub(input:unknown):HubProgress {
 const HUB_POINTS:Record<HubStation,HubPosition>={market:[10,0,0],workshop:[-163,18,0],records:[62,28,0],training:[-153,-73,0],care:[-86,-56,0],tables:[-5,-58,0],garden:[0,135,12],store:[130,-40,0],makers:[-66,5,0],arrival:[225,0,0],gate:[288,0,0]};
 function nearHubStation(station:HubStation,position:HubPosition):boolean {
  const point=HUB_POINTS[station];
- return Array.isArray(position)&&position.length===3&&position.every(Number.isFinite)&&Math.hypot(position[0]-point[0],position[1]-point[1],2*(position[2]-point[2]))<=7.05;
+ return hubPositionAllowed(position)&&Math.hypot(position[0]-point[0],position[1]-point[1],2*(position[2]-point[2]))<=7.05;
 }
 export function hubInteraction(profile:ExpeditionProfile,station:HubStation,position:HubPosition):{profile:ExpeditionProfile;reply:HubReply}{
  const world=profile.world??freshWorld(),hub=normalizeHub(world.hub);

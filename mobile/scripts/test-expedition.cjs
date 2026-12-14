@@ -328,3 +328,52 @@ test('repeated init cannot discard a failed checkpoint before retry and cold rec
  assert.equal(cold.getSnapshot().profile.checkpoint.mode,'paused');
  assert.equal(cold.getSnapshot().profile.checkpoint.distance,48);cold.dispose();
 });
+
+test('invalid live Burrow samples cannot reset an elevated saved pose or quest progress',async()=>{
+ let raw=null,writes=0;
+ const storage={getItem:async()=>raw,setItem:async(_key,value)=>{writes++;raw=value;}};
+ let store=P.createExpeditionStore(storage);await store.init();
+ assert.equal(store.interactHub('care',[-86,-56,0]).terraceErrand,1);await store.flush();
+ assert.equal(store.interactHub('garden',[0,135,12]).terraceErrand,2);await store.flush();
+ const before=store.getSnapshot(),saved=raw,count=writes;
+ for(const invalid of [null,undefined,{},[],[0,0],[0,0,0,0],[NaN,0,0],[0,Infinity,0],
+   [0,0,-.01],[0,0,18.01],[293.001,0,0],[-293.001,0,0],[0,220.001,0],[0,-220.001,0],['0',0,0],[295,0,0]]){
+   assert.equal(await store.saveHubPosition(invalid),false);
+   assert.equal(store.getSnapshot(),before);assert.equal(writes,count);assert.equal(raw,saved);
+   assert.deepEqual(P.normalizeHub({position:invalid}).position,[0,-9,0],'legacy migration fallback remains unchanged');
+ }
+ store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ assert.deepEqual(store.getSnapshot().profile.world.hub.position,[0,135,12]);
+ assert.equal(store.getSnapshot().profile.world.hub.terraceErrand,2);
+ assert.equal(store.interactHub('care',[-86,-56,0]).terraceErrand,3);await store.flush();
+ store.interactHub('care',[-86,-56,0]);await store.flush();
+ assert.equal(JSON.parse(raw).coins,12);store.dispose();
+});
+
+test('Burrow position bounds retain exact accepted values and reject out-of-bounds gate interactions',async()=>{
+ let raw=null,writes=0;
+ const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{writes++;raw=value;}});await store.init();
+ for(const position of [[293,0,0],[-293,0,0],[0,220,0],[0,-220,0],[0,135,12],[0,0,18],[0,-9,0]]){
+   assert.equal(await store.saveHubPosition(position),true);
+   assert.deepEqual(JSON.parse(raw).world.hub.position,position);
+ }
+ const before=store.getSnapshot(),saved=raw,count=writes;
+ for(const position of [[294,0,0],[295,0,0],[288,0,-1]]){
+   assert.equal(store.interactHub('gate',position).open,undefined);
+   assert.equal(store.getSnapshot(),before);assert.equal(writes,count);assert.equal(raw,saved);
+ }
+ const s=G.freshOvergrownExpedition(42,'invalid-gate-position');G.begin(s);
+ assert.equal(store.depart(s,'WAY-05'),false);store.dispose();
+});
+
+test('a rejected Burrow movement sample leaves the current valid gate departure intact',async()=>{
+ let raw=null,writes=0;
+ const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async(_key,value)=>{writes++;raw=value;}});await store.init();
+ assert.equal(store.interactHub('gate',[288,0,0]).open,'map');await store.flush();
+ const before=store.getSnapshot(),count=writes;
+ assert.equal(await store.saveHubPosition([NaN,0,0]),false);
+ assert.equal(store.getSnapshot(),before);assert.equal(writes,count);
+ const s=G.freshOvergrownExpedition(42,'valid-gate-position');G.begin(s);
+ assert.equal(store.depart(s,'WAY-05'),true);await store.flush();
+ assert.equal(JSON.parse(raw).world.journey.runId,s.id);store.dispose();
+});
