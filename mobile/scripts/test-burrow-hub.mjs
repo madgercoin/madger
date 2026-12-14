@@ -595,3 +595,74 @@ for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','m
   assert.throws(()=>exerciseSettlementResize(source,'buffer',true),/buffer allocation fault/);
  });
 }
+
+/** Actual minimap/HUD functions with real public-surface route geometry and a
+ * recording 2D canvas, independent of WebGL and the full application. */
+function exerciseBurrowOptionalGuidance(source){
+ const start=source.indexOf('function drawMap('),end=source.indexOf('const objectives=',start);
+ assert(start>=0&&end>start);
+ let calls=0;
+ const route=(state,id)=>{calls++;return hubObjectiveRoute(state,id);};
+ const GOLD='#ffd37f',BLUE='#91cffa',MINT='#9ad7bc',CREAM='#f9ecd3';
+ const refresh=new Function('CANON','STATIONS','nearestStation','objectiveFor','terraceObjectiveFor','hubObjectiveRoute','GOLD','BLUE','MINT','CREAM',source.slice(start,end)+'return refreshHubHud;')(CANON,STATIONS,nearestStation,objectiveFor,terraceObjectiveFor,route,GOLD,BLUE,MINT,CREAM);
+ const strokes=[],stack=[];
+ let dash=[],points=[];
+ const ctx={strokeStyle:'',lineWidth:1,fillRect(){},fill(){},fillText(){},ellipse(){},arc(){},
+  beginPath(){points=[];},moveTo(x,y){points.push([x,y]);},lineTo(x,y){points.push([x,y]);},
+  setLineDash(value){dash=[...value];},
+  save(){stack.push({dash:[...dash],strokeStyle:this.strokeStyle,lineWidth:this.lineWidth});},
+  restore(){const previous=stack.pop();dash=previous.dash;this.strokeStyle=previous.strokeStyle;this.lineWidth=previous.lineWidth;},
+  stroke(){strokes.push({color:this.strokeStyle,width:this.lineWidth,dash:[...dash],points:points.map(p=>[...p])});}};
+ const view={interact:{disabled:true,style:{},textContent:'',getAttribute(){return this.aria;},setAttribute(_,value){this.aria=value;}},
+  location:{textContent:'',dataset:{}},errand:{textContent:''},minimap:{width:260,height:200,getContext(){return ctx;}}};
+ let map=null;
+ const verify=(state,mainStage,optionalStage)=>{
+  strokes.length=0;map=refresh(view,state,mainStage,map,optionalStage);
+  const mainId=objectiveFor(mainStage),optional=terraceObjectiveFor(optionalStage);
+  assert.equal(view.location.dataset.objective,mainId);
+  assert.deepEqual(map.route,hubObjectiveRoute(state,mainId));
+  assert.equal(view.location.textContent.endsWith(Math.round(map.route.distance)+' m walk to objective'),true);
+  const gold=strokes.find(s=>s.color===GOLD&&s.points.length>1);
+  assert(gold);assert.deepEqual(gold.dash,[]);
+  const blue=strokes.find(s=>s.color===BLUE&&s.points.length>1);
+  if(optional.station){
+   assert.deepEqual(map.optionalRoute,hubObjectiveRoute(state,optional.station));
+   assert(map.optionalRoute);
+   const goal=STATIONS.find(s=>s.id===optional.station).at;
+   assert.deepEqual(map.optionalRoute.points.at(-1),goal);
+   for(let i=1;i<map.optionalRoute.points.length;i++)assert(hubNavigationSegment(map.optionalRoute.points[i-1],map.optionalRoute.points[i]));
+   assert.equal(view.errand.textContent,optional.text+' · '+Math.round(map.optionalRoute.distance)+' m walk');
+   assert(blue);assert.deepEqual(blue.dash,[5,4]);assert(blue.width>gold.width);
+   assert(strokes.indexOf(blue)<strokes.indexOf(gold));
+   const k=Math.min((view.minimap.width-18)/600,(view.minimap.height-12)/440);
+   assert.deepEqual(blue.points,map.optionalRoute.points.map(([x,n])=>[view.minimap.width/2+x*k,view.minimap.height/2-n*k]));
+  }else{
+   assert.equal(map.optionalRoute,null);assert.equal(blue,undefined);assert.equal(view.errand.textContent,optional.text);
+   assert(!view.errand.textContent.includes('m walk'));
+  }
+  assert.equal(stack.length,0);assert.deepEqual(dash,[]);
+  const before=calls,old=map;strokes.length=0;
+  for(let i=0;i<30;i++)assert.equal(refresh(view,{...state},mainStage,map,optionalStage),old);
+  assert.equal(calls,before);assert.equal(strokes.length,0);
+ };
+ // Use earned stage transitions at valid public locations, including the
+ // elevated garden. Main stage is independent of the optional provisions.
+ const care=STATIONS.find(s=>s.id==='care').at,garden=STATIONS.find(s=>s.id==='garden').at;
+ const state=pose=>({x:pose[0],n:pose[1],h:pose[2]});
+ verify(state(SPAWN),0,0);
+ verify(state(care),0,1);
+ verify(state(garden),1,2);
+ verify(state(care),1,3);
+ // Resize and movement invalidate both maps; completion does not revive blue.
+ view.minimap.width=320;verify(state(care),1,3);
+ verify(state(SPAWN),2,3);
+ verify(state(SPAWN),3,0);
+ // A disconnected or wrong-floor pose never gets a fabricated advisory line.
+ strokes.length=0;map=refresh(view,{x:0,n:135,h:0},3,map,1);
+ assert.equal(map.route,null);assert.equal(map.optionalRoute,null);
+ assert.equal(view.errand.textContent,terraceObjectiveFor(1).text+' · Route unavailable');
+ assert(!strokes.some(s=>s.color===BLUE&&s.points.length>1));
+}
+test('Burrow optional provisions draw collision-checked dashed guidance without replacing gold or reviving completed work',()=>{
+ exerciseBurrowOptionalGuidance(fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8'));
+});

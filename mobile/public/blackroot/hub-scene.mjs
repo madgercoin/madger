@@ -180,11 +180,14 @@ function resident(scene,station,index,m){
  const marker=new T.Mesh(new T.OctahedronGeometry(.24,0),m.lantern);marker.position.y=2.25;group.add(marker);
  return {arm,marker,index};
 }
-function drawMap(canvas,state,stage,terraceErrand,route){
+function drawMap(canvas,state,stage,terraceErrand,route,optionalRoute){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-18)/600,(h-12)/440),p=(x,n)=>[w/2+x*k,h/2-n*k];
  g.fillStyle='#102b26';g.fillRect(0,0,w,h);g.strokeStyle='#436b5c';g.beginPath();g.ellipse(w/2,h/2,300*k,220*k,0,0,Math.PI*2);g.stroke();
  g.strokeStyle='#477fa0';g.lineWidth=2;g.beginPath();CANON.water.forEach(([x,n],i)=>{if(i)g.lineTo(...p(x,n));else g.moveTo(...p(x,n));});g.stroke();
  g.strokeStyle='#b69b62';g.lineWidth=1;for(const r of CANON.routes){const a=CANON.nodes[r.a],b=CANON.nodes[r.b];g.beginPath();g.moveTo(...p(a[0],a[1]));g.lineTo(...p(b[0],b[1]));g.stroke();}
+ // A wider dashed blue advisory path remains distinguishable where it shares
+ // a public approach with the solid gold main-objective route drawn above it.
+ if(optionalRoute?.points.length>1){g.save();g.setLineDash([5,4]);g.strokeStyle=BLUE;g.lineWidth=4.5;g.beginPath();optionalRoute.points.forEach(([x,n],i)=>{if(i)g.lineTo(...p(x,n));else g.moveTo(...p(x,n));});g.stroke();g.restore();}
  if(route?.points.length>1){g.strokeStyle=GOLD;g.lineWidth=2.5;g.beginPath();route.points.forEach(([x,n],i)=>{if(i)g.lineTo(...p(x,n));else g.moveTo(...p(x,n));});g.stroke();}
  for(const st of STATIONS){g.fillStyle=st.id===objectiveFor(stage)?GOLD:MINT;g.beginPath();g.arc(...p(st.at[0],st.at[1]),st.id===objectiveFor(stage)?4:2,0,Math.PI*2);g.fill();}
  const optional=STATIONS.find(st=>st.id===terraceObjectiveFor(terraceErrand).station);
@@ -192,7 +195,7 @@ function drawMap(canvas,state,stage,terraceErrand,route){
  g.fillStyle='#fff3c3';g.strokeStyle='#14291d';g.beginPath();g.arc(...p(state.x,state.n),5,0,Math.PI*2);g.fill();g.stroke();g.fillStyle=CREAM;g.font='bold 15px system-ui';g.fillText('N ↑',5,17);
 }
 function refreshHubHud(view,state,stage,lastMap,terraceErrand=0){
- const {interact,location,minimap}=view;
+ const {interact,location,minimap,errand}=view;
  const st=nearestStation(state);
  const disabled=!st,opacity=st?'1':'0.45',label=st?'TALK / USE':'INTERACT';
  const aria=st?'Interact with '+st.name:'Interact with nearby resident';
@@ -206,12 +209,17 @@ function refreshHubHud(view,state,stage,lastMap,terraceErrand=0){
  const w=minimap.width,h=minimap.height,k=Math.min((w-18)/600,(h-12)/440);
  if(!lastMap||lastMap.stage!==stage||lastMap.terraceErrand!==terraceErrand||lastMap.w!==w||lastMap.h!==h||Math.abs(state.h-lastMap.height)>=.25||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)*k>=.5){
   const route=hubObjectiveRoute(state,objectiveFor(stage));
-  drawMap(minimap,state,stage,terraceErrand,route);
-  lastMap={x:state.x,n:state.n,height:state.h,stage,terraceErrand,w,h,route};
+  const optionalStation=terraceObjectiveFor(terraceErrand).station;
+  const optionalRoute=optionalStation?hubObjectiveRoute(state,optionalStation):null;
+  drawMap(minimap,state,stage,terraceErrand,route,optionalRoute);
+  lastMap={x:state.x,n:state.n,height:state.h,stage,terraceErrand,w,h,route,optionalRoute};
   location.dataset.objective=objectiveFor(stage);
  }
  const place=(st?st.name:'Public walk')+(lastMap.route?' · '+Math.round(lastMap.route.distance)+' m walk to objective':' · Objective route unavailable');
  if(location.textContent!==place)location.textContent=place;
+ const optional=terraceObjectiveFor(terraceErrand);
+ const optionalText=optional.text+(optional.station?(lastMap.optionalRoute?' · '+Math.round(lastMap.optionalRoute.distance)+' m walk':' · Route unavailable'):'');
+ if(errand.textContent!==optionalText)errand.textContent=optionalText;
  return lastMap;
 }
 const objectives=['Meet the market steward','Take the requisition to the workshop','Deliver the receipt to Records House','Reach the East Gate for a journey'];
@@ -271,7 +279,7 @@ export async function mountBurrowHub(host,options,signal){
  const errand=el('div','font-size:11px;line-height:1.35;font-weight:650;color:'+BLUE+';margin-top:5px;',terraceObjectiveFor(terraceErrand).text);errand.setAttribute('aria-label','Optional quest');errand.dataset.stage=String(terraceErrand);
  title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,errand,location);
  const minimap=el('canvas','flex:none;width:130px;height:100px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');header.append(title,minimap);top.append(header);root.append(top);
- const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Drag the control to walk. Drag the scene to orbit the camera. Follow the gold path to your main objective; blue marks optional work. Approach a resident to interact.');msg.setAttribute('role','status');top.append(msg);
+ const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Drag the control to walk. Drag the scene to orbit the camera. Follow solid gold to your main objective; dashed blue guides optional work. Approach a resident to interact.');msg.setAttribute('role','status');top.append(msg);
  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#0c221f9e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');
  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#b9cb9d,#607a57);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
  const actions=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:132px;pointer-events:none;');
@@ -312,7 +320,7 @@ export async function mountBurrowHub(host,options,signal){
  resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();
  const look=new T.Vector3(state.x,state.h+1.45,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,state.h+pitch,-state.n+zoom);
  let lastHeading=state.heading,rendered=0,lastMap=null;
- const hud={interact,location,minimap};
+ const hud={interact,location,minimap,errand};
  const tick=frameGuard.wrap(now=>{
   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;
   if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}
