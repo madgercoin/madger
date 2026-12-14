@@ -309,7 +309,7 @@ export async function mountBurrowHub(host,options,signal){
   if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);
   if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
  };
- resize=new ResizeObserver(size);resize.observe(host);size();
+ resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();
  const look=new T.Vector3(state.x,state.h+1.45,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,state.h+pitch,-state.n+zoom);
  let lastHeading=state.heading,rendered=0,lastMap=null;
  const hud={interact,location,minimap};

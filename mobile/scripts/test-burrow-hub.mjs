@@ -544,3 +544,54 @@ test('settlement objective sample is cached only at the exact current pose and s
  fail=false;assert.notEqual(read(pose,0),first);assert.equal(calls,7);
  const separate=createSettlementGuideCache(()=>null);assert.notEqual(separate(pose,2),complete);
 });
+
+
+/** Exercise actual observer registration and resize closures without a GPU.
+ * Initial allocation stays under mount error handling. Later allocations and
+ * projection updates must use the same recovery boundary as a failed draw. */
+function exerciseSettlementResize(source,fault,initialFault=false){
+ const begin=source.indexOf('const viewSize=new T.Vector2()');
+ const marker='resize.observe(host);size();',finish=source.indexOf(marker,begin);
+ assert(begin>=0&&finish>begin,'production resize closure missing');
+ const body=source.slice(begin,finish+marker.length);
+ let callback,dead=false,active=true,saveCount=0,projectionCount=0,failure=initialFault?'buffer':null,bufferAttempts=0;
+ const errors=[],events=[],sizes=[],host={clientWidth:480,clientHeight:960},win={devicePixelRatio:1},T={Vector2:class{}};
+ let width=0,height=0,ratio=0;
+ const renderer={
+  getSize(out){out.x=width;out.y=height;},
+  getPixelRatio(){return ratio;},
+  setDrawingBufferSize(w,h,r){bufferAttempts++;if(failure==='buffer')throw Error('buffer allocation fault');width=w;height=h;ratio=r;sizes.push([w,h,r]);},
+ };
+ const camera={aspect:1,updateProjectionMatrix(){projectionCount++;if(failure==='projection')throw Error('projection fault');}};
+ const guard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;events.push('pause');},checkpoint:()=>{assert.equal(active,false);saveCount++;events.push('save:exact-pose');},dispose:()=>{dead=true;events.push('dispose');},onError:message=>{errors.push(message);events.push('error');}});
+ class Observer{constructor(fn){callback=fn;}observe(target){assert.equal(target,host);}}
+ new Function('T','host','window','renderer','camera','frameGuard','ResizeObserver','let dead=false,resize=null,density=1.5;'+body)(T,host,win,renderer,camera,guard,Observer);
+ assert.deepEqual(sizes,[[480,960,1]]);
+ for(let i=0;i<100;i++)callback([]);
+ assert.equal(bufferAttempts,1);assert.equal(projectionCount,1);assert.equal(saveCount,0);
+ host.clientWidth=600;callback([]);assert.deepEqual(sizes.at(-1),[600,960,1]);assert.equal(projectionCount,2);
+ host.clientWidth=2000;host.clientHeight=2000;callback([]);
+ assert.equal(sizes.at(-1)[2],Math.sqrt(1450000/4000000));assert.equal(projectionCount,3);
+ for(let i=0;i<100;i++)callback([]);
+ assert.equal(bufferAttempts,3);assert.equal(projectionCount,3);
+ failure=fault;host.clientWidth=500;host.clientHeight=960;
+ callback([]);
+ assert.deepEqual(events,['pause','save:exact-pose','dispose','error']);
+ assert.equal(dead,true);assert.equal(active,false);assert.equal(saveCount,1);
+ assert.equal(errors.length,1);assert.match(errors[0],fault==='buffer'?/buffer allocation fault/:/projection fault/);
+ assert.match(errors[0],/Check save status/);
+ const attempts=bufferAttempts,projections=projectionCount;
+ for(let i=0;i<100;i++)callback([]);
+ guard.fail('late context loss');
+ assert.equal(bufferAttempts,attempts);assert.equal(projectionCount,projections);assert.equal(saveCount,1);assert.equal(errors.length,1);
+}
+for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
+ for(const fault of ['buffer','projection'])test(file+' asynchronous '+fault+' resize failure checkpoints and retires once',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+file,import.meta.url),'utf8');
+  exerciseSettlementResize(source,fault);
+ });
+ test(file+' initial resize allocation still throws to the mount boundary',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+file,import.meta.url),'utf8');
+  assert.throws(()=>exerciseSettlementResize(source,'buffer',true),/buffer allocation fault/);
+ });
+}
