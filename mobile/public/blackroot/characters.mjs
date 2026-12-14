@@ -1605,6 +1605,9 @@ exports.CANAL_ROAD_PALETTE = Object.freeze({
     staging: Object.freeze({ road: '#b5a18a', verge: '#93916b' }),
     arrival: Object.freeze({ road: '#9c907c', verge: '#6e836d' }),
 });
+// Only the private physical gaps are needed by the visual cutter. Retain a
+// single validated seed, never mutable caller output or a historical course.
+let visualGapCache;
 /** Unmounted, renderer-independent visual geometry. Coordinates are in the
  * existing arcade track frame, not a geographic or architectural survey.
  * Reuse the verified exact gap cutter; never cap a hole with decorative road.
@@ -1614,7 +1617,11 @@ function planCanalRoadVisuals(seed, board, from, to, detail = 'full') {
         throw Error('Invalid canal road view extent.');
     if (detail !== 'full' && detail !== 'reduced')
         throw Error('Invalid canal road detail.');
-    const course = (0, canal_road_course_1.buildCanalRoadCourse)(seed, board);
+    if (!(0, canal_road_course_1.parseCanalRoadBoard)(board) || !Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff)
+        throw Error('Unsupported canal road course.');
+    if (!visualGapCache || visualGapCache.seed !== seed)
+        visualGapCache = { seed, gaps: (0, canal_road_course_1.buildCanalRoadCourse)(seed, board).filter(item => item.kind === 'gap') };
+    const course = visualGapCache.gaps;
     const lo = Math.max(0, from), hi = Math.min(core_1.TRACK_LENGTH, to);
     const surface = [], details = [];
     if (lo >= hi)

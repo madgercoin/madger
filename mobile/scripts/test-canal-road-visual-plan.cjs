@@ -80,3 +80,27 @@ test('deterministic independent outputs and immutable section palette',()=>{
  assert(Object.isFrozen(V.CANAL_ROAD_PALETTE));
  assert(Object.values(V.CANAL_ROAD_PALETTE).every(Object.isFrozen));
 });
+
+test('successive WAY04 windows reuse only the validated physical gaps and never cache caller geometry',()=>{
+ const build=C.buildCanalRoadCourse;let builds=0;
+ C.buildCanalRoadCourse=(...args)=>{builds++;return build(...args);};
+ try{
+  const seed=0x6d092f15;
+  for(let a=-18;a<=1062;a+=6){
+   const full=plan(seed,a,a+120,'full'),reduced=plan(seed,a,a+120,'reduced');
+   assert.deepEqual(full.surface,reduced.surface);
+   assert.deepEqual(full.details.filter(d=>d.kind!=='verge-stone'),reduced.details);
+  }
+  assert.equal(builds,1,'one course build per retained seed, not one per moving viewport');
+  for(const bad of [{...board,revision:2},{...board,extra:1},{id:'way02-raised-causeway',revision:1},null])
+   assert.throws(()=>V.planCanalRoadVisuals(seed,bad,240,350),/Unsupported canal road course/);
+  for(const invalid of [-1,NaN,Infinity,2**32,1.5])
+   assert.throws(()=>plan(invalid,240,350),/Unsupported canal road course/);
+  const expected=plan(seed,240,350),changed=plan(seed,240,350);
+  changed.surface[0].from=-100;changed.details[0].x=100;
+  assert.deepEqual(plan(seed,240,350),expected);
+  assert.equal(builds,1,'invalid requests and mutated output must not evict or poison valid geometry');
+  plan(seed+1,240,350);assert.equal(builds,2);
+  assert.deepEqual(plan(seed,240,350),expected);assert.equal(builds,3,'cache retains at most one seed');
+ }finally{C.buildCanalRoadCourse=build;}
+});
