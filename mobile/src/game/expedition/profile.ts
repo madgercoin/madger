@@ -172,13 +172,14 @@ export function createExpeditionStore(storage:StorageAdapter) {
   const load=()=>{
     if(loadPromise)return loadPromise;
     lastWrite=null;
-    loadPromise=(async()=>{
+    // Publish ownership before invoking even a synchronous or reentrant adapter.
+    loadPromise=Promise.resolve().then(async()=>{
       try{const text=await storage.getItem(EXPEDITION_KEY);const parsed=text?JSON.parse(text):null;
         if(text&&(!parsed||parsed.version!==1))throw Error('Unsupported saved record');
         snapshot={profile:normalizeProfile(parsed),ready:true,saving:false,error:null};
       }catch{snapshot={...snapshot,ready:false,error:'Saved expedition could not be loaded. Retry; your existing record has not been overwritten.'};}
       finally{loadPromise=null;emit();}
-    })();return loadPromise;
+    });return loadPromise;
   };
   const persist=(onWritten?:()=>void)=>{
     if(!snapshot.ready)return Promise.resolve();

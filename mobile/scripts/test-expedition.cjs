@@ -236,3 +236,46 @@ test('optional settlement work cannot run during transit or in another canonical
  const checkpoint={...base,checkpoint:running()};
  assert.equal(P.hubInteraction(checkpoint,'care',[-86,-56,0]).profile,checkpoint);
 });
+
+test('initial load retries a synchronous adapter failure without losing the durable expedition',async()=>{
+ const s=running(41);s.distance=36;s.tick=120;s.score=850;
+ const original={...P.emptyExpeditionProfile(),coins:37,best:1234,checkpoint:s};
+ const raw=JSON.stringify(original),expected=P.normalizeProfile(original);
+ let reads=0,writes=0,notifications=0;
+ const store=P.createExpeditionStore({getItem(key){assert.equal(key,P.EXPEDITION_KEY);if(++reads===1)throw Error('bridge not ready');return Promise.resolve(raw);},async setItem(){writes++;}});
+ store.subscribe(()=>notifications++);
+ const first=store.init();await first;
+ assert.equal(store.getSnapshot().ready,false);assert.match(store.getSnapshot().error,/could not be loaded/);
+ const retry=store.retry();assert.notEqual(retry,first);await retry;
+ assert.equal(reads,2);assert.equal(writes,0);assert.equal(notifications,2);
+ assert.equal(store.getSnapshot().ready,true);assert.equal(store.getSnapshot().error,null);
+ assert.deepEqual(store.getSnapshot().profile,expected);
+ assert.equal(store.getSnapshot().profile.checkpoint.id,s.id);assert.equal(store.getSnapshot().profile.checkpoint.mode,'paused');
+ store.dispose();
+});
+test('a synchronous reentrant storage adapter and concurrent initialization share exactly one read',async()=>{
+ let reads=0,writes=0,inner,release,notifications=0;
+ const raw=JSON.stringify({...P.emptyExpeditionProfile(),coins:53,gems:7});
+ const gate=new Promise(resolve=>{release=resolve;});
+ const store=P.createExpeditionStore({getItem(){if(++reads===1)inner=store.init();return gate;},async setItem(){writes++;}});
+ store.subscribe(()=>notifications++);
+ const first=store.init(),callers=Array.from({length:50},()=>store.init());
+ await Promise.resolve();assert.equal(inner,first);assert(callers.every(p=>p===first));
+ assert.equal(reads,1);assert.equal(store.getSnapshot().ready,false);
+ release(raw);await Promise.all([first,inner,...callers]);
+ assert.equal(reads,1);assert.equal(writes,0);assert.equal(notifications,1);
+ assert.equal(store.getSnapshot().ready,true);assert.equal(store.getSnapshot().profile.coins,53);assert.equal(store.getSnapshot().profile.gems,7);
+ store.dispose();
+});
+test('read rejection, malformed JSON and unsupported versions preserve the record until a successful retry',async()=>{
+ for(const bad of [()=>Promise.reject(Error('storage unavailable')),()=>Promise.resolve('{broken'),()=>Promise.resolve('{"version":2}')]){
+  let reads=0,writes=0,notifications=0;
+  const raw=JSON.stringify({...P.emptyExpeditionProfile(),coins:67});
+  const store=P.createExpeditionStore({getItem(){return ++reads===1?bad():Promise.resolve(raw);},async setItem(){writes++;}});
+  store.subscribe(()=>notifications++);await store.init();assert.equal(store.getSnapshot().ready,false);assert(store.getSnapshot().error);
+  await store.checkpoint(running());await store.preferences({sound:false});assert.equal(writes,0);
+  await store.retry();assert.equal(reads,2);assert.equal(writes,0);assert.equal(notifications,2);
+  assert.equal(store.getSnapshot().ready,true);assert.equal(store.getSnapshot().error,null);assert.equal(store.getSnapshot().profile.coins,67);
+  store.dispose();
+ }
+});
