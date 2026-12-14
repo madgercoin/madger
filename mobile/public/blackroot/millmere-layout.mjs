@@ -88,7 +88,17 @@ export function millmereWalkSegment(layout,a,b){
   const t=(-2-a[0])/(b[0]-a[0]),n=a[1]+t*(b[1]-a[1]);
   if(n< -9||n>= -1)return false;
  }
- return [...layout.wallSegments,...layout.closedDoors].every(({box})=>segmentBoxDistance(a,b,box)>=MILLMERE_RADIUS-1e-8);
+ // Broad phase: when the segment's entire bounding rectangle is farther
+ // than one full body radius on an axis, the exact distance cannot block it.
+ // Use a full radius here (not the contact epsilon); near-wall and corner
+ // cases retain the original exact distance and strict acceptance predicate.
+ const minX=Math.min(a[0],b[0]),maxX=Math.max(a[0],b[0]),minN=Math.min(a[1],b[1]),maxN=Math.max(a[1],b[1]);
+ for(const group of [layout.wallSegments,layout.closedDoors])for(const {box} of group){
+  const [x,n,w,d]=box;
+  if(minX-(x+w/2)>MILLMERE_RADIUS||(x-w/2)-maxX>MILLMERE_RADIUS||minN-(n+d/2)>MILLMERE_RADIUS||(n-d/2)-maxN>MILLMERE_RADIUS)continue;
+  if(!(segmentBoxDistance(a,b,box)>=MILLMERE_RADIUS-1e-8))return false;
+ }
+ return true;
 }
 function solveMillmereObjectiveRoute(layout,position,stage,cache){
  if(stage!==0&&stage!==1||!finite3(position)||layout.groundAt(...position)===null)return null;

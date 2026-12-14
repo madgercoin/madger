@@ -218,3 +218,51 @@ test('mounted guides isolate layout lifetimes and return caller-owned waypoint a
  assert(checks>0);
  assert.deepEqual(guide(MILLMERE_STATIONS[0].at,1),millmereObjectiveRoute(layout,MILLMERE_STATIONS[0].at,1));
 });
+
+test('wayfinding broad phase matches the unpruned measured segment clearance at walls and door edges',()=>{
+ // Preserve the prior exact narrow phase as an independent reference.
+ function referenceDistance(a,b,box){
+ const [x,n,w,d]=box,lo=[x-w/2,n-d/2],hi=[x+w/2,n+d/2],delta=[b[0]-a[0],b[1]-a[1]];
+ let enter=0,exit=1;
+ for(let k=0;k<2;k++){
+  if(delta[k]===0){if(a[k]<lo[k]||a[k]>hi[k]){enter=1;exit=0;break;}continue;}
+  const t0=(lo[k]-a[k])/delta[k],t1=(hi[k]-a[k])/delta[k];
+  enter=Math.max(enter,Math.min(t0,t1));exit=Math.min(exit,Math.max(t0,t1));
+ }
+ if(enter<=exit)return 0;
+ const pointBox=p=>Math.hypot(p[0]-Math.max(lo[0],Math.min(hi[0],p[0])),p[1]-Math.max(lo[1],Math.min(hi[1],p[1])));
+ const length2=delta[0]**2+delta[1]**2;
+ const cornerDistance=(x,n)=>{
+  const t=length2===0?0:Math.max(0,Math.min(1,((x-a[0])*delta[0]+(n-a[1])*delta[1])/length2));
+  return Math.hypot(x-a[0]-t*delta[0],n-a[1]-t*delta[1]);
+ };
+ return Math.min(pointBox(a),pointBox(b),cornerDistance(lo[0],lo[1]),cornerDistance(lo[0],hi[1]),cornerDistance(hi[0],lo[1]),cornerDistance(hi[0],hi[1]));
+}
+ const reference=(a,b)=>{
+  if(layout.groundAt(...a)===null||layout.groundAt(...b)===null)return false;
+  if((a[0]<-2)!==(b[0]<-2)){
+   const n=a[1]+(-2-a[0])/(b[0]-a[0])*(b[1]-a[1]);
+   if(n< -9||n>= -1)return false;
+  }
+  return [...layout.wallSegments,...layout.closedDoors].every(({box})=>referenceDistance(a,b,box)>=.37-1e-8);
+ };
+ const points=[];
+ for(let x=-12;x<=2;x+=.5)for(let n=-9;n<=9;n+=.5){
+  const p=[x,n,MILLMERE_FLOOR];if(layout.groundAt(...p)!==null)points.push(p);
+ }
+ const targets=[...MILLMERE_STATIONS.map(s=>s.at),[0,7,MILLMERE_FLOOR],[-7,-5,MILLMERE_FLOOR]];
+ for(const d of [-.6,-.23,-.22999999,-.105,0,.105,.22999999,.23,.6]){
+  targets.push([-2.7,-5+d,MILLMERE_FLOOR],[-1.3,-5+d,MILLMERE_FLOOR]);
+ }
+ for(const p of points)for(const q of targets){
+  assert.equal(millmereWalkSegment(layout,p,q),reference(p,q),'forward '+p+' to '+q);
+  assert.equal(millmereWalkSegment(layout,q,p),reference(q,p),'reverse '+q+' to '+p);
+ }
+ // Exercise exact body-clearance thresholds and endpoints without changing
+ // any canonical wall or admission rule.
+ for(const d of [.37-2e-8,.37-1e-8,.37,.37+1e-8]){
+  for(const [a,b] of [[[0,-5+d,1.2],[-8,-5+d,1.2]],[[0,-5-d,1.2],[-8,-5-d,1.2]]]){
+   assert.equal(millmereWalkSegment(layout,a,b),reference(a,b));
+  }
+ }
+});
