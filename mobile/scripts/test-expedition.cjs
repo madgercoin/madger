@@ -377,3 +377,62 @@ test('a rejected Burrow movement sample leaves the current valid gate departure 
  assert.equal(store.depart(s,'WAY-05'),true);await store.flush();
  assert.equal(JSON.parse(raw).world.journey.runId,s.id);store.dispose();
 });
+
+test('all local position validators reject incomplete tuples before collision or proximity math',()=>{
+ const specs=[
+  ['Burrow',[0,135,12],[0,-9,0],P.hubPositionAllowed,p=>P.normalizeHub({position:p})],
+  ['Latchford',[-114,5,0],P.LATCHFORD_SPAWN,P.latchfordPositionAllowed,p=>P.normalizeLatchford({position:p,stage:2})],
+  ['Reedbank',[-120,-8,2.4],P.REEDBANK_SPAWN,p=>P.reedbankPositionAllowed(p,2),p=>P.normalizeReedbank({version:1,position:p,stage:2})],
+  ['Millmere',[0,-7,1.2],P.MILLMERE_SPAWN,P.millmerePositionAllowed,p=>P.normalizeMillmere({version:1,position:p,stage:1})],
+ ];
+ for(const [name,valid,spawn,allow,normalize] of specs){
+  assert.equal(allow(valid),true,name);assert.deepEqual(normalize(valid).position,valid,name);
+  for(let i=0;i<3;i++){
+   const sparse=valid.slice();delete sparse[i];
+   const bypass=valid.slice();bypass[i]=NaN;bypass.every=()=>true;
+   for(const bad of [sparse,bypass,...[undefined,NaN,Infinity,null,'0'].map(v=>valid.map((n,j)=>i===j?v:n))]){
+    assert.equal(allow(bad),false,name);
+    assert.deepEqual(normalize(bad).position,spawn,name);
+   }
+  }
+ }
+ assert.equal(P.nearMillmereStation('departure',[0,,1.2]),false);
+ assert.equal(P.nearMillmereStation('departure',[0,-7,1.2]),true);
+});
+
+test('incomplete Latchford pose cannot advance the briefing or overwrite a durable position',async()=>{
+ const world={...P.freshWorld(),at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2,
+  settlements:{latchford:P.normalizeLatchford({position:[-114,5,0],stage:2})}};
+ let raw=JSON.stringify({...P.emptyExpeditionProfile(),world}),writes=0;
+ const storage={getItem:async()=>raw,setItem:async(_k,v)=>{writes++;raw=v;}};
+ let store=P.createExpeditionStore(storage);await store.init();
+ const before=store.getSnapshot(),saved=raw;
+ for(const pose of [[-114,,0],[,5,0]]){
+  assert.equal(await store.saveLatchfordPosition(pose),false);
+  assert.equal(store.interactLatchford('guide',pose).stage,2);
+  assert.equal(store.getSnapshot(),before);assert.equal(writes,0);assert.equal(raw,saved);
+ }
+ assert.equal(store.interactLatchford('guide',[-114,5,0]).stage,3);await store.flush();
+ assert.equal(writes,1);store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ assert.equal(store.getSnapshot().profile.world.settlements.latchford.stage,3);
+ assert.deepEqual(store.getSnapshot().profile.world.settlements.latchford.position,[-114,5,0]);store.dispose();
+});
+
+test('incomplete Reedbank pose cannot prepare the basket or persist a broken kitchen coordinate',async()=>{
+ const world={...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5,
+  settlements:{reedbank:P.normalizeReedbank({version:1,position:[-120,-8,2.4],stage:2})}};
+ let raw=JSON.stringify({...P.emptyExpeditionProfile(),world}),writes=0;
+ const storage={getItem:async()=>raw,setItem:async(_k,v)=>{writes++;raw=v;}};
+ let store=P.createExpeditionStore(storage);await store.init();
+ const before=store.getSnapshot(),saved=raw;
+ for(const pose of [[,-3.175,2.4],[-112.15,,2.4]]){
+  assert.equal(await store.saveReedbankPosition(pose),false);
+  assert.equal(store.interactReedbank('wash',pose).stage,2);
+  assert.equal(store.getSnapshot(),before);assert.equal(writes,0);assert.equal(raw,saved);
+ }
+ const wash=[-112.15,-3.175,2.4];
+ assert.equal(store.interactReedbank('wash',wash).stage,3);await store.flush();
+ assert.equal(writes,1);store.dispose();store=P.createExpeditionStore(storage);await store.init();
+ const local=store.getSnapshot().profile.world.settlements.reedbank;
+ assert.equal(local.stage,3);assert.equal(local.carrying,'prepared');assert.deepEqual(local.position,wash);store.dispose();
+});

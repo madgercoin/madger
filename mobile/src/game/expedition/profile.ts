@@ -458,8 +458,12 @@ export type HubStation=typeof HUB_STATIONS[number];
 export type HubProgress={position:HubPosition;stage:0|1|2|3;terraceErrand:0|1|2|3;visited:HubStation[]};
 export type HubReply={message:string;stage:HubProgress['stage'];terraceErrand?:HubProgress['terraceErrand'];open?:'map'|'shop'};
 // Live samples must satisfy the same bounds as restored positions; only migration may fall back to spawn.
+// Check each tuple element explicitly: Array.every skips sparse slots.
+function finiteHubPosition(v:unknown):v is HubPosition {
+ return Array.isArray(v)&&v.length===3&&Number.isFinite(v[0])&&Number.isFinite(v[1])&&Number.isFinite(v[2]);
+}
 export function hubPositionAllowed(v:unknown):v is HubPosition {
- return Array.isArray(v)&&v.length===3&&v.every(Number.isFinite)&&Math.abs(v[0])<=293&&Math.abs(v[1])<=220&&v[2]>=0&&v[2]<=18;
+ return finiteHubPosition(v)&&Math.abs(v[0])<=293&&Math.abs(v[1])<=220&&v[2]>=0&&v[2]<=18;
 }
 export function normalizeHub(input:unknown):HubProgress {
  const p=input&&typeof input==='object'?input as Partial<HubProgress>:{};
@@ -538,7 +542,7 @@ export type LatchfordReply={message:string;stage:LatchfordProgress['stage'];open
 export const LATCHFORD_FURNITURE_BOXES:readonly (readonly number[])[]=[[-128.3,6.5,2.3,1.2],[-125.5,6.5,2.5,1.2],[-111.1,6.2,1.1,1.5]];
 export const LATCHFORD_COLLISION_BOXES:readonly (readonly number[])[]=[[-705,-140,30,20],[-405,-560,30,20],[195,-560,30,20],[495,-140,30,20],[195,280,30,20],[-405,280,30,20],[-635,-140,30,20],[-335,-560,30,20],[265,-560,30,20],[565,-140,30,20],[265,280,30,20],[-335,280,30,20],[-565,-140,30,20],[-265,-560,30,20],[335,-560,30,20],[635,-140,30,20],[335,280,30,20],[-265,280,30,20],[-495,-140,30,20],[-195,-560,30,20],[405,-560,30,20],[705,-140,30,20],[405,280,30,20],[-195,280,30,20],[-705,-70,30,20],[-405,-490,30,20],[195,-490,30,20],[495,-70,30,20],[195,350,30,20],[-405,350,30,20],[-635,-70,30,20],[-335,-490,30,20],[265,-490,30,20],[565,-70,30,20],[265,350,30,20],[-335,350,30,20],[-565,-70,30,20],[-265,-490,30,20],[335,-490,30,20],[635,-70,30,20],[0,0,24,20],[120,0,24,18],[-250,100,20,16],[-150,100,22,16],[-50,100,24,18],[50,100,24,20],[150,100,30,18],[250,100,36,24],[-130,0,0.25,16],[-122,-5.8,0.25,4.4],[-122,1,0.25,6.800000000000001],[-122,6.800000000000001,0.25,2.4000000000000004],[-125.6,-8,8.8,0.25],[-114.4,-8,8.8,0.25],[-126,2,8,0.25],[-114,2,8,0.25],[-118,-5.8,0.25,4.4],[-118,1,0.25,6.800000000000001],[-118,6.800000000000001,0.25,2.4000000000000004],[-110,0,0.25,16],[-125.45,8,9.1,0.25],[-114.55,8,9.1,0.25]];
 export function latchfordPositionAllowed(position:unknown):position is HubPosition {
- if(!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite))return false;
+ if(!finiteHubPosition(position))return false;
  const [x,n,h]=position,r=.37;
  if(h!==0||x< -810+r||x>810-r||n< -640+r||n>640-r)return false;
  const overlaps=([cx,cn,w,d]:readonly number[])=>Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<r-1e-8;
@@ -622,7 +626,7 @@ export function reedbankRoomAt(position:HubPosition):ReedbankRoom|null {
  return n< -2?(x< -122?'Common room':'Kitchen'):null;
 }
 function reedbankPositionClear(position:unknown,stage:number,radius=reedbankRadius(stage),ignoreProp:string|null=null):position is HubPosition {
- if(!Array.isArray(position)||position.length!==3||!position.every(Number.isFinite)||![0,1,2,3,4,5].includes(stage))return false;
+ if(!finiteHubPosition(position)||![0,1,2,3,4,5].includes(stage))return false;
  const [x,n,h]=position;if(h!==2.4||x< -132+radius||x> -108-radius||n< -10+radius||n>10-radius||!reedbankRoomAt(position as HubPosition))return false;
  const overlap=([cx,cn,w,d]:readonly number[])=>Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<radius-1e-8;
  return !REEDBANK_WALL_BOXES.some(overlap)&&!REEDBANK_CLOSED_DOORS.some(overlap)&&!REEDBANK_FURNITURE.some(p=>p.id!==ignoreProp&&(p.id!=='INT-EXT-01-B01-P04'||!reedbankCarry(stage))&&overlap(p.box));
@@ -696,7 +700,7 @@ export function millmereRoomAt([x,n,h]:HubPosition):MillmereRoom|null {
  return null;
 }
 export function millmerePositionAllowed(p:unknown,radius=.37):p is HubPosition {
- if(!Array.isArray(p)||p.length!==3||!p.every(Number.isFinite)||!Number.isFinite(radius)||radius<0)return false;
+ if(!finiteHubPosition(p)||!Number.isFinite(radius)||radius<0)return false;
  const [x,n,h]=p;if(h!==1.2||Math.abs(x)>12-radius||Math.abs(n)>9-radius||!millmereRoomAt(p as HubPosition))return false;
  const overlap=([cx,cn,w,d]:readonly number[])=>(x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)||Math.hypot(x-Math.max(cx-w/2,Math.min(cx+w/2,x)),n-Math.max(cn-d/2,Math.min(cn+d/2,n)))<radius-1e-8;
  return !MILLMERE_WALL_BOXES.some(overlap)&&!MILLMERE_CLOSED_DOORS.some(overlap);
