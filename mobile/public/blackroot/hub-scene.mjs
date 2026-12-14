@@ -9,7 +9,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
 import { hubObjectiveRoute } from './hub-navigation.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementKeyboardState } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -229,7 +229,7 @@ export async function mountBurrowHub(host,options,signal){
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18342b;touch-action:none;font-family:system-ui;color:'+CREAM);
  renderer.domElement.style.cssText='position:absolute;width:100%;height:100%;inset:0;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Burrow settlement');root.append(renderer.domElement);host.append(root);
- const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=new Set(),listeners=[];let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
+ const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=createSettlementKeyboardState(),listeners=[];let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
  const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
  const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_HUB_FRAME',(marker,body)=>console.info(marker,body));
@@ -295,9 +295,7 @@ export async function mountBurrowHub(host,options,signal){
  const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
  const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;}});
  listen(renderer.domElement,'wheel',e=>{e.preventDefault();if(!pointerBlocked()){zoom=clamp(zoom+e.deltaY*.015,7.5,17);}},{passive:false});
- const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'];
- listen(window,'keydown',e=>{if(e.target?.closest?.('input,textarea,select'))return;const k=e.key.toLowerCase();if(pointerBlocked()||!moveKeys.includes(k))return;e.preventDefault();if(e.repeat&&!keys.has(k))return;keys.add(k);if(k==='e'&&!e.repeat)doInteract();wake();});
- listen(window,'keyup',e=>keys.delete(e.key.toLowerCase()));listen(interact,'click',doInteract);
+ listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e));listen(window,'focusin',e=>keys.focus(e));listen(interact,'click',doInteract);
  listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(options.isSaveBlocked?.())return;save();options.onExit('close');});
  // Assets can finish after a native suspend/resume or visibility change.
  active=!document.hidden&&window.__madgerNativeActive!==false;

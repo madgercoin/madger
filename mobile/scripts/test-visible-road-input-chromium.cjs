@@ -141,6 +141,38 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   await drawObserver.evaluate(o=>o.dispose());await drawObserver.dispose();await drawPage.close();
   console.log('PASS producer-timed draw freshness, run isolation and invalid/removed receipt rejection');
 
+  // Real keyboard contacts on the shared settlement input state. This is
+  // isolated DOM input evidence, not a mounted 3D settlement acceptance.
+  const keyboardPage=await browser.newPage();
+  await keyboardPage.setContent('<button id="world">World</button><div id="edit" contenteditable="true">notes</div>');
+  const {createSettlementKeyboardState}=await import('../public/blackroot/hub-layout.mjs');
+  await keyboardPage.addScriptTag({content:createSettlementKeyboardState.toString()+';window.createSettlementKeyboardState=createSettlementKeyboardState;'});
+  await keyboardPage.evaluate(()=>{
+   const keys=window.createSettlementKeyboardState();let actions=0,locked=false;const events=[];
+   window.addEventListener('keydown',e=>keys.press(e,()=>locked,()=>actions++));
+   window.addEventListener('keyup',e=>keys.release(e));window.addEventListener('focusin',e=>keys.focus(e));
+   window.addEventListener('keydown',e=>events.push({trusted:e.isTrusted,prevented:e.defaultPrevented}));
+   window.keyboardProof=()=>({keys:['w','shift','e','a','arrowup'].filter(k=>keys.has(k)),actions,events});
+   window.keyboardLock=value=>{locked=value;keys.clear();};
+  });
+  const keyboard=keyboardPage.keyboard,proofKeys=()=>keyboardPage.evaluate(()=>window.keyboardProof());
+  await keyboardPage.locator('#world').click();
+  await keyboard.down('ShiftLeft');await keyboard.down('ShiftRight');await keyboard.up('ShiftLeft');
+  assert.deepEqual((await proofKeys()).keys,['shift']);await keyboard.up('ShiftRight');assert.deepEqual((await proofKeys()).keys,[]);
+  await keyboard.down('w');assert.deepEqual((await proofKeys()).keys,['w']);await keyboard.down('Control');
+  assert.deepEqual((await proofKeys()).keys,[]);await keyboard.press('e');assert.equal((await proofKeys()).actions,0);assert.equal((await proofKeys()).events.at(-1).prevented,false);
+  await keyboard.press('a');assert.equal((await proofKeys()).events.at(-1).prevented,false);await keyboard.up('Control');await keyboard.up('w');
+  await keyboard.press('e');assert.equal((await proofKeys()).actions,1);
+  await keyboard.down('w');await keyboardPage.locator('#edit').click();assert.deepEqual((await proofKeys()).keys,[]);
+  await keyboard.press('e');assert.equal((await proofKeys()).actions,1);assert.equal((await proofKeys()).events.at(-1).prevented,false);assert.equal((await keyboardPage.locator('#edit').innerText()).length,6);await keyboard.up('w');
+  await keyboardPage.locator('#world').click();await keyboard.down('ArrowUp');assert.deepEqual((await proofKeys()).keys,['arrowup']);
+  await keyboardPage.evaluate(()=>window.keyboardLock(true));await keyboard.down('ArrowUp');assert.deepEqual((await proofKeys()).keys,[]);
+  await keyboardPage.evaluate(()=>window.keyboardLock(false));await keyboard.down('ArrowUp');assert.deepEqual((await proofKeys()).keys,[]);
+  await keyboard.up('ArrowUp');await keyboard.down('ArrowUp');assert.deepEqual((await proofKeys()).keys,['arrowup']);await keyboard.up('ArrowUp');
+  assert.deepEqual((await proofKeys()).keys,[]);assert((await proofKeys()).events.every(e=>e.trusted));
+  await keyboardPage.close();
+  console.log('PASS physical settlement keyboard: independent Shift contacts, shortcut/text isolation, fresh press recovery');
+
   // Trusted mouse and two-contact input on the production pointer binder.
   // This is a DOM fixture, not application or renderer acceptance.
   const controlsPage=await browser.newPage({viewport:{width:480,height:400},hasTouch:true});

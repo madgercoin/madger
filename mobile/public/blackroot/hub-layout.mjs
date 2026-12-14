@@ -977,6 +977,40 @@ export function createSettlementGuideCache(guide){
  };
 }
 
+/** Own physical contacts independently while exposing logical movement keys.
+ * Clearing at a save/lifecycle boundary also drops ownership, so an auto-repeat
+ * cannot resume movement or trigger an interaction without a new press. */
+export function createSettlementKeyboardState(){
+ const allowed=new Set(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e']);
+ const held=new Map(),counts=new Map();
+ const clear=()=>{held.clear();counts.clear();};
+ const editable=target=>Boolean(target?.isContentEditable||target?.closest?.('input,textarea,select'));
+ const identity=e=>e.code&&e.code!=='Unidentified'?e.code:e.key.toLowerCase();
+ return {
+  has:key=>counts.has(key),get size(){return counts.size;},clear,
+  press(e,blocked,interact,wake=()=>{}){
+   const key=e.key.toLowerCase();
+   // Browser/OS shortcuts and text composition must never walk, sprint or interact.
+   if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||['control','meta','alt','altgraph'].includes(key)||editable(e.target)){clear();return;}
+   if(blocked()||!allowed.has(key))return;
+   e.preventDefault();
+   const id=identity(e);
+   if(e.repeat&&!held.has(id))return;
+   if(!held.has(id)){
+    held.set(id,key);counts.set(key,(counts.get(key)??0)+1);
+    if(key==='e'&&!e.repeat)interact();
+   }
+   wake();
+  },
+  release(e){
+   const id=identity(e),key=held.get(id);if(key===undefined)return;
+   held.delete(id);const remaining=counts.get(key)-1;
+   if(remaining)counts.set(key,remaining);else counts.delete(key);
+  },
+  focus(e){if(editable(e.target))clear();},
+ };
+}
+
 /** Independent pointer ownership for walking and camera controls. Capture must
  * succeed before input is accepted; another finger's release is not ours. */
 export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>{}}){

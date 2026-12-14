@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementKeyboardState} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -213,7 +213,7 @@ function settlementSaveFixture(source){
  const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{'),tickEnd=source.indexOf('const pressure=',tickStart);
  assert(start>=0&&end>start&&tickStart>=0&&tickEnd>tickStart,'Expected actual control/frame boundaries');
  const body=source.slice(start,end),prelude=source.slice(tickStart+'const tick=frameGuard.wrap(now=>{'.length,tickEnd);
- return new Function('bindSettlementPointer', 'const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=new Set();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({preventDefault(){},...e})};')(bindSettlementPointer);
+ return new Function('bindSettlementPointer','createSettlementKeyboardState', 'const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState);
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene']){
  test(name+' stops held movement and actions on a failed save, then resumes on fresh input',()=>{
@@ -287,7 +287,7 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
   const start=source.indexOf("listen(window,'keydown',"),end=source.indexOf(";listen(interact,'click',doInteract)",start);
   assert(start>=0&&end>start,'Expected mounted keyboard handlers');
-  const f=new Function("const handlers=new Map(),keys=new Set(),window={};let locked=false,actions=0;const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'],movementKeys=moveKeys;const blocked=()=>locked,pointerBlocked=blocked,doInteract=()=>actions++,wake=()=>{},listen=(t,n,f)=>handlers.set(n,f);"+source.slice(start,end)+";return {keys,actions:()=>actions,block:v=>locked=v,fire:(n,key,repeat=false,target)=>handlers.get(n)({key,repeat,target,preventDefault(){}})}")();
+  const f=new Function("createSettlementKeyboardState","const handlers=new Map(),keys=createSettlementKeyboardState(),window={};let locked=false,actions=0;const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'],movementKeys=moveKeys;const blocked=()=>locked,pointerBlocked=blocked,doInteract=()=>actions++,wake=()=>{},listen=(t,n,f)=>handlers.set(n,f);"+source.slice(start,end)+";return {keys,actions:()=>actions,block:v=>locked=v,fire:(n,key,repeat=false,target,extra={})=>{let prevented=false;handlers.get(n)({key,repeat,target,preventDefault(){prevented=true;},...extra});return prevented;}}")(createSettlementKeyboardState);
   f.fire('keydown','w');f.fire('keydown','w',true);assert(f.keys.has('w'));
   f.block(true);f.keys.clear();f.fire('keydown','w',true);assert.equal(f.keys.size,0);
   f.block(false);f.fire('keydown','w',true);assert.equal(f.keys.size,0,'held key rearmed after recovery');
@@ -298,6 +298,14 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   f.keys.clear();f.fire('keydown','e',true);assert.equal(f.keys.size,0);assert.equal(f.actions(),1);
   f.fire('keyup','e');f.fire('keydown','e');assert.equal(f.actions(),2);
   f.fire('keyup','e');f.fire('keydown','w',false,{closest:()=>true});assert.equal(f.keys.size,0);
+  f.fire('keydown','Shift',false,null,{code:'ShiftLeft'});f.fire('keydown','Shift',false,null,{code:'ShiftRight'});
+  f.fire('keyup','Shift',false,null,{code:'ShiftLeft'});assert(f.keys.has('shift'));f.fire('keyup','Shift',false,null,{code:'ShiftRight'});assert(!f.keys.has('shift'));
+  f.fire('keydown','w',false,null,{code:'KeyW'});f.fire('keyup','z',false,null,{code:'KeyW'});assert(!f.keys.has('w'),'release by physical identity even if the keyboard mapping changes');
+  for(const modifier of ['ctrlKey','metaKey','altKey','isComposing']){
+   f.fire('keydown','w');assert(f.keys.has('w'));assert.equal(f.fire('keydown','e',false,null,{[modifier]:true}),false);assert.equal(f.keys.size,0);assert.equal(f.actions(),2);
+  }
+  f.fire('keydown','w');f.fire('focusin','',false,{isContentEditable:true});assert.equal(f.keys.size,0);
+  assert.equal(f.fire('keydown','e',false,{isContentEditable:true}),false);assert.equal(f.actions(),2);
  });
 }
 
