@@ -127,7 +127,9 @@ export function restoreRiver(raw: unknown): RiverState | null {
   const c = riverChannel(s.distance);
   if (Math.abs(s.x - c.centre) > c.halfWidth - .55 + 1e-8) return null;
   const course = new Map(riverObstacles(s.seed).map(i => [i.id, i]));
-  if (s.used.some(id => !course.has(id)) || s.used.filter(id => course.get(id)?.kind === 'cargo').length !== s.cargo) return null;
+  // Array.some skips holes, which would become null when the saved record is serialized.
+  for (const id of s.used) if (!course.has(id)) return null;
+  if (s.used.filter(id => course.get(id)?.kind === 'cargo').length !== s.cargo) return null;
   if (s.mode === 'docked' ? !atBerth(s) || s.berthTicks !== W.dwellTicks || s.speed !== 0 || s.vx !== 0
     : s.berthTicks === W.dwellTicks || (s.berthTicks > 0 && !atBerth(s))) return null;
   if (s.mode === 'lost' ? s.berthTicks !== 0 || (s.hull !== 0 && s.distance !== W.length) : s.hull === 0 || s.distance >= W.length) return null;

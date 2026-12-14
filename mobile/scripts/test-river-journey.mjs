@@ -272,15 +272,20 @@ test('identical river lifecycle saves share only their exact durable acknowledge
  assert.equal(await store.saveRiverCheckpoint('shared-river',state),false);
  assert.equal(await store.saveRiverCheckpoint('other',newer),false);assert.equal(writes,4);
 });
-test('river ACK is registered before subscribers and cannot survive a new load',async()=>{
+test('river ACK is registered before subscribers, survives live init and cannot survive a fresh store',async()=>{
  let text=JSON.stringify(fresh()),writes=0,joined;
- const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(k,v)=>{writes++;text=v;}});
+ const adapter={getItem:async()=>text,setItem:async(k,v)=>{writes++;text=v;}};
+ let store=P.createExpeditionStore(adapter);
  await store.init();assert(store.departRiver('subscriber-river',29));await store.flush();
  const state={...store.getSnapshot().profile.riverJourney.state,tick:328};
  const unsubscribe=store.subscribe(()=>{if(store.getSnapshot().saving){unsubscribe();joined=store.saveRiverCheckpoint('subscriber-river',state);}});
  assert.equal(await store.saveRiverCheckpoint('subscriber-river',state),true);
  assert.equal(await joined,true);assert.equal(writes,2);
- await store.init();assert.equal(await store.saveRiverCheckpoint('subscriber-river',state),true);assert.equal(writes,3);
+ await store.init();assert.equal(await store.saveRiverCheckpoint('subscriber-river',state),true);assert.equal(writes,2);
+ store.dispose();store=P.createExpeditionStore(adapter);await store.init();
+ assert.deepEqual(store.getSnapshot().profile.riverJourney.state,state);
+ assert.equal(await store.saveRiverCheckpoint('subscriber-river',state),true);assert.equal(writes,3);
+ store.dispose();
 });
 test('distinct river checkpoints preserve ordered acknowledgements and exact latest recovery',async()=>{
  let text=JSON.stringify(fresh()),writes=0,hold=false,release;
@@ -405,4 +410,27 @@ for(const fault of ['days','route','visited','report','checkpoint','retry-days',
   assert.equal(await boundary(terminal,true),fault==='preferences'||fault==='exact');
   inject=false;assert.equal(await boundary(terminal,true),true);
  }
+});
+
+test('sparse river obstacle ledger cannot acknowledge or destroy a recoverable voyage',async()=>{
+ let text=JSON.stringify(fresh()),writes=0;
+ const adapter={getItem:async()=>text,setItem:async(k,v)=>{writes++;text=v;}};
+ let store=P.createExpeditionStore(adapter);
+ await store.init();assert(store.departRiver('dense-river',29));await store.flush();
+ const durable=text,before=store.getSnapshot(),initial=before.profile.riverJourney.state;
+ for(const used of [Array(1),[,30001],[30000,,30001],Array(3),[undefined],[null]]){
+  const malformed={...initial,tick:300,used,cargo:used.filter(id=>id===30001).length};
+  assert.equal(await store.saveRiverCheckpoint('dense-river',malformed),false);
+  assert.equal(store.getSnapshot(),before);assert.equal(writes,1);assert.equal(text,durable);
+ }
+ const session=new RiverSession(29,initial);session.resume();
+ session.advance(0,{steer:0,throttle:1});session.advance(300,{steer:0,throttle:1});
+ const expected=R.restoreRiver(session.snapshot());assert(expected);
+ assert.equal(await store.saveRiverCheckpoint('dense-river',session.snapshot()),true);
+ assert.equal(writes,2);
+ store.dispose();store=P.createExpeditionStore(adapter);await store.init();
+ assert.deepEqual(store.getSnapshot().profile.riverJourney.state,expected);
+ assert.equal(store.getSnapshot().profile.world.at,'reedbank');
+ assert.equal(store.getSnapshot().profile.world.gameDays,5);
+ store.dispose();
 });

@@ -65,3 +65,20 @@ test('canonical reference and prototype route agree without enabling WAY03',asyn
  assert.deepEqual(source.route.baseline,{a:'EXT-01',b:'EXT-04',mode:'river',length_km:W.regionalKm,days:W.outwardPlanningDays,conditions:'One upstream day plus docking and current allowance.',id:W.routeId});
  const profile=await readFile(new URL('../src/game/expedition/profile.ts',import.meta.url),'utf8');assert.match(profile,/WAY-03[^\n]+playable:\s*false/);
 });
+
+test('river checkpoint obstacle ledger must be dense before serialization',()=>{
+ for(const seed of [0,1,29,0xffffffff]){
+  const base={...freshRiver(seed),tick:300};
+  for(const used of [Array(1),[,30001],[30000,,30001],Array(3),[undefined],[null],[30001,30001],[999],['30001']]){
+   const cargo=used.filter(id=>id===30001).length;
+   assert.equal(restoreRiver({...base,used,cargo}),null);
+  }
+  for(const used of [[],[30000],[30001],[30000,30001]]){
+   const cargo=used.filter(id=>id===30001).length;
+   const restored=restoreRiver({...base,used,cargo});
+   assert(restored);
+   assert.deepEqual(restored.used,used);
+   assert.deepEqual(restoreRiver(JSON.parse(JSON.stringify(restored))),restored);
+  }
+ }
+});
