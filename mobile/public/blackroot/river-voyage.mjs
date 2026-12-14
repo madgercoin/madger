@@ -1,7 +1,7 @@
 import * as T from './vendor/build/three.module.js';
 import {RiverScene} from './river-scene.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
-import {hubRenderDensity,hubRenderPressure} from './hub-layout.mjs';
+import {hubRenderDensity,hubRenderPressure,createSettlementFrameLoop} from './hub-layout.mjs';
 
 const el=(tag,css,text)=>{const a=document.createElement(tag);a.style.cssText=css;if(text)a.textContent=text;return a;};
 // Avoid rebuilding unchanged text nodes and emitting redundant accessibility
@@ -28,8 +28,9 @@ const keys={ArrowUp:'throttle',KeyW:'throttle',ArrowDown:'brake',KeyS:'brake',Ar
 export function mountRiverVoyage(host,options,signal){
  if(signal?.aborted)throw Error('River mount aborted');
  const {physics,session}=options;
- let dead=false,raf=0,resize=null,renderer=null,river=null,root=null,active=!document.hidden&&window.__madgerNativeActive!==false;
- let last=0,saveAt=0,mode=null,rendered=0,density=1.4,pressure=[],frameAt=0,pageHidden=false;
+ let nativeActive=window.__madgerNativeActive!==false,focused=true,pageHidden=false;
+ let dead=false,frameLoop=null,resize=null,renderer=null,river=null,root=null,active=!document.hidden&&nativeActive;
+ let last=0,saveAt=0,mode=null,rendered=0,density=1.4,pressure=[],frameAt=0;
  const listeners=[],held=new Map(),pressed=new Set(),buttons=new Map();
  const sessionId='way03-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_RIVER_FRAME',(...args)=>console.info(...args));
@@ -70,7 +71,7 @@ export function mountRiverVoyage(host,options,signal){
   if(helm){setData(helm,'steer',String(input.steer));setData(helm,'throttle',String(input.throttle));}
   return input;
  };
- const dispose=()=>{if(dead)return;dead=true;cancelAnimationFrame(raf);resize?.disconnect();for(const remove of listeners.splice(0))remove();clear();river?.dispose();renderer?.dispose();renderer?.forceContextLoss();root?.remove();};
+ const dispose=()=>{if(dead)return;dead=true;frameLoop?.dispose();resize?.disconnect();for(const remove of listeners.splice(0))remove();clear();river?.dispose();renderer?.dispose();renderer?.forceContextLoss();root?.remove();};
  try{
   renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});
   renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
@@ -126,22 +127,30 @@ export function mountRiverVoyage(host,options,signal){
   listen(toggle,'click',e=>{if(!e.isTrusted||!active||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());});
   listen(window,'keydown',e=>{if(!e.isTrusted||!keys[e.code]||!canDrive())return;e.preventDefault();if(e.repeat&&!pressed.has(e.code))return;pressed.add(e.code);controls();});
   listen(window,'keyup',e=>{if(keys[e.code]){pressed.delete(e.code);controls();}});
-  // Own at most one frame request, and none while suspended. Foreground
-  // paused voyages still draw fresh receipts; resuming the page never resumes power.
-  const schedule=()=>{if(!dead&&active&&!raf)raf=requestAnimationFrame(tick);};
-  const setActive=value=>{active=value&&!pageHidden;session.setActive(active);last=0;pressure=[];clear();if(!active){cancelAnimationFrame(raf);raf=0;checkpoint();}updateHud(session.snapshot());schedule();};
-  listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));
-  listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));
-  listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));
-  listen(window,'pagehide',()=>{pageHidden=true;setActive(false);});
-  listen(window,'pageshow',()=>{pageHidden=false;setActive(!document.hidden&&window.__madgerNativeActive!==false);});
+  // Each lifecycle source owns its own gate. An unrelated focus/visibility
+  // notification must not undo a native pause (or vice versa). Duplicate
+  // active notifications must not clear the helm or reset the frame clock.
+  // Paused foreground voyages still draw; reentry never resumes propulsion.
+  const syncActivity=()=>{
+   if(dead)return;
+   const next=nativeActive&&focused&&!pageHidden&&!document.hidden;
+   if(next===active)return;
+   active=next;frameLoop?.setActive(active);session.setActive(active);
+   last=0;pressure=[];clear();if(!active)checkpoint();
+   updateHud(session.snapshot());
+  };
+  listen(window,'blur',()=>{focused=false;syncActivity();});
+  listen(window,'focus',()=>{focused=true;syncActivity();});
+  listen(document,'visibilitychange',syncActivity);
+  listen(window,'madger-native-lifecycle',e=>{nativeActive=Boolean(e.detail?.active);syncActivity();});
+  listen(window,'pagehide',()=>{pageHidden=true;syncActivity();});
+  listen(window,'pageshow',()=>{pageHidden=false;syncActivity();});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics();});
   if(signal)listen(signal,'abort',()=>{try{stop('background');}finally{dispose();}},{once:true});
   const size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.setDrawingBufferSize(w,h,ratio);};
   resize=new ResizeObserver(size);resize.observe(host);size();
   session.setActive(active);
   const tick=now=>{
-   raf=0;
    if(dead||!active)return;
    try{
     const elapsed=last?now-last:0;last=now;
@@ -157,11 +166,11 @@ export function mountRiverVoyage(host,options,signal){
     rendered++;const renderedAt=Date.now();frameAt=performance.now();
     observeDraw(s,renderedAt,appliedInput);updateHud(s);mode=s.mode;
    }catch(error){failGraphics(error);}
-   schedule();
   };
+  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame,cancelAnimationFrame);
   // Initial actual draw precedes any user input. No hidden time advance.
   river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
-  observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());schedule();
+  observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());frameLoop.setActive(active);
   return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;try{stop('background');}finally{dispose();}}};
  }catch(error){dispose();throw error;}
 }

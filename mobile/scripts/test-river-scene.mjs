@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {RiverScene} from '../public/blackroot/river-scene.mjs';
 import {riverStickInput,riverHelmReadout} from '../public/blackroot/river-voyage.mjs';
+import {createSettlementFrameLoop} from '../public/blackroot/hub-layout.mjs';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-scene-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
 const out=join(dir,'river.cjs');writeFileSync(out,ts.transpileModule(readFileSync(new URL('../src/game/expedition/river.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
@@ -155,12 +156,46 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const T={WebGLRenderer:Renderer,Scene,Color:class{},FogExp2:class{},HemisphereLight:Light,DirectionalLight:Light};
  // Load the actual module body with explicit, local fixture dependencies.
  const body=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
- const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},()=>1,()=>null,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
+ const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','createSettlementFrameLoop','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},()=>1,()=>null,createSettlementFrameLoop,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
  const physics={WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
  const signal=new Element();signal.aborted=false;
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint')throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ if(['independent-activity','duplicate-activity','stale-frame','native-event-authority'].includes(stage)){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  const click=()=>toggle.listeners.get('click')({isTrusted:true});
+  const key=()=>win.listeners.get('keydown')({isTrusted:true,code:'ArrowUp',preventDefault(){}});
+  const native=value=>{win.__madgerNativeActive=value;win.listeners.get('madger-native-lifecycle')({detail:{active:value}});};
+  const event=name=>win.listeners.get(name)(),visibility=()=>doc.listeners.get('visibilitychange')();
+  click();key();deliver();assert.equal(state.tick,1);assert.equal(helm.dataset.throttle,'1');
+  if(stage==='independent-activity'){
+   event('blur');assert.equal(frames.size,0);assert.equal(state.mode,'paused');
+   visibility();native(true);assert.equal(frames.size,0);assert.equal(toggle.disabled,true);
+   click();assert.equal(state.mode,'paused');native(false);event('focus');assert.equal(frames.size,0);
+   native(true);assert.equal(frames.size,1);assert.equal(state.mode,'paused');
+  }else if(stage==='duplicate-activity'){
+   const id=frames.keys().next().value,count=saves.length;
+   visibility();native(true);event('focus');
+   assert.equal(helm.dataset.throttle,'1');assert.equal(frames.keys().next().value,id);
+   assert.equal(saves.length,count);deliver();assert.equal(state.tick,2);
+  }else if(stage==='stale-frame'){
+   const retired=frames.values().next().value;
+   native(false);native(true);click();key();
+   const current=frames.entries().next().value;retired(16);
+   assert.equal(state.tick,1);assert.equal(frames.size,1);assert.equal(frames.keys().next().value,current[0]);
+   deliver();assert.equal(state.tick,2);const successor=frames.keys().next().value;
+   current[1](16);assert.equal(state.tick,2);assert.equal(frames.size,1);assert.equal(frames.keys().next().value,successor);
+   const lastCallback=frames.values().next().value;surface.dispose();lastCallback(16);assert.equal(state.tick,2);assert.equal(frames.size,0);return;
+  }else{
+   // The event itself is authoritative even if a legacy host updates the
+   // mirrored global after dispatch. Focus cannot override that pause.
+   win.listeners.get('madger-native-lifecycle')({detail:{active:false}});
+   event('focus');visibility();assert.equal(frames.size,0);assert.equal(toggle.disabled,true);
+   native(true);assert.equal(frames.size,1);assert.equal(state.mode,'paused');
+  }
+  surface.dispose();assert.equal(frames.size,0);assert.equal(win.listeners.size,0);return;
+ }
  if(['initial-inactive','native-suspend','page-cache'].includes(stage)){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   const click=()=>toggle.listeners.get('click')({isTrusted:true});
@@ -281,7 +316,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed','initial-inactive','native-suspend','page-cache'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
