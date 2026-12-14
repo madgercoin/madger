@@ -279,3 +279,52 @@ test('read rejection, malformed JSON and unsupported versions preserve the recor
   store.dispose();
  }
 });
+
+test('repeated init preserves an acknowledged position and the exact durable receipt',async()=>{
+ let raw=null,reads=0,writes=0,notifications=0;
+ const store=P.createExpeditionStore({async getItem(){reads++;return raw;},async setItem(_k,v){writes++;raw=v;}});
+ await store.init();store.subscribe(()=>notifications++);
+ assert.equal(await store.saveHubPosition([0,-9,0]),true);
+ const before=store.getSnapshot(),notified=notifications;
+ await Promise.all(Array.from({length:50},()=>store.init()));
+ assert.equal(store.getSnapshot(),before);assert.equal(notifications,notified);
+ assert.equal(await store.saveHubPosition([0,-9,0]),true);
+ assert.equal(reads,1);assert.equal(writes,1);
+ assert.deepEqual(JSON.parse(raw).world.hub.position,[0,-9,0]);store.dispose();
+});
+test('repeated init during a pending checkpoint cannot reload stale progress or clear saving',async()=>{
+ const original={...P.emptyExpeditionProfile(),coins:47};let raw=JSON.stringify(original),reads=0,writes=0,release;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const store=P.createExpeditionStore({async getItem(){reads++;return raw;},async setItem(_k,v){writes++;await gate;raw=v;}});
+ await store.init();
+ const s=running(61);s.distance=36;s.tick=120;s.score=850;
+ const write=store.checkpoint(s);
+ try{
+  await Promise.all(Array.from({length:50},()=>store.init()));
+  assert.equal(reads,1);assert.equal(store.getSnapshot().saving,true);
+  assert.deepEqual(store.getSnapshot().profile.checkpoint,s);
+  assert.equal(store.getSnapshot().profile.coins,47);
+ }finally{release();await write;}
+ assert.equal(await write,true);assert.equal(writes,1);
+ assert.equal(store.getSnapshot().saving,false);
+ assert.deepEqual(JSON.parse(raw).checkpoint,s);store.dispose();
+});
+test('repeated init cannot discard a failed checkpoint before retry and cold recovery',async()=>{
+ let raw=JSON.stringify({...P.emptyExpeditionProfile(),coins:27}),reads=0,writes=0,fail=true;
+ const storage={async getItem(){reads++;return raw;},async setItem(_k,v){writes++;if(fail)throw Error('disk');raw=v;}};
+ const store=P.createExpeditionStore(storage);await store.init();
+ const s=running(71);s.distance=48;s.tick=150;s.score=930;
+ assert.equal(await store.checkpoint(s),false);
+ const before=store.getSnapshot();assert.match(before.error,/Progress is in memory only/);
+ await store.init();
+ assert.equal(store.getSnapshot(),before);assert.equal(reads,1);
+ assert.deepEqual(store.getSnapshot().profile.checkpoint,s);
+ fail=false;await store.retry();assert.equal(store.getSnapshot().error,null);
+ assert.equal(writes,2);assert.equal(reads,1);
+ assert.deepEqual(JSON.parse(raw).checkpoint,s);store.dispose();
+ const cold=P.createExpeditionStore(storage);await cold.init();
+ assert.equal(reads,2);assert.equal(cold.getSnapshot().profile.coins,27);
+ assert.equal(cold.getSnapshot().profile.checkpoint.id,s.id);
+ assert.equal(cold.getSnapshot().profile.checkpoint.mode,'paused');
+ assert.equal(cold.getSnapshot().profile.checkpoint.distance,48);cold.dispose();
+});

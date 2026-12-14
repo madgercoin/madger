@@ -171,6 +171,9 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
   const load=()=>{
     if(loadPromise)return loadPromise;
+    // A mounted store owns live progress, including pending or failed writes.
+    // Only a fresh store or an unsuccessful initial read may load from disk.
+    if(snapshot.ready)return Promise.resolve();
     lastWrite=null;
     // Publish ownership before invoking even a synchronous or reentrant adapter.
     loadPromise=Promise.resolve().then(async()=>{
