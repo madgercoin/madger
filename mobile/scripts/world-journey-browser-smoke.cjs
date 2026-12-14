@@ -4,6 +4,8 @@
  * Run after exporting the source under test: node scripts/world-journey-browser-smoke.cjs
  * MADGER_JOURNEY_EVIDENCE_DIR selects the evidence directory; CHROMIUM_PATH selects
  * the browser. MADGER_SOFTWARE_GL=1 requests the existing SwiftShader browser mode.
+ * MADGER_BURROW_PROVISIONS=1 first requires the optional elevated delivery,
+ * direct cold recovery while carrying, and the once-only reward.
  * MADGER_LATCHFORD_EXPLORE=1 additionally requires the physical arrival-round
  * playthrough after the original successful transit and reload gates pass.
  * MADGER_WAY02_CONTINUE=1 requires that entire Latchford scope, then one real
@@ -24,6 +26,7 @@ const offline=process.env.MADGER_JOURNEY_OFFLINE==='1';
 const dist=path.resolve(__dirname,offline?'../.offline-game':'../dist');
 const out=path.resolve(process.env.MADGER_JOURNEY_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/world-journey'));
 const software=process.env.MADGER_SOFTWARE_GL==='1';
+const exploreProvisions=process.env.MADGER_BURROW_PROVISIONS==='1';
 const exploreKitchen=process.env.MADGER_REEDBANK_KITCHEN==='1';
 const continueWay02=process.env.MADGER_WAY02_CONTINUE==='1'||exploreKitchen;
 const continueWay04=process.env.MADGER_WAY04_CONTINUE==='1';
@@ -49,7 +52,7 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
 (async()=>{
  fs.mkdirSync(out,{recursive:true});
  const report={status:'FAIL',scope:'One real-input browser WAY-01 completion and saved Latchford arrival; no Android or physical-device performance claim',
-  requestedScopes:['way01-arrival',...(exploreLatchford?['latchford-arrival-round']:[]),...(continueWay02?['way02-causeway-reedbank']:[]),...(continueWay04?['way04-canal-road-millmere']:[]),...(exploreKitchen?['reedbank-kitchen-carry']:[])],
+  requestedScopes:[...(exploreProvisions?['burrow-terrace-provisions']:[]),'way01-arrival',...(exploreLatchford?['latchford-arrival-round']:[]),...(continueWay02?['way02-causeway-reedbank']:[]),...(continueWay04?['way04-canal-road-millmere']:[]),...(exploreKitchen?['reedbank-kitchen-carry']:[])],
   attempts:1,startedAt:new Date().toISOString(),checks:[],waypoints:[],observations:[],inputs:[],choices:[],errors:[],badRequests:[],stallWarnings:[]};
  const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
  let browser,page,observer,runId=null,last=null,serverStarted=false;
@@ -144,7 +147,12 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    return {renderer:gl?.getParameter(extension?extension.UNMASKED_RENDERER_WEBGL:gl.RENDERER),vendor:gl?.getParameter(extension?extension.UNMASKED_VENDOR_WEBGL:gl.VENDOR)};
   });
   if(software)assert.match(report.graphics.renderer,/SwiftShader/i,'Requested software renderer is not active');
-  await shot('01-burrow');await click('SPRINT');
+  await shot('01-burrow');
+  if(exploreProvisions){
+   const {verifyBurrowProvisions}=require('./burrow-provisions-browser.cjs');
+   await verifyBurrowProvisions({page,report,record,click,shot,walk,assertHealthy});
+   assert.equal(report.provisions?.status,'PASS','Requested real provisions acceptance is incomplete');
+  }else await click('SPRINT');
   for(const target of [[10,-9],[10,0],[45,0],[132,0],[164,0],[176,0],[225,0],[270,0],[288,0]])await walk(target);
   await click('Interact with East Gate');
   await page.getByText('Departures from The Burrow',{exact:true}).waitFor({timeout:10000});

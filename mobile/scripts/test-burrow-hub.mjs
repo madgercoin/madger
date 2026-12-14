@@ -666,3 +666,26 @@ function exerciseBurrowOptionalGuidance(source){
 test('Burrow optional provisions draw collision-checked dashed guidance without replacing gold or reviving completed work',()=>{
  exerciseBurrowOptionalGuidance(fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8'));
 });
+
+test('optional provisions browser evidence rejects stale, unearned, duplicate and wrong-floor recovery',async()=>{
+ const {validateProvisionsSave,validateProvisionsDraw,validateProvisionsReentry}=await import('./burrow-provisions-browser.cjs');
+
+ const sample=(stage,sessionId,documentAt)=>({
+  at:500,roundTripMs:5,documentAt,focused:true,hidden:false,coins:stage===3?12:0,checkpointId:null,hasRiverJourney:false,
+  world:{at:'burrow',visited:['burrow'],completed:[],gameDays:0,journey:null},
+  hub:{stage:0,terraceErrand:stage,position:[0,135,12],visited:['care','garden']},
+  draw:{mode:'hub',active:true,sessionId,frameAt:480,renderedFrames:3,drawCalls:30,triangles:100,stage:0,terraceErrand:stage,position:[0,135,12],station:'garden'},
+  hud:{stage:String(stage),text:stage===3?'Terrace provisions complete · 12 coins earned':'Terrace provisions: return the bundle to the Care House · 258 m walk'}
+ });
+ const before=sample(2,'first',1000),after=sample(2,'second',2000),exited={...before,draw:null,hud:null};
+ validateProvisionsReentry(before,exited,after,0);
+ for(const mutate of [
+  s=>s.draw.frameAt=-2000,s=>s.draw.active=false,s=>s.draw.drawCalls=0,s=>s.focused=false,s=>s.draw.position[2]=0,
+  s=>s.draw.sessionId='first',s=>s.documentAt=1000,s=>s.hub.terraceErrand=1,s=>s.hub.position[0]=1,s=>s.hub.visited=['garden'],
+  s=>s.coins=12,s=>s.world.gameDays=1,s=>s.world.completed=['WAY-01'],s=>s.hud.text='Terrace provisions: return the bundle to the Care House · Route unavailable',
+  s=>s.draw.stage=1,s=>s.checkpointId='unfinished'
+ ]){const bad=JSON.parse(JSON.stringify(after));mutate(bad);assert.throws(()=>validateProvisionsReentry(before,exited,bad,0));}
+ const done=sample(3,'second',2000);validateProvisionsSave(done,3,12,['care','garden']);validateProvisionsDraw(done,3,'second');
+ const duplicate=JSON.parse(JSON.stringify(done));duplicate.coins=24;assert.throws(()=>validateProvisionsSave(duplicate,3,12,['care','garden']));
+ done.hud.text+=' · 1 m walk';assert.throws(()=>validateProvisionsDraw(done,3,'second'));
+});
