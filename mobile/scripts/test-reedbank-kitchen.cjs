@@ -120,3 +120,25 @@ test('shared circle-box broad phase skips distant rounded-corner math without ch
   assert.equal(calls,2);
  }finally{Math.hypot=hypot;}
 });
+
+test('Reedbank walking advice stays in measured public clearance and ends at a usable carry-transition pose',()=>{
+ const layout=L.createReedbankLayout(source),guide=L.createReedbankObjectiveGuide(layout);
+ for(let stage=0;stage<5;stage++){
+  layout.setStage(stage);
+  for(let x=-131.5;x<=-108.5;x+=1)for(let n=-9.5;n<=9.5;n+=1){
+   const p=[x,n,2.4];if(layout.groundAt(...p)===null)continue;
+   const route=guide(p,stage);assert(route,JSON.stringify({stage,p}));assert.equal(route.station,L.reedbankObjective(stage).station);assert.deepEqual(route.points[0],p);
+   let distance=0;
+   for(let i=1;i<route.points.length;i++){
+    const a=route.points[i-1],b=route.points[i],len=Math.hypot(a[0]-b[0],a[1]-b[1]);distance+=len;
+    const steps=Math.max(1,Math.ceil(len/.1));for(let j=0;j<=steps;j++)assert.equal(layout.groundAt(a[0]+(b[0]-a[0])*j/steps,a[1]+(b[1]-a[1])*j/steps,2.4),2.4,'route clips a solid or unavailable room');
+   }
+   assert(Math.abs(distance-route.distance)<1e-8);
+   const goal=route.points.at(-1);assert(P.nearReedbankStation(route.station,goal,stage));assert(P.reedbankPositionAllowed(goal,stage+1),'task transition would obstruct the actor');
+   assert.equal(layout.getStage(),stage,'advice changed the active carry phase');
+  }
+  const p=[-120,-8,2.4],first=guide(p,stage),expected=JSON.parse(JSON.stringify(first));first.points.at(-1)[0]=0;assert.deepEqual(guide(p,stage),expected,'guide exposes cached coordinates');
+  assert.equal(guide([-128,1,2.4],stage),null);assert.equal(guide(p,stage+1),null);assert.equal(guide([-120,-8,0],stage),null);
+ }
+ layout.setStage(5);assert.equal(guide([-120,-8,2.4],5),null);
+});

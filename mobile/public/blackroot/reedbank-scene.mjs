@@ -8,7 +8,7 @@ import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils
 import { MadgerHero } from './madger-hero.mjs';
 import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer } from './hub-layout.mjs';
 import { createTextureLifetime,loadAll,loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
-import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank } from './reedbank-layout.mjs';
+import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide } from './reedbank-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5',F=REEDBANK_FLOOR;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssText=style;if(text)e.textContent=text;return e;};
@@ -96,19 +96,19 @@ export function updateReedbankBasket(kitchen,state,stage){
  else{basket.position.set(home[0],home[2],-home[1]);basket.rotation.y=0;}
  basket.userData.carrying=carry;
 }
-function drawMap(canvas,state,stage,layout){
+function drawMap(canvas,state,stage,layout,guide){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-20)/24,(h-30)/20),p=(x,n)=>[w/2+(x+120)*k,h/2-n*k];
  g.fillStyle='#102c38';g.fillRect(0,0,w,h);
  for(const room of layout.rooms){g.fillStyle=REEDBANK_ROOMS.includes(room.name)?'#b7a17b':'#3d4a4c';g.fillRect(...p(room.x,room.n+room.d),room.w*k,room.d*k);}
  g.fillStyle='#e4dfc8';for(const {box:[x,n,bw,bd]} of layout.wallSegments)g.fillRect(...p(x-bw/2,n+bd/2),Math.max(1,bw*k),Math.max(1,bd*k));
  g.fillStyle='#557b80';for(const {box:[x,n,bw,bd]} of layout.closedDoors)g.fillRect(...p(x-bw/2,n+bd/2),Math.max(2,bw*k),Math.max(2,bd*k));
  g.fillStyle='#68523e';for(const prop of layout.furnishings){if(prop.id.endsWith('-P04')&&reedbankCarry(stage))continue;const [x,n,bw,bd]=prop.box;g.fillRect(...p(x-bw/2,n+bd/2),Math.max(1,bw*k),Math.max(1,bd*k));}
- const goal=REEDBANK_STATIONS.find(s=>s.id===reedbankObjective(stage).station);g.fillStyle=GOLD;g.beginPath();g.arc(...p(...goal.at),4,0,Math.PI*2);g.fill();g.fillStyle=CREAM;g.beginPath();g.arc(...p(state.x,state.n),4,0,Math.PI*2);g.fill();g.strokeStyle='#102c38';g.stroke();g.fillStyle=CREAM;g.font='bold 13px system-ui';g.fillText('N ↑',5,14);g.font='11px system-ui';g.fillText('GROUND FLOOR · +2.4 m',5,h-6);
+ if(guide){g.strokeStyle=GOLD;g.lineWidth=3;g.lineJoin='round';g.beginPath();guide.points.forEach(([x,n],i)=>i?g.lineTo(...p(x,n)):g.moveTo(...p(x,n)));g.stroke();g.lineWidth=1;g.fillStyle=GOLD;g.beginPath();g.arc(...p(...guide.points.at(-1)),7,0,Math.PI*2);g.fill();}g.fillStyle=CREAM;g.beginPath();g.arc(...p(state.x,state.n),4,0,Math.PI*2);g.fill();g.strokeStyle='#102c38';g.stroke();g.fillStyle=CREAM;g.font='bold 13px system-ui';g.fillText('N ↑',5,14);g.font='11px system-ui';g.fillText('GROUND FLOOR · +2.4 m',5,h-6);
 }
 export async function mountReedbank(host,options,signal){
  if(signal.aborted)throw Error('Reedbank loading cancelled');
  const response=await fetch('/blackroot/canon/reedbank-kitchen-3.1.json',{signal});if(!response.ok)throw Error('The bundled Reedbank Kitchen plan is unavailable.');const layout=createReedbankLayout(await response.json());if(signal.aborted)throw Error('Reedbank loading cancelled');
- layout.setStage(options.progress?.stage??0);
+ layout.setStage(options.progress?.stage??0);const objectiveGuide=createReedbankObjectiveGuide(layout);
  const scene=new T.Scene();scene.background=new T.Color('#b4c6d0');scene.fog=new T.FogExp2('#b4c6d0',.005);
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Reedbank Kitchen');root.append(renderer.domElement);host.append(root);
@@ -136,7 +136,7 @@ export async function mountReedbank(host,options,signal){
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');
   const quest=el('div','font-size:13px;line-height:1.35;font-weight:800;margin-top:4px;',reedbankObjective(stage).text);quest.setAttribute('aria-label','Reedbank carry objective');quest.dataset.stage=String(stage);
-  const location=el('div','font-size:11px;color:'+MINT+';margin-top:5px;','Passage/stairs · +2.4 m'),progress=el('div','font-size:10px;color:'+GOLD+';margin-top:4px;');title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.6px;color:'+GOLD,'MADGER / REEDBANK KITCHEN'),quest,location,progress);
+  const location=el('div','font-size:11px;color:'+MINT+';margin-top:5px;','Passage/stairs · +2.4 m'),progress=el('div','font-size:10px;color:'+GOLD+';margin-top:4px;');location.setAttribute('aria-label','Reedbank walking guidance');title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.6px;color:'+GOLD,'MADGER / REEDBANK KITCHEN'),quest,location,progress);
   const minimap=el('canvas','width:122px;height:110px;flex:none;border:1px solid #829b9c;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=244;minimap.height=220;minimap.setAttribute('aria-label','Reedbank Kitchen ground-floor minimap');header.append(title,minimap);top.append(header);
   const initialRoom=layout.roomAt(state.x,state.n),initialGuidance=(stage>0?'Welcome back. ':'Reedbank reached. ')+initialRoom+' · raised ground floor +2.4 m. '+reedbankObjective(stage).text+'. This visit begins inside; guest rooms, the upper floor and exterior access are outside this scene.';
   const msg=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;',initialGuidance);msg.setAttribute('role','status');top.append(msg);root.append(top);
@@ -146,12 +146,12 @@ export async function mountReedbank(host,options,signal){
   // Objective, counter, distance and map must describe the same stage even
   // between the regular movement HUD refreshes after a contextual action.
   const updateHud=()=>{
-   const room=layout.roomAt(state.x,state.n),objective=reedbankObjective(stage),station=layout.nearestStation(state),goal=REEDBANK_STATIONS.find(s=>s.id===objective.station);
+   const room=layout.roomAt(state.x,state.n),objective=reedbankObjective(stage),station=layout.nearestStation(state),guide=objectiveGuide(reedbankPosition(state),stage);
    if(quest.textContent!==objective.text)quest.textContent=objective.text;quest.dataset.stage=String(stage);
-   const where=room+' · +2.4 m · '+Math.round(Math.hypot(state.x-goal.at[0],state.n-goal.at[1]))+' m to objective';if(location.textContent!==where)location.textContent=where;
+   const where=room+' · +2.4 m · '+(stage===5?'Free exploration':guide?Math.ceil(guide.distance)+' m walking to task':'Find a clear public path');if(location.textContent!==where)location.textContent=where;
    const carry=reedbankCarry(stage),counter=(stage===5?'KITCHEN CARRY COMPLETE':'OPTIONAL CARRY '+stage+' / 5')+(carry?' · BASKET '+(carry==='prepared'?'PREPARED':'IN HAND'):'');if(progress.textContent!==counter)progress.textContent=counter;
    interact.disabled=!station;const label=station?'Interact with '+station.name:'Interact with a nearby furnishing';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);interact.style.opacity=station?'1':'.45';interact.textContent=station?.id==='basket'&&(stage===1||stage===3)?(stage===1?'PICK UP':'RETURN BASKET'):station?'READ / USE':'INTERACT';
-   if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>.035){drawMap(minimap,state,stage,layout);lastMap={stage,room,x:state.x,n:state.n};}
+   if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>.035){drawMap(minimap,state,stage,layout,guide);lastMap={stage,room,x:state.x,n:state.n};}
   };
   const doInteract=()=>{if(pointerBlocked())return;const station=layout.nearestStation(state);if(!station||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(station.id,reedbankPosition(state));if(!reply)return;stage=reply.stage??stage;layout.setStage(stage);updateHud();msg.textContent=reply.message;play(audio.pickup);if(reply.open){save(true);options.onExit(reply.open);}};
   const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
@@ -179,7 +179,7 @@ export async function mountReedbank(host,options,signal){
    const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn),room=layout.roomAt(state.x,state.n);
    hero.update({id:'reedbank',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);hero.root.position.set(state.x,F-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,F+.025,-state.n);
    updateReedbankBasket(kitchen,state,stage);
-   for(const marker of kitchen.markers){const chosen=marker.id===reedbankObjective(stage).station;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);if(!options.calm){marker.notice.rotation.y=state.clock*.8;marker.notice.position.y=marker.height+.07*Math.sin(state.clock*2);}}
+   for(const marker of kitchen.markers){const chosen=stage<5&&marker.id===reedbankObjective(stage).station;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);if(!options.calm){marker.notice.rotation.y=state.clock*.8;marker.notice.position.y=marker.height+.07*Math.sin(state.clock*2);}}
    const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,F+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.12,F+1.3,-state.n-state.vn*.12);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
    if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
    if(now-uiAt>150){uiAt=now;updateHud();}
