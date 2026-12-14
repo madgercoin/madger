@@ -683,3 +683,67 @@ for(const [place,method,position] of [
   cold.dispose();store.dispose();
  });
 }
+
+
+// Fresh simulations always emit a uint32 seed and versioned string identity.
+// A bad first sample must not produce a write that cannot recover cold.
+const invalidLiveRoadIdentity=[
+ ...['',null,undefined,7,'x'.repeat(101)].map(id=>({id})),
+ ...[-1,.5,NaN,Infinity,2**32,Number.MAX_SAFE_INTEGER,'17',null,undefined].map(seed=>({seed})),
+ ...[0,2,undefined].map(version=>({version})),
+ ...[-1,.5,NaN,Infinity].map(tick=>({tick})),
+];
+test('malformed first free-road sample cannot save or bank unrecoverable progress',async()=>{
+ for(const create of [load('core').freshExpedition,freshOvergrownExpedition]){
+  let raw=JSON.stringify(emptyExpeditionProfile()),writes=0;
+  const storage={getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;writes++;}};
+  let store=createExpeditionStore(storage);await store.init();
+  const run={...create(0xffffffff,'valid-road'),mode:'paused'},before=store.getSnapshot(),original=raw;
+  for(const patch of invalidLiveRoadIdentity){
+   const invalid={...run,...patch};
+   assert.equal(await store.checkpoint(invalid),false);
+   await store.finish({...invalid,finished:true,mode:'won',distance:1080});
+   assert.equal(store.getSnapshot(),before);assert.equal(raw,original);assert.equal(writes,0);
+  }
+  assert.equal(await store.checkpoint(run),true);
+  assert.equal(writes,1);store.dispose();
+  store=createExpeditionStore(storage);await store.init();
+  const recovered=store.getSnapshot().profile.checkpoint;
+  assert.equal(recovered.id,run.id);assert.equal(recovered.seed,run.seed);
+  store.dispose();
+ }
+});
+
+test('outward transit and historical reverse travel reject invalid initial identities before intent or checkpoint writes',async()=>{
+ for(const [routeId,from,to,board] of [
+  ['WAY-02','latchford','reedbank',{id:'way02-raised-causeway',revision:1}],
+  ['WAY-04','latchford','millmere',{id:'way04-canal-service-road',revision:1}],
+  ['WAY-02','reedbank','latchford',undefined],
+ ]){
+  const world={...P.freshWorld(),at:from,visited:['burrow',from],completed:['WAY-01'],gameDays:2};
+  let raw=JSON.stringify({...emptyExpeditionProfile(),world}),writes=0;
+  const storage={getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;writes++;}};
+  let store=createExpeditionStore(storage);await store.init();
+  const run={...freshOvergrownExpedition(0,'valid-transit'),mode:'countdown',...(board?{transitBoard:board}:{})};
+  const before=store.getSnapshot(),original=raw;
+  for(const patch of invalidLiveRoadIdentity){
+   assert.equal(store.depart({...run,...patch},routeId),false);
+   assert.equal(store.getSnapshot(),before);assert.equal(writes,0);assert.equal(raw,original);
+  }
+  assert.equal(store.depart(run,routeId),true);await store.flush();
+  assert.equal(writes,1);store.dispose();
+  store=createExpeditionStore(storage);await store.init();
+  const p=store.getSnapshot().profile;
+  assert.equal(p.world.journey.runId,run.id);assert.equal(p.world.journey.to,to);
+  assert.equal(p.checkpoint.id,run.id);assert.equal(p.checkpoint.seed,0);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.checkpoint.transitBoard??null)),board??null);
+  assert.equal(p.world.gameDays,2);store.dispose();
+ }
+});
+
+test('direct road intent construction requires a bounded string run identity',()=>{
+ const world={...P.freshWorld(),at:'latchford',visited:['burrow','latchford'],completed:['WAY-01']};
+ const board={id:'way02-raised-causeway',revision:1};
+ for(const id of [7,{},[],null,undefined,'','x'.repeat(101)])assert.equal(P.beginJourney(world,'WAY-02',id,board),null);
+ assert.equal(P.beginJourney(world,'WAY-02','x'.repeat(100),board).journey.runId.length,100);
+});

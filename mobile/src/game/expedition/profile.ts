@@ -124,7 +124,12 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
 // Equal ticks remain valid for pause, resume and other actions between steps.
 // Older overgrown saves without a revision use the established revision 1.
 function roadTickIsCurrent(run:Expedition,checkpoint:Expedition|null){
-  return Number.isSafeInteger(run.tick)&&run.tick>=0&&
+  // Live samples must retain the exact identity produced by freshExpedition.
+  // Keep historical restore normalization; do not write a seed that would be
+  // truncated or an identity that would disappear on cold recovery.
+  return run.version===1&&typeof run.id==='string'&&run.id.length>0&&run.id.length<=100&&
+    Number.isSafeInteger(run.seed)&&run.seed>=0&&run.seed<=0xffffffff&&
+    Number.isSafeInteger(run.tick)&&run.tick>=0&&
     (!checkpoint||(checkpoint.id===run.id&&checkpoint.seed===run.seed&&
       checkpoint.board===run.board&&(checkpoint.courseRevision??1)===(run.courseRevision??1)&&
       run.tick>=checkpoint.tick));
@@ -261,6 +266,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
     },
     cancelGateDeparture:()=>{gateDeparture=false;},
     depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run))return false;
+      if(!roadTickIsCurrent(run,null))return false;
       const origin=snapshot.profile.world??freshWorld();
       if(origin.at==='burrow'&&(!gateDeparture||!nearHubStation('gate',normalizeHub(origin.hub).position)))return false;
       const route=routeById(routeId),to=route?destination(origin.at,route):null;
@@ -425,7 +431,7 @@ export function normalizeWorld(input:unknown,checkpointId?:string,checkpointBoar
 }
 export function beginJourney(world:WorldProgress,routeId:RouteId,runId:string,board?:TransitBoard):WorldProgress|null {
  const route=routeById(routeId);
- if(!route?.playable||world.journey||!runId||runId.length>100)return null;
+ if(!route?.playable||world.journey||typeof runId!=='string'||!runId||runId.length>100)return null;
  const to=destination(world.at,route);
  if(!to)return null;
   if(board!==undefined&&!transitBoardMatchesJourney(board,{routeId,from:world.at,to}))return null;
