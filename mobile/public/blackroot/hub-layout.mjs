@@ -977,6 +977,13 @@ export function createSettlementGuideCache(guide){
  };
 }
 
+/** Objective art belongs to a single mount. Refresh only on stage changes;
+ * continuous motion and animation remain independent. */
+export function createSettlementStageUpdater(apply){
+ let previous=Symbol('unpainted');
+ return stage=>{if(stage===previous)return;apply(stage);previous=stage;};
+}
+
 /** Own physical contacts independently while exposing logical movement keys.
  * Clearing at a save/lifecycle boundary also drops ownership, so an auto-repeat
  * cannot resume movement or trigger an interaction without a new press. */

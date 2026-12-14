@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementKeyboardState} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
+import {LATCHFORD_STATIONS,latchfordObjective} from '../public/blackroot/latchford-layout.mjs';
+import {REEDBANK_STATIONS,reedbankObjective} from '../public/blackroot/reedbank-layout.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -703,4 +705,41 @@ test('optional provisions browser evidence rejects stale, unearned, duplicate an
  const done=sample(3,'second',2000);validateProvisionsSave(done,3,12,['care','garden']);validateProvisionsDraw(done,3,'second');
  const duplicate=JSON.parse(JSON.stringify(done));duplicate.coins=24;assert.throws(()=>validateProvisionsSave(duplicate,3,12,['care','garden']));
  done.hud.text+=' · 1 m walk';assert.throws(()=>validateProvisionsDraw(done,3,'second'));
+});
+
+
+test('settlement objective art only changes on earned stage transitions, not every rendered frame',()=>{
+ const GOLD='#ffd37f',BLUE='#7ba5aa';
+ const cases=[
+  {file:'latchford-scene.mjs',ids:LATCHFORD_STATIONS.map(s=>s.id),stages:[0,1,2,3,4,4,0],select:stage=>latchfordObjective(stage).station},
+  {file:'reedbank-scene.mjs',ids:REEDBANK_STATIONS.map(s=>s.id),stages:[0,1,2,3,4,5,5,0],select:stage=>stage<5?reedbankObjective(stage).station:null},
+  {file:'millmere-visit.mjs',ids:[0,1],stages:[0,1,2,2,0],select:stage=>stage<2?stage:null}
+ ];
+ for(const c of cases){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+c.file,import.meta.url),'utf8');
+  const begin=source.indexOf('const updateObjectiveMarkers=createSettlementStageUpdater('),end=source.indexOf('const tick=frameGuard.wrap',begin);
+  assert(begin>=0&&end>begin);assert(source.slice(end).includes('updateObjectiveMarkers(stage);'));
+  let writes=0;
+  const color=()=>({value:null,set(v){writes++;this.value=v;}});
+  const markers=c.ids.map(id=>({id,material:{color:color()},ring:{material:{color:color()}},notice:{material:{color:color()},scale:{value:null,setScalar(v){writes++;this.value=v;}}}}));
+  const signs=c.ids.map(()=>({value:null,set visible(v){writes++;this.value=v;}}));
+  const update=new Function('createSettlementStageUpdater','town','kitchen','records','signs','latchfordObjective','reedbankObjective','GOLD',source.slice(begin,end)+'return updateObjectiveMarkers;')(createSettlementStageUpdater,{markers},{markers},{markers},signs,latchfordObjective,reedbankObjective,GOLD);
+  const millmere=c.file==='millmere-visit.mjs',perStage=markers.length*(millmere?2:3);
+  let previous=-1;
+  for(const stage of c.stages){
+   const before=writes;update(stage);
+   assert.equal(writes-before,stage===previous?0:perStage);
+   for(let frame=0;frame<120;frame++){
+    const count=writes;update(stage);assert.equal(writes,count);
+    for(const [i,m] of markers.entries()){
+     const chosen=m.id===c.select(stage);
+     if(millmere){assert.equal(m.material.color.value,chosen?GOLD:BLUE);assert.equal(signs[i].value,chosen);}
+     else{assert.equal(m.ring.material.color.value,chosen?GOLD:BLUE);assert.equal(m.notice.material.color.value,chosen?GOLD:BLUE);assert.equal(m.notice.scale.value,chosen?1.15:.72);}
+    }
+   }
+   previous=stage;
+  }
+ }
+ let attempts=0;const retry=createSettlementStageUpdater(()=>{if(++attempts===1)throw Error('paint');});
+ assert.throws(()=>retry(0),/paint/);retry(0);retry(0);assert.equal(attempts,2);
 });

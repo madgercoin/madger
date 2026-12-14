@@ -7,7 +7,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementKeyboardState } from './hub-layout.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
 import { createTextureLifetime,loadAll,loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
 import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide } from './reedbank-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5',F=REEDBANK_FLOOR;
@@ -173,6 +173,7 @@ export async function mountReedbank(host,options,signal){
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
   const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();
   const look=new T.Vector3(state.x,F+1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,F+pitch,-state.n+zoom);updateHud();
+  const updateObjectiveMarkers=createSettlementStageUpdater(stage=>{const selected=stage<5?reedbankObjective(stage).station:null;for(const marker of kitchen.markers){const chosen=marker.id===selected;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);}});
   const tick=frameGuard.wrap(now=>{
    if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
    const pressure=hubRenderPressure(timing,raw);if(pressure!==null){const base=pressure>100?Math.min(density,renderer.getPixelRatio()):density,next=hubRenderDensity(base,pressure);if(next!==density){density=next;size();}}
@@ -181,7 +182,7 @@ export async function mountReedbank(host,options,signal){
    const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn),room=layout.roomAt(state.x,state.n);
    hero.update({id:'reedbank',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);hero.root.position.set(state.x,F-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,F+.025,-state.n);
    updateReedbankBasket(kitchen,state,stage);
-   for(const marker of kitchen.markers){const chosen=stage<5&&marker.id===reedbankObjective(stage).station;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);if(!options.calm){marker.notice.rotation.y=state.clock*.8;marker.notice.position.y=marker.height+.07*Math.sin(state.clock*2);}}
+   updateObjectiveMarkers(stage);if(!options.calm){const spin=state.clock*.8,bob=.07*Math.sin(state.clock*2);for(const marker of kitchen.markers){marker.notice.rotation.y=spin;marker.notice.position.y=marker.height+bob;}}
    const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,F+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.12,F+1.3,-state.n-state.vn*.12);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
    if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
    if(now-uiAt>150){uiAt=now;updateHud();}

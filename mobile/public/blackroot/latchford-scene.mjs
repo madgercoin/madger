@@ -7,7 +7,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementKeyboardState } from './hub-layout.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
 import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford,createLatchfordObjectiveGuide } from './latchford-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -268,6 +268,7 @@ export async function mountLatchford(host,options,signal){
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
   const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();
   const look=new T.Vector3(state.x,1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3(),signView=new T.Vector3();camera.position.set(state.x,pitch,-state.n+zoom);updateHud();
+  const updateObjectiveMarkers=createSettlementStageUpdater(stage=>{const selected=latchfordObjective(stage).station;for(const marker of town.markers){const chosen=marker.id===selected;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);}});
   const tick=frameGuard.wrap(now=>{
    if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
    const pressure=hubRenderPressure(timing,raw);if(pressure!==null){const base=pressure>100?Math.min(density,renderer.getPixelRatio()):density,next=hubRenderDensity(base,pressure);if(next!==density){density=next;size();}}
@@ -276,7 +277,7 @@ export async function mountLatchford(host,options,signal){
    const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn),room=layout.roomAt(state.x,state.n),inside=!!room;
    hero.update({id:'latchford',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);hero.root.position.set(state.x,-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,.025,-state.n);
    const f=1-Math.exp(-Math.min(dt,.1)*6);
-   for(const marker of town.markers){const chosen=marker.id===latchfordObjective(stage).station;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);if(!options.calm){marker.notice.rotation.y=state.clock*.8;marker.notice.position.y=2.25+.09*Math.sin(state.clock*2);}}
+   updateObjectiveMarkers(stage);if(!options.calm){const spin=state.clock*.8,height=2.25+.09*Math.sin(state.clock*2);for(const marker of town.markers){marker.notice.rotation.y=spin;marker.notice.position.y=height;}}
    for(const sign of town.signs)sign.visible=!inside;
    const arm=inside?Math.min(zoom,6.2):zoom,height=inside?Math.max(4.2,Math.min(pitch,6)):pitch;desired.set(state.x+Math.sin(orbit)*arm,height,-state.n+Math.cos(orbit)*arm);target.set(state.x+state.vx*.15,1.3,-state.n-state.vn*.15);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
    cutaway.update(camera,state,dt);
