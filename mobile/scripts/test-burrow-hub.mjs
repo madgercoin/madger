@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
+import {hubObjectiveRoute} from '../public/blackroot/hub-navigation.mjs';
+import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
+import {buildHubNavigationData} from './generate-hub-navigation.mjs';
 
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
@@ -451,4 +454,43 @@ test('Burrow broad phase preserves exhaustive measured surface decisions',()=>{
   }
  }
  for(const [x,n,h] of CANON.crossings.map(c=>c.at))for(let dx=-7;dx<=7;dx+=.5)for(let dn=-7;dn<=7;dn+=.5)check(x+dx,n+dn,h,.37);
+});
+
+test('derived Burrow guide matches measured public surfaces and all stations',()=>{
+ const regenerated=buildHubNavigationData();
+ assert.deepEqual(regenerated.points,HUB_NAV_POINTS);
+ assert.deepEqual(regenerated.links,HUB_NAV_LINKS);
+ for(const s of STATIONS)assert(HUB_NAV_POINTS.some(p=>Math.hypot(p[0]-s.at[0],p[1]-s.at[1],p[2]-s.at[2])<.05),s.id);
+});
+test('Burrow guide detours around the fountain and water and connects the elevated garden',()=>{
+ const sample=[[0,-9,0],[10,0,0],[-163,18,0],[62,28,0],[0,135,12],[225,0,0],[164,-90,0],[288,0,0]];
+ const poses=[...sample,...HUB_NAV_POINTS.filter((p,i)=>i%31===0)];
+ // Offset samples exercise a live attachment, not just cached graph vertices.
+ for(const p of HUB_NAV_POINTS.filter((p,i)=>i%19===0)){
+  for(const [dx,dn] of [[.71,.49],[-.69,.43]]){
+   const h=groundAt(p[0]+dx,p[1]+dn,p[2]);
+   if(h!==null)poses.push([p[0]+dx,p[1]+dn,h]);
+  }
+ }
+ for(const p of poses)for(const id of ['market','workshop','records','gate','garden','care']){
+  const route=hubObjectiveRoute({x:p[0],n:p[1],h:p[2]},id);
+  assert(route,'No public guide from '+p+' to '+id);
+  const goal=STATIONS.find(s=>s.id===id).at,last=route.points.at(-1);
+  assert(Math.hypot(last[0]-goal[0],last[1]-goal[1],last[2]-goal[2])<.051);
+  let sum=0;
+  for(let i=1;i<route.points.length;i++){
+   const a=route.points[i-1],b=route.points[i];
+   assert(hubNavigationSegment(a,b),'Unsafe guide segment '+a+' -> '+b);
+   sum+=Math.hypot(a[0]-b[0],a[1]-b[1]);
+  }
+  assert(Math.abs(sum-route.distance)<1e-5);
+ }
+ const state={x:10,n:0,h:0},route=hubObjectiveRoute(state,'workshop');
+ assert(route.distance>Math.hypot(173,18)+3,'Fountain detour must not be a direct arrow');
+ route.points[1][0]=999;
+ assert(hubObjectiveRoute(state,'workshop').points[1][0]!==999,'Caller cannot poison cached graph');
+ for(const [x,n,h] of [[170,-30,0],[0,0,0],[294,0,0],[0,135,0],[NaN,0,0]])
+  assert.equal(hubObjectiveRoute({x,n,h},'gate'),null);
+ assert.equal(hubObjectiveRoute(state,'private'),null);
+ assert.deepEqual(state,{x:10,n:0,h:0});
 });

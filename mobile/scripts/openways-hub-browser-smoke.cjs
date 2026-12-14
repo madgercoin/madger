@@ -60,6 +60,17 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
    assert(Math.hypot(after.position[0]-target[0],after.position[1]-target[1])<1.5,'Movement did not settle near waypoint');
   };
   const walkAll=async targets=>{for(const target of targets)await walk(target);};
+  const expectGuidance=async(objective,longRoute=false)=>{
+   await page.waitForFunction(({objective,longRoute})=>{
+    const label=document.querySelector('[aria-label="Burrow objective guidance"]');
+    const canvas=document.querySelector('canvas[aria-label="Burrow local minimap"]');
+    if(!label||!canvas||label.dataset.objective!==objective||!/\d+ m walk to objective/.test(label.textContent))return false;
+    if(!longRoute)return true;
+    const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+    let gold=0;for(let i=0;i<pixels.length;i+=4)if(pixels[i]===255&&pixels[i+1]===211&&pixels[i+2]===127)gold++;
+    return gold>80; // More than a single 4-pixel-radius objective marker.
+   },{objective,longRoute},{timeout:10000});
+  };
   const interact=async(name,stage,message)=>{
    await click('Interact with '+name,10000);
    await page.waitForFunction(stage=>window.madgerHubDiagnostics?.stage===stage,stage,{timeout:10000});
@@ -71,7 +82,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   assert(await page.getByRole('button',{name:'Travel to Latchford',exact:true}).isDisabled());
   assert(await page.getByRole('button',{name:'Travel to Stonewake',exact:true}).isDisabled());
   await click('Close world map');report.checks.push('Lobby atlas cannot bypass the East Gate');
-  const initial=await enter();assert.equal(initial.stage,0);assert(Math.hypot(initial.position[0],initial.position[1]+9)<.5);
+  const initial=await enter();await expectGuidance('market');assert.equal(initial.stage,0);assert(Math.hypot(initial.position[0],initial.position[1]+9)<.5);
   report.graphics=await page.getByLabel('3D Burrow settlement',{exact:true}).evaluate(canvas=>{const gl=canvas.getContext('webgl2')||canvas.getContext('webgl'),ext=gl?.getExtension('WEBGL_debug_renderer_info');return {renderer:gl?.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:gl.RENDERER),vendor:gl?.getParameter(ext?ext.UNMASKED_VENDOR_WEBGL:gl.VENDOR)};});
   if(software)assert.match(report.graphics.renderer,/SwiftShader/i,'Requested software renderer was not active');
   report.controlDiagnostic={browserVersion:browser.version(),playwrightVersion:require('playwright/package.json').version};
@@ -80,7 +91,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   await shot('01-settlement');
   await walkAll([[10,-9],[10,0]]);
   assert((await diag()).distance>8,'Input did not produce continuous movement');
-  await interact('Sunwell Market',1,'SUPPLY RUN: Take the repair requisition');
+  await interact('Sunwell Market',1,'SUPPLY RUN: Take the repair requisition');await expectGuidance('workshop',true);
   await shot('02-market-requisition');report.checks.push('3D settlement, real joystick movement and market quest acceptance');
   await click('LEAVE HUB');await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});
   // Native CI #230 captured Android selecting Start expedition instead of activating it.
@@ -89,7 +100,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   assert.equal(await startLabel.evaluate(node=>getComputedStyle(node).userSelect,undefined,{timeout:5000}),'none','Expedition action text must not be selectable');
   report.checks.push('Expedition start label is nonselectable after physical hub exit');
   await page.reload({waitUntil:'networkidle',timeout:90000});
-  const reentered=await enter();assert.equal(reentered.stage,1,'Quest did not survive reload');assert(Math.hypot(reentered.position[0]-10,reentered.position[1])<1.5,'Hub position did not survive reload');
+  const reentered=await enter();await expectGuidance('workshop',true);assert.equal(reentered.stage,1,'Quest did not survive reload');assert(Math.hypot(reentered.position[0]-10,reentered.position[1])<1.5,'Hub position did not survive reload');
   await shot('03-restored-quest');report.checks.push('Hub position and quest persist across a real reload');
   await click('SPRINT');
   if(probe){
@@ -143,10 +154,10 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
    report.activeTarget=null;report.status='TERRACE_QUEST_PASS';record();console.log('OPENWAYS_TERRACE_QUEST_PASS',JSON.stringify(report));return;
   }
   await walkAll([[10,-9],[-10,-9],[-10,0],[-39,0],[-120,0],[-163,18]]);
-  await interact('Gorilla White’s Workshop',2,'Repair supplies checked');
+  await interact('Gorilla White’s Workshop',2,'Repair supplies checked');await expectGuidance('records',true);
   await shot('04-workshop-receipt');
   await walkAll([[-120,0],[-10,0],[-10,-9],[10,-9],[10,0],[45,0],[62,28]]);
-  await interact('Records House',3,'SUPPLY RUN COMPLETE. Earned 18 gameplay coins');
+  await interact('Records House',3,'SUPPLY RUN COMPLETE. Earned 18 gameplay coins');await expectGuidance('gate',true);
   await shot('05-quest-completed');report.checks.push('Supply quest completed by physically reaching workshop and Records House');
   await walkAll([[45,0],[132,0],[164,0],[176,0],[225,0],[270,0],[288,0]]);
   await click('Interact with East Gate',10000);

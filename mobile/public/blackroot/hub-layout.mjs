@@ -842,6 +842,26 @@ export function groundAt(x,n,previousHeight=0,margin=.37){
  // An overlapping upper path is not a teleport elevator.
  return best!==null&&Math.abs(best-previousHeight)<1.1?best:null;
 }
+
+/** Advisory navigation uses the same swept public surface as locomotion.
+ * Both endpoints must belong to the specified elevation. Sampling is at
+ * most .1 m, below the sprint physics substep distance.
+ */
+export function hubNavigationSegment(a,b){
+ if(!Array.isArray(a)||!Array.isArray(b)||a.length!==3||b.length!==3||![...a,...b].every(Number.isFinite))return false;
+ let h=groundAt(...a);
+ if(h===null||Math.abs(h-a[2])>.05)return false;
+ const distance=Math.hypot(b[0]-a[0],b[1]-a[1]);
+ if(distance>9.000001)return false;
+ const steps=Math.max(1,Math.ceil(distance/.1));
+ for(let i=1;i<=steps;i++){
+  const t=i/steps;
+  h=groundAt(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,h);
+  if(h===null)return false;
+ }
+ return Math.abs(h-b[2])<=.05;
+}
+
 export function spawnAt(position){
  const p=Array.isArray(position)&&position.length===3&&position.every(Number.isFinite)?position:SPAWN;
  const h=groundAt(p[0],p[1],p[2]);
