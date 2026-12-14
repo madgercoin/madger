@@ -135,6 +135,7 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    throw Error('No fresh same-run visible response to one trusted '+control+' input');
   };
   await page.goto('http://127.0.0.1:'+server.address().port+'/expedition',{waitUntil:'networkidle',timeout:90000});
+  if(exploreProvisions)await page.getByText('COINS 0',{exact:true}).waitFor({timeout:90000});
   await click('Enter the 3D Burrow',90000);
   await page.getByLabel('3D Burrow settlement',{exact:true}).waitFor({timeout:90000});
   await page.waitForFunction(()=>window.madgerHubDiagnostics?.renderedFrames>=2,null,{timeout:90000});

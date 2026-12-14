@@ -9,12 +9,20 @@ const GARDEN=[...HOME,[-10,-9],[-10,10],[0,10],[0,55],[0,62],[0,80],[0,105],[0,1
 const RETURN=[[0,105],[0,80],[0,62],[0,55],[0,10],[-10,10],[-10,-9],[0,-9],...CARE];
 const labels=['Optional work: visit the Care House','Terrace provisions: collect the garden bundle (+12 m)','Terrace provisions: return the bundle to the Care House','Terrace provisions complete · 12 coins earned'];
 function readProvisionsPage(){
- const p=JSON.parse(localStorage.getItem('madger-expedition-3d-v1')||'null'),w=p?.world,e=document.querySelector('[aria-label="Optional quest"]');
+ const raw=localStorage.getItem('madger-expedition-3d-v1'),p=raw===null?null:JSON.parse(raw),w=p?.world,e=document.querySelector('[aria-label="Optional quest"]');
  return {at:performance.now(),documentAt:performance.timeOrigin,draw:window.madgerHubDiagnostics??null,focused:document.hasFocus(),hidden:document.hidden,
-  hud:e?{stage:e.dataset.stage,text:e.textContent}:null,coins:p?.coins,hub:w?.hub??null,
+  hud:e?{stage:e.dataset.stage,text:e.textContent}:null,hasSavedProfile:raw!==null,coins:p?.coins,hub:w?.hub??null,
   world:w?{at:w.at,visited:w.visited,completed:w.completed,gameDays:w.gameDays,journey:w.journey}:null,checkpointId:p?.checkpoint?.id??null,hasRiverJourney:Boolean(p?.riverJourney)};
 }
 function validateProvisionsSave(s,stage,coins,visited){
+ // A fresh browser may not have written its first profile yet. The caller
+ // independently requires the visible lobby COINS 0 before entering; no
+ // absent record can attest an earned quest stage or a nonzero balance.
+ if(stage===0&&!s?.world){
+  assert(coins===0&&s?.checkpointId===null&&s.hasRiverJourney===false&&s.hub===null,'Invalid untouched profile');
+  assert(s.hasSavedProfile===false?s.coins===undefined:s.hasSavedProfile===true&&s.coins===0,'Unexpected initial saved balance');
+  return;
+ }
  assert(s?.world?.at==='burrow'&&s.world.journey===null&&s.checkpointId===null&&s.hasRiverJourney===false,'Provisions must remain local to the Burrow');
  assert.deepEqual(s.world.visited,['burrow']);assert.deepEqual(s.world.completed,[]);assert.equal(s.world.gameDays,0);
  assert.equal(s.coins,coins,'Unexpected or duplicate optional reward');
@@ -65,7 +73,7 @@ async function verifyBurrowProvisions({page,report,record,click,shot,walk,assert
   entry.after=after;record();return after;
  };
  try{
-  const initial=await waitDraw(0);coins=initial.coins;assert(Number.isSafeInteger(coins)&&coins>=0&&coins<=999988,'Invalid initial coins');
+  const initial=await waitDraw(0);coins=0;
   sessionId=validateProvisionsDraw(initial,0,null).sessionId;validateProvisionsSave(initial,0,coins,[]);result.initial=initial;record();
   await click('SPRINT');await walkAll(CARE);await interact('Care House',0,1,coins,['care'],'TERRACE PROVISIONS:');
   await walkAll(GARDEN);const before=await interact('Garden Terraces',1,2,coins,['care','garden'],'BUNDLE COLLECTED.');

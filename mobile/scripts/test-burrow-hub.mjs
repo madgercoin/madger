@@ -677,6 +677,13 @@ test('optional provisions browser evidence rejects stale, unearned, duplicate an
   draw:{mode:'hub',active:true,sessionId,frameAt:480,renderedFrames:3,drawCalls:30,triangles:100,stage:0,terraceErrand:stage,position:[0,135,12],station:'garden'},
   hud:{stage:String(stage),text:stage===3?'Terrace provisions complete · 12 coins earned':'Terrace provisions: return the bundle to the Care House · 258 m walk'}
  });
+ const fresh={hasSavedProfile:false,coins:undefined,world:null,hub:null,checkpointId:null,hasRiverJourney:false};
+ validateProvisionsSave(fresh,0,0,[]);
+ validateProvisionsSave({...fresh,hasSavedProfile:true,coins:0},0,0,[]);
+ assert.throws(()=>validateProvisionsSave(fresh,1,0,['care']));
+ assert.throws(()=>validateProvisionsSave({...fresh,hasSavedProfile:true},0,0,[]));
+ assert.throws(()=>validateProvisionsSave({...fresh,coins:12},0,0,[]));
+ assert.throws(()=>validateProvisionsSave({...fresh,checkpointId:'unfinished'},0,0,[]));
  const before=sample(2,'first',1000),after=sample(2,'second',2000),exited={...before,draw:null,hud:null};
  validateProvisionsReentry(before,exited,after,0);
  for(const mutate of [
