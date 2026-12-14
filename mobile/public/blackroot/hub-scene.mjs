@@ -288,8 +288,12 @@ export async function mountBurrowHub(host,options,signal){
  listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(options.isSaveBlocked?.())return;save();options.onExit('close');});
  // Assets can finish after a native suspend/resume or visibility change.
  active=!document.hidden&&window.__madgerNativeActive!==false;
- const setActive=value=>{active=value&&!pageHidden;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};
- listen(window,'blur',()=>setActive(false));listen(window,'focus',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(document,'visibilitychange',()=>setActive(!document.hidden&&window.__madgerNativeActive!==false));listen(window,'madger-native-lifecycle',e=>setActive(Boolean(e.detail?.active)&&!document.hidden));listen(window,'pagehide',()=>{pageHidden=true;setActive(false);});listen(window,'pageshow',()=>{pageHidden=false;setActive(!document.hidden&&window.__madgerNativeActive!==false);});
+ const setActive=value=>{if(dead||active===value)return;active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};
+ let nativeActive=window.__madgerNativeActive!==false,focused=true;
+  // Independent lifecycle gates: duplicate foreground hints must neither
+  // restart suspended movement nor discard held input in a live frame.
+  const syncActivity=()=>setActive(nativeActive&&focused&&!pageHidden&&!document.hidden);
+  listen(window,'blur',()=>{focused=false;syncActivity();});listen(window,'focus',()=>{focused=true;syncActivity();});listen(document,'visibilitychange',syncActivity);listen(window,'madger-native-lifecycle',e=>{nativeActive=Boolean(e.detail?.active);syncActivity();});listen(window,'pagehide',()=>{pageHidden=true;syncActivity();});listen(window,'pageshow',()=>{pageHidden=false;syncActivity();});
  const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Burrow graphics interrupted. '+message),dispose});
  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
  const viewSize=new T.Vector2();

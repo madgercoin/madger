@@ -303,7 +303,7 @@ function settlementLifecycleFixture(source){
  const lifecycleStart=source.indexOf('const setActive=value=>'),lifecycleEnd=source.indexOf('const frameGuard=',lifecycleStart);
  const exitStart=source.indexOf('return {dispose:()=>{if(dead)return;try{save('),exitEnd=source.indexOf(';',source.indexOf('snapshot:()=>',exitStart));
  if([saveStart,saveEnd,lifecycleStart,lifecycleEnd,exitStart,exitEnd].some(v=>v<0))throw Error('Missing production lifecycle boundary');
- return new Function("const window={},document={hidden:false},listeners=new Map(),writes=[],frameStates=[],frameLoop={setActive:v=>frameStates.push(v)},state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};let active=true,last=100,timing=[],pressureHistory=[],lastPos=[0,0,0],lastSaved=[0,0,0],current=[0,0,0],dead=false,exiting=false,pageHidden=false;const options={onPosition:p=>writes.push(p.slice())},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;},listen=(t,n,f)=>listeners.set(n,f),dispose=()=>{dead=true;};"+source.slice(saveStart,saveEnd)+source.slice(lifecycleStart,lifecycleEnd)+"const session=(()=>{"+source.slice(exitStart,exitEnd)+"})();return {writes,frameStates,active:()=>active,move:p=>current=p,hide:()=>{document.hidden=true;},show:()=>{document.hidden=false;},native:v=>{window.__madgerNativeActive=v;},save,fire:(n,e={})=>listeners.get(n)?.(e),dispose:session.dispose};")();
+ return new Function("const window={},document={hidden:false},listeners=new Map(),writes=[],frameStates=[],frameLoop={setActive:v=>frameStates.push(v)},state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};let active=true,last=100,timing=[],pressureHistory=[],lastPos=[0,0,0],lastSaved=[0,0,0],current=[0,0,0],dead=false,exiting=false,pageHidden=false;const options={onPosition:p=>writes.push(p.slice())},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;},listen=(t,n,f)=>listeners.set(n,f),dispose=()=>{dead=true;};"+source.slice(saveStart,saveEnd)+source.slice(lifecycleStart,lifecycleEnd)+"const session=(()=>{"+source.slice(exitStart,exitEnd)+"})();return {writes,frameStates,keys,state,clock:()=>last,active:()=>active,move:p=>current=p,hide:()=>{document.hidden=true;},show:()=>{document.hidden=false;},native:v=>{window.__madgerNativeActive=v;},save,fire:(n,e={})=>listeners.get(n)?.(e),dispose:session.dispose};")();
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
  for(const boundary of ['blur','visibilitychange','madger-native-lifecycle','pagehide','dispose']){
@@ -387,10 +387,39 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
  });
  test(name+' pageshow does not reopen movement while document or native host remains inactive',()=>{
   const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8'),f=settlementLifecycleFixture(source);
-  f.fire('pagehide');f.hide();f.native(false);f.fire('pageshow');assert.equal(f.active(),false);
+  f.fire('pagehide');f.hide();f.native(false);f.fire('madger-native-lifecycle',{detail:{active:false}});f.fire('pageshow');assert.equal(f.active(),false);
   f.show();f.fire('visibilitychange');assert.equal(f.active(),false);
   f.native(true);f.fire('madger-native-lifecycle',{detail:{active:true}});assert.equal(f.active(),true);
-  assert.deepEqual(f.frameStates,[false,false,false,true]);
+  assert.deepEqual(f.frameStates,[false,true]);
+ });
+}
+
+
+for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+ const mount=()=>settlementLifecycleFixture(fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8'));
+ test(name+' blur survives unrelated visibility and native foreground notifications',()=>{
+  const f=mount();f.fire('blur');f.hide();f.fire('visibilitychange');f.show();f.fire('visibilitychange');
+  f.fire('madger-native-lifecycle',{detail:{active:true}});
+  assert.equal(f.active(),false);assert.deepEqual(f.frameStates,[false]);
+  f.fire('focus');assert.equal(f.active(),true);assert.deepEqual(f.frameStates,[false,true]);
+ });
+ test(name+' native suspend survives focus and pageshow before the global mirror updates',()=>{
+  const f=mount();f.fire('madger-native-lifecycle',{detail:{active:false}});
+  f.fire('blur');f.fire('focus');f.fire('visibilitychange');f.fire('pagehide');f.fire('pageshow');
+  assert.equal(f.active(),false);assert.deepEqual(f.frameStates,[false]);
+  f.native(true);f.fire('madger-native-lifecycle',{detail:{active:true}});
+  assert.equal(f.active(),true);assert.deepEqual(f.frameStates,[false,true]);
+ });
+ test(name+' duplicate foreground hints retain held movement and the frame clock',()=>{
+  const f=mount();f.fire('focus');f.fire('visibilitychange');f.fire('madger-native-lifecycle',{detail:{active:true}});f.fire('pageshow');
+  assert.equal(f.active(),true);assert.deepEqual(f.frameStates,[]);assert(f.keys.has('w'));
+  assert.equal(f.state.vx,1);assert.equal(f.state.vn,1);assert.equal(f.clock(),100);
+ });
+ test(name+' combined suspension captures the subthreshold pose once and resumes only after all gates',()=>{
+  const f=mount(),p=[.01,.01,1.2];f.move(p);f.fire('blur');f.fire('pagehide');f.hide();f.fire('visibilitychange');
+  f.fire('madger-native-lifecycle',{detail:{active:false}});assert.deepEqual(f.writes,[p]);assert.deepEqual(f.frameStates,[false]);assert.equal(f.keys.size,0);
+  f.fire('focus');f.show();f.fire('visibilitychange');f.fire('pageshow');assert.equal(f.active(),false);
+  f.fire('madger-native-lifecycle',{detail:{active:true}});assert.equal(f.active(),true);assert.deepEqual(f.frameStates,[false,true]);assert.deepEqual(f.writes,[p]);
  });
 }
 
