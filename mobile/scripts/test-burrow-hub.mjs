@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
-import {hubObjectiveRoute} from '../public/blackroot/hub-navigation.mjs';
+import {hubObjectiveRoute,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
 
@@ -493,4 +493,35 @@ test('Burrow guide detours around the fountain and water and connects the elevat
   assert.equal(hubObjectiveRoute({x,n,h},'gate'),null);
  assert.equal(hubObjectiveRoute(state,'private'),null);
  assert.deepEqual(state,{x:10,n:0,h:0});
+});
+
+test('Burrow priority fields preserve exact measured costs, predecessor ties and unreachable nodes',()=>{
+ const reference=(edges,goal)=>{
+  const costs=new Float64Array(edges.length).fill(Infinity),next=new Int32Array(edges.length).fill(-1),done=new Uint8Array(edges.length);
+  costs[goal]=0;
+  for(let count=0;count<edges.length;count++){
+   let i=-1,best=Infinity;
+   for(let j=0;j<edges.length;j++)if(!done[j]&&costs[j]<best){i=j;best=costs[j];}
+   if(i<0)break;done[i]=1;
+   for(const [j,w] of edges[i])if(!done[j]&&best+w<costs[j]){costs[j]=best+w;next[j]=i;}
+  }
+  return {goal,costs,next};
+ };
+ const edges=HUB_NAV_POINTS.map(()=>[]);
+ for(const [i,j] of HUB_NAV_LINKS){
+  const a=HUB_NAV_POINTS[i],b=HUB_NAV_POINTS[j],w=Math.hypot(a[0]-b[0],a[1]-b[1]);
+  edges[i].push([j,w]);edges[j].push([i,w]);
+ }
+ for(const station of STATIONS){
+  const goal=HUB_NAV_POINTS.findIndex(p=>Math.hypot(p[0]-station.at[0],p[1]-station.at[1])<1e-5&&Math.abs(p[2]-station.at[2])<.05);
+  assert(goal>=0,station.id);
+  assert.deepEqual(buildHubNavigationField(edges,goal),reference(edges,goal),station.id);
+ }
+ // Reversed insertion order, an improved tentative cost, and an isolated
+ // vertex exercise deterministic ties, stale heap entries and infinity.
+ const synthetic=[[[2,1],[1,1],[3,9]],[[3,1]],[[3,1]],[],[]];
+ const field=buildHubNavigationField(synthetic,0);
+ assert.deepEqual(field,reference(synthetic,0));
+ assert.deepEqual([...field.costs],[0,1,1,2,Infinity]);
+ assert.deepEqual([...field.next],[-1,0,0,1,-1]);
 });

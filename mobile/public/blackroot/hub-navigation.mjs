@@ -16,6 +16,40 @@ for(let i=0;i<points.length;i++){
 for(const [i,j] of HUB_NAV_LINKS){
  const cost=distance(points[i],points[j]);edges[i].push([j,cost]);edges[j].push([i,cost]);
 }
+/** Exact destination field on the measured sparse graph. Heap ordering
+ * includes vertex ID, preserving the previous ascending-ID tie break and
+ * strict-relaxation semantics. Stale entries can never settle a vertex. */
+export function buildHubNavigationField(adjacency,goal){
+ const costs=new Float64Array(adjacency.length).fill(Infinity),next=new Int32Array(adjacency.length).fill(-1),done=new Uint8Array(adjacency.length);
+ const heap=[],before=(a,b)=>a.cost<b.cost||(a.cost===b.cost&&a.i<b.i);
+ const push=(i,cost)=>{
+  const entry={i,cost};let k=heap.length;heap.push(entry);
+  while(k>0){const p=(k-1)>>1;if(!before(entry,heap[p]))break;heap[k]=heap[p];k=p;}
+  heap[k]=entry;
+ };
+ const pop=()=>{
+  const first=heap[0],last=heap.pop();
+  if(heap.length){let k=0;
+   while(k*2+1<heap.length){let child=k*2+1;
+    if(child+1<heap.length&&before(heap[child+1],heap[child]))child++;
+    if(!before(heap[child],last))break;
+    heap[k]=heap[child];k=child;
+   }
+   heap[k]=last;
+  }
+  return first;
+ };
+ costs[goal]=0;push(goal,0);
+ while(heap.length){
+  const {i,cost}=pop();
+  if(done[i]||cost!==costs[i])continue;
+  done[i]=1;
+  for(const [j,w] of adjacency[i])if(!done[j]&&cost+w<costs[j]){
+   costs[j]=cost+w;next[j]=i;push(j,costs[j]);
+  }
+ }
+ return {goal,costs,next};
+}
 const fields=new Map();
 function fieldFor(id){
  if(fields.has(id))return fields.get(id);
@@ -23,17 +57,7 @@ function fieldFor(id){
  if(!station)return null;
  const goal=points.findIndex(p=>distance(p,station.at)<1e-5&&Math.abs(p[2]-station.at[2])<.05);
  if(goal<0)return null;
- const costs=new Float64Array(points.length).fill(Infinity),next=new Int32Array(points.length).fill(-1),done=new Uint8Array(points.length);
- costs[goal]=0;
- // Small bounded graph; cached once per actual station, never per frame.
- for(let count=0;count<points.length;count++){
-  let i=-1,best=Infinity;
-  for(let j=0;j<points.length;j++)if(!done[j]&&costs[j]<best){i=j;best=costs[j];}
-  if(i<0)break;
-  done[i]=1;
-  for(const [j,w] of edges[i])if(!done[j]&&best+w<costs[j]){costs[j]=best+w;next[j]=i;}
- }
- const field={goal,costs,next};fields.set(id,field);return field;
+ const field=buildHubNavigationField(edges,goal);fields.set(id,field);return field;
 }
 export function hubObjectiveRoute(state,id){
  const start=[state?.x,state?.n,state?.h];
