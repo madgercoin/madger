@@ -135,6 +135,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
   removeEventListener(name){this.listeners.delete(name);}
   setPointerCapture(id){if(captureFault==='silent')return;if(captureFault)throw Error('pointer no longer active');this.captured=id;}
   hasPointerCapture(id){return this.captured===id;}
+  releasePointerCapture(id){if(this.captured===id)this.captured=undefined;}
   getBoundingClientRect(){return {left:0,top:0,width:200,height:100};}
  }
  const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=stage==='initial-inactive';
@@ -260,7 +261,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
   }
   surface.dispose();assert.equal(frames.size,0);assert.equal(win.listeners.size,0);return;
  }
- if(['pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed'].includes(stage)){
+ if(['pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership'].includes(stage)){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),left=elements.find(e=>e.textContent==='RUDDER LEFT'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   assert(toggle&&left&&power&&helm);toggle.listeners.get('click')({isTrusted:true});
   const pointer=(id,x=200,y=0)=>({isTrusted:true,pointerId:id,clientX:x,clientY:y,preventDefault(){}});
@@ -296,8 +297,8 @@ function exerciseRiverFrameFailure(source,stage,assert){
     assert.equal(event(code,extra).prevented,false);axes(0,0);
     event('KeyW',{repeat:true});axes(0,0);up(key('KeyW'));
    }
-   for(const target of [{isContentEditable:true},{closest:s=>s==='input,textarea,select'?{}:null}]){
-    event('ArrowRight');axes(1,0);focus({target});axes(0,0);
+   for(const target of [{isContentEditable:true},{closest:s=>s.startsWith('input,textarea,select')?{}:null}]){
+    event('ArrowRight');axes(1,0);focus({target,isTrusted:true});axes(0,0);
     assert.equal(event('KeyW',{target}).prevented,false);axes(0,0);
     assert.equal(event('ArrowLeft',{target}).prevented,false);axes(0,0);
     event('ArrowRight',{repeat:true});axes(0,0);up(key('ArrowRight'));
@@ -310,6 +311,28 @@ function exerciseRiverFrameFailure(source,stage,assert){
    assert.equal(event('KeyA',{isTrusted:false}).prevented,false);axes(0,0);
    assert.equal(event('KeyA').prevented,true);axes(-1,0);
    up({...key('KeyA'),isTrusted:false});axes(-1,0);up(key('KeyA'));axes(0,0);
+  }else if(stage==='physical-input-ownership'){
+   const axes=(steer,throttle)=>{assert.equal(helm.dataset.steer,String(steer));assert.equal(helm.dataset.throttle,String(throttle));};
+   const event=(id,extra={})=>({...pointer(id,200,50),pointerType:'touch',button:0,buttons:1,...extra});
+   const send=(node,type,id,extra)=>node.listeners.get(type)(event(id,extra));
+   send(power,'pointerdown',10);send(helm,'pointerdown',11);axes(1,1);
+   for(const type of ['pointerup','pointercancel','lostpointercapture','pointermove']){
+    send(power,type,10,{isTrusted:false,pointerType:'mouse',buttons:0});send(helm,type,11,{isTrusted:false,pointerType:'mouse',buttons:0});axes(1,1);
+   }
+   send(left,'pointerdown',10);send(left,'pointerdown',11);axes(1,1);assert.equal(left.hasPointerCapture(10),false);assert.equal(left.hasPointerCapture(11),false);
+   send(left,'pointerdown',12,{defaultPrevented:true});axes(1,1);assert.equal(left.hasPointerCapture(12),false);
+   send(power,'pointerup',10);axes(1,0);assert.equal(power.hasPointerCapture(10),false);
+   send(helm,'pointercancel',11);axes(0,0);assert.equal(helm.hasPointerCapture(11),false);
+   const down=win.listeners.get('keydown'),up=win.listeners.get('keyup'),focus=win.listeners.get('focusin');
+   const target={closest:s=>s.includes('[role="slider"]')?{}:null};
+   down(key('ArrowRight'));axes(1,0);focus({target,isTrusted:false});axes(1,0);focus({target,isTrusted:true});axes(0,0);
+   down({...key('ArrowRight'),target});axes(0,0);up(key('ArrowRight'));
+   down(key('ArrowUp'));axes(0,1);down({...key('ArrowLeft'),defaultPrevented:true});axes(0,0);
+   down({...key('ArrowUp'),repeat:true});axes(0,0);up(key('ArrowUp'));
+   send(power,'pointerdown',20);send(helm,'pointerdown',21);axes(1,1);
+   toggle.listeners.get('click')({isTrusted:true});axes(0,0);assert.equal(power.hasPointerCapture(20),false);assert.equal(helm.hasPointerCapture(21),false);
+   toggle.listeners.get('click')({isTrusted:true});axes(0,0);
+   send(helm,'pointerdown',22);axes(1,0);send(helm,'pointerup',22);axes(0,0);
   }else if(stage==='capture-unconfirmed'){
    captureFault='silent';
    power.listeners.get('pointerdown')(pointer(10));assert.equal(helm.dataset.throttle,'0');
@@ -376,7 +399,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });

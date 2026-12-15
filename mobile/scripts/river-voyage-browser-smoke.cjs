@@ -136,6 +136,18 @@ const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(re
    assert.deepEqual(await axes(),{steer:0,throttle:0});
   }finally{await page.keyboard.up('ArrowRight');await edit.evaluate(node=>node.remove());}
   await page.keyboard.down('ArrowLeft');try{assert.deepEqual(await axes(),{steer:-1,throttle:0});}finally{await page.keyboard.up('ArrowLeft');}
+  // The real pointer is captured by the actual helm. An untrusted cancellation
+  // using that same pointer ID must not override it; physical release must.
+  const power=page.getByRole('button',{name:'THROTTLE',exact:true});
+  await power.evaluate(node=>node.addEventListener('pointerdown',event=>{if(event.isTrusted)node.dataset.qaPointerId=String(event.pointerId);},{once:true,capture:true}));
+  const bounds=await power.boundingBox();assert(bounds);await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);await page.mouse.down();
+  try{
+   assert.deepEqual(await axes(),{steer:0,throttle:1});
+   await power.evaluate(node=>{const id=Number(node.dataset.qaPointerId);if(!Number.isInteger(id)||!node.hasPointerCapture(id))throw Error('No physical throttle capture');
+    for(const type of ['pointerup','pointercancel','lostpointercapture','pointermove'])node.dispatchEvent(new PointerEvent(type,{pointerId:id,pointerType:'mouse',buttons:0,bubbles:true}));});
+   assert.deepEqual(await axes(),{steer:0,throttle:1});
+  }finally{await page.mouse.up();}
+  assert.deepEqual(await axes(),{steer:0,throttle:0});
   assert.deepEqual(await axes(),{steer:0,throttle:0});
   report.keyboardIsolation={aliases:true,shortcut:true,editableFocus:true,freshPress:true};
   await page.getByRole('button',{name:'Pause voyage',exact:true}).click();const paused=await read();assert.equal(paused.state.mode,'paused');assert.deepEqual(paused.saved,paused.state);report.paused=paused;record();

@@ -36,9 +36,12 @@ export function mountRiverVoyage(host,options,signal){
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_RIVER_FRAME',(...args)=>console.info(...args));
  let stickId=null,stick={steer:0,throttle:0},helm=null,knob=null;
  const showStick=()=>{if(knob){knob.style.left=(50+stick.steer*44)+'%';knob.style.top=(50-stick.throttle*40)+'%';}};
- const resetStick=()=>{stickId=null;stick={steer:0,throttle:0};showStick();};
+ // Retire ownership before release: a resulting lostpointercapture event
+ // must not clear another live contact. Lifecycle pauses release capture too.
+ const releaseCapture=(node,id)=>{try{if(node?.hasPointerCapture(id))node.releasePointerCapture(id);}catch{/* Contact already ended. */}};
+ const resetStick=()=>{const id=stickId;stickId=null;stick={steer:0,throttle:0};if(id!==null)releaseCapture(helm,id);showStick();};
  const listen=(a,n,f,o)=>{a.addEventListener(n,f,o);listeners.push(()=>a.removeEventListener(n,f,o));};
- const clear=()=>{held.clear();pressed.clear();resetStick();for(const b of buttons.values())setAttr(b,'aria-pressed','false');if(helm){setData(helm,'steer','0');setData(helm,'throttle','0');}};
+ const clear=()=>{for(const [id,name] of held){held.delete(id);releaseCapture(buttons.get(name),id);}pressed.clear();resetStick();for(const b of buttons.values())setAttr(b,'aria-pressed','false');if(helm){setData(helm,'steer','0');setData(helm,'throttle','0');}};
  const checkpoint=()=>options.onCheckpoint(session.snapshot());
  const stop=reason=>{clear();session.pause(reason);checkpoint();};
  // A failed frame cannot leave physics advancing behind a frozen viewport.
@@ -87,9 +90,9 @@ export function mountRiverVoyage(host,options,signal){
   const panel=el('div','position:absolute;left:8px;right:8px;bottom:12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;');
   for(const [name,label] of [['left','RUDDER LEFT'],['throttle','THROTTLE'],['brake','BRAKE'],['right','RUDDER RIGHT']]){
    const b=el('button',controlCSS,label);b.type='button';b.setAttribute('aria-pressed','false');buttons.set(name,b);panel.append(b);
-   listen(b,'pointerdown',e=>{if(!e.isTrusted||!primaryDown(e)||!canDrive())return;e.preventDefault();if(!capture(b,e.pointerId))return;held.set(e.pointerId,name);controls();});
-   const release=e=>{if(held.get(e.pointerId)!==name)return;held.delete(e.pointerId);controls();};
-   listen(b,'pointermove',e=>{if(!primaryHeld(e))release(e);});for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(b,event,release);
+   listen(b,'pointerdown',e=>{if(e.isTrusted!==true||e.defaultPrevented||!primaryDown(e)||!canDrive()||held.has(e.pointerId)||stickId===e.pointerId)return;e.preventDefault();if(!capture(b,e.pointerId))return;held.set(e.pointerId,name);controls();});
+   const release=e=>{if(e.isTrusted!==true||held.get(e.pointerId)!==name)return;held.delete(e.pointerId);releaseCapture(b,e.pointerId);controls();};
+   listen(b,'pointermove',e=>{if(e.isTrusted===true&&!primaryHeld(e))release(e);});for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(b,event,release);
   }
   // The full-width pad gives touch players fractional rudder and power
   // without removing the existing independent buttons and keyboard controls.
@@ -100,9 +103,9 @@ export function mountRiverVoyage(host,options,signal){
   knob=el('div','position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:22px;height:22px;border-radius:50%;border:2px solid #fff1cd;background:#d8ac5d;box-shadow:0 2px 7px #0008;pointer-events:none;');
   helm.append(knob);panel.append(helm);controls();
   const moveStick=e=>{stick=riverStickInput(e.clientX,e.clientY,helm.getBoundingClientRect());showStick();controls();};
-  listen(helm,'pointerdown',e=>{if(!e.isTrusted||!primaryDown(e)||stickId!==null||!canDrive())return;e.preventDefault();if(!capture(helm,e.pointerId))return;stickId=e.pointerId;moveStick(e);});
-  listen(helm,'pointermove',e=>{if(!e.isTrusted||e.pointerId!==stickId)return;if(!primaryHeld(e)){releaseStick(e);return;}if(canDrive())moveStick(e);});
-  const releaseStick=e=>{if(e.pointerId===stickId){resetStick();controls();}};
+  listen(helm,'pointerdown',e=>{if(e.isTrusted!==true||e.defaultPrevented||!primaryDown(e)||stickId!==null||held.has(e.pointerId)||!canDrive())return;e.preventDefault();if(!capture(helm,e.pointerId))return;stickId=e.pointerId;moveStick(e);});
+  listen(helm,'pointermove',e=>{if(e.isTrusted!==true||e.pointerId!==stickId)return;if(!primaryHeld(e)){releaseStick(e);return;}if(canDrive())moveStick(e);});
+  const releaseStick=e=>{if(e.isTrusted===true&&e.pointerId===stickId){resetStick();controls();}};
   for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(helm,event,releaseStick);
   const toggle=el('button',controlCSS+'grid-column:span 4;background:linear-gradient(#d7ac60,#a87c36);color:#172a31;','Begin voyage');toggle.type='button';panel.append(toggle);root.append(panel);
   // Completed-render telemetry is observational only. It never drives physics,
@@ -128,19 +131,19 @@ export function mountRiverVoyage(host,options,signal){
   // A browser shortcut or text-entry focus must not operate the vessel.
   // Cancel only keyboard ownership: a separate, captured touch still owns
   // its control until released or a save/lifecycle boundary clears all input.
-  const editable=target=>Boolean(target?.isContentEditable||target?.closest?.('input,textarea,select'));
+  const editable=target=>Boolean(target?.isContentEditable||target?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"],[role="spinbutton"],[role="slider"]'));
   const clearKeyboard=()=>{if(pressed.size){pressed.clear();controls();}};
   listen(window,'keydown',e=>{
-   if(!e.isTrusted)return;
-   if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||/^(?:Control|Alt|Meta)(?:Left|Right)$/.test(e.code)||editable(e.target)){
+   if(e.isTrusted!==true)return;
+   if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.key==='AltGraph'||/^(?:Control|Alt|Meta)(?:Left|Right)$/.test(e.code)||editable(e.target)||e.defaultPrevented||!canDrive()){
     clearKeyboard();return;
    }
-   if(!Object.hasOwn(keys,e.code)||!canDrive())return;
+   if(!Object.hasOwn(keys,e.code))return;
    e.preventDefault();if(e.repeat&&!pressed.has(e.code))return;
    pressed.add(e.code);controls();
   });
-  listen(window,'keyup',e=>{if(e.isTrusted&&pressed.delete(e.code))controls();});
-  listen(window,'focusin',e=>{if(editable(e.target))clearKeyboard();});
+  listen(window,'keyup',e=>{if(e.isTrusted===true&&pressed.delete(e.code))controls();});
+  listen(window,'focusin',e=>{if(e.isTrusted===true&&editable(e.target))clearKeyboard();});
   // Each lifecycle source owns its own gate. An unrelated focus/visibility
   // notification must not undo a native pause (or vice versa). Duplicate
   // active notifications must not clear the helm or reset the frame clock.
