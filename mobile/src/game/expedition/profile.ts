@@ -19,15 +19,24 @@ function supportedTransitState(p:Partial<Expedition>){
   if(p.transitBoard?.id==='way04-canal-service-road'&&(!Number.isSafeInteger(p.seed)||Number(p.seed)<0||Number(p.seed)>0xffffffff))return false;
   return p.transitBoard===undefined||Boolean(parseTransitBoard(p.transitBoard)&&p.board==='overgrown'&&p.courseRevision===2&&p.route==='main'&&p.forkStage===0&&p.routeStart===0&&p.routeEnd===0&&p.routeSide===0&&p.majorPath===undefined&&p.subPath===undefined&&p.chamber===undefined&&p.mode!=='fork'&&p.mode!=='chamber');
 }
+// Share the cheap mandatory restore checks with live writes. A successful
+// receipt must not acknowledge a sample that the cold loader immediately drops.
+// Keep course reconstruction and historical normalization in the loader.
+function roadSampleCanRecover(p:Partial<Expedition>){
+  const overgrown=p.board==='overgrown';
+  return Number.isFinite(p.distance)&&Number(p.distance)>=0&&Number(p.distance)<1080&&!p.finished&&
+    ['countdown','running','paused','upgrade',...(overgrown?['fork','chamber']:[])].includes(p.mode??'')&&
+    typeof p.lane==='number'&&[-1,0,1].includes(p.lane)&&
+    (overgrown?['main',...OVERGROWN_ROUTES]:['main','hollow','grotto']).includes(p.route??'')&&
+    typeof p.hp==='number'&&Number.isSafeInteger(p.hp)&&p.hp>=1&&p.hp<=3;
+}
 export function sanitizeExpedition(input:unknown):Expedition|null {
   if(!input||typeof input!=='object')return null;
   const p=input as Partial<Expedition>;
-  if(p.version!==1||typeof p.id!=='string'||!p.id||p.id.length>100||!Number.isSafeInteger(p.seed)||Number(p.seed)<0||!Number.isFinite(p.distance)||Number(p.distance)<0||Number(p.distance)>=1080||p.finished||p.mode==='won'||p.mode==='lost'||p.mode==='ready')return null;
+  if(p.version!==1||typeof p.id!=='string'||!p.id||p.id.length>100||!Number.isSafeInteger(p.seed)||Number(p.seed)<0||!roadSampleCanRecover(p))return null;
   const overgrown=p.board==='overgrown';
   const transit=p.transitBoard===undefined?undefined:parseTransitBoard(p.transitBoard);
   if(!supportedTransitState(p))return null;
-  if(!['countdown','running','paused','upgrade',...(overgrown?['fork','chamber']:[])].includes(p.mode??'')||(typeof p.lane!=='number'||![-1,0,1].includes(p.lane))||!(overgrown?['main',...OVERGROWN_ROUTES]:['main','hollow','grotto']).includes(p.route??''))return null;
-  if(typeof p.hp!=='number'||!Number.isSafeInteger(p.hp)||p.hp<1||p.hp>3)return null;
   const s=overgrown?freshOvergrownExpedition(Number(p.seed),p.id):freshExpedition(Number(p.seed),p.id);
   const revision=p.courseRevision===2?2:1;
   if(transit)s.transitBoard=transit;
@@ -215,7 +224,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
   return {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
-    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run))return Promise.resolve(false);
+    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run)||!roadSampleCanRecover(run))return Promise.resolve(false);
       if(!roadTickIsCurrent(run,snapshot.profile.checkpoint))return Promise.resolve(false);
       const journey=snapshot.profile.world?.journey;
       if(journey&&(journey.runId!==run.id||(snapshot.profile.checkpoint&&snapshot.profile.checkpoint.seed!==run.seed)))return Promise.resolve(false);
@@ -265,7 +274,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       return persist(()=>{written=true;}).then(()=>written);
     },
     cancelGateDeparture:()=>{gateDeparture=false;},
-    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run))return false;
+    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run)||!roadSampleCanRecover(run))return false;
       if(!roadTickIsCurrent(run,null))return false;
       const origin=snapshot.profile.world??freshWorld();
       if(origin.at==='burrow'&&(!gateDeparture||!nearHubStation('gate',normalizeHub(origin.hub).position)))return false;

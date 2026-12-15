@@ -747,3 +747,49 @@ test('direct road intent construction requires a bounded string run identity',()
  for(const id of [7,{},[],null,undefined,'','x'.repeat(101)])assert.equal(P.beginJourney(world,'WAY-02',id,board),null);
  assert.equal(P.beginJourney(world,'WAY-02','x'.repeat(100),board).journey.runId.length,100);
 });
+
+test('road receipts reject mandatory cold-restore field failures without replacing earned progress',async()=>{
+ const invalid=[
+  ...[-1,1080,1081,NaN,Infinity,'20',null,undefined].map(distance=>({distance})),
+  ...[0,4,-1,1.5,NaN,'2',null,undefined].map(hp=>({hp})),
+  ...[-2,2,.5,NaN,'0',null,undefined].map(lane=>({lane})),
+  ...['ready','won','lost','unknown',null,undefined].map(mode=>({mode})),
+  ...['unknown',null,undefined].map(route=>({route})),
+  {finished:true},
+ ];
+ for(const [create,transit] of [[load('core').freshExpedition,undefined],[freshOvergrownExpedition,undefined],
+  [freshOvergrownExpedition,{id:'way02-raised-causeway',revision:1}],
+  [freshOvergrownExpedition,{id:'way04-canal-service-road',revision:1}]]){
+  const tagged=Boolean(transit),routeId=transit?.id==='way04-canal-service-road'?'WAY-04':'WAY-02';
+  const world={...P.freshWorld(),at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2};
+  let raw=JSON.stringify({...emptyExpeditionProfile(),...(tagged?{world}:{})}),writes=0;
+  const storage={getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;writes++;}};
+  let store=createExpeditionStore(storage);await store.init();
+  const run={...create(17,'recoverable-road'),...(tagged?{transitBoard:transit}:{}),mode:'countdown'};
+  const initial=store.getSnapshot(),initialRaw=raw;
+  for(const patch of invalid){
+   const broken={...run,...patch};
+   assert.equal(P.sanitizeExpedition(broken),null);
+   assert.equal(await store.checkpoint(broken),false);
+   if(tagged)assert.equal(store.depart(broken,routeId),false);
+   assert.equal(store.getSnapshot(),initial);assert.equal(raw,initialRaw);assert.equal(writes,0);
+  }
+  if(tagged){assert.equal(store.depart(run,routeId),true);await store.flush();}
+  else assert.equal(await store.checkpoint(run),true);
+  const earned={...run,mode:'paused',distance:20,tick:100,coins:2};
+  assert.equal(await store.checkpoint(earned),true);
+  const previous=store.getSnapshot(),previousRaw=raw,previousWrites=writes;
+  for(const patch of invalid){
+   const broken={...earned,tick:101,...patch};
+   assert.equal(P.sanitizeExpedition(broken),null);
+   assert.equal(await store.checkpoint(broken),false);
+   assert.equal(store.getSnapshot(),previous);assert.equal(raw,previousRaw);assert.equal(writes,previousWrites);
+  }
+  store.dispose();store=createExpeditionStore(storage);await store.init();
+  const recovered=store.getSnapshot().profile;
+  assert.equal(recovered.checkpoint.id,earned.id);assert.equal(recovered.checkpoint.distance,20);
+  assert.equal(recovered.checkpoint.tick,100);assert.equal(recovered.checkpoint.coins,2);
+  if(tagged){assert.equal(recovered.world.journey.runId,earned.id);assert.equal(recovered.world.gameDays,2);}
+  store.dispose();
+ }
+});
