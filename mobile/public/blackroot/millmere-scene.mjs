@@ -6,35 +6,58 @@ import {mergeGeometries} from './vendor/examples/jsm/utils/BufferGeometryUtils.j
 import {MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS} from './millmere-layout.mjs';
 // A finite camera-to-body sight segment, padded only sideways. The wall's
 // measured plane must be on the camera side of Madger. Far walls stay opaque.
-export function millmereUpperOccludes(wall,camera,state,bodyHeights=[.85,1.5,2.15]){
- const p=camera?.position,[x,n,w,d]=wall.box,axis=wall.orientation==='V'?0:2;
- if(!p||![p.x,p.y,p.z,state?.x,state?.n].every(Number.isFinite))return false;
- const eye=[p.x,p.y,p.z],body=[state.x,F,-state.n],plane=axis===0?x:-n;
+const BODY_HEIGHTS=Object.freeze([.85,1.5,2.15]);
+function prepareUpperWall(wall){
+ const [x,n,w,d]=wall.box,axis=wall.orientation==='V'?0:2,pad=.45;
+ return {axis,plane:axis===0?x:-n,bounds:[x-w/2-pad,F+.72,-n-d/2-pad,x+w/2+pad,F+wall.height,-n+d/2+pad]};
+}
+function readSight(camera,state,eye,body){
+ const p=camera?.position;
+ if(!p||!Number.isFinite(p.x)||!Number.isFinite(p.y)||!Number.isFinite(p.z)||!Number.isFinite(state?.x)||!Number.isFinite(state?.n))return false;
+ eye[0]=p.x;eye[1]=p.y;eye[2]=p.z;body[0]=state.x;body[2]=-state.n;
+ return true;
+}
+function upperOccludes({axis,plane,bounds:b},eye,body,bodyHeights){
  if((plane-body[axis])*(eye[axis]-body[axis])<=1e-7)return false;
- const pad=.45,b=[x-w/2-pad,F+.72,-n-d/2-pad,x+w/2+pad,F+wall.height,-n+d/2+pad];
  for(const h of bodyHeights){
   body[1]=F+h;let lo=0,hi=1;
   for(let i=0;i<3;i++){
    const delta=body[i]-eye[i];
    if(Math.abs(delta)<1e-9){if(eye[i]<b[i]||eye[i]>b[i+3]){lo=2;break;}continue;}
    let a=(b[i]-eye[i])/delta,c=(b[i+3]-eye[i])/delta;
-   if(a>c)[a,c]=[c,a];lo=Math.max(lo,a);hi=Math.min(hi,c);if(lo>hi)break;
+   if(a>c){const swap=a;a=c;c=swap;}lo=Math.max(lo,a);hi=Math.min(hi,c);if(lo>hi)break;
   }
   if(lo<=hi&&hi>=0&&lo<1-1e-7)return true;
  }
  return false;
 }
+export function millmereUpperOccludes(wall,camera,state,bodyHeights=BODY_HEIGHTS){
+ const eye=[0,0,0],body=[0,F,0];
+ return readSight(camera,state,eye,body)&&upperOccludes(prepareUpperWall(wall),eye,body,bodyHeights);
+}
+/** Fixed measured geometry, owned by one mounted wall or door batch.
+ * Reuse bounds and scratch vectors, but reclassify every actual camera/body
+ * pose. No cached visibility, quantisation, collision or access changes. */
+export function createMillmereVisibility(walls,bodyHeights=BODY_HEIGHTS){
+ const prepared=walls.map(prepareUpperWall),eye=[0,0,0],body=[0,F,0];
+ return (camera,state,visible)=>{
+  const valid=readSight(camera,state,eye,body);visible.length=0;
+  for(let i=0;i<prepared.length;i++)if(!valid||!upperOccludes(prepared[i],eye,body,bodyHeights))visible.push(i);
+  return visible;
+ };
+}
 export function createMillmereUpper(root,layout,material,bodyHeights){
  const walls=layout.wallSegments,mesh=new T.InstancedMesh(new T.BoxGeometry(1,1,1),material,walls.length);
  mesh.name='millmere-upper-walls';mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);mesh.frustumCulled=false;
  const matrices=walls.map(({box:[x,n,w,d],height})=>new T.Matrix4().makeScale(w,height-.72,d).setPosition(x,F+(height+.72)/2,-n));
- let visible=walls.map((_,i)=>i);
+ const classify=createMillmereVisibility(walls,bodyHeights);
+ let visible=walls.map((_,i)=>i),next=[];
  for(let i=0;i<matrices.length;i++)mesh.setMatrixAt(i,matrices[i]);mesh.instanceMatrix.needsUpdate=true;root.add(mesh);
  return {mesh,update(camera,state){
-  const next=[];for(let i=0;i<walls.length;i++)if(!millmereUpperOccludes(walls[i],camera,state,bodyHeights))next.push(i);
+  classify(camera,state,next);
   if(next.length!==visible.length||next.some((v,i)=>v!==visible[i])){
    for(let i=0;i<next.length;i++)mesh.setMatrixAt(i,matrices[next[i]]);
-   mesh.count=next.length;mesh.instanceMatrix.needsUpdate=true;visible=next;
+   mesh.count=next.length;mesh.instanceMatrix.needsUpdate=true;const previous=visible;visible=next;next=previous;
   }
   return {hidden:walls.length-visible.length,total:walls.length};
  }};

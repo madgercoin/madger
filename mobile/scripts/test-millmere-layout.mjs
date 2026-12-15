@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide} from '../public/blackroot/millmere-layout.mjs';
-import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper} from '../public/blackroot/millmere-scene.mjs';
+import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper,createMillmereVisibility} from '../public/blackroot/millmere-scene.mjs';
 const bytes=fs.readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url)),source=JSON.parse(bytes);
 const layout=createMillmereLayout(source);
 test('measured source subset is byte pinned and retains all registered buildings, doors and plans',()=>{
@@ -264,5 +264,19 @@ test('wayfinding broad phase matches the unpruned measured segment clearance at 
   for(const [a,b] of [[[0,-5+d,1.2],[-8,-5+d,1.2]],[[0,-5-d,1.2],[-8,-5-d,1.2]]]){
    assert.equal(millmereWalkSegment(layout,a,b),reference(a,b));
   }
+ }
+});
+
+
+test('Millmere fixed cutaway bounds classify every real camera pose without stale wall or door visibility',()=>{
+ const groups=[[layout.wallSegments,[.85,1.5,2.15]],[layout.closedDoors.map(door=>({...door,height:2.2,orientation:door.box[2]<door.box[3]?'V':'H'})),[.3,.85,1.5,2.15]]];
+ for(const [walls,heights] of groups){
+  const classify=createMillmereVisibility(walls,heights),visible=[];
+  for(const [x,n] of [[0,-7],[-8,-6],[-2,-5],[0,7],[-2.5,-5],[0,0],[NaN,0]])for(const cx of [-16,-8,-2,0,2,8,16,NaN])for(const cy of [1.2,1.92,4,7.1,30])for(const cz of [-14,-5,0,5,14]){
+   const state={x,n},camera={position:{x:cx,y:cy,z:cz}},expected=walls.map((wall,i)=>millmereUpperOccludes(wall,camera,state,heights)?-1:i).filter(i=>i>=0);
+   assert.equal(classify(camera,state,visible),visible);
+   assert.deepEqual(visible,expected);
+  }
+  assert.deepEqual(classify(null,{x:0,n:0},visible),walls.map((_,i)=>i));
  }
 });
