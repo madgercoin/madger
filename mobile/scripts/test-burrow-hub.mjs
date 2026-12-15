@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
-import {hubObjectiveRoute,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
+import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
 import {LATCHFORD_STATIONS,latchfordObjective,createLatchfordLayout,stepLatchford} from '../public/blackroot/latchford-layout.mjs';
@@ -661,9 +661,9 @@ function exerciseBurrowOptionalGuidance(source){
  const start=source.indexOf('function drawMap('),end=source.indexOf('const objectives=',start);
  assert(start>=0&&end>start);
  let calls=0;
- const route=(state,id)=>{calls++;return hubObjectiveRoute(state,id);};
+ const route=(state,ids)=>{calls++;return hubObjectiveRoutes(state,ids);};
  const GOLD='#ffd37f',BLUE='#91cffa',MINT='#9ad7bc',CREAM='#f9ecd3';
- const refresh=new Function('CANON','STATIONS','nearestStation','objectiveFor','terraceObjectiveFor','hubObjectiveRoute','GOLD','BLUE','MINT','CREAM',source.slice(start,end)+'return refreshHubHud;')(CANON,STATIONS,nearestStation,objectiveFor,terraceObjectiveFor,route,GOLD,BLUE,MINT,CREAM);
+ const refresh=new Function('CANON','STATIONS','nearestStation','objectiveFor','terraceObjectiveFor','hubObjectiveRoutes','GOLD','BLUE','MINT','CREAM',source.slice(start,end)+'return refreshHubHud;')(CANON,STATIONS,nearestStation,objectiveFor,terraceObjectiveFor,route,GOLD,BLUE,MINT,CREAM);
  const strokes=[],stack=[];
  let dash=[],points=[];
  const ctx={strokeStyle:'',lineWidth:1,fillRect(){},fill(){},fillText(){},ellipse(){},arc(){},
@@ -885,4 +885,24 @@ test('settlement station presentation remains exact throughout measured walking,
   }
  }
  assert(cached<baseline*.5,'station sensing should not rescan a stationary or already-sampled pose');
+});
+
+test('Burrow simultaneous objective routes preserve exact independent guidance and caller ownership',()=>{
+ const ids=['market','workshop','records','gate','care','garden','private'];
+ const poses=[SPAWN,...STATIONS.map(s=>s.at),...HUB_NAV_POINTS.filter((_,i)=>i%17===0),[0,135,0],[0,-9,12],[NaN,0,0]];
+ for(const [x,n,h] of poses){
+  const state={x,n,h},before={...state};
+  const expected=ids.map(id=>hubObjectiveRoute(state,id));
+  const actual=hubObjectiveRoutes(state,ids);
+  assert.deepEqual(actual,expected);
+  assert.deepEqual(state,before);
+  assert.deepEqual(hubObjectiveRoutes(state,[]),[]);
+  const duplicates=hubObjectiveRoutes(state,['market','market']);
+  assert.deepEqual(duplicates[0],duplicates[1]);
+  if(duplicates[0]){
+   duplicates[0].points[0][0]=999;
+   assert.deepEqual(duplicates[1],expected[0]);
+   assert.deepEqual(hubObjectiveRoute(state,'market'),expected[0]);
+  }
+ }
 });

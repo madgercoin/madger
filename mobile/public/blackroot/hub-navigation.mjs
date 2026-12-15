@@ -59,32 +59,47 @@ function fieldFor(id){
  if(goal<0)return null;
  const field=buildHubNavigationField(edges,goal);fields.set(id,field);return field;
 }
-export function hubObjectiveRoute(state,id){
+/** Share only exact, live start validation and candidate visibility across
+ * objectives in one synchronous HUD sample. No cross-frame cache and no
+ * change to destination costs, tie breaking or collision decisions. */
+export function hubObjectiveRoutes(state,ids){
  const start=[state?.x,state?.n,state?.h];
- if(!start.every(Number.isFinite))return null;
+ const unavailable=()=>ids.map(()=>null);
+ if(!start.every(Number.isFinite))return unavailable();
  const h=groundAt(...start);
- if(h===null||Math.abs(h-start[2])>.05)return null;
+ if(h===null||Math.abs(h-start[2])>.05)return unavailable();
  start[2]=h;
- const f=fieldFor(id);
- if(!f)return null;
- const x=Math.floor(start[0]/CELL),n=Math.floor(start[1]/CELL),candidates=[];
+ const x=Math.floor(start[0]/CELL),n=Math.floor(start[1]/CELL),near=[];
  for(let dx=-1;dx<=1;dx++)for(let dn=-1;dn<=1;dn++)
   for(const i of bins.get(key(x+dx,n+dn))??[]){
    const d=distance(start,points[i]);
-   if(d<=CELL&&Number.isFinite(f.costs[i]))candidates.push({i,cost:d+f.costs[i]});
+   if(d<=CELL)near.push({i,d});
   }
- candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i);
- // Validate the live connection, not just the distance to the nearest node.
- // A wrong-floor or canal-side point must not be suggested as a shortcut.
- const best=candidates.find(c=>hubNavigationSegment(start,points[c.i]));
- if(!best)return null;
- const path=[start];
- let i=best.i;
- for(let count=0;count<points.length&&i>=0;count++){
-  const p=points[i];
-  if(distance(path[path.length-1],p)>1e-8||Math.abs(path[path.length-1][2]-p[2])>1e-8)path.push([...p]);
-  if(i===f.goal)return {points:path,distance:best.cost};
-  i=f.next[i];
- }
- return null;
+ const visibility=new Map();
+ return ids.map(id=>{
+  const f=fieldFor(id);
+  if(!f)return null;
+  const candidates=[];
+  for(const {i,d} of near)if(Number.isFinite(f.costs[i]))candidates.push({i,cost:d+f.costs[i]});
+  candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i);
+  // Each live edge still uses the same swept public surface. Cache both
+  // acceptance and rejection only within this exact synchronous sample.
+  const best=candidates.find(({i})=>{
+   if(!visibility.has(i))visibility.set(i,hubNavigationSegment(start,points[i]));
+   return visibility.get(i);
+  });
+  if(!best)return null;
+  const path=[[...start]];
+  let i=best.i;
+  for(let count=0;count<points.length&&i>=0;count++){
+   const p=points[i];
+   if(distance(path[path.length-1],p)>1e-8||Math.abs(path[path.length-1][2]-p[2])>1e-8)path.push([...p]);
+   if(i===f.goal)return {points:path,distance:best.cost};
+   i=f.next[i];
+  }
+  return null;
+ });
+}
+export function hubObjectiveRoute(state,id){
+ return hubObjectiveRoutes(state,[id])[0];
 }

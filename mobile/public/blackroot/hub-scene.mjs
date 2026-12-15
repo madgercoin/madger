@@ -8,7 +8,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
-import { hubObjectiveRoute } from './hub-navigation.mjs';
+import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementKeyboardState } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
@@ -208,9 +208,8 @@ function refreshHubHud(view,state,stage,lastMap,terraceErrand=0){
  // and canvas resizing always invalidate the map.
  const w=minimap.width,h=minimap.height,k=Math.min((w-18)/600,(h-12)/440);
  if(!lastMap||lastMap.stage!==stage||lastMap.terraceErrand!==terraceErrand||lastMap.w!==w||lastMap.h!==h||Math.abs(state.h-lastMap.height)>=.25||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)*k>=.5){
-  const route=hubObjectiveRoute(state,objectiveFor(stage));
   const optionalStation=terraceObjectiveFor(terraceErrand).station;
-  const optionalRoute=optionalStation?hubObjectiveRoute(state,optionalStation):null;
+  const [route,optionalRoute=null]=hubObjectiveRoutes(state,optionalStation?[objectiveFor(stage),optionalStation]:[objectiveFor(stage)]);
   drawMap(minimap,state,stage,terraceErrand,route,optionalRoute);
   lastMap={x:state.x,n:state.n,height:state.h,stage,terraceErrand,w,h,route,optionalRoute};
   location.dataset.objective=objectiveFor(stage);
