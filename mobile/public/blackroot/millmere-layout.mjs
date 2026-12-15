@@ -15,6 +15,22 @@ export const MILLMERE_STATIONS=Object.freeze([
 export const stepMillmere=stepLatchford;
 const finite3=p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite);
 const eq=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+// The measured wall/door hulls are fixed for this layout's lifetime. Index
+// their expanded bounds once for ordinary walking and interaction rays.
+// Keep the original rounded-contact test and exhaustive fallback for larger
+// radii; never infer public access from the index itself.
+function indexMillmereSolids(solids){
+ const cell=2,pad=.5+1e-8,cells=new Map(),empty=[];
+ const key=(x,n)=>x+':'+n;
+ for(const solid of solids){
+  const [x,n,w,d]=solid.box;
+  for(let i=Math.floor((x-w/2-pad)/cell);i<=Math.floor((x+w/2+pad)/cell);i++)
+   for(let j=Math.floor((n-d/2-pad)/cell);j<=Math.floor((n+d/2+pad)/cell);j++){
+    const k=key(i,j);if(!cells.has(k))cells.set(k,[]);cells.get(k).push(solid);
+   }
+ }
+ return (x,n,radius)=>radius<=.5?(cells.get(key(Math.floor(x/cell),Math.floor(n/cell)))??empty):solids;
+}
 export function createMillmereLayout(source){
  if(source?.schema!==1||source.id!=='millmere-records'||source.canonicalId!=='EXT-04-B02'||source.source?.blueprint?.sha256!==MILLMERE_BLUEPRINT_SHA||source.settlement?.id!=='EXT-04'||source.buildings?.length!==59||source.doors?.length!==118||source.plans?.length!==3)throw Error('Unsupported Millmere source');
  const plan=source.plans.find(p=>p.id===source.canonicalId);
@@ -33,10 +49,10 @@ export function createMillmereLayout(source){
  const wallSegments=accordWalls(plan);
  const closedDoors=plan.floors[0].internal_doors.filter(d=>!d.rooms.every(r=>MILLMERE_ROOMS.includes(r))).map(d=>({id:d.rooms.find(r=>r!=='Passage/stairs'),box:[d.center_m[0]-12,d.center_m[1]-9,.12,d.width_m]}));
  for(const d of exterior)closedDoors.push({id:d.id,box:[d.center_m[0],d.center_m[1],d.width_m,.12]});
- const solids=[...wallSegments,...closedDoors];
+ const solids=[...wallSegments,...closedDoors],candidates=indexMillmereSolids(solids);
  const groundAt=(x,n,h=MILLMERE_FLOOR,radius=MILLMERE_RADIUS)=>{
   if(![x,n,h,radius].every(Number.isFinite)||radius<0||h!==MILLMERE_FLOOR||Math.abs(x)>12-radius||Math.abs(n)>9-radius||!MILLMERE_ROOMS.includes(roomAt(x,n)))return null;
-  return solids.some(s=>reedbankOverlaps(x,n,radius,s.box))?null:MILLMERE_FLOOR;
+  return candidates(x,n,radius).some(s=>reedbankOverlaps(x,n,radius,s.box))?null:MILLMERE_FLOOR;
  };
  const traceClear=(a,b)=>{
   if(!finite3(a)||!finite3(b)||a[2]!==MILLMERE_FLOOR||b[2]!==MILLMERE_FLOOR||groundAt(...a,.05)===null||groundAt(...b,.05)===null)return false;

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide} from '../public/blackroot/millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide} from '../public/blackroot/millmere-layout.mjs';
+import {reedbankOverlaps} from '../public/blackroot/reedbank-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper,createMillmereVisibility} from '../public/blackroot/millmere-scene.mjs';
 const bytes=fs.readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url)),source=JSON.parse(bytes);
 const layout=createMillmereLayout(source);
@@ -278,5 +279,36 @@ test('Millmere fixed cutaway bounds classify every real camera pose without stal
    assert.deepEqual(visible,expected);
   }
   assert.deepEqual(classify(null,{x:0,n:0},visible),walls.map((_,i)=>i));
+ }
+});
+
+test('Millmere collision index preserves exhaustive measured hulls, exact contacts and unusual radii',()=>{
+ const solids=[...layout.wallSegments,...layout.closedDoors];
+ const reference=(x,n,h=MILLMERE_FLOOR,radius=.37)=>{
+  if(![x,n,h,radius].every(Number.isFinite)||radius<0||h!==MILLMERE_FLOOR||Math.abs(x)>12-radius||Math.abs(n)>9-radius||!MILLMERE_ROOMS.includes(layout.roomAt(x,n)))return null;
+  return solids.some(s=>reedbankOverlaps(x,n,radius,s.box))?null:MILLMERE_FLOOR;
+ };
+ const compare=(x,n,h,r)=>assert.equal(layout.groundAt(x,n,h,r),reference(x,n,h,r));
+ for(const r of [0,.05,.37,.5,.50000001,.85,2,20]){
+  for(let x=-12.25;x<=12.25;x+=.25)for(let n=-9.25;n<=9.25;n+=.25)compare(x,n,MILLMERE_FLOOR,r);
+  for(const {box:[x,n,w,d]} of solids)for(const sign of [-1,1])for(const epsilon of [-2e-8,-1e-8,0,1e-8,2e-8]){
+   const off=r+epsilon;
+   compare(x+sign*(w/2+off),n,MILLMERE_FLOOR,r);
+   compare(x,n+sign*(d/2+off),MILLMERE_FLOOR,r);
+   compare(x+sign*(w/2+off/Math.SQRT2),n+sign*(d/2+off/Math.SQRT2),MILLMERE_FLOOR,r);
+  }
+ }
+ for(const p of [[NaN,0,1.2,.37],[0,Infinity,1.2,.37],[0,0,4.4,.37],[0,0,1.2,NaN],[0,0,1.2,-1]])compare(...p);
+ // The original unindexed ground predicate remains the movement oracle.
+ // Do not merely compare sampled points: exercise actual acceleration,
+ // contact/slide, sprint and stop over identical elapsed time and inputs.
+ const slow={...layout,groundAt:reference};
+ for(const start of [MILLMERE_SPAWN,...MILLMERE_STATIONS.map(s=>s.at),[-2,-5,1.2],[0,7,1.2]]){
+  const a=layout.spawnAt(start),b=layout.spawnAt(start);
+  for(let i=0;i<900;i++){
+   const input=i%150>=120?{x:0,n:0}:{x:Math.cos(i/51),n:Math.sin(i/51),sprint:i%80<40};
+   const dt=[1/120,1/60,1/30][i%3];stepMillmere(a,input,dt,layout);stepMillmere(b,input,dt,slow);
+   assert.deepEqual(a,b);
+  }
  }
 });
