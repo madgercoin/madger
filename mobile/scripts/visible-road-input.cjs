@@ -141,7 +141,7 @@ async function installJourneyObserver(page){
   let hudLabel='',hudVersion=0,hudAt=performance.now(),drawAt=null,drawFrames=0,lastGraphics=null,raf=null,stopped=false;
   const inputs=[];let sequence=0;
   const hudSelector='[aria-label^="Expedition distance"]';
-  let hudNode=null,hudDirty=true;
+  let hudNode=null,hudDirty=true,initialized=false;
   const update=(records=[])=>{
    // Ordinary score, button and text mutations must not scan the whole DOM.
    // Only a newly matching element/subtree can precede the cached HUD. Removal
@@ -155,7 +155,10 @@ async function installJourneyObserver(page){
       (hudNode&&(!hudNode.isConnected||!hudNode.matches(hudSelector))))hudDirty=true;
    if(hudDirty||stopped){hudNode=document.querySelector(hudSelector);hudDirty=false;}
    const label=hudNode?.getAttribute('aria-label')||'';
-   if(label!==hudLabel){hudLabel=label;hudAt=performance.now();hudVersion++;}
+   // The first deferred scan cannot make an existing HUD look younger than
+   // observer installation. Later observed changes retain their actual times.
+   if(label!==hudLabel){hudLabel=label;if(initialized)hudAt=performance.now();hudVersion++;}
+   initialized=true;
    const graphics=window.madgerForestDiagnostics;
    if((graphics??null)!==lastGraphics){
     lastGraphics=graphics??null;
@@ -167,7 +170,6 @@ async function installJourneyObserver(page){
   };
   const tick=()=>{if(stopped)return;update();raf=requestAnimationFrame(tick);};
   const mutations=new MutationObserver(update);
-  mutations.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-label']});
   const onKey=event=>{if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(event.code))return;
    const at=performance.now();
    // A trusted browser event can run microtasks between native listeners.
@@ -175,7 +177,6 @@ async function installJourneyObserver(page){
    // so listener registration order cannot falsify defaultPrevented.
    if(stopped)return;inputs.push({sequence:++sequence,event,at});
    if(inputs.length>64)inputs.shift();};
-  window.addEventListener('keydown',onKey);window.addEventListener('keyup',onKey);tick();
   const identity=()=>{
    const raw=localStorage.getItem('madger-expedition-3d-v1');
    const saved=raw?JSON.parse(raw):null;
@@ -210,7 +211,16 @@ async function installJourneyObserver(page){
     inputs:inputs.filter(({event})=>event.eventPhase===0).map(({sequence,event,at})=>({sequence,type:event.type,key:event.key,code:event.code,trusted:event.isTrusted,prevented:event.defaultPrevented,repeat:event.repeat,at})),inputSequence:sequence,
     error:/The 3D view (did not start|needs a restart)|Progress is in memory only|Saved expedition could not be loaded|Save needs attention\./.test(text)};
   };
-  return {read,dispose(){stopped=true;cancelAnimationFrame(raf);mutations.disconnect();window.removeEventListener('keydown',onKey);window.removeEventListener('keyup',onKey);}};
+  const dispose=()=>{if(stopped)return;stopped=true;if(raf!==null)cancelAnimationFrame(raf);mutations.disconnect();window.removeEventListener('keydown',onKey);window.removeEventListener('keyup',onKey);};
+  try{
+   mutations.observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['aria-label']});
+   window.addEventListener('keydown',onKey);window.addEventListener('keyup',onKey);
+   // Return the handle without a synchronous document/renderer scan. The
+   // first animation callback or explicit read drains pending mutations.
+   // Keep the original transport deadline, producer timestamps and input proof.
+   raf=requestAnimationFrame(tick);
+  }catch(error){try{dispose();}catch{}throw error;}
+  return {read,dispose};
  });
 }
 

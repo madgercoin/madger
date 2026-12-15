@@ -311,3 +311,52 @@ test('WAY02 records a failed pre-departure observer install without a travel inp
  const operation=report.way02.observerTelemetry.operations[0];assert.equal(operation.label,'way02.journey-observer.install');assert.equal(operation.timeoutMs,2000);assert.equal(operation.outcome,'rejected');
  assert.equal(report.way02.observerTelemetry.lifecycle[0].activeOperationId,operation.id);assert.equal(page.eventNames().length,0);
 });
+
+/** Actual serialized observer, with a controlled DOM and clock. Installation
+ * must not perform a synchronous scan on the atlas RPC; this fixture is not
+ * evidence that the historical transport timeout had that cause. */
+async function observerStartupFixture(install,{failAt=null}={}){
+ const vm=require('node:vm');
+ let now=1000,scans=0,graphicsReads=0,next=0,mutations=null,connected=false;
+ const listeners=new Map(),frames=new Map(),queue=[],original=Error('fixture setup failure');
+ const selector='[aria-label^="Expedition distance"]';
+ const hud={label:'Expedition distance 1 meters',isConnected:true,nodeType:1,matches:s=>s===selector,getAttribute:()=>hud.label};
+ let selected=hud;
+ const document={body:{innerText:''},hidden:false,hasFocus:()=>true,querySelector:s=>{if(s===selector){scans++;return selected;}return null;},querySelectorAll:()=>[]};
+ const graphics={submittedAt:100,runId:'fixture',drawCalls:2,triangles:4};
+ const window={get madgerForestDiagnostics(){graphicsReads++;return graphics;},madgerActiveRenderer:'pbr',
+  addEventListener(type,fn){if(failAt===type)throw original;listeners.set(type,fn);},removeEventListener(type,fn){if(listeners.get(type)===fn)listeners.delete(type);}};
+ const context={document,window,performance:{now:()=>now},localStorage:{getItem:()=>JSON.stringify({checkpoint:{id:'fixture'}})},
+  MutationObserver:class {constructor(fn){mutations=fn;}observe(){connected=true;}disconnect(){connected=false;queue.length=0;}takeRecords(){return queue.splice(0);}},
+  requestAnimationFrame(fn){if(failAt==='raf')throw original;const id=next++;frames.set(id,fn);return id;},cancelAnimationFrame:id=>frames.delete(id)};
+ let observer,error;
+ try{observer=await install({evaluateHandle:async fn=>vm.runInNewContext('('+fn.toString()+')()',context)});}catch(e){error=e;}
+ return {observer,error,original,hud,queue,listeners,frames,connected:()=>connected,counts:()=>[scans,graphicsReads],setNow:n=>{now=n;},setSelected:n=>{selected=n;},
+  frame(){const [id,fn]=frames.entries().next().value;frames.delete(id);fn();},deliver(){mutations(queue.splice(0));}};
+}
+test('journey observer returns before scanning and preserves conservative first HUD and producer age',async()=>{
+ const h=await observerStartupFixture(require('./visible-road-input.cjs').installJourneyObserver);
+ assert.equal(h.error,undefined);assert.deepEqual(h.counts(),[0,0]);assert.equal(h.frames.size,1);assert.equal(h.listeners.size,2);assert.equal(h.connected(),true);
+ h.setNow(3101);const first=h.observer.read();
+ assert.equal(first.hudLabel,'Expedition distance 1 meters');assert.equal(first.hudAt,1000);assert.equal(first.hudVersion,1);
+ assert.equal(first.drawAt,100);assert(first.at-first.drawAt>2000);assert(first.at-first.hudAt>2000);
+ h.frame();const unchanged=h.observer.read();assert.equal(unchanged.hudAt,first.hudAt);assert.equal(unchanged.drawAt,first.drawAt);assert.equal(unchanged.drawFrames,first.drawFrames);
+ h.setNow(3200);h.hud.label='Expedition distance 2 meters';h.queue.push({type:'attributes',target:h.hud});const changed=h.observer.read();
+ assert.equal(changed.hudAt,3200);assert.equal(changed.hudVersion,2);
+ h.listeners.get('keydown')({code:'ArrowUp',key:'ArrowUp',type:'keydown',eventPhase:0,isTrusted:true,defaultPrevented:true,repeat:false});
+ const key=h.observer.read().inputs[0];assert.equal(key.trusted,true);assert.equal(key.prevented,true);assert.equal(key.at,3200);
+ h.observer.dispose();h.observer.dispose();assert.equal(h.listeners.size,0);assert.equal(h.frames.size,0);assert.equal(h.connected(),false);
+});
+test('journey observer setup failures clean up owned listeners and mutation registration',async()=>{
+ for(const failAt of ['keydown','keyup','raf']){
+  const h=await observerStartupFixture(require('./visible-road-input.cjs').installJourneyObserver,{failAt});
+  assert.equal(h.error,h.original);assert.equal(h.connected(),false);assert.equal(h.listeners.size,0);assert.equal(h.frames.size,0);assert.deepEqual(h.counts(),[0,0]);
+ }
+});
+test('deferred initial observer scan drains the first HUD insertion before any animation frame',async()=>{
+ const h=await observerStartupFixture(require('./visible-road-input.cjs').installJourneyObserver);
+ h.setSelected(null);h.setNow(1100);h.setSelected(h.hud);h.queue.push({type:'childList',addedNodes:[h.hud]});
+ const first=h.observer.read();assert.equal(first.hudVersion,1);assert.equal(first.hudLabel,h.hud.label);assert.equal(h.queue.length,0);assert.equal(first.hudAt,1000);
+ h.setNow(1200);h.hud.label='Expedition distance 3 meters';h.queue.push({type:'attributes',target:h.hud});h.deliver();
+ assert.equal(h.observer.read().hudAt,1200);h.observer.dispose();assert.equal(h.frames.size,0);
+});
