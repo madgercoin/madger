@@ -1068,7 +1068,8 @@ export function createSettlementKeyboardState(){
 
 /** Independent pointer ownership for walking and camera controls. Capture must
  * succeed before input is accepted; another finger's release is not ours. */
-export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>{}}){
+export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>{},pinch=null}){
+ if(pinch)return bindSettlementCameraGesture(listen,target,{blocked,start,move,end,pinch});
  let owner=null;
  // Mouse/pen pointerup only fires after the final chorded button is released.
  // A secondary button must never start or keep a walking/camera drag alive.
@@ -1091,6 +1092,48 @@ export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>
   try{move(event);}catch(error){clear();throw error;}
  });
  for(const name of ['pointerup','pointercancel','lostpointercapture'])listen(target,name,event=>{if(event.isTrusted===true&&event.pointerId===owner)clear();});
+ return clear;
+}
+
+/** Camera-only two-touch gesture. Walking keeps its independent single-contact
+ * binding. A pinch never rotates the camera, and the remaining finger is
+ * rebased on release so switching back to orbit cannot jump. */
+function bindSettlementCameraGesture(listen,target,{blocked,start,move,end,pinch}){
+ const contacts=new Map();let anchor=0;
+ const primary=e=>e.pointerType==='mouse'||e.pointerType==='pen';
+ const release=id=>{try{if(target.hasPointerCapture(id))target.releasePointerCapture(id);}catch{/* Contact expired. */}};
+ const clear=()=>{
+  if(!contacts.size)return;
+  const ids=[...contacts.keys()];contacts.clear();anchor=0;ids.forEach(release);end();
+ };
+ const separation=()=>{const [a,b]=contacts.values();return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);};
+ listen(target,'pointerdown',e=>{
+  if(e.isTrusted!==true||e.defaultPrevented||blocked()||contacts.has(e.pointerId)||contacts.size>=2||(primary(e)&&e.button!==0))return;
+  if(contacts.size&&(e.pointerType!=='touch'||contacts.values().next().value.pointerType!=='touch'))return;
+  try{target.setPointerCapture(e.pointerId);if(!target.hasPointerCapture(e.pointerId))return;}catch{return;}
+  contacts.set(e.pointerId,e);
+  try{if(contacts.size===1)start(e);else{const distance=separation();anchor=Number.isFinite(distance)&&distance>=8?distance:0;if(anchor)pinch(1,true);}}catch(error){clear();throw error;}
+ });
+ listen(target,'pointermove',e=>{
+  if(e.isTrusted!==true||!contacts.has(e.pointerId))return;
+  if(blocked()||(primary(e)&&(e.buttons&1)===0)){clear();return;}
+  try{
+   if(contacts.size===1){contacts.set(e.pointerId,e);move(e);return;}
+   contacts.set(e.pointerId,e);const distance=separation();
+   // Use the absolute gesture baseline, not successive clamped deltas: moving
+   // both fingers together or returning from a zoom limit must not drift.
+   if(!Number.isFinite(distance)||distance<8){anchor=0;return;}
+   if(!anchor){anchor=distance;pinch(1,true);}else pinch(anchor/distance,false);
+  }catch(error){clear();throw error;}
+ });
+ listen(target,'pointerup',e=>{
+  if(e.isTrusted!==true||!contacts.has(e.pointerId))return;
+  if(blocked()){clear();return;}
+  contacts.delete(e.pointerId);anchor=0;release(e.pointerId);
+  if(!contacts.size){end();return;}
+  try{start(contacts.values().next().value);}catch(error){clear();throw error;}
+ });
+ for(const name of ['pointercancel','lostpointercapture'])listen(target,name,e=>{if(e.isTrusted===true&&contacts.has(e.pointerId))clear();});
  return clear;
 }
 
