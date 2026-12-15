@@ -6,7 +6,7 @@ import os from 'node:os';
 import {createRequire} from 'node:module';
 import ts from 'typescript';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {CanalRoadEnvironment,CANAL_ROAD_VERTEX_LIMIT,canalRoadFloor} from '../public/blackroot/canal-road-environment.mjs';
+import {CanalRoadEnvironment,CANAL_ROAD_VERTEX_LIMIT,canalRoadFloor,weldCanalRoadSurface} from '../public/blackroot/canal-road-environment.mjs';
 import {CausewayEnvironment} from '../public/blackroot/causeway-environment.mjs';
 import {MadgerHero,sampleFootGait} from '../public/blackroot/madger-hero.mjs';
 import {legacyCharacters} from '../public/blackroot/characters.mjs';
@@ -25,7 +25,7 @@ test('actual bounded road buffers match the versioned planner across both layout
   const s=run(distance,seed),before=JSON.stringify(s),anchor=Math.floor(distance/6)*6;
   env.update(s,1);assert.equal(JSON.stringify(s),before);
   const plan=V.planCanalRoadVisuals(seed,board,anchor-18,anchor+102,'full');
-  assert.equal(env.roadGeometry.drawRange.count,plan.surface.length*6);assert(env.roadGeometry.drawRange.count<=CANAL_ROAD_VERTEX_LIMIT);
+  assert.equal(env.roadGeometry.drawRange.count,weldCanalRoadSurface(plan.surface).length*6);assert.equal(env.stats.sourceSurfaceRects,plan.surface.length);assert.equal(env.stats.surfaceRects*6,env.roadGeometry.drawRange.count);assert(env.roadGeometry.drawRange.count<=CANAL_ROAD_VERTEX_LIMIT);
   assert(env.roadGeometry.groups.length<=2);assert.equal(env.roadGeometry.groups.reduce((n,g)=>n+g.count,0),env.roadGeometry.drawRange.count);
   for(const [name,a] of Object.entries(attributes)){assert.equal(env.roadGeometry.attributes[name],a);assert(Array.from(a.array.slice(0,env.roadGeometry.drawRange.count*a.itemSize)).every(Number.isFinite));}
   assert.equal(env.geometries.size,geometryCount);assert.equal(env.materials.size,materialCount);
@@ -34,6 +34,43 @@ test('actual bounded road buffers match the versioned planner across both layout
   assert.equal(env.stones.mesh.count,plan.details.filter(d=>d.kind==='verge-stone').length);
  }
  env.dispose();
+});
+
+
+test('curved canal pavement has common edge subdivisions without covering a physical hole',()=>{
+ const mismatch=rs=>{
+  let n=0;
+  for(let i=0;i<rs.length;i++)for(let j=i+1;j<rs.length;j++){
+   const a=rs[i],b=rs[j];
+   if(a.section===b.section&&(a.maxX===b.minX||b.maxX===a.minX)&&Math.min(a.to,b.to)-Math.max(a.from,b.from)>1e-8&&
+    (Math.abs(a.from-b.from)>1e-8||Math.abs(a.to-b.to)>1e-8))n++;
+  }
+  return n;
+ };
+ const area=rs=>rs.reduce((n,r)=>n+(r.maxX-r.minX)*(r.to-r.from),0);
+ const identity=(rs,x,d)=>rs.filter(r=>r.from<d&&r.to>d&&r.minX<x&&r.maxX>x).map(r=>r.section+'|'+r.material);
+ let oldTotal=0,newTotal=0,oldMismatch=0;
+ for(const seed of [0,0x80000000])for(let anchor=0;anchor<=1080;anchor+=6){
+  const source=V.planCanalRoadVisuals(seed,board,anchor-18,anchor+102).surface,before=JSON.stringify(source);
+  const welded=weldCanalRoadSurface(source);
+  assert.equal(JSON.stringify(source),before,'must not mutate cached planner output');
+  assert.equal(mismatch(welded),0,'unmatched subdivisions create cracks on the curved road');
+  assert(Math.abs(area(source)-area(welded))<1e-7);
+  assert(welded.length*6<=CANAL_ROAD_VERTEX_LIMIT);
+  const ds=[...new Set(source.flatMap(r=>[r.from,r.to]))].sort((a,b)=>a-b);
+  const xs=[...new Set(source.flatMap(r=>[r.minX,r.maxX]))].sort((a,b)=>a-b);
+  // Every elementary cell in the exact original partition retains its
+  // coverage count and material, including both mirrored gap layouts.
+  for(let i=1;i<ds.length;i++)for(let j=1;j<xs.length;j++){
+   const d=(ds[i]+ds[i-1])/2,x=(xs[j]+xs[j-1])/2;
+   if(d===ds[i]||d===ds[i-1])continue;
+   assert.deepEqual(identity(welded,x,d),identity(source,x,d));
+  }
+  oldTotal+=source.length;newTotal+=welded.length;oldMismatch+=mismatch(source);
+ }
+ assert(oldMismatch>0,'the test must exercise the former nonmatching edges');
+ assert(newTotal<oldTotal,'the shared slices should also reduce submitted triangles');
+ assert.deepEqual(weldCanalRoadSurface([]),[]);
 });
 
 test('every actual top triangle leaves the physical gaps open and the hole bed stays below the road',()=>{

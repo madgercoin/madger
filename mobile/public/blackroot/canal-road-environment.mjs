@@ -7,6 +7,37 @@ export const CANAL_ROAD_VIEW_LENGTH=120;
 const curve=d=>Math.sin(d/76)*.8+Math.sin(d/185)*1.1;
 export const canalRoadFloor=d=>Math.sin(d/34)*.12;
 
+// The collision planner splits each lateral strip independently around gaps.
+// On a curved/elevated road, unmatched longitudinal vertices along a shared
+// edge interpolate different curves and leave cracks. Sweep the exact plan
+// boundaries, then join contiguous pavement across each common slice. Never
+// bridge a missing interval or mix section/material identities.
+export function weldCanalRoadSurface(surface){
+ const sections=new Map();
+ for(const r of surface){
+  const key=r.section+'|'+r.material;
+  let events=sections.get(key);
+  if(!events){events=new Map();sections.set(key,events);}
+  const event=d=>{let e=events.get(d);if(!e){e={start:[],end:[]};events.set(d,e);}return e;};
+  event(r.from).start.push(r);event(r.to).end.push(r);
+ }
+ const result=[];
+ for(const events of sections.values()){
+  const cuts=[...events.keys()].sort((a,b)=>a-b),active=new Set();
+  for(let i=0;i<cuts.length-1;i++){
+   const from=cuts[i],to=cuts[i+1],e=events.get(from);
+   for(const r of e.end)active.delete(r);
+   for(const r of e.start)active.add(r);
+   let span=null;
+   for(const r of [...active].sort((a,b)=>a.minX-b.minX)){
+    if(span&&r.minX<=span.maxX)span.maxX=Math.max(span.maxX,r.maxX);
+    else{span={...r,from,to};result.push(span);}
+   }
+  }
+ }
+ return result;
+}
+
 export class CanalRoadEnvironment {
  constructor(scene,stonePbr,woodPbr,plan,palette){
   this.root=new T.Group();this.root.name='WAY04_CANAL_SERVICE_ROAD';this.root.visible=false;scene.add(this.root);
@@ -45,10 +76,11 @@ export class CanalRoadEnvironment {
  }
  rebuild(run,anchor,tier){
   const from=anchor-18,to=from+CANAL_ROAD_VIEW_LENGTH,planned=this.plan(run.seed,run.transitBoard,from,to,tier?'full':'reduced');
-  if(planned.surface.length*6>CANAL_ROAD_VERTEX_LIMIT)throw Error('Canal road vertex budget exceeded.');
+  const surface=weldCanalRoadSurface(planned.surface);
+  if(surface.length*6>CANAL_ROAD_VERTEX_LIMIT)throw Error('Canal road vertex budget exceeded.');
   const {position:p,normal:n,uv,color}=this.roadGeometry.attributes;let vertex=0,groupStart=0,groupMaterial=-1;
   this.roadGeometry.clearGroups();
-  for(const r of planned.surface){
+  for(const r of surface){
    const material=r.material==='compacted-gravel'?0:1;
    if(groupMaterial!==material){
     if(vertex>groupStart)this.roadGeometry.addGroup(groupStart,vertex-groupStart,groupMaterial);
@@ -85,7 +117,7 @@ export class CanalRoadEnvironment {
    b.mesh.count=b.count;b.mesh.instanceMatrix.clearUpdateRanges();
    if(b.count){b.mesh.instanceMatrix.addUpdateRange(0,b.count*16);b.mesh.instanceMatrix.needsUpdate=true;if(b.mesh.instanceColor)b.mesh.instanceColor.needsUpdate=true;}
   }
-  this.stats={surfaceRects:planned.surface.length,roadTriangles:vertex/3,roadDrawGroups:this.roadGeometry.groups.length,
+  this.stats={surfaceRects:surface.length,sourceSurfaceRects:planned.surface.length,roadTriangles:vertex/3,roadDrawGroups:this.roadGeometry.groups.length,
    roadsideMarkers:this.posts.count,optionalVergeStones:this.stones.count,instances:this.batches.reduce((sum,b)=>sum+b.count,0)};
  }
  update(run,quality=1){
