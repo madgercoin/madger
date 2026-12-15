@@ -125,8 +125,22 @@ export function mountRiverVoyage(host,options,signal){
    for(const b of buttons.values())setDisabled(b,s.mode!=='running'||!active||saveBlocked);
   };
   listen(toggle,'click',e=>{if(!e.isTrusted||!active||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());});
-  listen(window,'keydown',e=>{if(!e.isTrusted||!keys[e.code]||!canDrive())return;e.preventDefault();if(e.repeat&&!pressed.has(e.code))return;pressed.add(e.code);controls();});
-  listen(window,'keyup',e=>{if(keys[e.code]){pressed.delete(e.code);controls();}});
+  // A browser shortcut or text-entry focus must not operate the vessel.
+  // Cancel only keyboard ownership: a separate, captured touch still owns
+  // its control until released or a save/lifecycle boundary clears all input.
+  const editable=target=>Boolean(target?.isContentEditable||target?.closest?.('input,textarea,select'));
+  const clearKeyboard=()=>{if(pressed.size){pressed.clear();controls();}};
+  listen(window,'keydown',e=>{
+   if(!e.isTrusted)return;
+   if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||/^(?:Control|Alt|Meta)(?:Left|Right)$/.test(e.code)||editable(e.target)){
+    clearKeyboard();return;
+   }
+   if(!Object.hasOwn(keys,e.code)||!canDrive())return;
+   e.preventDefault();if(e.repeat&&!pressed.has(e.code))return;
+   pressed.add(e.code);controls();
+  });
+  listen(window,'keyup',e=>{if(e.isTrusted&&pressed.delete(e.code))controls();});
+  listen(window,'focusin',e=>{if(editable(e.target))clearKeyboard();});
   // Each lifecycle source owns its own gate. An unrelated focus/visibility
   // notification must not undo a native pause (or vice versa). Duplicate
   // active notifications must not clear the helm or reset the frame clock.

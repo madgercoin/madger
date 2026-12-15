@@ -114,6 +114,30 @@ const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(re
   await page.keyboard.down('ArrowDown');report.inputs.push({type:'keydown',key:'ArrowDown'});
   try{await page.waitForFunction(v=>window.riverRead().state.speed<v-.75,report.steer.state.speed,{timeout:4000});}finally{await page.keyboard.up('ArrowDown');}
   const brake=await read();assert.equal(brake.state.mode,'running');assert(brake.draw.rendered>before.draw.rendered);report.brake=brake;
+  // Actual browser input against the mounted river surface. The temporary
+  // input below belongs to this staging document, not the game or its saves.
+  const keyboardHelm=page.getByRole('group',{name:'Proportional river helm'});
+  const axes=()=>keyboardHelm.evaluate(e=>({steer:Number(e.dataset.steer),throttle:Number(e.dataset.throttle)}));
+  await page.keyboard.down('ArrowUp');await page.keyboard.down('w');
+  try{
+   assert.deepEqual(await axes(),{steer:0,throttle:1});
+   await page.keyboard.up('ArrowUp');assert.deepEqual(await axes(),{steer:0,throttle:1});
+   await page.keyboard.down('Control');
+   try{await page.keyboard.press('a');assert.deepEqual(await axes(),{steer:0,throttle:0});}
+   finally{await page.keyboard.up('Control');}
+  }finally{await page.keyboard.up('ArrowUp');await page.keyboard.up('w');}
+  await page.evaluate(()=>{const node=document.createElement('input');node.id='river-staging-text';node.setAttribute('aria-label','Staging text input');node.style.cssText='position:fixed;top:4px;left:4px;width:180px;z-index:10000';document.body.append(node);});
+  const edit=page.getByRole('textbox',{name:'Staging text input'});
+  await page.keyboard.down('ArrowRight');
+  try{
+   assert.deepEqual(await axes(),{steer:1,throttle:0});
+   await edit.click();assert.deepEqual(await axes(),{steer:0,throttle:0});
+   await page.keyboard.type('wasd');assert.equal(await edit.inputValue(),'wasd');
+   assert.deepEqual(await axes(),{steer:0,throttle:0});
+  }finally{await page.keyboard.up('ArrowRight');await edit.evaluate(node=>node.remove());}
+  await page.keyboard.down('ArrowLeft');try{assert.deepEqual(await axes(),{steer:-1,throttle:0});}finally{await page.keyboard.up('ArrowLeft');}
+  assert.deepEqual(await axes(),{steer:0,throttle:0});
+  report.keyboardIsolation={aliases:true,shortcut:true,editableFocus:true,freshPress:true};
   await page.getByRole('button',{name:'Pause voyage',exact:true}).click();const paused=await read();assert.equal(paused.state.mode,'paused');assert.deepEqual(paused.saved,paused.state);report.paused=paused;record();
   await page.screenshot({path:path.join(out,'02-paused.png')});
   await page.reload();await page.waitForFunction(()=>window.riverRead?.().draw.rendered>0,null,{timeout:15000});
@@ -122,7 +146,7 @@ const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(re
   await page.keyboard.down('ArrowUp');report.inputs.push({type:'keydown',key:'ArrowUp'});
   try{await page.waitForFunction(t=>window.riverRead().state.tick>t+60,paused.state.tick,{timeout:8000});}finally{await page.keyboard.up('ArrowUp');}
   await page.getByRole('button',{name:'Pause voyage',exact:true}).click();const resumed=await read();assert(resumed.state.tick>paused.state.tick);assert.deepEqual(resumed.saved,resumed.state);report.resumed=resumed;await page.screenshot({path:path.join(out,'03-resumed.png')});
-  assert.deepEqual(report.errors,[]);report.checks=['Actual authored 3D draw at narrow viewport','Real pointer-held throttle and keyboard steering/brake','Exact user-paused durable state after full page reload and manual resume'];report.status='PASS';
+  assert.deepEqual(report.errors,[]);report.checks=['Actual authored 3D draw at narrow viewport','Real pointer-held throttle and keyboard steering/brake','Real physical keyboard aliases, shortcut and text-focus cancellation, and fresh helm input','Exact user-paused durable state after full page reload and manual resume'];report.status='PASS';
  }catch(e){report.failure=String(e.stack||e);if(page){try{report.last=await page.evaluate(()=>window.riverRead?.());await page.screenshot({path:path.join(out,'failure.png'),timeout:5000});}catch{}}process.exitCode=1;}
  finally{if(browser)await browser.close();await new Promise(r=>server.close(r));record();console.log(JSON.stringify({status:report.status,checks:report.checks,failure:report.failure,errors:report.errors}));}
 })();

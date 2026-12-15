@@ -260,7 +260,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
   }
   surface.dispose();assert.equal(frames.size,0);assert.equal(win.listeners.size,0);return;
  }
- if(['pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed'].includes(stage)){
+ if(['pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed'].includes(stage)){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),left=elements.find(e=>e.textContent==='RUDDER LEFT'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   assert(toggle&&left&&power&&helm);toggle.listeners.get('click')({isTrusted:true});
   const pointer=(id,x=200,y=0)=>({isTrusted:true,pointerId:id,clientX:x,clientY:y,preventDefault(){}});
@@ -285,6 +285,31 @@ function exerciseRiverFrameFailure(source,stage,assert){
    win.listeners.get('keydown')({...key('ArrowUp'),repeat:true});assert.equal(helm.dataset.throttle,'0');
    win.listeners.get('keyup')(key('ArrowUp'));win.listeners.get('keydown')(key('ArrowUp'));assert.equal(helm.dataset.throttle,'1');
    win.listeners.get('keyup')(key('ArrowUp'));assert.equal(helm.dataset.throttle,'0');
+  }else if(stage==='keyboard-shortcuts'){
+   const down=win.listeners.get('keydown'),up=win.listeners.get('keyup'),focus=win.listeners.get('focusin');
+   const event=(code,extra={})=>{const e={...key(code),prevented:false,preventDefault(){this.prevented=true;},...extra};down(e);return e;};
+   const axes=(steer,throttle)=>{assert.equal(helm.dataset.steer,String(steer));assert.equal(helm.dataset.throttle,String(throttle));};
+   assert.equal(event('ArrowUp').prevented,true);assert.equal(event('KeyW').prevented,true);axes(0,1);
+   up(key('ArrowUp'));axes(0,1);
+   for(const [code,extra] of [['KeyA',{ctrlKey:true}],['ArrowLeft',{altKey:true}],['KeyW',{metaKey:true}],['KeyD',{isComposing:true}],['ControlLeft',{}],['AltRight',{}],['MetaLeft',{}]]){
+    up(key('KeyW'));event('KeyW');axes(0,1);
+    assert.equal(event(code,extra).prevented,false);axes(0,0);
+    event('KeyW',{repeat:true});axes(0,0);up(key('KeyW'));
+   }
+   for(const target of [{isContentEditable:true},{closest:s=>s==='input,textarea,select'?{}:null}]){
+    event('ArrowRight');axes(1,0);focus({target});axes(0,0);
+    assert.equal(event('KeyW',{target}).prevented,false);axes(0,0);
+    assert.equal(event('ArrowLeft',{target}).prevented,false);axes(0,0);
+    event('ArrowRight',{repeat:true});axes(0,0);up(key('ArrowRight'));
+   }
+   // A shortcut clears the keyboard, not the separately captured pointer.
+   power.listeners.get('pointerdown')(pointer(5));event('ArrowRight');axes(1,1);
+   assert.equal(event('KeyA',{ctrlKey:true}).prevented,false);axes(0,1);
+   power.listeners.get('pointerup')(pointer(5));axes(0,0);
+   assert.equal(event('constructor').prevented,false);axes(0,0);
+   assert.equal(event('KeyA',{isTrusted:false}).prevented,false);axes(0,0);
+   assert.equal(event('KeyA').prevented,true);axes(-1,0);
+   up({...key('KeyA'),isTrusted:false});axes(-1,0);up(key('KeyA'));axes(0,0);
   }else if(stage==='capture-unconfirmed'){
    captureFault='silent';
    power.listeners.get('pointerdown')(pointer(10));assert.equal(helm.dataset.throttle,'0');
@@ -323,7 +348,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
   assert(toggle&&left&&helm);toggle.listeners.get('click')({isTrusted:true});assert.equal(toggle.textContent,'Pause voyage');
   win.listeners.get('keydown')({isTrusted:true,code:'ArrowLeft',preventDefault(){}});assert.equal(left.getAttribute('aria-pressed'),'true');assert.equal(helm.dataset.steer,'-1');
   deliver();assert.equal(JSON.parse(renderer.domElement.dataset.riverDraw).tick,1);
-  win.listeners.get('keyup')({code:'ArrowLeft'});assert.equal(left.getAttribute('aria-pressed'),'false');assert.equal(helm.dataset.steer,'0');
+  win.listeners.get('keyup')({isTrusted:true,code:'ArrowLeft'});assert.equal(left.getAttribute('aria-pressed'),'false');assert.equal(helm.dataset.steer,'0');
   toggle.listeners.get('click')({isTrusted:true});assert.equal(toggle.textContent,'Resume voyage');assert.equal(helm.getAttribute('aria-disabled'),'true');
   surface.dispose();return;
  }
@@ -351,7 +376,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','capture-unconfirmed','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
