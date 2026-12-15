@@ -55,10 +55,19 @@ export function riverObstaclePose(item: RiverObstacle, tick: number) {
   return { x: item.x + (item.kind === 'driftwood' ? Math.sin(phase) * .22 : 0),
     d: item.d + (item.kind === 'driftwood' ? Math.cos(phase) * .45 : 0) };
 }
+/** Read-only explanation of the exact physical berth predicate. Keep the
+ * thresholds shared by the simulation and its player-facing guidance. */
+export function riverBerthReadiness(s: RiverState) {
+  if (!(s.distance >= W.berthStart)) return 'approach';
+  if (!(s.distance <= W.berthEnd)) return 'overshot';
+  if (!(s.speed <= .65)) return 'speed';
+  if (!(Math.abs(s.x - W.berthX) <= .55)) return 'lateral';
+  if (!(Math.abs(s.vx) <= .35)) return 'drift';
+  if (!(Math.abs(s.heading) <= .18)) return 'heading';
+  return 'ready';
+}
 function atBerth(s: RiverState) {
-  return s.distance >= W.berthStart && s.distance <= W.berthEnd
-    && Math.abs(s.x - W.berthX) <= .55 && Math.abs(s.vx) <= .35
-    && s.speed <= .65 && Math.abs(s.heading) <= .18;
+  return riverBerthReadiness(s) === 'ready';
 }
 export function stepRiver(s: RiverState, input: RiverInput, course: readonly RiverObstacle[]): void {
   if (s.mode !== 'running') return;

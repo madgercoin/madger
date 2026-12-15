@@ -6,8 +6,8 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {RiverScene} from '../public/blackroot/river-scene.mjs';
-import {riverStickInput,riverHelmReadout} from '../public/blackroot/river-voyage.mjs';
-import {createSettlementFrameLoop} from '../public/blackroot/hub-layout.mjs';
+import {riverStickInput,riverHelmReadout,riverBerthHint} from '../public/blackroot/river-voyage.mjs';
+import {createSettlementFrameLoop,hubRenderDensity} from '../public/blackroot/hub-layout.mjs';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-scene-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
 const out=join(dir,'river.cjs');writeFileSync(out,ts.transpileModule(readFileSync(new URL('../src/game/expedition/river.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
@@ -85,6 +85,41 @@ test('helm readout follows exact current, centre and berth without changing simu
 });
 
 
+test('berth guidance explains exact physical gates, earned dwell and an overshot berth without mutating the voyage',()=>{
+ const s={...P.freshRiver(29),distance:715,x:W.berthX};
+ const cases=[
+  [{distance:0},'approach',/Avoid driftwood/],
+  [{distance:W.berthStart-1},'approach',/Gold berth ahead/],
+  [{distance:W.berthEnd+.01},'overshot',/Berth missed/],
+  [{speed:.65001},'speed',/brake to 0.65/],
+  [{x:W.berthX-.55001},'lateral',/steer starboard/],
+  [{x:W.berthX+.55001},'lateral',/steer port/],
+  [{vx:-.35001},'drift',/settle sideways drift/],
+  [{heading:.18001},'heading',/release rudder/],
+  [{speed:.65,vx:.35,heading:.18},'ready',/0.0 \/ 2.0 s/],
+  [{berthTicks:100},'ready',/0.8 \/ 2.0 s/],
+  [{berthTicks:239},'ready',/1.9 \/ 2.0 s/],
+ ];
+ for(const [patch,readiness,message] of cases){
+  const state={...s,...patch},before=JSON.stringify(state);
+  assert.equal(P.riverBerthReadiness(state),readiness);
+  assert.match(riverBerthHint(P,state),message);assert.equal(JSON.stringify(state),before);
+ }
+ // These comparisons retain the predecessor's exact boundary semantics.
+ for(const distance of [NaN,709.999,710,715,718,718.001])for(const dx of [-.551,-.55,0,.55,.551])for(const speed of [0,.65,.651])for(const vx of [-.351,-.35,0,.35,.351])for(const heading of [-.181,-.18,0,.18,.181]){
+  const state={...s,distance,x:W.berthX+dx,speed,vx,heading};
+  const prior=distance>=W.berthStart&&distance<=W.berthEnd&&Math.abs(state.x-W.berthX)<=.55&&Math.abs(vx)<=.35&&speed<=.65&&Math.abs(heading)<=.18;
+  assert.equal(P.riverBerthReadiness(state)==='ready',prior);
+ }
+ const live={...s};
+ for(let tick=0;tick<W.dwellTicks-1;tick++)P.stepRiver(live,{steer:0,throttle:0},[]);
+ assert.equal(live.berthTicks,W.dwellTicks-1);assert.equal(live.mode,'running');assert.match(riverBerthHint(P,live),/1.9 \/ 2.0 s/);
+ P.stepRiver(live,{steer:.2,throttle:0},[]);assert.equal(live.berthTicks,0);
+ assert.match(riverBerthHint(P,live),/0.0 \/ 2.0 s/);
+ for(let tick=0;tick<W.dwellTicks;tick++)P.stepRiver(live,{steer:0,throttle:0},[]);
+ assert.equal(live.mode,'docked');assert.equal(live.berthTicks,W.dwellTicks);
+});
+
 test('reduced effects freezes cosmetic water and bobbing while preserving actual navigation and hazards',()=>{
  const seed=29,normal=new RiverScene(new T.Scene(),P,seed),calm=new RiverScene(new T.Scene(),P,seed,{calm:true});
  const s=P.freshRiver(seed),course=P.riverObstacles(seed),firstHazard=calm.hazards.get(course[0].id).position.toArray();
@@ -157,12 +192,40 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const T={WebGLRenderer:Renderer,Scene,Color:class{},FogExp2:class{},HemisphereLight:Light,DirectionalLight:Light};
  // Load the actual module body with explicit, local fixture dependencies.
  const body=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
- const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','createSettlementFrameLoop','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},()=>1,()=>pressure,createSettlementFrameLoop,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
- const physics={WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
+ const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','createSettlementFrameLoop','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},stage==='actual-density-pressure'?hubRenderDensity:()=>1,()=>pressure,createSettlementFrameLoop,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
+ const physics=stage==='berth-guidance'?P:{WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
  const signal=new Element();signal.aborted=false;
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint')throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ if(stage==='actual-density-pressure'){
+  assert.deepEqual(sizes[0],[480,960,1]);
+  pressure=60;deliver();pressure=null;
+  assert.deepEqual(sizes.at(-1),[480,960,.88]);assert.equal(sizes.length,2);
+  resizeCallback();assert.equal(sizes.length,2);
+  pressure=120;deliver();pressure=null;
+  assert.equal(sizes.at(-1)[2],.88*.72);
+  pressure=120;deliver();pressure=null;
+  assert.equal(sizes.at(-1)[2],.55);
+  const count=sizes.length;pressure=120;deliver();pressure=null;
+  assert.equal(sizes.length,count);
+  assert.equal(state.mode,'paused');assert.equal(state.tick,0);assert.equal(errors.length,0);
+  surface.dispose();return;
+ }
+ if(stage==='berth-guidance'){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage');
+  const hint=elements.find(e=>e.textContent.startsWith('Voyage paused.'));
+  assert(hint);toggle.listeners.get('click')({isTrusted:true});
+  Object.assign(state,{distance:710,x:physics.WAY03_RIVER.berthX,speed:.7});
+  deliver();assert.match(hint.textContent,/brake to 0.65/);
+  Object.assign(state,{distance:711,speed:0,berthTicks:100});
+  deliver();assert.match(hint.textContent,/0.8 \/ 2.0 s/);
+  state.berthTicks=239;deliver();assert.match(hint.textContent,/1.9 \/ 2.0 s/);
+  state.berthTicks=0;deliver();assert.match(hint.textContent,/0.0 \/ 2.0 s/);
+  toggle.listeners.get('click')({isTrusted:true});
+  assert.match(hint.textContent,/Voyage paused/);assert.equal(state.mode,'paused');
+  assert.equal(errors.length,0);surface.dispose();return;
+ }
  if(['resize-stability','resize-running-fault','resize-paused-fault'].includes(stage)){
   assert.equal(sizes.length,1);assert.deepEqual(sizes[0],[480,960,1]);
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
@@ -399,7 +462,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','actual-density-pressure','berth-guidance'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
