@@ -16,6 +16,7 @@ export type RiverState = {
 export type RiverObstacle = Readonly<{ id: number; d: number; x: number; radius: number; kind: 'driftwood' | 'cargo' }>;
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const W = WAY03_RIVER;
+const MAX_SPEED = 10.5, CURRENT_BASE = 1.15, CURRENT_AMPLITUDE = .4;
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 export function riverChannel(d: number) {
   // Coordinates are an arcade course, not local shoreline or surveyed berth data.
@@ -24,7 +25,7 @@ export function riverChannel(d: number) {
   return {
     centre: Math.sin(t / 61) * 1.5 * taper,
     halfWidth: 4.7 + Math.cos(t / 47) * .65,
-    current: (1.15 + .4 * Math.sin(t / 39)) * taper,
+    current: (CURRENT_BASE + CURRENT_AMPLITUDE * Math.sin(t / 39)) * taper,
     crossCurrent: Math.sin(t / 31) * .85 * taper,
   };
 }
@@ -68,7 +69,7 @@ export function stepRiver(s: RiverState, input: RiverInput, course: readonly Riv
   s.tick++;
   s.contactCooldown = Math.max(0, s.contactCooldown - 1);
   // Low throttle is a positive braking command, rather than road-runner autopilot.
-  const target = throttle > 0 ? throttle * 10.5 : 0;
+  const target = throttle > 0 ? throttle * MAX_SPEED : 0;
   const accel = throttle < 0 ? 5.8 : 2.4;
   s.speed += clamp(target - s.speed, -accel * dt, accel * dt);
   s.heading += (steer * .48 - s.heading) * Math.min(1, dt * 3.5);
@@ -120,7 +121,7 @@ export function restoreRiver(raw: unknown): RiverState | null {
     || !Number.isSafeInteger(s.contactCooldown) || s.contactCooldown < 0 || s.contactCooldown > 120
     || !Number.isSafeInteger(s.berthTicks) || s.berthTicks < 0 || s.berthTicks > W.dwellTicks || s.berthTicks > s.tick
     || ![s.distance, s.x, s.vx, s.speed, s.heading].every(finite)
-    || s.distance < 0 || s.distance > W.length || s.speed < 0 || s.speed > 10.5
+    || s.distance < 0 || s.distance > W.length || s.speed < 0 || s.speed > MAX_SPEED
     || Math.abs(s.heading) > .48 || Math.abs(s.vx) > 6.2
     || !Array.isArray(s.used) || new Set(s.used).size !== s.used.length
     || !Number.isSafeInteger(s.cargo) || s.cargo < 0) return null;
@@ -136,4 +137,22 @@ export function restoreRiver(raw: unknown): RiverState | null {
   return { revision: 1, seed: s.seed, mode: s.mode === 'running' ? 'paused' : s.mode, tick: s.tick,
     distance: s.distance, x: s.x, vx: s.vx, speed: s.speed, heading: s.heading, hull: s.hull,
     contactCooldown: s.contactCooldown, berthTicks: s.berthTicks, used: [...s.used], cargo: s.cargo };
+}
+
+/** Necessary transition bounds for two structurally restored checkpoints.
+ * Not a replay or anti-cheat proof. Distance includes legitimate downstream
+ * drift; a resumed voyage may have an arbitrarily long sampling interval. */
+export function riverCheckpointReachable(before: RiverState, next: RiverState): boolean {
+  const elapsed = next.tick - before.tick;
+  if (elapsed < 0) return false;
+  const distance = next.distance - before.distance;
+  // Per-step rounding tolerance for accumulated floating-point positions.
+  const epsilon = elapsed * 1e-9;
+  if (distance > elapsed * W.step * MAX_SPEED + epsilon ||
+      distance < -elapsed * W.step * (CURRENT_BASE + CURRENT_AMPLITUDE) - epsilon ||
+      next.berthTicks - before.berthTicks > elapsed) return false;
+  // Every newly consumed non-cargo obstacle costs one hull point. Banks can
+  // cause extra damage, so equality would reject legitimate voyages.
+  const newDriftwood = next.used.length - before.used.length - (next.cargo - before.cargo);
+  return newDriftwood <= before.hull - next.hull;
 }

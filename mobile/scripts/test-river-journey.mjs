@@ -434,3 +434,51 @@ test('sparse river obstacle ledger cannot acknowledge or destroy a recoverable v
  assert.equal(store.getSnapshot().profile.world.gameDays,5);
  store.dispose();
 });
+
+test('river receipts reject impossible travel, dwell and driftwood increments without changing durable progress',async()=>{
+ let text=JSON.stringify(fresh()),writes=0;
+ const adapter={getItem:async()=>text,setItem:async(k,v)=>{writes++;text=v;}};
+ let store=P.createExpeditionStore(adapter);await store.init();
+ assert(store.departRiver('bounded-river',29));await store.flush();
+ const initial=store.getSnapshot().profile.riverJourney.state;
+ const durable=text;
+ const driftwood=R.riverObstacles(29).find(o=>o.kind==='driftwood');
+ const malformed=[
+  {...initial,tick:1,distance:1},
+  {...initial,tick:1,used:[driftwood.id]},
+  {...initial,tick:240,distance:R.WAY03_RIVER.berthStart,x:R.WAY03_RIVER.berthX,mode:'docked',berthTicks:240},
+ ];
+ for(const sample of malformed){
+  assert(R.restoreRiver(sample),'structural validity is not transition validity');
+  assert.equal(await store.saveRiverCheckpoint('bounded-river',sample),false);
+  assert.equal(text,durable);assert.equal(writes,1);
+  assert.deepEqual(store.getSnapshot().profile.riverJourney.state,initial);
+ }
+ // Generate a real terminal state, with samples before and during berth dwell.
+ const s=R.freshRiver(29),course=R.riverObstacles(29);
+ let previousTick=0,previousDwell=0;
+ for(let i=0;i<22000&&s.mode==='running';i++){
+  const c=R.riverChannel(s.distance),target=s.distance>670?R.WAY03_RIVER.berthX:c.centre;
+  const steer=Math.max(-1,Math.min(1,(target-s.x)*.7-s.vx*.35-c.crossCurrent*.22));
+  const throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+  const stable=s.distance>=R.WAY03_RIVER.berthStart&&Math.abs(s.x-R.WAY03_RIVER.berthX)<.35&&Math.abs(s.vx)<.2;
+  R.stepRiver(s,{steer:stable?0:steer,throttle},course);
+  if(s.tick-previousTick>=137||(s.berthTicks>0&&previousDwell===0)||s.mode!=='running'){
+   assert.equal(await store.saveRiverCheckpoint('bounded-river',s),true);
+   previousTick=s.tick;previousDwell=s.berthTicks;
+   if(s.berthTicks>0&&s.berthTicks<239){
+    const premature={...s,mode:'docked',tick:s.tick+1,berthTicks:240,speed:0,vx:0};
+    assert(R.restoreRiver(premature));
+    const before=text,count=writes;
+    assert.equal(await store.saveRiverCheckpoint('bounded-river',premature),false);
+    assert.equal(text,before);assert.equal(writes,count);
+   }
+  }
+ }
+ assert.equal(s.mode,'docked');
+ store.dispose();store=P.createExpeditionStore(adapter);await store.init();
+ assert.equal(await store.finishRiver('bounded-river'),true);
+ assert.equal(await store.finishRiver('bounded-river'),false);
+ assert.equal(JSON.parse(text).world.at,'millmere');assert.equal(JSON.parse(text).world.gameDays,7);
+ store.dispose();
+});

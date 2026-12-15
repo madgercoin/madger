@@ -1,4 +1,4 @@
-import { WAY03_RIVER, freshRiver, restoreRiver, type RiverState } from './river';
+import { WAY03_RIVER, freshRiver, restoreRiver, riverCheckpointReachable, type RiverState } from './river';
 import type { ExpeditionProfile, WorldProgress } from './profile';
 
 const W = WAY03_RIVER;
@@ -51,6 +51,7 @@ export function checkpointRiverJourney(profile: ExpeditionProfile, current: Rive
       next.tick<prior.state.tick || next.hull>prior.state.hull ||
       prior.state.used.some(id=>!next.used.includes(id))) return null;
   const before=prior.state;
+  if (!riverCheckpointReachable(before,next)) return null;
   if (next.tick===before.tick || before.mode==='docked' || before.mode==='lost') {
     // Same-tick pause/terminal cleanup must not rewrite any physical state.
     if (JSON.stringify(next)!==JSON.stringify(before)) return null;
