@@ -9,6 +9,7 @@ export class RiverScene {
   this.course=physics.riverObstacles(seed); this.seed=seed; this.calm=calm===true;
   this.root=new T.Group();this.root.name='WAY03_STAGED_RIVER';scene.add(this.root);
   this.geometries=new Set();this.materials=new Set();this.dead=false;
+  this.strips=[];this.depthCorner=new T.Vector3();
   const mat=(color,roughness=.85,metalness=0)=>{const m=new T.MeshStandardMaterial({color,roughness,metalness});this.materials.add(m);return m;};
   const mesh=(parent,name,g,m)=>{this.geometries.add(g);const a=new T.Mesh(g,m);a.name=name;parent.add(a);return a;};
   const box=new T.BoxGeometry(1,1,1),pole=new T.CylinderGeometry(.065,.09,1,8);
@@ -42,6 +43,7 @@ export class RiverScene {
     if(d>start){const a=2*(d-start)-2;idx.push(a,a+1,a+2,a+1,a+3,a+2);}
    }
    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
+   this.strips.push({geometry:g,start,end});
    return mesh(this.root,name,g,material);
   };
   this.channel=makeStrip('WATER_ACTUAL_CHANNEL',water,c=>[[c.centre-c.halfWidth,0],[c.centre+c.halfWidth,0]]);
@@ -163,10 +165,31 @@ export class RiverScene {
   if(this.camera.aspect!==nextAspect){this.camera.aspect=nextAspect;this.camera.updateProjectionMatrix();}
   this.camera.position.set(state.x*.55,6.8,-state.distance+9.8);
   this.camera.lookAt(state.x*.35,.15,-state.distance-9);
+  this.updateStripRanges();
+ }
+ /** Every strip is already indexed as two triangles per metre. Submit only
+  * rows that can intersect the current camera frustum. Use the actual far
+  * corners and camera apex, which enclose the complete perspective frustum;
+  * round outward and keep one extra row at either end. Vertex buffers, UVs,
+  * normals, water shader and collision geometry are never rebuilt or moved. */
+ updateStripRanges(){
+  const camera=this.camera,corner=this.depthCorner;
+  camera.updateMatrixWorld();
+  let min=-camera.position.z,max=min;
+  for(const x of [-1,1])for(const y of [-1,1]){
+   const d=-corner.set(x,y,1).unproject(camera).z;
+   min=Math.min(min,d);max=Math.max(max,d);
+  }
+  for(const {geometry,start,end} of this.strips){
+   const first=Number.isFinite(min)?Math.max(start,Math.min(end,Math.floor(min)-1)):start;
+   const last=Number.isFinite(max)?Math.max(first,Math.min(end,Math.ceil(max)+1)):end;
+   const offset=6*(first-start),count=6*(last-first);
+   if(geometry.drawRange.start!==offset||geometry.drawRange.count!==count)geometry.setDrawRange(offset,count);
+  }
  }
  dispose(){
   if(this.dead)return;this.dead=true;this.hero.dispose();
   this.scene.remove(this.root);for(const a of this.bankBatches)a.dispose();this.bankBatches.length=0;for(const a of this.markerBatches)a.dispose();this.markerBatches.length=0;for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
-  this.hazards.clear();
+  this.hazards.clear();this.strips.length=0;
  }
 }

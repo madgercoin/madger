@@ -493,3 +493,43 @@ test('river camera projection is stable across unchanged viewport frames and upd
   assert.equal(calls,4,'only effective aspect changes require projection recomputation');
  }finally{scene.dispose();}
 });
+
+test('river strip submissions retain every potentially visible row across camera aspect, travel and cold recovery',()=>{
+ const scene=new RiverScene(new T.Scene(),P,29),s=P.freshRiver(29);
+ const stripNames=/^(WATER_ACTUAL_CHANNEL|WATER_BEHIND_SPAWN|RIVER_BANK_|SPAWN_BANK_)/;
+ const strips=scene.root.children.filter(m=>stripNames.test(m.name));
+ assert.equal(strips.length,10);
+ const resources=strips.map(m=>({mesh:m,position:m.geometry.attributes.position,normal:m.geometry.attributes.normal,uv:m.geometry.attributes.uv,index:m.geometry.index}));
+ const corner=new T.Vector3();
+ let maxSubmitted=0,fullRows=0,totalRows=0,views=0;
+ for(const {position} of resources)fullRows+=position.count/2-1;
+ try{
+  for(const aspect of [.2,.333,.5,1,1.777,4])for(const distance of [0,1,20,80,160,300,500,640,709,718,720,320,0])for(const offset of [-3,0,3]){
+   Object.assign(s,{distance,x:P.riverChannel(distance).centre+offset});
+   const before=JSON.stringify(s);
+   scene.update(s,aspect);
+   assert.equal(JSON.stringify(s),before);
+   // Independent full frustum oracle: all eight near/far corners, not the
+   // production apex approximation. A triangle cannot intersect if all
+   // its depth coordinates lie strictly outside this interval.
+   scene.camera.updateMatrixWorld();
+   const depths=[];
+   for(const x of [-1,1])for(const y of [-1,1])for(const z of [-1,1])depths.push(-corner.set(x,y,z).unproject(scene.camera).z);
+   const low=Math.min(...depths),high=Math.max(...depths);
+   let rows=0;
+   for(const {mesh,position,normal,uv,index} of resources){
+    const g=mesh.geometry,{start,count}=g.drawRange;
+    assert.equal(g.attributes.position,position);assert.equal(g.attributes.normal,normal);assert.equal(g.attributes.uv,uv);assert.equal(g.index,index);
+    assert(Number.isInteger(start)&&Number.isInteger(count)&&start>=0&&count>=0&&start%6===0&&count%6===0&&start+count<=index.count);
+    const origin=-position.getZ(0),segments=position.count/2-1;
+    for(let row=0;row<segments;row++)if(origin+row<=high&&origin+row+1>=low){
+     assert(row*6>=start&&(row+1)*6<=start+count,'potentially visible strip segment was omitted');
+    }
+    rows+=count/6;
+   }
+   maxSubmitted=Math.max(maxSubmitted,rows);totalRows+=rows;views++;
+  }
+  assert(maxSubmitted<fullRows/2,'camera must not submit the entire river depth');
+  assert(totalRows<views*fullRows/2);
+ }finally{scene.dispose();}
+});
