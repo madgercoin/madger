@@ -54,4 +54,45 @@ function createObserverTelemetry(page,result,route='WAY-02'){
  };
 }
 
-module.exports={createObserverTelemetry};
+/** Own one WAY-01 observer across the actual navigation/reload boundaries.
+ * Late installations are reclaimed by the existing deadline helper. A failed
+ * cleanup invalidates the owner; it cannot attest another page or retry. */
+function createJourneyObserverOwner(telemetry,label,install,clock=performance){
+ let handle=null,busy=false,failed=false;
+ const available=()=>{if(busy||failed)throw Error('Journey observer owner is busy or invalidated');};
+ return {
+  get handle(){return handle;},
+  async install(){
+   available();if(handle)throw Error('Journey observer already installed');busy=true;
+   try{handle=await telemetry.observeHandle(label+'.install',install);}
+   catch(error){failed=true;throw error;}finally{busy=false;}
+  },
+  async read(){
+   available();if(!handle)throw Error('Journey observer is not installed');
+   const owned=handle;busy=true;
+   try{return await telemetry.observe(label+'.read',()=>owned.evaluate(o=>o.read()));}
+   catch(error){failed=true;throw error;}finally{busy=false;}
+  },
+  async remove(){
+   if(busy)throw Error('Journey observer operation is still active');
+   if(!handle)return;
+   const owned=handle;handle=null;busy=true;
+   const deadline=clock.now()+2000;let failure=null;
+   const stage=async(name,operation)=>{
+    try{
+     await telemetry.observe(label+'.'+name,operation,Math.max(1,Math.min(2000,deadline-clock.now())));
+     if(clock.now()>deadline)throw Error('Observer cleanup exceeded its existing deadline');
+    }catch(error){failure??=error;}
+   };
+   try{
+    await stage('dispose',()=>owned.evaluate(o=>o.dispose()));
+    // Release even if remote disposal rejected. The original error remains
+    // authoritative; a successful release cannot convert it into acceptance.
+    await stage('release',()=>owned.dispose());
+    if(failure){failed=true;throw failure;}
+   }finally{busy=false;}
+  },
+ };
+}
+
+module.exports={createObserverTelemetry,createJourneyObserverOwner};

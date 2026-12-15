@@ -108,3 +108,57 @@ test('hung late handle release is recorded and its deadline timer is cleared',as
  assert.deepEqual(h.calls,['install','evaluate','release']);await h.fire(2000);assert.equal(h.timers.size,0);
  assert.deepEqual(h.errors,[['handle release','Journey observation did not return within 2000 ms']]);reject(Error('late transport'));await h.flush();assert.equal(h.errors.length,1);
 });
+
+test('WAY01 observer owner transfers one handle, removes it before reentry and records every RPC',async()=>{
+ const {createJourneyObserverOwner,createObserverTelemetry}=require('./journey-observer-telemetry.cjs');
+ const page=new (require('node:events').EventEmitter)(),result={},calls=[];let installs=0;
+ const telemetry=createObserverTelemetry(page,result,'WAY-01');
+ const owner=createJourneyObserverOwner(telemetry,'way01.journey-observer',()=>{
+  const id=++installs;return {evaluate:fn=>fn({read:()=>({id}),dispose:()=>calls.push('dispose '+id)}),dispose:()=>calls.push('release '+id)};
+ });
+ await assert.rejects(owner.read(),/not installed/);await owner.install();
+ await assert.rejects(owner.install(),/already installed/);assert.deepEqual(await owner.read(),{id:1});
+ await owner.remove();assert.equal(owner.handle,null);await owner.remove();
+ await owner.install();assert.deepEqual(await owner.read(),{id:2});await owner.remove();
+ assert.deepEqual(calls,['dispose 1','release 1','dispose 2','release 2']);
+ assert.deepEqual(result.observerTelemetry.operations.map(o=>o.label),['install','read','dispose','release','install','read','dispose','release'].map(s=>'way01.journey-observer.'+s));
+ assert(result.observerTelemetry.operations.every(o=>o.outcome==='returned'&&o.timeoutMs<=2000));telemetry.dispose();
+});
+test('WAY01 cleanup failure remains authoritative and forbids reinstallation after release',async()=>{
+ const {createJourneyObserverOwner,createObserverTelemetry}=require('./journey-observer-telemetry.cjs');
+ const page=new (require('node:events').EventEmitter)(),result={},calls=[],original=Error('observer disposal failed');
+ const telemetry=createObserverTelemetry(page,result,'WAY-01');
+ const owner=createJourneyObserverOwner(telemetry,'way01.journey-observer',()=>({evaluate(){calls.push('dispose');throw original;},dispose(){calls.push('release');throw Error('release failed');}}));
+ await owner.install();await assert.rejects(owner.remove(),e=>e===original);assert.equal(owner.handle,null);
+ await owner.remove();await assert.rejects(owner.install(),/invalidated/);await assert.rejects(owner.read(),/invalidated/);
+ assert.deepEqual(calls,['dispose','release']);assert.deepEqual(result.observerTelemetry.operations.map(o=>o.outcome),['returned','rejected','rejected']);telemetry.dispose();
+});
+test('WAY01 late installation does not transfer ownership or retry',async()=>{
+ const {createJourneyObserverOwner,createObserverTelemetry}=require('./journey-observer-telemetry.cjs');
+ const page=new (require('node:events').EventEmitter)(),result={},calls=[];let release,installs=0;
+ const telemetry=createObserverTelemetry(page,result,'WAY-01');
+ // Exercise the actual production deadline and late cleanup, with a short
+ // test-only deadline at the telemetry adapter, never in the browser smoke.
+ const owner=createJourneyObserverOwner({...telemetry,observeHandle:(label,operation)=>telemetry.observeHandle(label,operation,10)},'way01.journey-observer',()=>{installs++;return new Promise(resolve=>{release=resolve;});});
+ await assert.rejects(owner.install(),/did not return within 10 ms/);assert.equal(owner.handle,null);
+ release({evaluate:fn=>fn({dispose:()=>calls.push('dispose')}),dispose:()=>calls.push('release')});
+ await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(calls,['dispose','release']);assert.equal(installs,1);
+ await assert.rejects(owner.install(),/invalidated/);assert.equal(result.observerTelemetry.operations[0].outcome,'timed_out');telemetry.dispose();
+});
+test('WAY01 read failure still permits exact owner cleanup but never reuse',async()=>{
+ const {createJourneyObserverOwner,createObserverTelemetry}=require('./journey-observer-telemetry.cjs');
+ const page=new (require('node:events').EventEmitter)(),result={},calls=[],original=Error('read transport lost');
+ const telemetry=createObserverTelemetry(page,result,'WAY-01');
+ const owner=createJourneyObserverOwner(telemetry,'way01.journey-observer',()=>({evaluate:fn=>fn({read(){throw original;},dispose:()=>calls.push('dispose')}),dispose:()=>calls.push('release')}));
+ await owner.install();await assert.rejects(owner.read(),e=>e===original);assert(owner.handle);
+ await owner.remove();assert.deepEqual(calls,['dispose','release']);await assert.rejects(owner.install(),/invalidated/);telemetry.dispose();
+});
+test('WAY01 cleanup shares one original two-second deadline even when first stage is slow',async()=>{
+ const {createJourneyObserverOwner}=require('./journey-observer-telemetry.cjs');
+ let now=1000;const calls=[],clock={now:()=>now};
+ const handle={evaluate:fn=>fn({dispose:()=>{now+=1999;}}),dispose:()=>{now+=2;}};
+ const telemetry={observeHandle:async()=>handle,observe:async(label,operation,timeout)=>{calls.push([label,timeout]);return operation();}};
+ const owner=createJourneyObserverOwner(telemetry,'way01',()=>handle,clock);
+ await owner.install();await assert.rejects(owner.remove(),/existing deadline/);
+ assert.deepEqual(calls,[['way01.dispose',2000],['way01.release',1]]);assert.equal(owner.handle,null);await assert.rejects(owner.install(),/invalidated/);
+});

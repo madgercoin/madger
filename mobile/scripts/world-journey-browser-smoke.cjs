@@ -20,7 +20,8 @@ const {performance}=require('node:perf_hooks');
 const {chromium}=require('playwright');
 const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
 const {boundedDiagnostic}=require('./hub-input-observation.cjs');
-const {KEYS,parseHud,validateObservation,createRoadPlanner,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver,observeWithDeadline}=require('./visible-road-input.cjs');
+const {KEYS,parseHud,validateObservation,createRoadPlanner,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver}=require('./visible-road-input.cjs');
+const {createObserverTelemetry,createJourneyObserverOwner}=require('./journey-observer-telemetry.cjs');
 
 const offline=process.env.MADGER_JOURNEY_OFFLINE==='1';
 const dist=path.resolve(__dirname,offline?'../.offline-game':'../dist');
@@ -55,7 +56,7 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
   requestedScopes:[...(exploreProvisions?['burrow-terrace-provisions']:[]),'way01-arrival',...(exploreLatchford?['latchford-arrival-round']:[]),...(continueWay02?['way02-causeway-reedbank']:[]),...(continueWay04?['way04-canal-road-millmere']:[]),...(exploreKitchen?['reedbank-kitchen-carry']:[])],
   attempts:1,startedAt:new Date().toISOString(),checks:[],waypoints:[],observations:[],inputs:[],choices:[],errors:[],badRequests:[],stallWarnings:[]};
  const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(report,null,2));
- let browser,page,observer,runId=null,last=null,serverStarted=false;
+ let browser,page,telemetry,owner,runId=null,last=null,serverStarted=false;
  const begun=performance.now();
  try{
   if(offline)report.offlineVerification=execFileSync(process.execPath,[path.join(__dirname,'prepare-offline-game.mjs'),'--verify'],{cwd:path.resolve(__dirname,'..'),encoding:'utf8'}).trim();
@@ -68,6 +69,8 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    executablePath:process.env.CHROMIUM_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':undefined)});
   const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});
   page=await context.newPage();
+  telemetry=createObserverTelemetry(page,report,'WAY-01');
+  owner=createJourneyObserverOwner(telemetry,'way01.journey-observer',()=>installJourneyObserver(page));
   report.browser={version:browser.version(),playwright:require('playwright/package.json').version,software,viewport:{width:430,height:920}};
   page.on('pageerror',error=>report.errors.push(String(error)));
   page.on('response',response=>{if(response.status()>=400&&!response.url().endsWith('favicon.ico'))report.badRequests.push({url:response.url(),status:response.status()});});
@@ -108,7 +111,7 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    assert(Math.hypot(after.position[0]-target[0],after.position[1]-target[1])<1.5,'Joystick did not settle near waypoint');
   };
   const sample=async()=>{
-   const began=performance.now(),raw=await observeWithDeadline(()=>observer.evaluate(o=>o.read())),receivedAt=performance.now();
+   const began=performance.now(),raw=await owner.read(),receivedAt=performance.now();
    last={...raw,receivedAt,roundTripMs:receivedAt-began,hud:raw.hudLabel?parseHud(raw.hudLabel,raw.scoreLabel):null};
    assert(!last.error,'Visible application recovery/save error');assertHealthy();
    return last;
@@ -159,7 +162,7 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
   await page.getByText('Departures from The Burrow',{exact:true}).waitFor({timeout:10000});
   await shot('02-east-gate-departure');
   report.activeTarget=null;report.checks.push('Physical joystick approach to the measured East Gate opens the canonical Burrow departure map');record();
-  observer=await observeWithDeadline(()=>installJourneyObserver(page));
+  await owner.install();
   await click('Travel to Latchford');
   await page.getByText('The Burrow → Latchford',{exact:true}).waitFor({timeout:30000});
   const departureDeadline=performance.now()+30000;
@@ -227,10 +230,10 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    const identity=(await sample()).identity;validateArrival(identity,runId);return identity;
   };
   report.atlasArrival=await assertAtlas();await shot('04-latchford-atlas');
-  await observeWithDeadline(async()=>{await observer.evaluate(o=>o.dispose());await observer.dispose();});observer=null;
+  await owner.remove();
   await page.reload({waitUntil:'networkidle',timeout:90000});
   await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});
-  observer=await observeWithDeadline(()=>installJourneyObserver(page));
+  await owner.install();
   report.reloadedArrival=await assertAtlas();
   assert.deepEqual(report.reloadedArrival,report.arrival,'Arrival, planning days or result changed across a real reload');
   await shot('05-reloaded-latchford');
@@ -238,7 +241,7 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
   if(exploreLatchford){
    // The settlement helper performs another real reload. Remove our own DOM
    // observer first; no stale Expedition handle may attest a different scene.
-   await observeWithDeadline(async()=>{await observer.evaluate(o=>o.dispose());await observer.dispose();});observer=null;
+   await owner.remove();
    record();
    const {verifyLatchfordArrival}=require('./latchford-arrival-browser.cjs');
    await verifyLatchfordArrival({page,report,record,click,shot,runId});
@@ -261,17 +264,22 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    await verifyReedbankKitchen({page,report,record,click,shot,assertHealthy});
    assert.equal(report.reedbank?.status,'PASS','Requested physical Reedbank Kitchen acceptance is incomplete');
   }
+  await owner.remove(); // Required before publishing a successful report.
   report.status='PASS';report.durationSeconds=(performance.now()-begun)/1000;report.completedAt=new Date().toISOString();record();
   fs.writeFileSync(path.join(out,'arrival.json'),JSON.stringify({runId,arrival:report.arrival,reloadedArrival:report.reloadedArrival},null,2));
   console.log('WORLD_JOURNEY_ARRIVAL_PASS',JSON.stringify({runId,journeyDurationSeconds:report.journeyDurationSeconds,inputs:report.inputs.length,choices:report.choices.length,evidence:out}));
  }catch(error){
-  report.failure=String(error.stack||error);report.durationSeconds=(performance.now()-begun)/1000;report.lastObservation=last?brief(last):null;record();
-  if(observer){const {value,...capture}=await boundedDiagnostic('journey failure observation',()=>observer.evaluate(o=>o.read()));report.failureObservation=capture.ok?value:null;report.failureCapture={observation:capture};record();}
+  report.status='FAIL';report.failure=String(error.stack||error);report.durationSeconds=(performance.now()-begun)/1000;report.lastObservation=last?brief(last):null;record();
+  if(owner?.handle){const owned=owner.handle;const {value,...capture}=await boundedDiagnostic('journey failure observation',()=>owned.evaluate(o=>o.read()));report.failureObservation=capture.ok?value:null;report.failureCapture={observation:capture};record();}
   if(page){report.failureCapture??={};report.failureCapture.screenshot=await boundedDiagnostic('journey failure screenshot',async()=>{await page.screenshot({path:path.join(out,'failure.png'),timeout:5000});return 'failure.png';});record();}
   throw error;
  }finally{
-  if(observer){await boundedDiagnostic('journey observer cleanup',async()=>{await observer.evaluate(o=>o.dispose());await observer.dispose();});}
-  if(browser)await browser.close();
-  if(serverStarted)await new Promise(resolve=>server.close(resolve));
+  try{
+   if(owner?.handle){try{await owner.remove();}catch(error){report.cleanupError=String(error);report.status='FAIL';}}
+   if(browser)await browser.close();
+  }finally{
+   telemetry?.dispose();record();
+   if(serverStarted)await new Promise(resolve=>server.close(resolve));
+  }
  }
 })().catch(error=>{console.error('WORLD_JOURNEY_ARRIVAL_FAIL',error.stack||String(error));process.exitCode=1;});
