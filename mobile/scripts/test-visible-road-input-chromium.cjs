@@ -144,11 +144,13 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   // Real keyboard contacts on the shared settlement input state. This is
   // isolated DOM input evidence, not a mounted 3D settlement acceptance.
   const keyboardPage=await browser.newPage();
-  await keyboardPage.setContent('<button id="world">World</button><div id="edit" contenteditable="true">notes</div>');
+  await keyboardPage.setContent('<button id="world">World</button><div id="edit" contenteditable="true">notes</div><div id="slider" role="slider" tabindex="0">slider</div><div id="textbox" role="textbox" tabindex="0">text</div><div id="combobox" role="combobox" tabindex="0">combo</div><div id="spinbutton" role="spinbutton" tabindex="0">spin</div>');
   const {createSettlementKeyboardState}=await import('../public/blackroot/hub-layout.mjs');
   await keyboardPage.addScriptTag({content:createSettlementKeyboardState.toString()+';window.createSettlementKeyboardState=createSettlementKeyboardState;'});
   await keyboardPage.evaluate(()=>{
-   const keys=window.createSettlementKeyboardState();let actions=0,locked=false;const events=[];
+   const keys=window.createSettlementKeyboardState();let actions=0,locked=false,consume=false;const events=[];
+   window.addEventListener('keydown',e=>{if(consume)e.preventDefault();},true);
+   window.keyboardConsume=value=>{consume=value;};
    window.addEventListener('keydown',e=>keys.press(e,()=>locked,()=>actions++));
    window.addEventListener('keyup',e=>keys.release(e));window.addEventListener('focusin',e=>keys.focus(e));
    window.addEventListener('keydown',e=>events.push({trusted:e.isTrusted,prevented:e.defaultPrevented}));
@@ -170,6 +172,18 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   await keyboardPage.evaluate(()=>window.keyboardLock(false));await keyboard.down('ArrowUp');assert.deepEqual((await proofKeys()).keys,[]);
   await keyboard.up('ArrowUp');await keyboard.down('ArrowUp');assert.deepEqual((await proofKeys()).keys,['arrowup']);await keyboard.up('ArrowUp');
   assert.deepEqual((await proofKeys()).keys,[]);assert((await proofKeys()).events.every(e=>e.trusted));
+  // Same physical identity must not allow synthetic release or interaction.
+  await keyboard.down('w');
+  await keyboardPage.evaluate(()=>{window.dispatchEvent(new KeyboardEvent('keyup',{key:'w',code:'KeyW'}));window.dispatchEvent(new KeyboardEvent('keydown',{key:'e',code:'KeyE',cancelable:true}));});
+  assert.deepEqual((await proofKeys()).keys,['w']);assert.equal((await proofKeys()).actions,1);await keyboard.up('w');
+  for(const role of ['slider','textbox','combobox','spinbutton']){
+   await keyboardPage.locator('#world').focus();await keyboard.down('w');await keyboardPage.locator('#'+role).focus();
+   assert.deepEqual((await proofKeys()).keys,[]);await keyboard.press('e');assert.equal((await proofKeys()).actions,1);assert.equal((await proofKeys()).events.at(-1).prevented,false);await keyboard.up('w');
+  }
+  await keyboardPage.locator('#world').focus();await keyboard.down('w');
+  await keyboardPage.evaluate(()=>window.keyboardConsume(true));await keyboard.press('e');
+  assert.deepEqual((await proofKeys()).keys,[]);assert.equal((await proofKeys()).actions,1);
+  await keyboardPage.evaluate(()=>window.keyboardConsume(false));await keyboard.up('w');await keyboard.press('e');assert.equal((await proofKeys()).actions,2);
   await keyboardPage.close();
   console.log('PASS physical settlement keyboard: independent Shift contacts, shortcut/text isolation, fresh press recovery');
 
@@ -247,6 +261,10 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   await touch('touchStart',[[1,65,65]]);await touch('touchStart',[[1,65,65],[2,285,65]]);await touch('touchMove',[[1,115,65],[2,330,75]]);
   await controlsPage.waitForFunction(()=>window.pointerProof.joy.x===115&&window.pointerProof.camera.x===330,null,{timeout:3000});
   result=await proof();assert.equal(result.joy.start,2);assert.equal(result.camera.start,1);assert.equal(result.joy.trusted,true);assert.equal(result.camera.trusted,true);
+  // Same-id synthetic pointer events must not move or cancel either real contact.
+  const beforeSynthetic=await proof();
+  await controlsPage.evaluate(()=>{for(const key of ['joy','camera']){const d=window.pointerProof[key],e=document.getElementById(key);for(const type of ['pointermove','pointercancel','lostpointercapture','pointerup'])e.dispatchEvent(new PointerEvent(type,{pointerId:d.id,pointerType:'touch',clientX:10,buttons:1}));}});
+  assert.deepEqual(await proof(),beforeSynthetic);
   // Deliberately injected unrelated cancel/loss (not counted as trusted input).
   await controlsPage.evaluate(()=>{const p=window.pointerProof,e=document.getElementById('joy');for(const name of ['pointercancel','lostpointercapture'])e.dispatchEvent(new PointerEvent(name,{pointerId:p.camera.id}));});
   result=await proof();assert.equal(result.joy.end,1);assert.equal(result.camera.end,0);

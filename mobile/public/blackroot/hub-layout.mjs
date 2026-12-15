@@ -995,15 +995,18 @@ export function createSettlementKeyboardState(){
  const allowed=new Set(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e']);
  const held=new Map(),counts=new Map();
  const clear=()=>{held.clear();counts.clear();};
- const editable=target=>Boolean(target?.isContentEditable||target?.closest?.('input,textarea,select'));
+ const editable=target=>Boolean(target?.isContentEditable||target?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"],[role="spinbutton"],[role="slider"]'));
  const identity=e=>e.code&&e.code!=='Unidentified'?e.code:e.key.toLowerCase();
  return {
   has:key=>counts.has(key),get size(){return counts.size;},clear,
   press(e,blocked,interact,wake=()=>{}){
+   // Synthetic dispatch must not acquire or cancel a real physical contact.
+   if(e.isTrusted!==true)return;
    const key=e.key.toLowerCase();
    // Browser/OS shortcuts and text composition must never walk, sprint or interact.
    if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||['control','meta','alt','altgraph'].includes(key)||editable(e.target)){clear();return;}
-   if(blocked()||!allowed.has(key))return;
+   if(e.defaultPrevented||blocked()){clear();return;}
+   if(!allowed.has(key))return;
    e.preventDefault();
    const id=identity(e);
    if(e.repeat&&!held.has(id))return;
@@ -1014,11 +1017,12 @@ export function createSettlementKeyboardState(){
    wake();
   },
   release(e){
+   if(e.isTrusted!==true)return;
    const id=identity(e),key=held.get(id);if(key===undefined)return;
    held.delete(id);const remaining=counts.get(key)-1;
    if(remaining)counts.set(key,remaining);else counts.delete(key);
   },
-  focus(e){if(editable(e.target))clear();},
+  focus(e){if(e.isTrusted===true&&editable(e.target))clear();},
  };
 }
 
@@ -1036,17 +1040,17 @@ export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>
   end();
  };
  listen(target,'pointerdown',event=>{
-  if(owner!==null||blocked()||(contact(event)&&event.button!==0))return;
+  if(event.isTrusted!==true||event.defaultPrevented||owner!==null||blocked()||(contact(event)&&event.button!==0))return;
   try{target.setPointerCapture(event.pointerId);if(!target.hasPointerCapture(event.pointerId))return;}catch{return;}
   owner=event.pointerId;
   try{start(event);}catch(error){clear();throw error;}
  });
  listen(target,'pointermove',event=>{
-  if(event.pointerId!==owner)return;
+  if(event.isTrusted!==true||event.pointerId!==owner)return;
   if(blocked()||(contact(event)&&(event.buttons&1)===0)){clear();return;}
   try{move(event);}catch(error){clear();throw error;}
  });
- for(const name of ['pointerup','pointercancel','lostpointercapture'])listen(target,name,event=>{if(event.pointerId===owner)clear();});
+ for(const name of ['pointerup','pointercancel','lostpointercapture'])listen(target,name,event=>{if(event.isTrusted===true&&event.pointerId===owner)clear();});
  return clear;
 }
 

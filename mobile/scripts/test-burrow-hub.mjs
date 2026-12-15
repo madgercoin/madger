@@ -189,7 +189,7 @@ test('settlement pointer capture failures, independent contacts and blocked move
  const clear=bindSettlementPointer((t,n,f)=>handlers.set(n,f),target,{
   blocked:()=>blocked,start:e=>calls.push(['start',e.pointerId]),move:e=>calls.push(['move',e.pointerId]),end:()=>calls.push(['end'])
  });
- const event=(name,pointerId)=>handlers.get(name)({pointerId});
+ const event=(name,pointerId)=>handlers.get(name)({pointerId,isTrusted:true});
  event('pointerdown',1);event('pointermove',1);assert.deepEqual(calls,[]);
  fail=false;noop=true;event('pointerdown',2);assert.deepEqual(calls,[]);
  noop=false;event('pointerdown',3);event('pointerdown',4);event('pointercancel',4);event('lostpointercapture',4);event('pointermove',3);
@@ -216,7 +216,7 @@ function settlementSaveFixture(source){
  const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{'),tickEnd=source.indexOf('const pressure=',tickStart);
  assert(start>=0&&end>start&&tickStart>=0&&tickEnd>tickStart,'Expected actual control/frame boundaries');
  const body=source.slice(start,end),prelude=source.slice(tickStart+'const tick=frameGuard.wrap(now=>{'.length,tickEnd);
- return new Function('bindSettlementPointer','createSettlementKeyboardState', 'const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState);
+ return new Function('bindSettlementPointer','createSettlementKeyboardState', 'const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({isTrusted:true,preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState);
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene']){
  test(name+' stops held movement and actions on a failed save, then resumes on fresh input',()=>{
@@ -272,7 +272,7 @@ for(const pointerType of ['mouse','pen']){
   const handlers=new Map(),captures=new Set(),calls=[];
   const target={setPointerCapture:id=>captures.add(id),hasPointerCapture:id=>captures.has(id),releasePointerCapture:id=>captures.delete(id)};
   const clear=bindSettlementPointer((t,n,f)=>handlers.set(n,f),target,{blocked:()=>false,start:()=>calls.push('start'),move:()=>calls.push('move'),end:()=>calls.push('end')});
-  const fire=(name,button,buttons)=>handlers.get(name)({pointerId:7,pointerType,button,buttons});
+  const fire=(name,button,buttons)=>handlers.get(name)({pointerId:7,pointerType,button,buttons,isTrusted:true});
   fire('pointerdown',2,2);fire('pointermove',-1,2);fire('pointerup',2,0);
   assert.deepEqual(calls,[]);assert.equal(captures.size,0);
   fire('pointerdown',0,1);fire('pointermove',-1,1);fire('pointermove',2,3);
@@ -290,7 +290,7 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
   const start=source.indexOf("listen(window,'keydown',"),end=source.indexOf(";listen(interact,'click',doInteract)",start);
   assert(start>=0&&end>start,'Expected mounted keyboard handlers');
-  const f=new Function("createSettlementKeyboardState","const handlers=new Map(),keys=createSettlementKeyboardState(),window={};let locked=false,actions=0;const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'],movementKeys=moveKeys;const blocked=()=>locked,pointerBlocked=blocked,doInteract=()=>actions++,wake=()=>{},listen=(t,n,f)=>handlers.set(n,f);"+source.slice(start,end)+";return {keys,actions:()=>actions,block:v=>locked=v,fire:(n,key,repeat=false,target,extra={})=>{let prevented=false;handlers.get(n)({key,repeat,target,preventDefault(){prevented=true;},...extra});return prevented;}}")(createSettlementKeyboardState);
+  const f=new Function("createSettlementKeyboardState","const handlers=new Map(),keys=createSettlementKeyboardState(),window={};let locked=false,actions=0;const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'],movementKeys=moveKeys;const blocked=()=>locked,pointerBlocked=blocked,doInteract=()=>actions++,wake=()=>{},listen=(t,n,f)=>handlers.set(n,f);"+source.slice(start,end)+";return {keys,actions:()=>actions,block:v=>locked=v,fire:(n,key,repeat=false,target,extra={})=>{let prevented=false;handlers.get(n)({key,repeat,target,isTrusted:true,preventDefault(){prevented=true;},...extra});return prevented;}}")(createSettlementKeyboardState);
   f.fire('keydown','w');f.fire('keydown','w',true);assert(f.keys.has('w'));
   f.block(true);f.keys.clear();f.fire('keydown','w',true);assert.equal(f.keys.size,0);
   f.block(false);f.fire('keydown','w',true);assert.equal(f.keys.size,0,'held key rearmed after recovery');
@@ -311,6 +311,49 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   assert.equal(f.fire('keydown','e',false,{isContentEditable:true}),false);assert.equal(f.actions(),2);
  });
 }
+
+
+test('settlement physical keyboard contacts survive synthetic events and respect consumed input and assistive focus',()=>{
+ const k=createSettlementKeyboardState();let actions=0,wakes=0,blocked=false;
+ const event=(key,extra={})=>({key,code:'Key'+key,isTrusted:true,repeat:false,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},...extra});
+ const press=(key,extra)=>{const e=event(key,extra);k.press(e,()=>blocked,()=>actions++,()=>wakes++);return e.defaultPrevented;};
+ for(const key of ['w','a','s','d','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Shift','e']){
+  const logical=key.toLowerCase(),before=actions;
+  assert.equal(press(key,{isTrusted:false}),false);assert.equal(k.size,0);assert.equal(actions,before);
+  assert.equal(press(key),true);assert(k.has(logical));
+  k.release(event(key,{isTrusted:false}));assert(k.has(logical));
+  k.focus(event(key,{isTrusted:false,target:{isContentEditable:true}}));assert(k.has(logical));
+  press(key,{isTrusted:false,ctrlKey:true});assert(k.has(logical));
+  k.release(event(key));assert.equal(k.size,0);
+  press(key,{defaultPrevented:true});assert.equal(k.size,0);
+  for(const role of ['textbox','combobox','spinbutton','slider']){
+   const target={closest:s=>s.split(',').includes('[role="'+role+'"]')};
+   press(key);k.focus(event(key,{target}));assert.equal(k.size,0);
+   assert.equal(press(key,{target}),false);assert.equal(k.size,0);
+  }
+  press(key);blocked=true;press(key,{repeat:true});assert.equal(k.size,0);
+  blocked=false;press(key,{repeat:true});assert.equal(k.size,0);
+  press(key);assert(k.has(logical));k.release(event(key));assert.equal(k.size,0);
+ }
+ assert(wakes>0);
+});
+test('settlement pointer ownership ignores same-id synthetic events but retains real cancellation',()=>{
+ for(const pointerType of ['mouse','pen','touch']){
+  const handlers=new Map(),captured=new Set(),calls=[];let blocked=false;
+  const target={setPointerCapture:id=>captured.add(id),hasPointerCapture:id=>captured.has(id),releasePointerCapture:id=>captured.delete(id)};
+  const clear=bindSettlementPointer((t,n,f)=>handlers.set(n,f),target,{blocked:()=>blocked,start:()=>calls.push('start'),move:()=>calls.push('move'),end:()=>calls.push('end')});
+  const fire=(name,extra={})=>handlers.get(name)({pointerId:1,pointerType,button:0,buttons:1,isTrusted:true,defaultPrevented:false,...extra});
+  fire('pointerdown',{isTrusted:false});fire('pointerdown',{defaultPrevented:true});assert.deepEqual(calls,[]);
+  fire('pointerdown');assert.deepEqual(calls,['start']);
+  for(const name of ['pointermove','pointerup','pointercancel','lostpointercapture']){
+   fire(name,{isTrusted:false});assert.deepEqual(calls,['start']);assert(captured.has(1));
+  }
+  fire('pointermove',{pointerId:2});assert.deepEqual(calls,['start']);
+  fire('pointermove');fire('pointercancel');assert.deepEqual(calls,['start','move','end']);assert.equal(captured.size,0);
+  fire('pointerdown');blocked=true;fire('pointermove');clear();
+  assert.deepEqual(calls,['start','move','end','start','end']);assert.equal(captured.size,0);
+ }
+});
 
 function settlementLifecycleFixture(source){
  const saveStart=source.indexOf('const save=(force=false)=>'),saveEnd=source.indexOf('const dispose=',saveStart);
