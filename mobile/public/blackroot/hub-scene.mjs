@@ -324,10 +324,7 @@ export async function mountBurrowHub(host,options,signal){
   if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
   const pressure=hubRenderPressure(timing,raw);
   if(pressure!==null){
-   // Start a severe reduction from the actual capped drawing density rather
-   // than spending a cycle reducing an invisible, higher requested density.
-   const base=pressure>100?Math.min(density,renderer.getPixelRatio()):density;
-   const next=hubRenderDensity(base,pressure);
+   const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());
    if(next!==density){density=next;size();}
   }
   const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;

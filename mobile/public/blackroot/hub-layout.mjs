@@ -931,10 +931,14 @@ export function stepHub(s,input,seconds){
 export function hubFrameSeconds(rawMs){
  return Number.isFinite(rawMs)&&rawMs>0&&rawMs<=1500?Math.min(.25,rawMs/1000):0;
 }
-export function hubRenderDensity(density,p75){
+export function hubRenderDensity(density,p75,renderedDensity=density){
  if(!Number.isFinite(p75)||p75<=0)return density;
- if(p75>100)return Math.max(.55,density*.72);
- if(p75>45)return Math.max(.55,density-.12);
+ // The display DPR and framebuffer area cap can hide a requested quality
+ // setting. Start downward adjustments from the pixels actually rendered,
+ // including sustained moderate pressure, not from unused quality headroom.
+ const base=p75>45&&Number.isFinite(renderedDensity)&&renderedDensity>0?Math.min(density,renderedDensity):density;
+ if(p75>100)return Math.max(.55,base*.72);
+ if(p75>45)return Math.max(.55,base-.12);
  if(p75<19)return Math.min(1.7,density+.04);
  return density;
 }

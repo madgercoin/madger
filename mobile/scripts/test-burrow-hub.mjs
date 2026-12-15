@@ -934,3 +934,43 @@ test('settlement camera pinch owns two touch contacts with absolute scale and sa
   blocked=true;fire('pointermove',1,30);assert.equal(captures.size,0);const ended=ends.length;clear();assert.equal(ends.length,ended);
  }
 });
+
+test('every settlement reduces actual capped framebuffer quality on the first moderate pressure window',()=>{
+ const close=(a,b)=>assert(Math.abs(a-b)<1e-9,`expected ${b}, received ${a}`);
+ for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+file,import.meta.url),'utf8');
+  const start=source.indexOf('const pressure=hubRenderPressure('),finish=source.indexOf('const ix=',start);
+  assert(start>=0&&finish>start,'production pressure block missing');
+  const make=new Function('hubRenderPressure','hubRenderDensity','cap','initial',
+   'let density=initial,ratio=Math.min(cap,density),allocations=0,timing=[],pressureHistory=[];'+
+   'const renderer={getPixelRatio:()=>ratio},size=()=>{const next=Math.min(cap,density);if(next!==ratio){ratio=next;allocations++;}};'+
+   'return {frame:raw=>{'+source.slice(start,finish)+'return {density,ratio,allocations};},resize:newCap=>{cap=newCap;size();}};');
+  const sample=(run,ms,count=12)=>{let receipt;for(let i=0;i<count;i++)receipt=run.frame(ms);return receipt;};
+  for(const cap of [1,.8,1.2,1.7]){
+   const run=make(hubRenderPressure,hubRenderDensity,cap,1.5),base=Math.min(cap,1.5);
+   const waiting=sample(run,60,11);close(waiting.ratio,base);assert.equal(waiting.allocations,0);
+   const first=run.frame(60),reduced=Math.max(.55,base-.12);
+   close(first.density,reduced);close(first.ratio,reduced);assert.equal(first.allocations,1);
+   const steady=sample(run,30);close(steady.ratio,reduced);assert.equal(steady.allocations,1);
+   const severe=sample(run,125,2),lower=Math.max(.55,reduced*.72);
+   close(severe.ratio,lower);assert.equal(severe.allocations,lower===reduced?1:2);
+   const recovered=sample(run,16);close(recovered.ratio,lower+.04);
+   assert.equal(recovered.allocations,severe.allocations+1);
+   for(let i=0;i<20;i++)sample(run,60);
+   const floor=sample(run,60);close(floor.density,.55);close(floor.ratio,.55);
+   assert.equal(sample(run,60).allocations,floor.allocations);
+   run.resize(1.7);close(run.frame(30).ratio,.55);
+  }
+  // A viewport whose area cap is already below the configured quality floor
+  // cannot allocate additional pixels until the viewport or DPR changes.
+  const limited=make(hubRenderPressure,hubRenderDensity,.45,1.5);
+  const first=sample(limited,60);close(first.density,.55);close(first.ratio,.45);assert.equal(first.allocations,0);
+  const stable=sample(limited,60);close(stable.ratio,.45);assert.equal(stable.allocations,0);
+  limited.resize(1.5);close(limited.frame(30).ratio,.55);
+ }
+ close(hubRenderDensity(1.5,60,NaN),1.38);
+ close(hubRenderDensity(1.5,60,0),1.38);
+ close(hubRenderDensity(1.5,45,1),1.5);
+ close(hubRenderDensity(1.5,19,1),1.5);
+ close(hubRenderDensity(1.5,16,1),1.54);
+});
