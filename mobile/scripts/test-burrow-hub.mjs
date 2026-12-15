@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -830,4 +830,59 @@ test('stationary settlement substeps preserve the exact clock, pose and live sur
    stepHub(s,idle,seconds);assert.deepEqual(s,expected);
   }
  }
+});
+
+
+test('settlement presentation station cache uses exact pose, collision stage and mount ownership, never a stale interaction',()=>{
+ let calls=0,answer=null;
+ const sense=()=>{calls++;return answer;};
+ const first=createSettlementStationCache(sense),second=createSettlementStationCache(sense);
+ const state={x:1,n:2,h:3,clock:0};
+ assert.equal(first(state,0),null);state.clock=1;
+ assert.equal(first(state,0),null);assert.equal(calls,1);
+ answer={id:'station'};
+ assert.equal(second(state,0),answer);assert.equal(calls,2);
+ assert.equal(first(state,1),answer);assert.equal(calls,3);
+ state.x+=.0000001;assert.equal(first(state,1),answer);assert.equal(calls,4);
+ state.n+=.0000001;assert.equal(first(state,1),answer);assert.equal(calls,5);
+ state.h+=.0000001;assert.equal(first(state,1),answer);assert.equal(calls,6);
+ state.x=NaN;assert.equal(first(state,1),answer);assert.equal(first(state,1),answer);assert.equal(calls,8);
+ let attempts=0;const failing=createSettlementStationCache(()=>{if(++attempts===1)throw Error('interrupted');return null;});
+ assert.throws(()=>failing({x:0,n:0,h:0},0));assert.equal(failing({x:0,n:0,h:0},0),null);assert.equal(attempts,2);
+});
+
+test('settlement station presentation remains exact throughout measured walking, pauses and stage changes',()=>{
+ const read=name=>JSON.parse(fs.readFileSync(new URL('../public/blackroot/canon/'+name,import.meta.url),'utf8'));
+ const cases=[
+  [createLatchfordLayout(read('latchford-3.0.json')),stepLatchford,LATCHFORD_STATIONS,[0,1,2,3,4]],
+  [createReedbankLayout(read('reedbank-kitchen-3.1.json')),stepReedbank,REEDBANK_STATIONS,[0,1,2,3,4,5]],
+  [createMillmereLayout(read('millmere-3.0.json')),stepMillmere,MILLMERE_STATIONS,[0,1,2]],
+ ];
+ let baseline=0,cached=0;
+ for(const [layout,step,stations,stages] of cases){
+  const sense=createSettlementStationCache(s=>{cached++;return layout.nearestStation(s);});
+  const compare=(s,stage)=>{
+   const expected=layout.nearestStation(s);baseline++;
+   assert.equal(sense(s,stage),expected);
+   // HUD and frame proof may both query the same pose, including null.
+   baseline++;assert.equal(sense(s,stage),expected);
+  };
+  for(const stage of stages){
+   layout.setStage?.(stage);
+   for(const start of [undefined,...stations.map(st=>st.at)]){
+    const s=layout.spawnAt(start);
+    for(let i=0;i<120;i++){
+     const input=i<30?{x:0,n:0}:i<60?{x:Math.cos(i/9),n:Math.sin(i/9),sprint:i%2===0}:{x:0,n:0};
+     step(s,input,[1/120,1/60,1/30][i%3],layout);
+     compare(s,stage);
+    }
+   }
+  }
+  // Keep exactly the same pose across actual collision-stage transitions.
+  const s=layout.spawnAt();
+  for(const stage of [...stages,...stages.slice().reverse()]){
+   layout.setStage?.(stage);compare(s,stage);
+  }
+ }
+ assert(cached<baseline*.5,'station sensing should not rescan a stationary or already-sampled pose');
 });

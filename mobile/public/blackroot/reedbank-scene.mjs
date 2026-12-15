@@ -7,7 +7,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
 import { createTextureLifetime,loadAll,loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
 import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide } from './reedbank-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5',F=REEDBANK_FLOOR;
@@ -110,6 +110,7 @@ export async function mountReedbank(host,options,signal){
  if(signal.aborted)throw Error('Reedbank loading cancelled');
  const response=await fetch('/blackroot/canon/reedbank-kitchen-3.1.json',{signal});if(!response.ok)throw Error('The bundled Reedbank Kitchen plan is unavailable.');const layout=createReedbankLayout(await response.json());if(signal.aborted)throw Error('Reedbank loading cancelled');
  layout.setStage(options.progress?.stage??0);const objectiveGuide=createSettlementGuideCache(createReedbankObjectiveGuide(layout));
+ const senseStation=createSettlementStationCache(layout.nearestStation);
  const scene=new T.Scene();scene.background=new T.Color('#b4c6d0');scene.fog=new T.FogExp2('#b4c6d0',.005);
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Reedbank Kitchen');root.append(renderer.domElement);host.append(root);
@@ -148,7 +149,7 @@ export async function mountReedbank(host,options,signal){
   // Objective, counter, distance and map must describe the same stage even
   // between the regular movement HUD refreshes after a contextual action.
   const updateHud=()=>{
-   const room=layout.roomAt(state.x,state.n),objective=reedbankObjective(stage),station=layout.nearestStation(state),guide=objectiveGuide(reedbankPosition(state),stage).route;
+   const room=layout.roomAt(state.x,state.n),objective=reedbankObjective(stage),station=senseStation(state,layout.getStage()),guide=objectiveGuide(reedbankPosition(state),stage).route;
    if(quest.textContent!==objective.text)quest.textContent=objective.text;if(quest.dataset.stage!==String(stage))quest.dataset.stage=String(stage);
    const where=room+' · +2.4 m · '+(stage===5?'Free exploration':guide?Math.ceil(guide.distance)+' m walking to task':'Find a clear public path');if(location.textContent!==where)location.textContent=where;
    const carry=reedbankCarry(stage),counter=(stage===5?'KITCHEN CARRY COMPLETE':'OPTIONAL CARRY '+stage+' / 5')+(carry?' · BASKET '+(carry==='prepared'?'PREPARED':'IN HAND'):'');if(progress.textContent!==counter)progress.textContent=counter;
@@ -186,7 +187,7 @@ export async function mountReedbank(host,options,signal){
    const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,F+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.12,F+1.3,-state.n-state.vn*.12);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
    if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
    if(now-uiAt>150){uiAt=now;updateHud();}
-   const snapshot={sessionId,mode:'settlement',place:'reedbank',space:'kitchen',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:reedbankPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,carrying:reedbankCarry(stage),station:layout.nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,footprints:1,measuredDoors:8,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+   const snapshot={sessionId,mode:'settlement',place:'reedbank',space:'kitchen',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:reedbankPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,carrying:reedbankCarry(stage),station:senseStation(state,layout.getStage())?.id??null,renderedFrames:rendered,frameMs:raw,footprints:1,measuredDoors:8,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
    window.madgerSettlementDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}

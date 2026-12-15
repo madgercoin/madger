@@ -1006,6 +1006,21 @@ export function createSettlementGuideCache(guide){
  };
 }
 
+/** Presentation only: reuse station sensing for the exact mounted pose and
+ * collision stage. Never use this receipt to authorize an interaction.
+ * The caller still performs a fresh station check at the moment of input. */
+export function createSettlementStationCache(sense){
+ let previous=null;
+ return (state,stage)=>{
+  const {x,n,h}=state;
+  if(![x,n,h].every(Number.isFinite))return sense(state);
+  if(previous&&previous.x===x&&previous.n===n&&previous.h===h&&previous.stage===stage)return previous.station;
+  const station=sense(state);
+  previous={x,n,h,stage,station};
+  return station;
+ };
+}
+
 /** Objective art belongs to a single mount. Refresh only on stage changes;
  * continuous motion and animation remain independent. */
 export function createSettlementStageUpdater(apply){
