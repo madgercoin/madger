@@ -387,3 +387,63 @@ test('unfocused road does not schedule until focus returns, including frame ID z
  h.env.scheduleFrame();h.env.scheduleFrame();assert.equal(h.frames.length,1);assert.equal(h.env.raf.current,0);
  h.env.cancelFrame();assert.deepEqual(h.cancelled,[0]);h.frames[0](10);assert.equal(ticks,0);
 });
+
+/** Road input must be owned by the visible game surface, not the browser or a modal. */
+const roadKeyHelper=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='roadKeyboardCommand');
+const roadKeyEffect=screen.body.statements.find(node=>ts.isExpressionStatement(node)&&node.getText(parsed).includes("window.addEventListener('keydown',onKey)"));
+assert(roadKeyHelper&&roadKeyEffect,'Expected actual road keyboard policy and registration');
+const roadKeyCode=ts.transpileModule(roadKeyHelper.getText(parsed)+'\n'+roadKeyEffect.getText(parsed),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+const roadOwners=['riverActive','hubOpen','latchfordOpen','reedbankOpen','millmereOpen','worldMap','journal','crew','shop'];
+function mountRoadKeys(mode='running',owner=null,os='web'){
+ const events=new Map(),commands=[],runRef={current:{mode}};let cleanup;
+ const state=Object.fromEntries(roadOwners.map(name=>[name,name===owner]));
+ vm.runInNewContext(roadKeyCode,{...state,runRef,Platform:{OS:os},command:a=>commands.push(a),window:{
+  addEventListener(name,fn){assert(!events.has(name));events.set(name,fn);},
+  removeEventListener(name,fn){assert.equal(events.get(name),fn);events.delete(name);},
+ },useEffect(fn){cleanup=fn();}});
+ return {events,commands,press(key,extra={}){
+  const event={key,isTrusted:true,defaultPrevented:false,preventDefault(){this.defaultPrevented=true;},...extra};
+  events.get('keydown')?.(event);return event.defaultPrevented;
+ },dispose(){cleanup?.();}};
+}
+test('actual road keyboard registration preserves every existing command and rejects inactive phases',()=>{
+ const keys={'ArrowLeft':'left',a:'left','ArrowRight':'right',d:'right','ArrowUp':'jump',w:'jump',' ':'jump','ArrowDown':'burrow',s:'burrow',b:'burst',p:'pause','Escape':'pause'};
+ for(const mode of ['running','countdown','paused']){
+  const game=mountRoadKeys(mode);
+  for(const [key,action]of Object.entries(keys)){assert.equal(game.press(key),true);assert.equal(game.commands.at(-1),action);}
+  assert.equal(game.commands.length,Object.keys(keys).length);game.dispose();assert.equal(game.events.size,0);
+ }
+ for(const mode of ['ready','upgrade','fork','chamber','won','lost','invalid']){
+  const game=mountRoadKeys(mode);
+  for(const key of Object.keys(keys))assert.equal(game.press(key),false);
+  assert.equal(game.commands.length,0);game.dispose();
+ }
+ const native=mountRoadKeys('running',null,'android');assert.equal(native.events.size,0);native.dispose();
+});
+test('actual road keyboard registration rejects shortcuts, composition, other controls and synthetic input',()=>{
+ const game=mountRoadKeys();
+ for(const extra of [{ctrlKey:true},{altKey:true},{metaKey:true},{isComposing:true},{repeat:true},{isTrusted:false},{defaultPrevented:true}]){
+  for(const key of ['a','w','p','ArrowLeft','Escape',' '])assert.equal(game.press(key,extra),Boolean(extra.defaultPrevented));
+ }
+ for(const selector of ['input','textarea','select','[role="textbox"]','[role="combobox"]','[role="spinbutton"]','[role="slider"]']){
+  const target={closest:s=>s.split(',').includes(selector)?{}:null};
+  for(const key of ['a','ArrowDown',' '])assert.equal(game.press(key,{target}),false);
+ }
+ assert.equal(game.press('w',{target:{isContentEditable:true}}),false);
+ assert.equal(game.press(' ',{target:{closest:s=>s.includes('button')?{}:null}}),false);
+ for(const key of ['constructor','toString','__proto__','Tab'])assert.equal(game.press(key),false);
+ assert.equal(game.commands.length,0);
+ assert.equal(game.press('ArrowUp'),true);assert.deepEqual(game.commands,['jump']);game.dispose();
+});
+test('every non-road world surface owns its input until road reentry',()=>{
+ for(const owner of roadOwners){
+  const covered=mountRoadKeys('paused',owner);
+  for(const key of ['ArrowUp','a','p','Escape',' '])assert.equal(covered.press(key),false);
+  assert.equal(covered.commands.length,0);covered.dispose();assert.equal(covered.events.size,0);
+  const returned=mountRoadKeys('paused');assert.equal(returned.press('Escape'),true);assert.deepEqual(returned.commands,['pause']);returned.dispose();
+ }
+ // Dependency changes must rebind the effect whenever ownership changes.
+ const expression=roadKeyEffect.expression;
+ const deps=expression.arguments[1].elements.map(node=>node.getText(parsed));
+ for(const owner of roadOwners)assert(deps.includes(owner),'missing ownership dependency '+owner);
+});

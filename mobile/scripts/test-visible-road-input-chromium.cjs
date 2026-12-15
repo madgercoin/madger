@@ -173,6 +173,52 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   await keyboardPage.close();
   console.log('PASS physical settlement keyboard: independent Shift contacts, shortcut/text isolation, fresh press recovery');
 
+
+  // Actual production road keyboard registration with trusted DOM input.
+  // This fixture covers the event boundary, not mounted 3D gameplay.
+  const roadPage=await browser.newPage();
+  await roadPage.setContent('<button id="road">Road</button><button id="action" onclick="window.activated=(window.activated||0)+1">Action</button><input id="input"><textarea id="notes"></textarea><select id="choice"><option>a</option><option>b</option></select><div id="edit" contenteditable="true">notes</div><div id="slider" role="slider" tabindex="0">slider</div>');
+  const roadTs=require('typescript'),roadFs=require('node:fs'),roadPath=require('node:path');
+  const roadSource=roadTs.createSourceFile('expedition.tsx',roadFs.readFileSync(roadPath.join(__dirname,'../src/app/expedition.tsx'),'utf8'),roadTs.ScriptTarget.Latest,true,roadTs.ScriptKind.TSX);
+  const roadHelper=roadSource.statements.find(n=>roadTs.isFunctionDeclaration(n)&&n.name?.text==='roadKeyboardCommand');
+  const roadScreen=roadSource.statements.find(n=>roadTs.isFunctionDeclaration(n)&&n.name?.text==='ExpeditionScreen');
+  const roadEffect=roadScreen?.body.statements.find(n=>roadTs.isExpressionStatement(n)&&n.getText(roadSource).includes("window.addEventListener('keydown',onKey)"));
+  assert(roadHelper&&roadEffect);
+  const roadHarness=[
+   "const Platform={OS:'web'},runRef={current:{mode:'running'}},actions=[],receipts=[];let riverActive=false,hubOpen=false,latchfordOpen=false,reedbankOpen=false,millmereOpen=false,worldMap=false,journal=false,crew=false,shop=false;",
+   "const command=a=>actions.push(a),useEffect=fn=>fn();",
+   roadHelper.getText(roadSource),roadEffect.getText(roadSource),
+   "window.addEventListener('keydown',e=>receipts.push({trusted:e.isTrusted,prevented:e.defaultPrevented,repeat:e.repeat}));window.roadProof=()=>({actions:[...actions],last:receipts.at(-1)});window.roadMode=m=>runRef.current.mode=m;window.roadOwner=v=>{riverActive=v==='riverActive';hubOpen=v==='hubOpen';latchfordOpen=v==='latchfordOpen';reedbankOpen=v==='reedbankOpen';millmereOpen=v==='millmereOpen';worldMap=v==='worldMap';journal=v==='journal';crew=v==='crew';shop=v==='shop';};"
+  ].join('\n');
+  await roadPage.addScriptTag({content:roadTs.transpileModule(roadHarness,{compilerOptions:{target:roadTs.ScriptTarget.ES2022}}).outputText});
+  const roadProof=()=>roadPage.evaluate(()=>window.roadProof()),roadKey=roadPage.keyboard;
+  const roadPress=async(key,actions,prevented)=>{
+   const before=await roadProof();await roadKey.press(key);const after=await roadProof();
+   assert.deepEqual(after.actions.slice(before.actions.length),actions);assert.equal(after.last.trusted,true);assert.equal(after.last.prevented,prevented);
+  };
+  await roadPage.locator('body').click({position:{x:700,y:300}});
+  for(const mode of ['running','countdown','paused']){
+   await roadPage.evaluate(m=>window.roadMode(m),mode);
+   for(const [key,action]of Object.entries({ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right',ArrowUp:'jump',w:'jump',Space:'jump',ArrowDown:'burrow',s:'burrow',b:'burst',p:'pause',Escape:'pause'}))await roadPress(key,[action],true);
+  }
+  await roadPage.evaluate(()=>window.roadMode('running'));
+  for(const key of ['Control+a','Control+w','Alt+ArrowLeft','Meta+p','Control+Space'])await roadPress(key,[],false);
+  for(const id of ['input','notes','choice','edit','slider']){
+   await roadPage.locator('#'+id).focus();
+   for(const key of ['a','w','ArrowDown','Space'])await roadPress(key,[],false);
+  }
+  await roadPage.locator('#action').focus();await roadPress('Space',[],false);assert.equal(await roadPage.evaluate(()=>window.activated),1);
+  await roadPage.locator('body').click({position:{x:700,y:300}});
+  for(const owner of ['riverActive','hubOpen','latchfordOpen','reedbankOpen','millmereOpen','worldMap','journal','crew','shop']){
+   await roadPage.evaluate(v=>window.roadOwner(v),owner);await roadPress('ArrowUp',[],false);await roadPress('Escape',[],false);
+  }
+  await roadPage.evaluate(()=>window.roadOwner(null));await roadPress('ArrowUp',['jump'],true);
+  const beforeRepeat=await roadProof();await roadKey.down('ArrowUp');await roadKey.down('ArrowUp');await roadKey.up('ArrowUp');
+  const afterRepeat=await roadProof();assert.deepEqual(afterRepeat.actions.slice(beforeRepeat.actions.length),['jump']);assert.equal(afterRepeat.last.repeat,true);
+  await roadPage.evaluate(()=>window.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowUp',code:'ArrowUp',bubbles:true,cancelable:true})));
+  const synthetic=await roadProof();assert.deepEqual(synthetic.actions,afterRepeat.actions);assert.equal(synthetic.last.trusted,false);assert.equal(synthetic.last.prevented,false);
+  await roadPage.close();console.log('PASS real road keyboard input: all commands, shortcuts, editor/assistive controls, other world surfaces and fresh reentry');
+
   // Trusted mouse and two-contact input on the production pointer binder.
   // This is a DOM fixture, not application or renderer acceptance.
   const controlsPage=await browser.newPage({viewport:{width:480,height:400},hasTouch:true});

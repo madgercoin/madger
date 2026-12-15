@@ -29,6 +29,23 @@ const WEB_GL_PROPS=Platform.OS==='web'?{webglContextAttributes:{alpha:false,anti
 const THEME={gold:'#FFD078',cream:'#F9EED6',ink:'#071813',muted:'#B8CEC1',mint:'#8AE5C7',red:'#FFAC92'};
 type Icon=React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 type Command='left'|'right'|'jump'|'burrow'|'burst'|'pause';
+function roadKeyboardCommand(event:KeyboardEvent,mode:Expedition['mode'],covered:boolean):Command|undefined{
+ // Road controls must not intercept browser shortcuts, assistive controls,
+ // editable focus, synthetic events or input owned by another world surface.
+ if(covered||!event.isTrusted||event.defaultPrevented||event.repeat||event.ctrlKey||event.altKey||event.metaKey||event.isComposing)return;
+ if(mode!=='countdown'&&mode!=='running'&&mode!=='paused')return;
+ const target=event.target as HTMLElement|null;
+ if(target?.isContentEditable||target?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"],[role="spinbutton"],[role="slider"]')||(event.key===' '&&target?.closest?.('button,[role=button]')))return;
+ switch(event.key){
+  case 'ArrowLeft':case 'a':return 'left';
+  case 'ArrowRight':case 'd':return 'right';
+  case 'ArrowUp':case 'w':case ' ':return 'jump';
+  case 'ArrowDown':case 's':return 'burrow';
+  case 'b':return 'burst';
+  case 'p':case 'Escape':return 'pause';
+  default:return undefined;
+ }
+}
 const JOURNAL=[
  ...CHAMBERS.map(c=>({id:c.id,name:c.name,hint:c.clue,reward:c.supplies+' or a hero fragment; +8 coins and +2 relics'})),
  ...[...MAJOR_FORKS,...Object.values(SUB_FORKS).flat()].map(option=>({id:option.id,name:option.name,hint:option.description,reward:option.reward+' · '+option.risk.toLowerCase()+' risk'})),
@@ -163,9 +180,13 @@ export default function ExpeditionScreen(){
  },[stopAndSave,syncForeground]);
  useEffect(()=>{
   if(Platform.OS!=='web'||typeof window==='undefined')return;
-  const onKey=(event:KeyboardEvent)=>{if(riverActive||millmereOpen)return;const target=event.target as HTMLElement|null;if(target&&(['INPUT','TEXTAREA'].includes(target.tagName)||(event.key===' '&&target.closest('button,[role=button]'))))return;if(['ready','upgrade','fork','chamber','won','lost'].includes(runRef.current.mode))return;const map:Record<string,Command>={ArrowLeft:'left',a:'left',ArrowRight:'right',d:'right',ArrowUp:'jump',w:'jump',' ':'jump',ArrowDown:'burrow',s:'burrow',b:'burst',p:'pause',Escape:'pause'};const a=map[event.key];if(!a||event.repeat)return;event.preventDefault();command(a);};
+  const onKey=(event:KeyboardEvent)=>{
+   const action=roadKeyboardCommand(event,runRef.current.mode,Boolean(riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||worldMap||journal||crew||shop));
+   if(!action)return;
+   event.preventDefault();command(action);
+  };
   window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
- },[command,riverActive,millmereOpen]);
+ },[command,riverActive,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,worldMap,journal,crew,shop]);
  const commandRef=useRef(command);useEffect(()=>{commandRef.current=command;},[command]);
  // Horizontal drags steer as the finger moves; the fixed-step simulation still
  // owns lateral acceleration and collision. Release never duplicates a move.
