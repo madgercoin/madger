@@ -79,6 +79,26 @@ export function accordWalls(plan){
  }
  return result;
 }
+// The private exterior footprint boxes are fixed for the lifetime of a
+// layout. Index their expanded bounds once; walls and movable gameplay
+// furnishings still use the original live checks. Larger radii or unusual
+// source dimensions fall back to the exhaustive footprint list.
+function indexFootprints(boxes){
+ const cell=32,padding=2,cells=new Map(),empty=[];
+ for(const box of boxes){
+  const [x,n,w,d]=box;
+  const loX=Math.floor((x-w/2-padding)/cell),hiX=Math.floor((x+w/2+padding)/cell),
+   loN=Math.floor((n-d/2-padding)/cell),hiN=Math.floor((n+d/2+padding)/cell);
+  if(!box.every(Number.isFinite)||![loX,hiX,loN,hiN].every(Number.isSafeInteger)||
+   (hiX-loX+1)*(hiN-loN+1)>64)return ()=>boxes;
+  for(let i=loX;i<=hiX;i++)for(let j=loN;j<=hiN;j++){
+   const key=i+','+j;
+   if(!cells.has(key))cells.set(key,[]);
+   cells.get(key).push(box);
+  }
+ }
+ return (x,n,r)=>r>padding?boxes:cells.get(Math.floor(x/cell)+','+Math.floor(n/cell))??empty;
+}
 export function createLatchfordLayout(source){
  if(source?.schema!==1||source.id!=='latchford'||source.canonicalId!=='EXT-03'||source.source?.blueprintSha256!==LATCHFORD_SOURCE_SHA)throw Error('Unsupported Latchford source data.');
  const {settlement,buildings,doors,accord}=source;
@@ -91,13 +111,14 @@ export function createLatchfordLayout(source){
   seen.add(b.id);
  }
  if(!seen.has(accord.id))throw Error('Accord footprint missing.');
- const wallSegments=accordWalls(accord),solids=[...buildings.filter(b=>b.id!==accord.id).map(b=>[b.center_m[0],b.center_m[1],b.width_m,b.depth_m]),...LATCHFORD_FURNISHINGS.map(f=>f.box)];
+ const wallSegments=accordWalls(accord),footprints=buildings.filter(b=>b.id!==accord.id).map(b=>[b.center_m[0],b.center_m[1],b.width_m,b.depth_m]),
+  candidates=indexFootprints(footprints),furnishings=LATCHFORD_FURNISHINGS.map(f=>f.box);
  const rooms=accord.floors[0].rooms.map(r=>({...r,x:accord.center_m[0]-accord.width_m/2+r.x,n:accord.center_m[1]-accord.depth_m/2+r.y}));
  const roomAt=(x,n)=>rooms.find(r=>x>=r.x&&x<r.x+r.w&&n>=r.n&&n<r.n+r.d)?.name??null;
  const spaceAt=(x,n)=>roomAt(x,n)?'accord':'civic';
  const groundAt=(x,n,previousHeight=0,radius=.37)=>{
   if(![x,n,previousHeight,radius].every(Number.isFinite)||radius<0||previousHeight!==0||x<minX+radius||x>maxX-radius||n<minN+radius||n>maxN-radius)return null;
-  if(solids.some(box=>overlapsCircle(x,n,radius,box))||wallSegments.some(wall=>overlapsCircle(x,n,radius,wall.box)))return null;
+  if(candidates(x,n,radius).some(box=>overlapsCircle(x,n,radius,box))||furnishings.some(box=>overlapsCircle(x,n,radius,box))||wallSegments.some(wall=>overlapsCircle(x,n,radius,wall.box)))return null;
   return 0;
  };
  const traceClear=(a,b)=>{

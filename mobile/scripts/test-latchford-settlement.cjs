@@ -111,6 +111,14 @@ test('Latchford broad phase preserves measured surfaces, corner contacts and swe
   check(cx+u*(w/2+r+e),cn+v*(d/2+r+e),r);
   check(cx+u*(w/2+r/Math.SQRT2+e),cn+v*(d/2+r/Math.SQRT2+e),r);
  }
+ // Query on both sides of every index-cell boundary near each footprint.
+ // Expanded and very large radii must retain the exhaustive result.
+ for(const [cx,cn,w,d] of boxes){
+  for(let x=Math.floor((cx-w/2-3)/32)*32;x<=cx+w/2+35;x+=32)
+   for(let n=Math.floor((cn-d/2-3)/32)*32;n<=cn+d/2+35;n+=32)
+    for(const dx of [-1e-8,0,1e-8])for(const dn of [-1e-8,0,1e-8])
+     for(const r of [0,.05,.37,.52,2,2.000001,12,100])check(x+dx,n+dn,r);
+ }
  for(const h of [-1,1,NaN,Infinity])check(-120,-5,.37,h);
  for(const r of [-1,NaN,Infinity])check(-120,-5,r);
  const referenceLayout={...layout,groundAt:reference};
