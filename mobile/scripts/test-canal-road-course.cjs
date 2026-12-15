@@ -225,3 +225,33 @@ test('production dispatch admits this exact outward board while untagged and rev
  assert.deepEqual(B.buildExpeditionCourse(G.freshOvergrownExpedition(17,'existing')),G.buildOvergrownCourse(17,2));
  assert.equal(world.at,'latchford');assert.equal(world.gameDays,0);
 });
+
+test('WAY04 optional companion guidance is mirrored, action-specific, bounded and never overrides hazards or reveals a hidden cache',()=>{
+ for(const seed of seeds){
+  const items=course(seed),s=G.freshOvergrownExpedition(seed,'road-hint-'+seed);
+  s.transitBoard=descriptor();s.mode='running';s.forkStage=2;
+  for(const item of items.filter(i=>i.requiredAction&&!i.secret)){
+   const name=item.kind==='snow-sigil'?'SNOW WHITE':item.kind==='guardian-totem'?'GORILLA WHITE':'MADGER BOT';
+   const direction=['LEFT','CENTRE','RIGHT'][item.lane+1],action=item.requiredAction.toUpperCase();
+   s.x=item.lane*G.LANE_WIDTH;s.distance=item.d-24;s.used=[];
+   const before=JSON.stringify(s),originalItems=JSON.stringify(items);
+   assert.equal(G.nearbyHint(s,items),`OPTIONAL ${name} FRAGMENT · ${direction} + ${action} · 24m`);
+   assert.equal(JSON.stringify(s),before);assert.equal(JSON.stringify(items),originalItems);
+   // Isolate boundary checks: the next actual road hazard can legitimately
+   // take precedence before the player crosses the fragment.
+   s.distance=item.d-24.001;assert(!G.nearbyHint(s,[item]).startsWith('OPTIONAL'));
+   s.distance=item.d-.01;assert.equal(G.nearbyHint(s,[item]),`OPTIONAL ${name} FRAGMENT · ${direction} + ${action} · 1m`);
+   s.distance=item.d;assert(!G.nearbyHint(s,[item]).startsWith('OPTIONAL'));
+   s.distance=item.d-12;s.used=[item.id];assert(!G.nearbyHint(s,[item]).startsWith('OPTIONAL'));
+   s.used=[];const hazard={id:99999,d:s.distance+8,lane:item.lane,route:'main',kind:'roots',phase:0};
+   assert.equal(G.nearbyHint(s,[hazard,...items]),'LOW ROOT CANOPY · BURROW · 8m');
+   for(const transitBoard of [undefined,{id:'way02-raised-causeway',revision:1},{id:'way04-canal-service-road',revision:2}]){
+    s.transitBoard=transitBoard;assert(!G.nearbyHint(s,[item]).startsWith('OPTIONAL'));
+   }
+   s.transitBoard=descriptor();
+  }
+  const cache=items.find(i=>i.secret);s.x=cache.lane*G.LANE_WIDTH;s.distance=cache.d-12;s.used=[];
+  assert.equal(G.nearbyHint(s,items),'FRESH CLAW MARKS UNDER THE BANK');
+  s.distance=cache.d-19;assert(!G.nearbyHint(s,items).includes('CLAW MARKS'));
+ }
+});

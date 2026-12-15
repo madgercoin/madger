@@ -478,6 +478,20 @@ export function nearbyHint(s: Expedition, course: CourseItem[]) {
     const hidden=course.find(i=>i.secret&&i.route===s.route&&!s.used.includes(i.id)&&i.d>s.distance&&i.d<s.distance+secretRevealDistance(s));
     if(hidden)return hidden.requiredAction==='burst'?'A SEALED CACHE HUMS WITH BURST ENERGY':hidden.requiredAction==='burrow'?'FRESH CLAW MARKS UNDER THE BANK':'A GOLD GLINT ABOVE THE TRAIL';
     if(s.transitBoard?.id==='way02-raised-causeway')return s.distance<180?'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE':s.distance<880?'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP':'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
+    // WAY04's visible, optional companion fragments have their own deliberate
+    // detours. Warn about real hazards first, and keep buried caches on the
+    // existing fortune-limited clue path above (never disclose their lane).
+    if(s.transitBoard?.id==='way04-canal-service-road'&&s.transitBoard.revision===1){
+      const fragment=course.find(i=>i.route===s.route&&!i.secret&&!s.used.includes(i.id)&&
+        i.d>s.distance&&i.d-s.distance<=24&&
+        ((i.kind==='snow-sigil'||i.kind==='tech-cell')&&i.requiredAction==='jump'||
+          i.kind==='guardian-totem'&&i.requiredAction==='burrow'));
+      if(fragment){
+        const hero=fragment.kind==='snow-sigil'?'snow':fragment.kind==='guardian-totem'?'gorilla':'bot';
+        return 'OPTIONAL '+COMPANIONS[hero].name.toUpperCase()+' FRAGMENT · '+['LEFT','CENTRE','RIGHT'][fragment.lane+1]+
+          ' + '+(fragment.requiredAction==='jump'?'JUMP':'BURROW')+' · '+Math.ceil(fragment.d-s.distance)+'m';
+      }
+    }
     if(s.transitBoard?.id==='way04-canal-service-road')return s.distance<180?'WAY-04 · CANAL SERVICE ROAD · FOLLOW THE GOLD PATH':s.distance<590?'CANAL ROAD · KEEP AN OPEN LANE · JUMP HIGH, BURROW LOW':s.distance<770?'STAGING STRETCH · COLLECT SUPPLIES BEFORE THE LAST APPROACH':'MILLMERE ROAD APPROACH · 1080m CHALLENGE FINISH';
     const chamber=CHAMBERS.find(c=>c.route===s.route&&c.d>s.distance-1&&c.d<s.distance+(s.courseRevision===2?28:65));
     if(chamber)return s.courseRevision===2?chamber.clue.toUpperCase():`${chamber.clue.toUpperCase()} · ${['LEFT','CENTRE','RIGHT'][chamber.lane+1]} · ${chamber.action==='burrow'?'BURROW':'JUMP'} AT ${chamber.d}m`;
