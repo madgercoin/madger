@@ -55,8 +55,21 @@ function recoverableRoadTopology(p:Partial<Expedition>){
   if(stage===2&&s.route!=='main'&&(!sub||s.route!==sub.id||s.routeStart!==455||s.routeEnd!==900||s.routeSide!==sub.side))return null;
   return {stage,major,sub};
 }
+// Live reward samples must not poison the stored wallet, results, or secrets.
+// The historical loader may normalize older records; new receipts should never
+// acknowledge malformed rewards that would be changed or lost on cold load.
+function roadRewardsCanRecover(p:Partial<Expedition>){
+  const count=(value:unknown,max:number)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0&&value<=max;
+  if(!count(p.score,100000000)||!count(p.coins,5000)||!count(p.gems,1000)||!count(p.hits,1000)||
+    !Array.isArray(p.secrets)||discoveries(p.secrets).length!==new Set(p.secrets).size)return false;
+  if(p.heroShards!==undefined&&(!p.heroShards||typeof p.heroShards!=='object'||
+    !(['snow','gorilla','bot'] as const).every(id=>count(p.heroShards?.[id],100))))return false;
+  if(p.heroUnlocked!==undefined&&(!p.heroUnlocked||typeof p.heroUnlocked!=='object'||
+    !(['snow','gorilla','bot'] as const).every(id=>typeof p.heroUnlocked?.[id]==='boolean')))return false;
+  return true;
+}
 function liveRoadSampleCanRecover(p:Partial<Expedition>){
-  return roadSampleCanRecover(p)&&recoverableRoadTopology(p)!==null&&
+  return roadSampleCanRecover(p)&&roadRewardsCanRecover(p)&&recoverableRoadTopology(p)!==null&&
     // Chamber decisions are rare, and depend on the actual seeded door and
     // collected IDs. Reuse the complete loader only for this boundary.
     (p.mode!=='chamber'||sanitizeExpedition(p)!==null);
@@ -162,7 +175,8 @@ function roadTickIsCurrent(run:Expedition,checkpoint:Expedition|null){
 }
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
   if(profile.riverJourney||!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;
-  if(!roadTickIsCurrent(run,profile.checkpoint))return profile;
+  if(!roadTickIsCurrent(run,profile.checkpoint)||!roadRewardsCanRecover(run)||
+    !Number.isFinite(run.distance)||run.distance<0||run.distance>1080||typeof date!=='string'||!Number.isFinite(Date.parse(date)))return profile;
   const journey=profile.world?.journey;
   // Legacy untagged journeys still own their run and deterministic seed.
   if(journey&&(journey.runId!==run.id||(profile.checkpoint&&profile.checkpoint.seed!==run.seed)))return profile;

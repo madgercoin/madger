@@ -844,3 +844,65 @@ test('road receipts preserve recoverable legacy branches, fork choices and actio
   store.dispose();
  }
 });
+
+
+test('malformed live road rewards cannot replace earned checkpoints or bank a damaged wallet',async()=>{
+ const invalid=[
+  ...['score','coins','gems','hits'].flatMap(key=>[-1,.5,NaN,Infinity,'3',null,undefined,Number.MAX_SAFE_INTEGER].map(value=>({[key]:value}))),
+  {score:100000001},{coins:5001},{gems:1001},{hits:1001},
+  ...[null,undefined,'hollow',['unknown'],[1],[null],new Array(1)].map(secrets=>({secrets})),
+  ...[-1,.5,NaN,Infinity,'3',101,undefined].map(snow=>({heroShards:{snow,gorilla:0,bot:0}})),
+  {heroShards:null},{heroShards:'bad'},{heroUnlocked:{snow:'true',gorilla:false,bot:false}},
+  {heroUnlocked:null},{heroUnlocked:{}},
+ ];
+ for(const [create,transit] of [[load('core').freshExpedition,undefined],[freshOvergrownExpedition,undefined],
+  [freshOvergrownExpedition,{id:'way02-raised-causeway',revision:1}],
+  [freshOvergrownExpedition,{id:'way04-canal-service-road',revision:1}]]){
+  const world={...P.freshWorld(),at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2};
+  const routeId=transit?.id==='way04-canal-service-road'?'WAY-04':'WAY-02';
+  let raw=JSON.stringify({...emptyExpeditionProfile(),coins:100,gems:9,best:140,...(transit?{world}:{})}),writes=0;
+  const storage={getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;writes++;}};
+  let store=createExpeditionStore(storage);await store.init();
+  const run={...create(17,'reward-road'),...(transit?{transitBoard:transit}:{}),mode:'countdown'};
+  const initial=store.getSnapshot(),original=raw;
+  for(const patch of invalid){
+   const broken={...run,...patch};
+   assert.equal(await store.checkpoint(broken),false);
+   if(transit)assert.equal(store.depart(broken,routeId),false);
+   await store.finish({...broken,finished:true,mode:'won',distance:1080});
+   assert.equal(store.getSnapshot(),initial);assert.equal(raw,original);assert.equal(writes,0);
+  }
+  if(transit){assert.equal(store.depart(run,routeId),true);await store.flush();}
+  else assert.equal(await store.checkpoint(run),true);
+  const earned={...run,mode:'paused',distance:20,tick:100,score:120,coins:4,gems:2,hits:1,secrets:['hollow']};
+  assert.equal(await store.checkpoint(earned),true);
+  const previous=store.getSnapshot(),previousRaw=raw,previousWrites=writes;
+  for(const patch of invalid){
+   const broken={...earned,tick:101,...patch};
+   assert.equal(await store.checkpoint(broken),false);
+   await store.finish({...broken,finished:true,mode:'won',distance:1080});
+   assert.equal(store.getSnapshot(),previous);assert.equal(raw,previousRaw);assert.equal(writes,previousWrites);
+  }
+  const terminal={...earned,tick:101,finished:true,mode:'won',distance:1080};
+  for(const distance of [-1,1081,NaN,Infinity,'20',null,undefined]){
+   await store.finish({...terminal,distance});
+   assert.equal(store.getSnapshot(),previous);assert.equal(raw,previousRaw);assert.equal(writes,previousWrites);
+  }
+  for(const date of ['not-a-date',null,0])assert.equal(P.bankExpedition(previous.profile,terminal,date),previous.profile);
+  store.dispose();store=createExpeditionStore(storage);await store.init();
+  const recovered=store.getSnapshot().profile.checkpoint;
+  assert.equal(recovered.score,120);assert.equal(recovered.coins,4);assert.equal(recovered.gems,2);
+  assert.equal(recovered.hits,1);assert.equal(recovered.secrets.join(','),'hollow');
+  await store.finish(terminal);await store.finish(terminal);await store.flush();
+  assert.equal(writes,previousWrites+1);
+  store.dispose();store=createExpeditionStore(storage);await store.init();
+  const saved=store.getSnapshot().profile;
+  assert.equal(saved.runs,1);assert.equal(saved.best,140);assert.equal(saved.gems,11);
+  assert.equal(saved.coins,100+(run.board==='overgrown'?4:0));
+  assert.equal(saved.checkpoint,null);assert.equal(saved.history[0].score,120);
+  assert.equal(saved.history[0].secrets.join(','),'hollow');
+  assert.equal(saved.completedIds.filter(id=>id===run.id).length,1);
+  if(transit){assert.equal(saved.world.at,transit.id==='way04-canal-service-road'?'millmere':'reedbank');assert.equal(saved.world.gameDays,5);}
+  store.dispose();
+ }
+});
