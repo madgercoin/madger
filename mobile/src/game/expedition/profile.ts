@@ -30,6 +30,37 @@ function roadSampleCanRecover(p:Partial<Expedition>){
     (overgrown?['main',...OVERGROWN_ROUTES]:['main','hollow','grotto']).includes(p.route??'')&&
     typeof p.hp==='number'&&Number.isSafeInteger(p.hp)&&p.hp>=1&&p.hp<=3;
 }
+// Use the same normalized topology for cold recovery and live receipts.
+function recoverableRoadTopology(p:Partial<Expedition>){
+  const overgrown=p.board==='overgrown',transit=p.transitBoard!==undefined;
+  const s={route:p.route,distance:finite(p.distance,0,1079.99),
+    routeStart:finite(p.routeStart,0,1080),routeEnd:finite(p.routeEnd,0,1080),
+    routeSide:p.routeSide===-1?-1:p.routeSide===1?1:0};
+  if(!overgrown&&s.route!=='main') {
+    const gate=s.route==='hollow'?180:780;
+    if(s.routeStart!==gate||s.routeEnd!==gate+90||s.distance<gate-1||s.distance>=gate+90||s.routeSide===0)return null;
+  }
+  if(!overgrown)return {stage:0,major:undefined,sub:undefined};
+  const stage=int(p.forkStage,2);
+  if(!transit&&stage===0&&s.distance>=141)return null;
+  if(stage===1&&s.distance<139)return null;
+  if(stage===2&&s.distance<454)return null;
+  const major=MAJOR_FORKS.find(o=>o.id===p.majorPath);
+  const subs=major?SUB_FORKS[major.id as 'rootway'|'ridge'|'deep']:[];
+  const sub=subs.find(o=>o.id===p.subPath);
+  if(stage>=1 && p.mode!=='fork' && !major)return null;
+  if(stage===2 && p.mode!=='fork' && !sub)return null;
+  if(stage===0&&s.route!=='main')return null;
+  if(stage===1&&s.route!=='main'&&(!major||s.route!==major.id||s.routeStart!==140||s.routeEnd!==450||s.routeSide!==major.side))return null;
+  if(stage===2&&s.route!=='main'&&(!sub||s.route!==sub.id||s.routeStart!==455||s.routeEnd!==900||s.routeSide!==sub.side))return null;
+  return {stage,major,sub};
+}
+function liveRoadSampleCanRecover(p:Partial<Expedition>){
+  return roadSampleCanRecover(p)&&recoverableRoadTopology(p)!==null&&
+    // Chamber decisions are rare, and depend on the actual seeded door and
+    // collected IDs. Reuse the complete loader only for this boundary.
+    (p.mode!=='chamber'||sanitizeExpedition(p)!==null);
+}
 export function sanitizeExpedition(input:unknown):Expedition|null {
   if(!input||typeof input!=='object')return null;
   const p=input as Partial<Expedition>;
@@ -37,6 +68,7 @@ export function sanitizeExpedition(input:unknown):Expedition|null {
   const overgrown=p.board==='overgrown';
   const transit=p.transitBoard===undefined?undefined:parseTransitBoard(p.transitBoard);
   if(!supportedTransitState(p))return null;
+  const topology=recoverableRoadTopology(p);if(!topology)return null;
   const s=overgrown?freshOvergrownExpedition(Number(p.seed),p.id):freshExpedition(Number(p.seed),p.id);
   const revision=p.courseRevision===2?2:1;
   if(transit)s.transitBoard=transit;
@@ -57,23 +89,8 @@ export function sanitizeExpedition(input:unknown):Expedition|null {
     companions:sanitizeCompanions(p.companions,ids,finite(p.time,0,2000)),
     resumeMode:p.mode==='countdown'||p.resumeMode==='countdown'?'countdown':'running',mode:p.mode==='upgrade'?'upgrade':p.mode==='fork'?'fork':'paused',
   });
-  if(!overgrown&&s.route!=='main') {
-    const gate=s.route==='hollow'?180:780;
-    if(s.routeStart!==gate||s.routeEnd!==gate+90||s.distance<gate-1||s.distance>=gate+90||s.routeSide===0)return null;
-  }
   if(overgrown){
-    const stage=int(p.forkStage,2);
-    if(!transit&&stage===0&&s.distance>=141)return null;
-    if(stage===1&&s.distance<139)return null;
-    if(stage===2&&s.distance<454)return null;
-    const major=MAJOR_FORKS.find(o=>o.id===p.majorPath);
-    const subs=major?SUB_FORKS[major.id as 'rootway'|'ridge'|'deep']:[];
-    const sub=subs.find(o=>o.id===p.subPath);
-    if(stage>=1 && p.mode!=='fork' && !major)return null;
-    if(stage===2 && p.mode!=='fork' && !sub)return null;
-    if(stage===0&&s.route!=='main')return null;
-    if(stage===1&&s.route!=='main'&&(!major||s.route!==major.id||s.routeStart!==140||s.routeEnd!==450||s.routeSide!==major.side))return null;
-    if(stage===2&&s.route!=='main'&&(!sub||s.route!==sub.id||s.routeStart!==455||s.routeEnd!==900||s.routeSide!==sub.side))return null;
+    const {stage,major,sub}=topology;
     s.board='overgrown';s.courseRevision=revision;s.forkStage=stage;s.majorPath=major?.id;s.subPath=sub?.id;
     s.heroShards={snow:int(p.heroShards?.snow,100),gorilla:int(p.heroShards?.gorilla,100),bot:int(p.heroShards?.bot,100)};
     s.baseShards={snow:int(p.baseShards?.snow,10000),gorilla:int(p.baseShards?.gorilla,10000),bot:int(p.baseShards?.bot,10000)};
@@ -224,7 +241,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
   };
   return {
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
-    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run)||!roadSampleCanRecover(run))return Promise.resolve(false);
+    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run)||!liveRoadSampleCanRecover(run))return Promise.resolve(false);
       if(!roadTickIsCurrent(run,snapshot.profile.checkpoint))return Promise.resolve(false);
       const journey=snapshot.profile.world?.journey;
       if(journey&&(journey.runId!==run.id||(snapshot.profile.checkpoint&&snapshot.profile.checkpoint.seed!==run.seed)))return Promise.resolve(false);
@@ -274,7 +291,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       return persist(()=>{written=true;}).then(()=>written);
     },
     cancelGateDeparture:()=>{gateDeparture=false;},
-    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run)||!roadSampleCanRecover(run))return false;
+    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run)||!liveRoadSampleCanRecover(run))return false;
       if(!roadTickIsCurrent(run,null))return false;
       const origin=snapshot.profile.world??freshWorld();
       if(origin.at==='burrow'&&(!gateDeparture||!nearHubStation('gate',normalizeHub(origin.hub).position)))return false;

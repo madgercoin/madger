@@ -793,3 +793,54 @@ test('road receipts reject mandatory cold-restore field failures without replaci
   store.dispose();
  }
 });
+
+test('road receipts preserve recoverable legacy branches, fork choices and action-earned chambers',async()=>{
+ const core=load('core'),course=load('transit-boards').buildExpeditionCourse;
+ const classic={...core.freshExpedition(17,'legacy-branch'),mode:'paused',distance:200,route:'hollow',routeStart:180,routeEnd:270,routeSide:-1,tick:100};
+ const first={...freshOvergrownExpedition(17,'first-fork'),mode:'fork',distance:140,forkStage:1,tick:100};
+ const chosen={...first,id:'major-branch',mode:'paused',distance:200,majorPath:'rootway',route:'rootway',routeStart:140,routeEnd:450,routeSide:-1};
+ const second={...chosen,id:'second-fork',mode:'fork',distance:455,forkStage:2,route:'main'};
+ const sub={...second,id:'sub-branch',mode:'paused',distance:600,subPath:'root-arch',route:'root-arch',routeStart:455,routeEnd:900,routeSide:0};
+ const scenarios=[
+  [classic,[{routeStart:181},{routeEnd:271},{routeSide:0},{distance:178},{distance:270}]],
+  [first,[{distance:138},{route:'rootway'},{mode:'paused'}]],
+  [chosen,[{majorPath:'deep'},{routeSide:1},{routeEnd:451},{forkStage:0}]],
+  [second,[{distance:453},{mode:'paused'},{route:'root-arch'}]],
+  [sub,[{subPath:'gearworks'},{majorPath:'ridge'},{routeStart:456},{routeSide:1},{distance:453}]],
+ ];
+ for(const chamber of core.CHAMBERS){
+  const major=core.MAJOR_FORKS.find(m=>core.SUB_FORKS[m.id].some(s=>s.id===chamber.route));
+  const choice=core.SUB_FORKS[major.id].find(s=>s.id===chamber.route);
+  const run={...sub,id:'chamber-'+chamber.id,mode:'chamber',distance:chamber.d,majorPath:major.id,subPath:choice.id,
+   route:choice.id,routeSide:choice.side,chamber:chamber.id};
+  const door=course(run).find(i=>i.kind==='chamber-door'&&i.route===chamber.route&&i.d===chamber.d);
+  assert.ok(door,'the deterministic course must contain the chamber door');
+  run.used=[door.id];
+  scenarios.push([run,[{used:[]},{secrets:[chamber.id]},{distance:chamber.d+2},{chamber:'unknown'}]]);
+ }
+ for(const [run,patches] of scenarios){
+  let raw=JSON.stringify(emptyExpeditionProfile()),writes=0;
+  const storage={getItem:async()=>raw,setItem:async(_key,value)=>{raw=value;writes++;}};
+  let store=createExpeditionStore(storage);await store.init();
+  const clean=store.getSnapshot(),initialRaw=raw;
+  assert.ok(P.sanitizeExpedition(run),'fixture must be cold-recoverable');
+  for(const patch of patches){
+   const broken={...run,...patch};
+   assert.equal(P.sanitizeExpedition(broken),null);
+   assert.equal(await store.checkpoint(broken),false);
+   assert.equal(store.getSnapshot(),clean);assert.equal(raw,initialRaw);assert.equal(writes,0);
+  }
+  assert.equal(await store.checkpoint(run),true);
+  const earned=store.getSnapshot(),earnedRaw=raw;
+  for(const patch of patches){
+   const broken={...run,...patch,tick:101};
+   assert.equal(await store.checkpoint(broken),false);
+   assert.equal(store.getSnapshot(),earned);assert.equal(raw,earnedRaw);assert.equal(writes,1);
+  }
+  store.dispose();store=createExpeditionStore(storage);await store.init();
+  const restored=store.getSnapshot().profile.checkpoint;
+  assert.equal(restored.id,run.id);assert.equal(restored.tick,100);assert.equal(restored.distance,run.distance);
+  assert.equal(restored.route,run.route);assert.equal(restored.mode,run.mode);
+  store.dispose();
+ }
+});
