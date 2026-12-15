@@ -823,6 +823,31 @@ export function bridgeAt(x,n,margin=0){
   return Math.abs(x-cx)<=(ns?c.width/2-margin:c.span/2+.1)&&Math.abs(n-cn)<=(ns?c.span/2+.1:c.width/2-margin);
  });
 }
+// The measured public route register is static for this layout revision.
+// Index each route by its unshrunk, conservatively padded bounding rectangle.
+// Nonnegative actor margins can only shrink that rectangle. Keep original
+// route order inside each cell so overlapping height/tie decisions stay exact.
+const ROUTE_CELL_SIZE=24;
+const routeCell=n=>Math.floor(n/ROUTE_CELL_SIZE);
+const routeCells=new Map();
+for(const e of CANON.routes){
+ const a=CANON.nodes[e.a],b=CANON.nodes[e.b],reach=e.width/2;
+ for(let ix=routeCell(Math.min(a[0],b[0])-reach-EPS);ix<=routeCell(Math.max(a[0],b[0])+reach+EPS);ix++){
+  let column=routeCells.get(ix);
+  if(!column){column=new Map();routeCells.set(ix,column);}
+  for(let iz=routeCell(Math.min(a[1],b[1])-reach-EPS);iz<=routeCell(Math.max(a[1],b[1])+reach+EPS);iz++){
+   let routes=column.get(iz);
+   if(!routes){routes=[];column.set(iz,routes);}
+   routes.push(e);
+  }
+ }
+}
+const noRoutes=Object.freeze([]);
+function routesNear(x,n,margin){
+ // Preserve the historical exhaustive path for unusual expanded margins.
+ return typeof margin==='number'&&Number.isFinite(margin)&&margin>=0
+  ?routeCells.get(routeCell(x))?.get(routeCell(n))??noRoutes:CANON.routes;
+}
 /** Never accept a fourth crossing, wall shortcut, private gate relay or
  * external threshold. Elevation comes from the closest reachable road surface. */
 export function groundAt(x,n,previousHeight=0,margin=.37){
@@ -833,7 +858,7 @@ export function groundAt(x,n,previousHeight=0,margin=.37){
  let best=null,cost=Infinity;
  const offer=(h,d)=>{const c=Math.abs(h-previousHeight)*4+d*.04;if(c<cost){best=h;cost=c;}};
  for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin)offer(c.h,0);
- for(const e of CANON.routes){
+ for(const e of routesNear(x,n,margin)){
   const a=CANON.nodes[e.a],b=CANON.nodes[e.b],reach=e.width/2-margin;
   if(!segmentMayReach(x,n,a,b,reach))continue;
   const p=project(x,n,a,b);

@@ -499,6 +499,11 @@ test('Burrow broad phase preserves exhaustive measured surface decisions',()=>{
  };
  const check=(x,n,h,m)=>assert.equal(groundAt(x,n,h,m),reference(x,n,h,m),JSON.stringify([x,n,h,m]));
  for(let x=-300;x<=300;x+=7)for(let n=-220;n<=220;n+=7)for(const h of [0,6,12,18])check(x,n,h,.37);
+ // Probe both sides of the route-index cell boundaries, including negative
+ // coordinates and expanded margins (which must use the exhaustive fallback).
+ for(let x=-312;x<=312;x+=24)for(let n=-240;n<=240;n+=24)
+  for(const dx of [-1e-8,0,1e-8])for(const dn of [-1e-8,0,1e-8])
+   for(const h of [0,6,12,18])for(const m of [0,.37,.8,-.75])check(x+dx,n+dn,h,m);
  // Probe the true collision edge, route endpoints and elevation transitions.
  for(const e of CANON.routes){
   const a=CANON.nodes[e.a],b=CANON.nodes[e.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn)||1;
