@@ -38,10 +38,18 @@ export function createLatchfordStaticCulling(meshes){
   const {mesh,matrices,colors}=entry;for(let j=0;j<16;j++)mesh.instanceMatrix.array[slot*16+j]=matrices[original*16+j];
   if(colors)for(let j=0;j<3;j++)mesh.instanceColor.array[slot*3+j]=colors[original*3+j];entry.slots[slot]=original;
  };
- const upload=entry=>{entry.mesh.instanceMatrix.needsUpdate=true;if(entry.colors)entry.mesh.instanceColor.needsUpdate=true;};
+ // Only these opaque static batches own their slot arrays. Retain the union
+ // of pending writes until Three consumes it, including multiple updates or a
+ // restore before the next draw. One contiguous range bounds GL call overhead.
+ const queueRange=(attribute,first,last,stride)=>{
+  let start=first*stride,end=(last+1)*stride;
+  for(const range of attribute.updateRanges){start=Math.min(start,range.start);end=Math.max(end,range.start+range.count);}
+  attribute.clearUpdateRanges();attribute.addUpdateRange(start,end-start);attribute.needsUpdate=true;
+ };
+ const upload=(entry,first,last)=>{queueRange(entry.mesh.instanceMatrix,first,last,16);if(entry.colors)queueRange(entry.mesh.instanceColor,first,last,3);};
  const restore=()=>{
-  if(dead)return false;let changed=false;for(const entry of entries){let copied=false;for(let i=0;i<entry.count;i++)if(entry.slots[i]!==i){copySlot(entry,i,i);copied=true;}
-   if(copied)upload(entry);changed=changed||copied||entry.mesh.count!==entry.count;entry.mesh.count=entry.count;
+  if(dead)return false;let changed=false;for(const entry of entries){let first=entry.count,last=-1;for(let i=0;i<entry.count;i++)if(entry.slots[i]!==i){copySlot(entry,i,i);first=Math.min(first,i);last=i;}
+   const copied=last>=first;if(copied)upload(entry,first,last);changed=changed||copied||entry.mesh.count!==entry.count;entry.mesh.count=entry.count;
   }ready=false;return changed;
  };
  return {
@@ -56,11 +64,11 @@ export function createLatchfordStaticCulling(meshes){
      for(let i=0;i<entry.count;i++){matrix.fromArray(entry.matrices,i*16);worldMatrix.multiplyMatrices(mesh.matrixWorld,matrix);box.copy(mesh.geometry.boundingBox).applyMatrix4(worldMatrix).getBoundingSphere(sphere);const b=i*4;bounds[b]=sphere.center.x;bounds[b+1]=sphere.center.y;bounds[b+2]=sphere.center.z;bounds[b+3]=sphere.radius+LATCHFORD_STATIC_CULL_MARGIN;}
      entry.world.copy(mesh.matrixWorld);entry.valid=true;
     }
-    if(!viewChanged&&!worldChanged)continue;let count=0,copied=false;
+    if(!viewChanged&&!worldChanged)continue;let count=0,first=entry.count,last=-1;
     for(let i=0;i<entry.count;i++){const b=i*4;let visible=true;for(const plane of frustum.planes){const n=plane.normal;if(n.x*bounds[b]+n.y*bounds[b+1]+n.z*bounds[b+2]+plane.constant < -bounds[b+3]){visible=false;break;}}
-     if(visible){if(entry.slots[count]!==i){copySlot(entry,count,i);copied=true;}count++;}
+     if(visible){if(entry.slots[count]!==i){copySlot(entry,count,i);first=Math.min(first,count);last=count;}count++;}
     }
-    if(copied)upload(entry);changed=changed||copied||mesh.count!==count;mesh.count=count;
+    const copied=last>=first;if(copied)upload(entry,first,last);changed=changed||copied||mesh.count!==count;mesh.count=count;
    }return changed;
   },
   restore,

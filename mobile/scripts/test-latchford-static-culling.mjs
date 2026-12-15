@@ -84,14 +84,22 @@ test('all 3,504 static instances retain original geometry/matrix/color bytes and
  assert(batches.every(mesh=>!mesh.material.transparent&&!mesh.castShadow),'Only original opaque non-shadow batches qualify');
  assert.equal(layout.buildings.length,49);assert.equal(layout.doors.length,98);assert.equal(layout.wallSegments.length,14);assert.equal(town.upper.length,14);
  assert.equal(scene.children.filter(mesh=>mesh.isMesh&&!mesh.isInstancedMesh&&mesh.material===materials.plaster).length,14);
- // The exact-rest patch is locomotion-only. Keep the historical whole-file
- // fixture and require byte identity after removing precisely that reviewed delta.
+ // Pin the full reviewed layout, then reverse only the approved navigation,
+ // collision fast path and exact-rest/idle optimizations to the frozen geometry baseline.
  const layoutBytes=fs.readFileSync(new URL('latchford-layout.mjs',publicRoot));
- const restDelta='  // Released input brakes to exact rest; keep even tiny deliberate analog input.\n  // The omitted exponential tail is less than 0.08 mm at this threshold.\n  if(strength===0&&Math.hypot(s.vx,s.vn)<.001){s.vx=0;s.vn=0;}\n';
  const layoutText=layoutBytes.toString('utf8');
- assert.equal(layoutText.split(restDelta).length,2,'Expected exactly one reviewed rest delta');
- assert.equal(digest(layoutBytes),'6d58f7ef8d3de542ac31a9ea1f4d54590ced763d3df4ea73756ff6d2ac2312bc');
- assert.equal(digest(layoutText.replace(restDelta,'')),'b18020744ab472e0ebfadb18e4c2c3270200157ebc313c482cd43f0b8ba43c92');
+ assert.equal(digest(layoutBytes),'0f6db96e0ea9b1e0e3dd6a6a985eb58f89e41a31458353e9dfc3c0ee56ddfa14');
+ const reverse=(source,from,to)=>{assert.equal(source.split(from).length,2,'Expected exactly one reviewed layout delta');return source.replace(from,to);};
+ const guideBoundary='\n/** Advisory arrival route: measured walls, furniture and other footprints\n';
+ assert.equal(layoutText.split(guideBoundary).length,2);
+ let baseline=layoutText.split(guideBoundary)[0];
+ baseline=reverse(baseline,' let left=seconds,idleStable=false;',' let left=seconds;');
+ baseline=reverse(baseline,'  // The previous substep confirmed this exact stationary pose on the current\n  // surface. Keep the fixed-step clock, but do not rescan unchanged colliders.\n  // The flag is local to this call: stage/geometry changes are checked again.\n  if(idleStable)continue;\n','');
+ baseline=reverse(baseline,'  if(layout.groundAt(tx,tn,s.h)!==null){idleStable=strength===0&&s.vx===0&&s.vn===0;s.x=tx;s.n=tn;}','  if(layout.groundAt(tx,tn,s.h)!==null){s.x=tx;s.n=tn;}');
+ baseline=reverse(baseline,' // Keep point-in-box blocking even for radius zero. Reject distant axes\n // before the rounded-corner calculation, with the same strict tolerance.\n if(x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)return true;\n const limit=r-1e-8,dx=x-clamp(x,cx-w/2,cx+w/2);\n if(Math.abs(dx)>=limit)return false;\n const dn=n-clamp(n,cn-d/2,cn+d/2);\n if(Math.abs(dn)>=limit)return false;\n return Math.hypot(dx,dn)<limit;',' return (x>=cx-w/2&&x<=cx+w/2&&n>=cn-d/2&&n<=cn+d/2)||Math.hypot(x-clamp(x,cx-w/2,cx+w/2),n-clamp(n,cn-d/2,cn+d/2))<r-1e-8;');
+ assert.equal(digest(Buffer.from(baseline)),'6d58f7ef8d3de542ac31a9ea1f4d54590ced763d3df4ea73756ff6d2ac2312bc');
+ const restDelta='  // Released input brakes to exact rest; keep even tiny deliberate analog input.\n  // The omitted exponential tail is less than 0.08 mm at this threshold.\n  if(strength===0&&Math.hypot(s.vx,s.vn)<.001){s.vx=0;s.vn=0;}\n';
+ assert.equal(digest(Buffer.from(reverse(baseline,restDelta,''))),'b18020744ab472e0ebfadb18e4c2c3270200157ebc313c482cd43f0b8ba43c92');
  assert.equal(digest(fs.readFileSync(new URL('canon/latchford-3.0.json',publicRoot))),'5231e758f6fc3fd4975a90c3a35c1491ee55c6b5409b83ebf85b8e332b6eaed5');
 });
 
@@ -164,6 +172,45 @@ test('invalid projection fails open and disposal leaves GPU resource ownership w
 
 test('production compacts only settlement static batches after the current camera pose and before its actual draw',()=>{
  assert(source.includes('staticCulling:createLatchfordStaticCulling(scene.children.filter(o=>o.isInstancedMesh))'));
- const tick=source.slice(source.indexOf('const tick=now=>{'));assert(tick.indexOf('camera.lookAt(look)')<tick.indexOf('staticCulling.update(camera)'));assert(tick.indexOf('staticCulling.update(camera)')<tick.indexOf('renderer.render(scene,camera)'));
+ const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{');assert(tickStart>=0);const tick=source.slice(tickStart);const poseAt=tick.indexOf('camera.lookAt(look)'),cullAt=tick.indexOf('staticCulling.update(camera)'),drawAt=tick.indexOf('renderer.render(scene,camera)');assert(poseAt>=0&&poseAt<cullAt&&cullAt<drawAt);
  assert(source.includes('staticCulling?.dispose();staticCulling=null;'));assert(source.indexOf('staticCulling?.dispose()')<source.indexOf('for(const g of geometries)g.dispose()'));
+});
+
+// Exercise the pinned Three upload implementation with a byte-copying GL sink.
+// This proves pending ranges reach the draw's active slots, not GPU speed.
+function staticUploadSink(){
+ const vendor=fs.readFileSync(new URL('vendor/build/three.module.js',publicRoot),'utf8');
+ const start=vendor.indexOf('function WebGLAttributes( gl )'),end=vendor.indexOf('var alphahash_fragment',start);
+ assert(start>=0&&end>start,'Pinned Three upload implementation not found');
+ let bound,bytes=0,fullBytes=0,calls=0;
+ const gl={FLOAT:5126,ARRAY_BUFFER:34962,createBuffer:()=>({}),bindBuffer:(type,buffer)=>{bound=buffer;},bufferData:(type,array)=>{bound.data=array.slice();},bufferSubData:(type,offset,array,from=0,count=array.length-from)=>{bound.data.set(array.subarray(from,from+count),offset/array.BYTES_PER_ELEMENT);bytes+=count*array.BYTES_PER_ELEMENT;calls++;}};
+ const uploader=new Function('gl',vendor.slice(start,end)+';return WebGLAttributes(gl);')(gl);
+ return {upload(attribute,visible){
+  const prior=uploader.get(attribute);if(prior&&prior.version<attribute.version)fullBytes+=attribute.array.byteLength;
+  uploader.update(attribute,gl.ARRAY_BUFFER);
+  assert.deepEqual(uploader.get(attribute).buffer.data.subarray(0,visible*attribute.itemSize),attribute.array.subarray(0,visible*attribute.itemSize),'Submitted GPU slots differ from the current CPU matrix/color data');
+ },stats:()=>({bytes,fullBytes,calls})};
+}
+
+test('static culling uploads bounded dirty matrix/color ranges across moving cameras, skipped draws and restore',t=>{
+ const {scene,town,batches}=fixtureTown(t),sink=staticUploadSink(),camera=new T.PerspectiveCamera(58,430/920,.08,650),culling=town.staticCulling;
+ const full=batches.map(mesh=>({matrix:mesh.instanceMatrix.array.slice(),color:mesh.instanceColor?.array.slice()}));
+ const flush=()=>{for(const mesh of batches){if(!mesh.count)continue;sink.upload(mesh.instanceMatrix,mesh.count);if(mesh.instanceColor)sink.upload(mesh.instanceColor,mesh.count);}};
+ const view=(x,n,angle,arm)=>{camera.position.set(x+Math.sin(angle)*arm,5.2,-n+Math.cos(angle)*arm);camera.lookAt(x,1.3,-n);scene.updateMatrixWorld(true);culling.update(camera);};
+ flush(); // First allocations are always full, and not part of the optimization.
+ for(let i=0;i<240;i++){
+  const angle=i*Math.PI/60,x=-120+Math.sin(i/17)*8,n=-3+Math.cos(i/13)*10;
+  camera.aspect=i%2?430/920:320/740;camera.updateProjectionMatrix();view(x,n,angle,6.2+(i%11)/3);
+  if(i%5===0)continue; // Leave pending writes unconsumed for the next cull.
+  if(i%11===0){view(x+30,n+40,-angle,10.4);}
+  flush();
+ }
+ // A renderer may skip every slot of a batch before it becomes visible again.
+ view(100000,100000,0,6.2);flush();view(-120,-11,0,10.4);flush();
+ // Restore with pending changes, then fail-open on non-finite camera data.
+ view(-120,5.2,Math.PI,6.2);culling.restore();flush();
+ view(-120,-11,0,10.4);camera.projectionMatrix.elements[0]=NaN;culling.update(camera);flush();
+ for(let i=0;i<batches.length;i++){const mesh=batches[i];assert.equal(mesh.count,full[i].matrix.length/16);assert.deepEqual(mesh.instanceMatrix.array,full[i].matrix);if(full[i].color)assert.deepEqual(mesh.instanceColor.array,full[i].color);assert.equal(mesh.instanceMatrix.updateRanges.length,0);}
+ const stats=sink.stats();t.diagnostic(JSON.stringify({scope:'Pinned Three GL byte-copy sink, not FPS',...stats}));
+ assert(stats.fullBytes>0&&stats.calls>0);assert(stats.bytes<stats.fullBytes,'Moving-camera culling still uploads the entire static instance arrays');
 });
