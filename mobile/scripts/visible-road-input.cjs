@@ -177,9 +177,7 @@ async function installJourneyObserver(page){
    // so listener registration order cannot falsify defaultPrevented.
    if(stopped)return;inputs.push({sequence:++sequence,event,at});
    if(inputs.length>64)inputs.shift();};
-  const identity=()=>{
-   const raw=localStorage.getItem('madger-expedition-3d-v1');
-   const saved=raw?JSON.parse(raw):null;
+  const identity=saved=>{
    const history=saved?.history||[],result=history[0];
    return {checkpointId:saved?.checkpoint?.id??null,
     journey:saved?.world?.journey?{runId:saved.world.journey.runId,routeId:saved.world.journey.routeId,from:saved.world.journey.from,to:saved.world.journey.to}:null,
@@ -187,7 +185,7 @@ async function installJourneyObserver(page){
     result:result?{id:result.id,won:result.won,distance:result.distance,score:result.score}:null,
     resultCopies:result?history.filter(item=>item.id===result.id).length:0};
   };
-  const read=()=>{
+  const read=(includeBinding=false)=>{
    update();
    const text=document.body.innerText;
    const visible=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=='none'&&s.visibility!=='hidden';};
@@ -200,11 +198,17 @@ async function installJourneyObserver(page){
     /(?:^|\n)(?:GO! )?FOLLOW THE GOLD\s*$/m.test(text)?'countdown':has('Pause expedition')?'running':has('Start expedition')?'ready':'other';
    const left=document.querySelector('[role="button"][aria-label="LEFT"]');
    const hint=left?.parentElement?.previousElementSibling?.lastElementChild?.textContent?.trim()||'';
-   const saved=identity(),runId=saved.checkpointId||saved.result?.id||null;
+   // One current persisted snapshot per observation. Linked-road binding
+   // and ordinary identity must come from the same read, not separate parses.
+   const raw=localStorage.getItem('madger-expedition-3d-v1'),profile=raw?JSON.parse(raw):null;
+   const saved=identity(profile),runId=saved.checkpointId||saved.result?.id||null;
+   const c=profile?.checkpoint,w=profile?.world;
+   const binding=includeBinding===true?{checkpoint:c?{id:c.id,board:c.board,courseRevision:c.courseRevision,transitBoard:c.transitBoard,route:c.route}:null,journey:w?.journey??null,
+    world:w?{at:w.at,visited:w.visited,completed:w.completed,gameDays:w.gameDays}:null}:undefined;
    const graphics=drawAt!==null&&runId&&lastGraphics?.runId===runId?lastGraphics:null;
    return {at:performance.now(),hudAt,hudVersion,hudLabel,drawAt,drawFrames,mode,hint,
     scoreLabel:document.querySelector('[aria-label^="Current expedition score"]')?.getAttribute('aria-label')||'',
-    runId,identity:saved,buttons,
+    runId,identity:saved,buttons,...(includeBinding===true?{binding}:{}),
     focused:document.hasFocus(),hidden:document.hidden,renderer:window.madgerActiveRenderer,
     graphics:graphics?{route:graphics.route,biome:graphics.biome,drawCalls:graphics.drawCalls,triangles:graphics.triangles,
      scanCpuMs:graphics.scanCpuMs,webglSubmitMs:graphics.webglSubmitMs,resolutionScale:graphics.resolutionScale}:null,

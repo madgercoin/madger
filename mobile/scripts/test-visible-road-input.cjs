@@ -315,7 +315,7 @@ test('WAY02 records a failed pre-departure observer install without a travel inp
 /** Actual serialized observer, with a controlled DOM and clock. Installation
  * must not perform a synchronous scan on the atlas RPC; this fixture is not
  * evidence that the historical transport timeout had that cause. */
-async function observerStartupFixture(install,{failAt=null}={}){
+async function observerStartupFixture(install,{failAt=null,readProfile=()=>JSON.stringify({checkpoint:{id:'fixture'}})}={}){
  const vm=require('node:vm');
  let now=1000,scans=0,graphicsReads=0,next=0,mutations=null,connected=false;
  const listeners=new Map(),frames=new Map(),queue=[],original=Error('fixture setup failure');
@@ -326,7 +326,7 @@ async function observerStartupFixture(install,{failAt=null}={}){
  const graphics={submittedAt:100,runId:'fixture',drawCalls:2,triangles:4};
  const window={get madgerForestDiagnostics(){graphicsReads++;return graphics;},madgerActiveRenderer:'pbr',
   addEventListener(type,fn){if(failAt===type)throw original;listeners.set(type,fn);},removeEventListener(type,fn){if(listeners.get(type)===fn)listeners.delete(type);}};
- const context={document,window,performance:{now:()=>now},localStorage:{getItem:()=>JSON.stringify({checkpoint:{id:'fixture'}})},
+ const context={document,window,performance:{now:()=>now},localStorage:{getItem:readProfile},
   MutationObserver:class {constructor(fn){mutations=fn;}observe(){connected=true;}disconnect(){connected=false;queue.length=0;}takeRecords(){return queue.splice(0);}},
   requestAnimationFrame(fn){if(failAt==='raf')throw original;const id=next++;frames.set(id,fn);return id;},cancelAnimationFrame:id=>frames.delete(id)};
  let observer,error;
@@ -359,4 +359,35 @@ test('deferred initial observer scan drains the first HUD insertion before any a
  const first=h.observer.read();assert.equal(first.hudVersion,1);assert.equal(first.hudLabel,h.hud.label);assert.equal(h.queue.length,0);assert.equal(first.hudAt,1000);
  h.setNow(1200);h.hud.label='Expedition distance 3 meters';h.queue.push({type:'attributes',target:h.hud});h.deliver();
  assert.equal(h.observer.read().hudAt,1200);h.observer.dispose();assert.equal(h.frames.size,0);
+});
+
+test('linked-road read projects ordinary identity and binding from exactly one fresh persisted snapshot',async()=>{
+ const {installJourneyObserver}=require('./visible-road-input.cjs'),{readWay02Page}=require('./way02-journey-browser.cjs');
+ let reads=0,raw;
+ const profile=id=>({checkpoint:{id,seed:123,board:'overgrown',courseRevision:2,transitBoard:{id:'way02-raised-causeway',revision:1},route:'main',used:[987]},
+  world:{at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2,journey:{runId:id,routeId:'WAY-02',from:'latchford',to:'reedbank',transitBoard:{id:'way02-raised-causeway',revision:1}}},history:[]});
+ raw=JSON.stringify(profile('first'));
+ const h=await observerStartupFixture(installJourneyObserver,{readProfile:()=>{reads++;return raw;}});
+ assert.equal(reads,0);assert.equal(h.error,undefined);
+ const base=h.observer.read();assert.equal(reads,1);assert.equal(base.runId,'first');assert.equal(Object.hasOwn(base,'binding'),false);
+ const oldWindow=Object.getOwnPropertyDescriptor(globalThis,'window'),oldStorage=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{performance:{timeOrigin:300},madgerForestDiagnostics:null,madgerRenderedExpedition:null}});
+ Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem(){reads++;return raw;}}});
+ try{
+  for(const id of ['first','second','third']){
+   raw=JSON.stringify(profile(id));const before=reads,linked=readWay02Page(h.observer,{id:'WAY-02'});
+   assert.equal(reads-before,1);assert.equal(linked.runId,id);assert.equal(linked.identity.checkpointId,id);assert.equal(linked.identity.journey.runId,id);
+   assert.equal(linked.binding.checkpoint.id,id);assert.equal(linked.binding.journey.runId,id);
+   assert.deepEqual(JSON.parse(JSON.stringify(linked.binding.world)),profile(id).world?{at:'latchford',visited:['burrow','latchford'],completed:['WAY-01'],gameDays:2}:null);
+   assert.deepEqual(Object.keys(linked.binding.checkpoint).sort(),['board','courseRevision','id','route','transitBoard']);
+   assert(!JSON.stringify(linked).includes('"seed"'));assert(!JSON.stringify(linked).includes('"used"'));
+  }
+  raw=null;const before=reads,empty=readWay02Page(h.observer,{id:'WAY-04'});assert.equal(reads-before,1);assert.equal(empty.runId,null);
+  assert.deepEqual(JSON.parse(JSON.stringify(empty.binding)),{checkpoint:null,journey:null,world:null});
+  raw='{';const malformedBefore=reads;assert.throws(()=>readWay02Page(h.observer,{id:'WAY-04'}),/JSON/);assert.equal(reads-malformedBefore,1);
+ }finally{
+  if(oldWindow)Object.defineProperty(globalThis,'window',oldWindow);else delete globalThis.window;
+  if(oldStorage)Object.defineProperty(globalThis,'localStorage',oldStorage);else delete globalThis.localStorage;
+  h.observer.dispose();
+ }
 });

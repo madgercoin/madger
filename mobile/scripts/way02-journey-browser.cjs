@@ -108,10 +108,8 @@ function validatePerformanceSessions(sessions,runId,beforeDocument,afterDocument
 }
 /** In-page read only. No hidden course/seed is returned to the input policy. */
 function readWay02Page(observer,spec){
- const value=observer.read(),p=JSON.parse(localStorage.getItem('madger-expedition-3d-v1')||'null'),c=p?.checkpoint,w=p?.world,g=window.madgerForestDiagnostics;
+ const value=observer.read(true),g=window.madgerForestDiagnostics;
  return {...value,documentAt:window.performance.timeOrigin,draw:window.madgerRenderedExpedition??null,
-  binding:{checkpoint:c?{id:c.id,board:c.board,courseRevision:c.courseRevision,transitBoard:c.transitBoard,route:c.route}:null,journey:w?.journey??null,
-   world:w?{at:w.at,visited:w.visited,completed:w.completed,gameDays:w.gameDays}:null},
   renderInfo:g?{transitBoard:g.transitBoard,route:g.route,biome:g.biome,terrainMaterial:g.terrainMaterial,madgerRig:g.madgerRig,causeway:g.causeway,...(spec?.id==='WAY-04'?{canalRoad:g.canalRoad}: {})}:null};
 }
 /** Opaque full-checkpoint digest is proof only; its seed/course are never exposed. */
