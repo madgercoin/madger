@@ -942,6 +942,27 @@ export function hubRenderDensity(density,p75,renderedDensity=density){
  if(p75<19)return Math.min(1.7,density+.04);
  return density;
 }
+/** North-up minimaps use the same facing angle as settlement locomotion:
+ * heading zero faces north; positive yaw turns west. Use the shortest wrapped
+ * difference so crossing +/-pi does not cause a spurious map refresh. */
+export function settlementHeadingChanged(previous,heading){
+ if(!Number.isFinite(previous)||!Number.isFinite(heading))return Number.isFinite(previous)!==Number.isFinite(heading);
+ const delta=heading-previous;
+ return Math.abs(Math.atan2(Math.sin(delta),Math.cos(delta)))>=Math.PI/12;
+}
+export function drawSettlementHeading(g,point,heading){
+ if(!Number.isFinite(heading)||!point.every(Number.isFinite))return;
+ const [x,y]=point,dx=-Math.sin(heading),dy=-Math.cos(heading);
+ // Leave the existing player dot visible; outline the facing arrow so it
+ // remains legible over both gold quest guidance and pale measured walls.
+ g.save();g.setLineDash([]);g.lineCap='round';g.lineJoin='round';
+ g.beginPath();g.moveTo(x+dx*6,y+dy*6);g.lineTo(x+dx*13,y+dy*13);
+ g.moveTo(x+dx*8-dy*3.5,y+dy*8+dx*3.5);g.lineTo(x+dx*13,y+dy*13);
+ g.lineTo(x+dx*8+dy*3.5,y+dy*8-dx*3.5);
+ g.strokeStyle='#10272a';g.lineWidth=4;g.stroke();
+ g.strokeStyle='#fff3c3';g.lineWidth=1.6;g.stroke();g.restore();
+}
+
 export function nearestStation(s,radius=7){
  let chosen=null,best=radius;
  for(const a of STATIONS){const d=Math.hypot(s.x-a.at[0],s.n-a.at[1],(s.h-a.at[2])*2);if(d<=best){best=d;chosen=a;}}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -663,7 +663,7 @@ function exerciseBurrowOptionalGuidance(source){
  let calls=0;
  const route=(state,ids)=>{calls++;return hubObjectiveRoutes(state,ids);};
  const GOLD='#ffd37f',BLUE='#91cffa',MINT='#9ad7bc',CREAM='#f9ecd3';
- const refresh=new Function('CANON','STATIONS','nearestStation','objectiveFor','terraceObjectiveFor','hubObjectiveRoutes','GOLD','BLUE','MINT','CREAM',source.slice(start,end)+'return refreshHubHud;')(CANON,STATIONS,nearestStation,objectiveFor,terraceObjectiveFor,route,GOLD,BLUE,MINT,CREAM);
+ const refresh=new Function('CANON','STATIONS','nearestStation','objectiveFor','terraceObjectiveFor','hubObjectiveRoutes','GOLD','BLUE','MINT','CREAM','settlementHeadingChanged','drawSettlementHeading',source.slice(start,end)+'return refreshHubHud;')(CANON,STATIONS,nearestStation,objectiveFor,terraceObjectiveFor,route,GOLD,BLUE,MINT,CREAM,settlementHeadingChanged,drawSettlementHeading);
  const strokes=[],stack=[];
  let dash=[],points=[];
  const ctx={strokeStyle:'',lineWidth:1,fillRect(){},fill(){},fillText(){},ellipse(){},arc(){},
@@ -973,4 +973,34 @@ test('every settlement reduces actual capped framebuffer quality on the first mo
  close(hubRenderDensity(1.5,45,1),1.5);
  close(hubRenderDensity(1.5,19,1),1.5);
  close(hubRenderDensity(1.5,16,1),1.54);
+});
+
+test('north-up settlement arrows preserve locomotion facing and wrapped redraw thresholds',()=>{
+ const close=(a,b)=>assert(Math.abs(a-b)<1e-9);
+ for(const [heading,dx,dy] of [[0,0,-1],[-Math.PI/2,1,0],[Math.PI,0,1],[Math.PI/2,-1,0],[-Math.PI/4,Math.SQRT1_2,-Math.SQRT1_2]]){
+  const paths=[],strokes=[];let depth=0;
+  const ctx={save(){depth++;},restore(){depth--;},setLineDash(d){assert.deepEqual(d,[]);},beginPath(){},moveTo(x,y){paths.push([x,y]);},lineTo(x,y){paths.push([x,y]);},stroke(){strokes.push([this.strokeStyle,this.lineWidth]);}};
+  drawSettlementHeading(ctx,[90,70],heading);
+  assert.equal(depth,0);assert.equal(paths.length,5);
+  close(paths[0][0],90+6*dx);close(paths[0][1],70+6*dy);
+  for(const i of [1,3]){close(paths[i][0],90+13*dx);close(paths[i][1],70+13*dy);}
+  assert.deepEqual(strokes,[['#10272a',4],['#fff3c3',1.6]]);
+ }
+ for(const bad of [undefined,NaN,Infinity,-Infinity]){drawSettlementHeading({},[90,70],bad);assert.equal(settlementHeadingChanged(bad,bad),false);assert.equal(settlementHeadingChanged(bad,0),true);assert.equal(settlementHeadingChanged(0,bad),true);}
+ assert.equal(settlementHeadingChanged(0,.1),false);
+ assert.equal(settlementHeadingChanged(0,.3),true);
+ assert.equal(settlementHeadingChanged(Math.PI-.04,-Math.PI+.04),false);
+ assert.equal(settlementHeadingChanged(Math.PI-.2,-Math.PI+.2),true);
+ for(const heading of [0,Math.PI/2,-Math.PI/2,Math.PI]){
+  const x=-Math.sin(heading),n=Math.cos(heading);
+  const state={x:0,n:0,h:0,vx:0,vn:0,heading,distance:0,clock:0};
+  stepLatchford(state,{x,n},.25,{groundAt:()=>0});
+  close(Math.sin(state.heading),Math.sin(heading));close(Math.cos(state.heading),Math.cos(heading));
+  assert(state.x*x+state.n*n>0);
+ }
+ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+  assert.match(source,/drawSettlementHeading\(g,/);
+  assert.match(source,/settlementHeadingChanged\(lastMap\.heading,/);
+ }
 });

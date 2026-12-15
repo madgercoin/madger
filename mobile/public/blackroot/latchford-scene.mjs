@@ -7,7 +7,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
 import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford,createLatchfordObjectiveGuide } from './latchford-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -207,7 +207,7 @@ function drawMap(canvas,state,stage,layout,roads,guide){
  else {g.fillStyle='#8c8c75';for(const {box:[x,n,bw,bd]} of roads)g.fillRect(...p(x-bw/2,n+bd/2),bw*k,bd*k);g.fillStyle='#cad0bd';for(const b of layout.buildings){const [x,n]=b.center_m;g.fillRect(...p(x-b.width_m/2,n+b.depth_m/2),b.width_m*k,b.depth_m*k);}}
  for(const s of LATCHFORD_STATIONS){const q=p(...s.at);if(q[0]<0||q[0]>w||q[1]<0||q[1]>h)continue;g.fillStyle=s.id===latchfordObjective(stage).station?GOLD:'#7faaa3';g.beginPath();g.arc(...q,s.id===latchfordObjective(stage).station?4:2,0,Math.PI*2);g.fill();}
  if(guide){g.strokeStyle=GOLD;g.lineWidth=3;g.lineJoin='round';g.beginPath();guide.points.forEach(([x,n],i)=>i?g.lineTo(...p(x,n)):g.moveTo(...p(x,n)));g.stroke();g.lineWidth=1;}
- const here=p(state.x,state.n);g.fillStyle=CREAM;g.beginPath();g.arc(...here,4,0,Math.PI*2);g.fill();g.strokeStyle='#0d2027';g.stroke();g.fillStyle=CREAM;g.font='bold 14px system-ui';g.fillText('N ↑',6,16);g.font='11px system-ui';g.fillText(inside?'ACCORD / GROUND FLOOR':'CIVIC / '+Math.round(extent)+' m',6,h-7);
+ const here=p(state.x,state.n);g.fillStyle=CREAM;g.beginPath();g.arc(...here,4,0,Math.PI*2);g.fill();g.strokeStyle='#0d2027';g.stroke();drawSettlementHeading(g,here,state.heading);g.fillStyle=CREAM;g.font='bold 14px system-ui';g.fillText('N ↑',6,16);g.font='11px system-ui';g.fillText(inside?'ACCORD / GROUND FLOOR':'CIVIC / '+Math.round(extent)+' m',6,h-7);
 }
 export async function mountLatchford(host,options,signal){
  if(signal.aborted)throw Error('Latchford loading cancelled');
@@ -257,7 +257,7 @@ export async function mountLatchford(host,options,signal){
    const where=(room?'Accord · '+room:'Latchford civic ground')+' · '+(stage===4?'Free exploration · departures available':guide?Math.ceil(guide.distance)+' m walking to task':'Find a clear path to Accord');if(location.textContent!==where)location.textContent=where;
    const counter=stage===4?'ARRIVAL ROUND COMPLETE':'ARRIVAL ROUND '+stage+' / 4';if(progress.textContent!==counter)progress.textContent=counter;
    if(interact.disabled!==!station)interact.disabled=!station;const label=station?'Interact with '+station.name:'Interact with a nearby notice';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);const opacity=station?'1':'0.45';if(interact.style.opacity!==opacity)interact.style.opacity=opacity;const action=station?'READ / USE':'INTERACT';if(interact.textContent!==action)interact.textContent=action;
-   if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>(inside?.035:.3)){drawMap(minimap,state,stage,layout,town.roads,guide);lastMap={stage,room,x:state.x,n:state.n};}
+   if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||lastMap.w!==minimap.width||lastMap.h!==minimap.height||settlementHeadingChanged(lastMap.heading,state.heading)||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>(inside?.035:.3)){drawMap(minimap,state,stage,layout,town.roads,guide);lastMap={stage,room,x:state.x,n:state.n,heading:state.heading,w:minimap.width,h:minimap.height};}
   };
   const doInteract=()=>{if(pointerBlocked())return;const station=layout.nearestStation(state);if(!station||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(station.id,latchfordPosition(state));if(!reply)return;stage=reply.stage??stage;updateHud();msg.textContent=reply.message;play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
   const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};

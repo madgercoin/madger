@@ -9,7 +9,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementKeyboardState } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementKeyboardState } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -192,7 +192,7 @@ function drawMap(canvas,state,stage,terraceErrand,route,optionalRoute){
  for(const st of STATIONS){g.fillStyle=st.id===objectiveFor(stage)?GOLD:MINT;g.beginPath();g.arc(...p(st.at[0],st.at[1]),st.id===objectiveFor(stage)?4:2,0,Math.PI*2);g.fill();}
  const optional=STATIONS.find(st=>st.id===terraceObjectiveFor(terraceErrand).station);
  if(optional){g.strokeStyle=BLUE;g.lineWidth=2;g.beginPath();g.arc(...p(optional.at[0],optional.at[1]),6,0,Math.PI*2);g.stroke();}
- g.fillStyle='#fff3c3';g.strokeStyle='#14291d';g.beginPath();g.arc(...p(state.x,state.n),5,0,Math.PI*2);g.fill();g.stroke();g.fillStyle=CREAM;g.font='bold 15px system-ui';g.fillText('N ↑',5,17);
+ g.fillStyle='#fff3c3';g.strokeStyle='#14291d';g.beginPath();g.arc(...p(state.x,state.n),5,0,Math.PI*2);g.fill();g.stroke();drawSettlementHeading(g,p(state.x,state.n),state.heading);g.fillStyle=CREAM;g.font='bold 15px system-ui';g.fillText('N ↑',5,17);
 }
 function refreshHubHud(view,state,stage,lastMap,terraceErrand=0){
  const {interact,location,minimap,errand}=view;
@@ -211,8 +211,12 @@ function refreshHubHud(view,state,stage,lastMap,terraceErrand=0){
   const optionalStation=terraceObjectiveFor(terraceErrand).station;
   const [route,optionalRoute=null]=hubObjectiveRoutes(state,optionalStation?[objectiveFor(stage),optionalStation]:[objectiveFor(stage)]);
   drawMap(minimap,state,stage,terraceErrand,route,optionalRoute);
-  lastMap={x:state.x,n:state.n,height:state.h,stage,terraceErrand,w,h,route,optionalRoute};
+  lastMap={x:state.x,n:state.n,height:state.h,heading:state.heading,stage,terraceErrand,w,h,route,optionalRoute};
   location.dataset.objective=objectiveFor(stage);
+ }else if(settlementHeadingChanged(lastMap.heading,state.heading)){
+  // Heading alone never invalidates or advances the last route-origin sample.
+  drawMap(minimap,state,stage,terraceErrand,lastMap.route,lastMap.optionalRoute);
+  lastMap={...lastMap,heading:state.heading};
  }
  const place=(st?st.name:'Public walk')+(lastMap.route?' · '+Math.round(lastMap.route.distance)+' m walk to objective':' · Objective route unavailable');
  if(location.textContent!==place)location.textContent=place;

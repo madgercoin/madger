@@ -2,7 +2,7 @@
  * material colors, public notice markers and the task are game staging. */
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
-import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater} from './hub-layout.mjs';
+import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater} from './hub-layout.mjs';
 import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
@@ -27,7 +27,7 @@ function drawMap(canvas,layout,s,route){
   route.points.forEach(([x,n],i)=>{if(i===0)g.moveTo(...p(x,n));else g.lineTo(...p(x,n));});g.stroke();g.setLineDash([]);
   const [x,n]=route.points.at(-1);g.fillStyle=GOLD;g.beginPath();g.arc(...p(x,n),5,0,Math.PI*2);g.fill();
  }
- g.fillStyle=CREAM;g.beginPath();g.arc(...p(s.x,s.n),4,0,Math.PI*2);g.fill();
+ g.fillStyle=CREAM;g.beginPath();g.arc(...p(s.x,s.n),4,0,Math.PI*2);g.fill();drawSettlementHeading(g,p(s.x,s.n),s.heading);
  g.fillStyle=CREAM;g.font='12px system-ui';g.fillText('N ↑',4,13);
 }
 export async function mountMillmere(host,options,signal){
@@ -86,8 +86,8 @@ export async function mountMillmere(host,options,signal){
    if(interact.disabled!==disabled)interact.disabled=disabled;
    if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);
    if(interact.textContent!==action)interact.textContent=action;
-   if(!lastMap||lastMap.sample!==sample||lastMap.w!==map.width||lastMap.h!==map.height){
-    drawMap(map,layout,s,route);lastMap={sample,w:map.width,h:map.height};
+   if(!lastMap||lastMap.sample!==sample||lastMap.w!==map.width||lastMap.h!==map.height||settlementHeadingChanged(lastMap.heading,s.heading)){
+    drawMap(map,layout,s,route);lastMap={sample,w:map.width,h:map.height,heading:s.heading};
    }
   };
   const blocked=()=>exiting||!active||options.isSaveBlocked();
