@@ -152,3 +152,42 @@ test('post-draw observations expose a detached board identity without changing l
  const s=run(),observed=O.renderSnapshot(s,'Visible cue');assert.deepEqual(observed.transitBoard,descriptor());assert.notEqual(observed.transitBoard,s.transitBoard);observed.transitBoard.revision=9;assert.equal(s.transitBoard.revision,1);
  assert.equal(Object.prototype.hasOwnProperty.call(O.renderSnapshot(G.freshOvergrownExpedition(7,'old')),'transitBoard'),false);
 });
+
+test('WAY02 guidance follows visible static rows, retired obstacles, optional jumps and persistent gap cuts',()=>{
+ for(const seed of [0,17,414141,0xffffffff]){
+  const s=run(seed),course=B.buildTransitCourse(seed,descriptor()),names=['LEFT','CENTRE','RIGHT'];
+  const rows=[...new Set(course.filter(i=>G.HAZARDS.has(i.kind)).map(i=>i.d))];
+  const label=blocked=>[-1,0,1].filter(l=>!blocked.includes(l)).map(l=>names[l+1]).join('/')+' OPEN';
+  for(const d of rows){
+   const hazards=course.filter(i=>i.d===d&&G.HAZARDS.has(i.kind));
+   // Isolated visible rows cover every layout without optional pickup priority.
+   for(const lane of [-1,0,1]){
+    const state={...s,distance:d-16,x:lane*G.LANE_WIDTH,lane,used:[]};
+    const before=JSON.stringify(state),inventory=JSON.stringify(hazards);
+    const hint=G.nearbyHint(state,hazards);
+    assert(hint.includes(label(hazards.map(i=>i.lane))),hint);
+    assert(hint.includes('16m'),hint);
+    assert.equal(JSON.stringify(state),before);assert.equal(JSON.stringify(hazards),inventory);
+    const cleared={...state,used:hazards.map(i=>i.id)};
+    const remaining=hazards.filter(i=>i.kind==='gap').map(i=>i.lane);
+    const after=G.nearbyHint(cleared,hazards);
+    if(remaining.length)assert(after.includes(label(remaining)),after);
+    else assert(!/(LEFT|CENTRE|RIGHT) OPEN/.test(after),after);
+    assert(!/(LEFT|CENTRE|RIGHT) OPEN/.test(G.nearbyHint({...state,distance:d-32},hazards)));
+   }
+  }
+  // A Snow-cleared crate cannot still be described as a blocked lane on
+  // the full authored road.
+  const crate=course.find(i=>i.kind==='crate'),state={...s,distance:crate.d-16,x:crate.lane*G.LANE_WIDTH,lane:crate.lane,used:[]};
+  assert(G.nearbyHint(state,course).includes(label([crate.lane])));
+  assert(!G.nearbyHint({...state,used:[crate.id]},course).includes(label([crate.lane])));
+  for(const fragment of course.filter(i=>['snow-sigil','guardian-totem','tech-cell'].includes(i.kind))){
+   const state={...s,distance:fragment.d-10,x:0,used:[]};
+   assert.match(G.nearbyHint(state,[fragment]),/OPTIONAL .* FRAGMENT .*JUMP/);
+   assert(!G.nearbyHint({...state,used:[fragment.id]},[fragment]).includes('OPTIONAL'));
+  }
+  const secret=course.find(i=>i.secret);
+  assert.equal(G.nearbyHint({...s,distance:secret.d-10,x:0},[secret]),'A SEALED CACHE HUMS WITH BURST ENERGY');
+  assert(!G.nearbyHint({...s,distance:secret.d-32,x:0},[secret]).includes('CACHE'));
+ }
+});

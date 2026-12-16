@@ -159,7 +159,10 @@ test('WAY04 visible row guidance mirrors actual authored obstacles without revea
    }
    const used=course.filter(i=>i.d===distance&&G.HAZARDS.has(i.kind)).map(i=>i.id);
    const state={...s,distance:distance-25,x:0,used};
-   assert(G.nearbyHint(state,course).includes(open),'consumed gap does not become pavement');
+   const gaps=course.filter(i=>i.d===distance&&i.kind==='gap').map(i=>i.lane);
+   const after=G.nearbyHint(state,course);
+   if(gaps.length)assert(after.includes([-1,0,1].filter(l=>!gaps.includes(l)).map(l=>names[l+1]).join('/')+' OPEN'),'consumed gap does not become pavement');
+   else assert(!/(LEFT|CENTRE|RIGHT) OPEN/.test(after),'cleared non-gap obstacle no longer blocks the row');
    assert(!G.nearbyHint({...state,distance:distance-32},course).includes(open),'outside visible window');
    assert(!G.nearbyHint({...state,distance},course).includes(open),'passed row is not ahead');
   }
@@ -172,7 +175,7 @@ test('WAY04 visible row guidance mirrors actual authored obstacles without revea
   }
  }
  const course=C.buildCanalRoadCourse(0,board()),state={...run(0),distance:58,x:0};
- for(const tag of [undefined,causeway(),{...board(),revision:2}]){
+ for(const tag of [undefined,{...board(),revision:2}]){
   assert(!/(LEFT|CENTRE|RIGHT) OPEN/.test(G.nearbyHint({...state,transitBoard:tag},course)),'guidance belongs to revision 1 only');
  }
 });

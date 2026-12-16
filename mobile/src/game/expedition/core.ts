@@ -466,14 +466,17 @@ export function upcomingChallenge(s:Pick<Expedition,'route'|'distance'|'used'|'x
  return {distance:ahead,kind:item.kind,
   action:item.kind==='roots'||item.kind==='drone'?'burrow':item.kind==='gap'||item.kind==='mud'?'jump':'jump-or-burst'} as const;
 }
-/** Visible, static WAY04 obstacle rows. Keep the authored gap footprint
- * blocked even after its collision was consumed: jumping it does not fill it.
+/** Visible, static rows on the two independently authored road boards.
+ * A consumed crate/root/mud no longer draws or collides. A consumed gap
+ * still cuts the pavement, so it must never be advertised as an open lane.
  * This is advice only, never steering, reward or checkpoint state. */
-function canalRoadLaneHint(s: Expedition, course: CourseItem[]) {
-  if(s.transitBoard?.id!=='way04-canal-service-road'||s.transitBoard.revision!==1||s.route!=='main')return null;
+function transitRoadLaneHint(s: Expedition, course: CourseItem[]) {
+  if(s.transitBoard?.revision!==1||s.route!=='main'||
+    (s.transitBoard.id!=='way04-canal-service-road'&&s.transitBoard.id!=='way02-raised-causeway'))return null;
   let distance=32,blocked=0;
   for(const item of course){
-    if(item.route!==s.route||!HAZARDS.has(item.kind))continue;
+    if(item.route!==s.route||!['crate','roots','mud','gap'].includes(item.kind))continue;
+    if(item.kind!=='gap'&&s.used.includes(item.id))continue;
     const ahead=item.d-s.distance;
     if(ahead<=0||ahead>distance||ahead>=32)continue;
     if(ahead<distance){distance=ahead;blocked=0;}
@@ -485,7 +488,7 @@ function canalRoadLaneHint(s: Expedition, course: CourseItem[]) {
 }
 export function nearbyHint(s: Expedition, course: CourseItem[]) {
   if(s.board==='overgrown'){
-    const gate=upcomingChallenge(s,course),roadLane=canalRoadLaneHint(s,course);
+    const gate=upcomingChallenge(s,course),roadLane=transitRoadLaneHint(s,course);
     if(gate){
       const name:Partial<Record<Kind,string>>={roots:'LOW ROOT CANOPY',drone:'LOW FLYING DRONE',gap:'BROKEN TRAIL',mud:'DEEP MUD',boulder:'ROLLING BOULDER',saw:'SPINNING SAW',steam:'STEAM VENT',crate:'BARRICADE'};
       return name[gate.kind]+' · '+(gate.action==='burrow'?'BURROW':gate.action==='jump'?'JUMP':'JUMP OR BURST')+' · '+Math.ceil(gate.distance)+'m'+(roadLane&&roadLane.distance===gate.distance?' · '+roadLane.label:'');
@@ -494,22 +497,21 @@ export function nearbyHint(s: Expedition, course: CourseItem[]) {
     if(bonus)return 'RAISED TREASURE '+Math.ceil(bonus.d-s.distance)+'m · '+(bonus.lane<0?'LEFT':'RIGHT')+' + JUMP · CENTRE ROAD IS SAFE';
     const hidden=course.find(i=>i.secret&&i.route===s.route&&!s.used.includes(i.id)&&i.d>s.distance&&i.d<s.distance+secretRevealDistance(s));
     if(hidden)return hidden.requiredAction==='burst'?'A SEALED CACHE HUMS WITH BURST ENERGY':hidden.requiredAction==='burrow'?'FRESH CLAW MARKS UNDER THE BANK':'A GOLD GLINT ABOVE THE TRAIL';
-    if(s.transitBoard?.id==='way02-raised-causeway')return s.distance<180?'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE':s.distance<880?'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP':'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
-    // WAY04's visible, optional companion fragments have their own deliberate
-    // detours. Warn about real hazards first, and keep buried caches on the
-    // existing fortune-limited clue path above (never disclose their lane).
-    if(s.transitBoard?.id==='way04-canal-service-road'&&s.transitBoard.revision===1){
+    // Both roads offer visible, optional companion fragments. Keep hidden
+    // caches on the existing fortune-limited clue path (never disclose lane).
+    if(s.transitBoard?.revision===1&&(s.transitBoard.id==='way04-canal-service-road'||s.transitBoard.id==='way02-raised-causeway')){
       const fragment=course.find(i=>i.route===s.route&&!i.secret&&!s.used.includes(i.id)&&
         i.d>s.distance&&i.d-s.distance<=24&&
-        ((i.kind==='snow-sigil'||i.kind==='tech-cell')&&i.requiredAction==='jump'||
-          i.kind==='guardian-totem'&&i.requiredAction==='burrow'));
+        (['snow-sigil','guardian-totem','tech-cell'].includes(i.kind)&&
+          (i.requiredAction==='jump'||i.requiredAction==='burrow')));
       if(fragment){
         const hero=fragment.kind==='snow-sigil'?'snow':fragment.kind==='guardian-totem'?'gorilla':'bot';
         return 'OPTIONAL '+COMPANIONS[hero].name.toUpperCase()+' FRAGMENT · '+['LEFT','CENTRE','RIGHT'][fragment.lane+1]+
           ' + '+(fragment.requiredAction==='jump'?'JUMP':'BURROW')+' · '+Math.ceil(fragment.d-s.distance)+'m';
       }
     }
-    if(roadLane)return 'CANAL ROAD · '+roadLane.label+' · '+Math.ceil(roadLane.distance)+'m';
+    if(roadLane)return (s.transitBoard?.id==='way02-raised-causeway'?'HIGH ROUTE':'CANAL ROAD')+' · '+roadLane.label+' · '+Math.ceil(roadLane.distance)+'m';
+    if(s.transitBoard?.id==='way02-raised-causeway')return s.distance<180?'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE':s.distance<880?'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP':'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
     if(s.transitBoard?.id==='way04-canal-service-road')return s.distance<180?'WAY-04 · CANAL SERVICE ROAD · FOLLOW THE GOLD PATH':s.distance<590?'CANAL ROAD · KEEP AN OPEN LANE · JUMP HIGH, BURROW LOW':s.distance<770?'STAGING STRETCH · COLLECT SUPPLIES BEFORE THE LAST APPROACH':'MILLMERE ROAD APPROACH · 1080m CHALLENGE FINISH';
     const chamber=CHAMBERS.find(c=>c.route===s.route&&c.d>s.distance-1&&c.d<s.distance+(s.courseRevision===2?28:65));
     if(chamber)return s.courseRevision===2?chamber.clue.toUpperCase():`${chamber.clue.toUpperCase()} · ${['LEFT','CENTRE','RIGHT'][chamber.lane+1]} · ${chamber.action==='burrow'?'BURROW':'JUMP'} AT ${chamber.d}m`;
