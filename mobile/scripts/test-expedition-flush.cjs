@@ -1063,3 +1063,19 @@ test('a fork cannot be chosen until its recovery point is saved, including retry
  assert.ok(restored);assert.equal(P.roadDecisionReady(cold.store.getSnapshot(),restored,'fork'),true);
  assert.equal(cold.writes.length,0);cold.store.dispose();store.dispose();
 });
+
+test('post-choice simulation waits for the exact acknowledged decision',()=>{
+ for(const id of ['fork','chamber','upgrade']){
+  const run={...freshOvergrownExpedition(17,id),mode:'running',tick:100,score:900};
+  const expected=JSON.stringify(run),saved={ready:true,saving:false,error:null,profile:{...emptyExpeditionProfile(),checkpoint:{...run}}};
+  const check=(want,s=saved,r=run,a=true,e=expected)=>assert.equal(P.roadDecisionContinuation(s,r,e,a),want);
+  check('release');check('hold',saved,run,null);check('hold',{...saved,saving:true});check('hold',{...saved,saving:true},run,null);
+  check('reject',saved,run,false);check('reject',{...saved,ready:false});check('reject',{...saved,error:'disk'});
+  check('reject',{...saved,error:'disk'},run,null);check('reject',{...saved,profile:{...saved.profile,riverJourney:{}}});
+  check('reject',{...saved,profile:{...saved.profile,checkpoint:null}});
+  check('reject',{...saved,profile:{...saved.profile,checkpoint:{...run,score:899}}});
+  check('reject',saved,{...run,tick:101});check('reject',saved,{...run,mode:'paused'});
+  check('reject',saved,{...run,finished:true});check('reject',saved,{...run,id:'other'});
+  check('reject',saved,run,true,'different');check('hold',{...saved,profile:{checkpoint:null}},run,null);
+ }
+});
