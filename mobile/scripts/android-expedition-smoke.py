@@ -962,7 +962,11 @@ class Smoke:
         parts = hint.split(" · ")
         if not parts or parts[0] not in actions:
             return None
-        if (len(parts) != 3 or parts[1] != actions[parts[0]]
+        # Match the browser driver's canonical open-lane suffix exactly.
+        # Lane advice is descriptive, not a separate control command.
+        valid_advisory = len(parts) == 4 and re.fullmatch(
+            r"(?:LEFT|CENTRE|RIGHT|LEFT/CENTRE|LEFT/RIGHT|CENTRE/RIGHT) OPEN", parts[3])
+        if ((len(parts) != 3 and not valid_advisory) or parts[1] != actions[parts[0]]
                 or not re.fullmatch(r"[1-9][0-9]?m", parts[2])):
             raise AssertionError("Malformed visible road warning: " + hint)
         metres = int(parts[2][:-1])
@@ -987,7 +991,7 @@ class Smoke:
         # countdown itself when enough matching observations are available.
         at = observation["proof"]["rendered"]["at"]
         row = observation["hud"]["distance_m"] + cue["remaining_m"]
-        identity = (observation["run_id"], observation["hud"]["route"], cue["name"])
+        identity = (observation["run_id"], observation["hud"]["route"], observation["hud"]["lane"], cue["name"])
         sample = (at, cue["remaining_m"], row, identity)
         if not self.road_cue_samples or at > self.road_cue_samples[-1][0]:
             self.road_cue_samples.append(sample)
@@ -1033,6 +1037,7 @@ class Smoke:
         row_estimate = state["distance_m"] + cue["remaining_m"]
         if any(response["run_id"] == observation["run_id"]
                and response["route"] == state["route"]
+               and response["lane"] == state["lane"]
                and response["name"] == cue["name"]
                and abs(response["row_estimate_m"] - row_estimate) <= 4
                for response in self.road_responses):
@@ -1052,7 +1057,7 @@ class Smoke:
             raise AssertionError("Visible road warning arrived too late for a verified response: " + cue["visible_text"])
         if cue["control"] == "JUMP":
             self.observed_jump_time(observation)  # Fail closed before sending input.
-        response = {**cue, "run_id": observation["run_id"], "route": state["route"],
+        response = {**cue, "run_id": observation["run_id"], "route": state["route"], "lane": state["lane"],
                     "row_estimate_m": row_estimate, "observed_speed_mps": round(speed, 3),
                     "pace_source": "visible warning countdown" if closing_speed else "rendered distance",
                     "estimated_remaining_m": round(remaining_m, 3),
@@ -1491,6 +1496,70 @@ def self_test_frame_observer():
                 "hud": {"distance_m": distance, "lane": 0, "action": "running", "route": "deep", "score": 100},
                 "age_upper_ms": 100, "proof": {"rendered": {"at": 100000, "jumpAt": -100},
                                                  "current": {"jumpAt": -100}}}
+    # Both authored road boards can append a visible lane advisory.
+    for name, action in visible_actions.items():
+        for lanes in ("LEFT", "CENTRE", "RIGHT", "LEFT/CENTRE", "LEFT/RIGHT", "CENTRE/RIGHT"):
+            for metres in (1, 12, 32):
+                hint = f"{name} · {action} · {metres}m · {lanes} OPEN"
+                assert Smoke.visible_road_cue(hint) == {"name": name,
+                    "control": "BURROW" if action == "BURROW" else "JUMP",
+                    "remaining_m": metres, "visible_text": hint}
+                checks += 1
+    for lanes in ("", "OPEN", "LEFT OPEN ", "LEFT/LEFT OPEN", "RIGHT/LEFT OPEN",
+                  "LEFT/CENTRE/RIGHT OPEN", "UP OPEN", "LEFT + JUMP", "LEFT OPEN · RIGHT OPEN"):
+        try:
+            Smoke.visible_road_cue("BROKEN TRAIL · JUMP · 12m · " + lanes)
+        except AssertionError:
+            checks += 1
+        else:
+            raise AssertionError("Malformed advisory accepted")
+    for prefix in ("BROKEN TRAIL · BURROW · 12m", "BROKEN TRAIL · JUMP · 0m", "BROKEN TRAIL · JUMP · 33m"):
+        try:
+            Smoke.visible_road_cue(prefix + " · LEFT OPEN")
+        except AssertionError:
+            checks += 1
+        else:
+            raise AssertionError("Invalid warning accepted")
+    for hint in ("HIGH ROUTE · LEFT OPEN · 12m", "CANAL ROAD · LEFT/RIGHT OPEN · 12m",
+                 "OPTIONAL SNOW WHITE FRAGMENT · LEFT + JUMP · 12m"):
+        assert Smoke.visible_road_cue(hint) is None; checks += 1
+    for control, hint in (("JUMP", "BROKEN TRAIL · JUMP · 6m · LEFT/RIGHT OPEN"),
+                          ("BURROW", "LOW ROOT CANOPY · BURROW · 5m · LEFT OPEN")):
+        smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 0}
+        smoke.road_samples = [(99000, 186), (99500, 192)]
+        observation = road_observation(hint)
+        with patch.object(smoke, "tap") as tap, patch.object(smoke, "wait_hud") as wait:
+            assert smoke.respond_to_visible_road_cue(observation)
+            tap.assert_called_once_with(control); wait.assert_called_once()
+            assert not smoke.respond_to_visible_road_cue(observation)
+            tap.assert_called_once(); checks += 2
+    # A different lane's warning is not evidence of this lane's closing speed
+    # or of an already completed response, even at the same apparent row.
+    moving = Smoke()
+    earlier = road_observation("ROLLING BOULDER · JUMP OR BURST · 22m", 186)
+    earlier["proof"]["rendered"]["at"] = 99000
+    later = road_observation("ROLLING BOULDER · JUMP OR BURST · 8m", 198)
+    later["hud"]["lane"] = 1
+    assert moving.observed_cue_closing_speed(earlier, moving.visible_road_cue(earlier["hint"])) is None
+    assert moving.observed_cue_closing_speed(later, moving.visible_road_cue(later["hint"])) is None
+    same = copy.deepcopy(later)
+    same["proof"]["rendered"]["at"] = 100500
+    same["hud"]["distance_m"] = 204
+    same["hint"] = "ROLLING BOULDER · JUMP OR BURST · 2m"
+    assert moving.observed_cue_closing_speed(same, moving.visible_road_cue(same["hint"])) == 12
+    checks += 3
+    smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 0}
+    smoke.road_samples = [(99000, 186), (99500, 192)]
+    observation = road_observation("BROKEN TRAIL · JUMP · 6m")
+    other = copy.deepcopy(observation); other["hud"]["lane"] = 1
+    with patch.object(smoke, "tap") as tap, patch.object(smoke, "wait_hud") as wait:
+        assert smoke.respond_to_visible_road_cue(observation)
+        assert not smoke.respond_to_visible_road_cue(observation)
+        assert smoke.respond_to_visible_road_cue(other)
+        assert not smoke.respond_to_visible_road_cue(other)
+        assert tap.call_count == wait.call_count == 2
+    assert [response["lane"] for response in smoke.road_responses] == [0, 1]
+    checks += 6
     # CI #228's delayed input reached the junction before burrowing. Test
     # dispatch timing separately from the unchanged real gameplay proof.
     tunnel = road_observation("BROKEN STONE RISES AHEAD", 129)
