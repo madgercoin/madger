@@ -409,6 +409,13 @@ export function roadResumeReady(saved:StoreSnapshot,run:Expedition):boolean{
     run.mode==='paused'&&!run.finished&&
     JSON.stringify(saved.profile.checkpoint)===JSON.stringify(run);
 }
+/** A branching decision is part of the recovery point. Do not consume a
+ * secret, select a path or leave a workshop until that exact sample is saved. */
+export function roadDecisionReady(saved:StoreSnapshot,run:Expedition,mode:'fork'|'chamber'|'upgrade'):boolean{
+  return saved.ready&&!saved.saving&&!saved.error&&!saved.profile.riverJourney&&
+    (mode==='fork'||mode==='chamber'||mode==='upgrade')&&run.mode===mode&&!run.finished&&
+    JSON.stringify(saved.profile.checkpoint)===JSON.stringify(run);
+}
 export function isActive(mode:Mode) {return ['running','countdown','paused','fork','chamber','upgrade'].includes(mode);}
 
 /** Open Ways campaign prototype, based on the World Bible 3.4 route register.

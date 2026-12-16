@@ -1035,3 +1035,31 @@ test('a normalized cold recovery can resume without rewriting the loaded checkpo
  assert.equal(writes.length,0);
  store.dispose();
 });
+
+test('each road decision requires its own exact durable checkpoint',()=>{
+ const run=freshOvergrownExpedition(17,'decision'),base=emptyExpeditionProfile();
+ for(const mode of ['fork','chamber','upgrade']){
+  const sample={...run,mode},saved={ready:true,saving:false,error:null,profile:{...base,checkpoint:sample}};
+  assert.equal(P.roadDecisionReady(saved,sample,mode),true);
+  for(const v of [{...saved,ready:false},{...saved,saving:true},{...saved,error:'disk'},
+    {...saved,profile:{...base}},{...saved,profile:{...saved.profile,riverJourney:{runId:'river'}}},
+    {...saved,profile:{...base,checkpoint:{...sample,tick:sample.tick+1}}}])
+   assert.equal(P.roadDecisionReady(v,sample,mode),false);
+  for(const v of [{...sample,id:'other'},{...sample,mode:'running'},{...sample,finished:true},{...sample,score:sample.score+1}])
+   assert.equal(P.roadDecisionReady(saved,v,mode),false);
+  assert.equal(P.roadDecisionReady(saved,sample,'paused'),false);
+ }
+});
+test('a fork cannot be chosen until its recovery point is saved, including retry and cold load',async()=>{
+ const {store,writes,durable}=await fixture();
+ const run={...freshOvergrownExpedition(17,'decision-fork'),mode:'fork',distance:140,forkStage:1,tick:100};
+ const ready=()=>P.roadDecisionReady(store.getSnapshot(),run,'fork');
+ assert.equal(ready(),false);
+ const first=store.checkpoint(run);await turn();assert.equal(ready(),false);
+ writes[0].reject(Error('disk'));assert.equal(await first,false);assert.equal(ready(),false);
+ const retry=store.checkpoint(run);await turn();assert.equal(ready(),false);
+ writes[1].resolve();assert.equal(await retry,true);assert.equal(ready(),true);
+ const cold=await fixture(durable[0]);const restored=cold.store.getSnapshot().profile.checkpoint;
+ assert.ok(restored);assert.equal(P.roadDecisionReady(cold.store.getSnapshot(),restored,'fork'),true);
+ assert.equal(cold.writes.length,0);cold.store.dispose();store.dispose();
+});
