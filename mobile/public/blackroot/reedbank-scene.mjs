@@ -8,7 +8,8 @@ import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
-import { createTextureLifetime,loadAll,loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
+import { loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
+import {createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio} from './settlement-texture-lifetime.mjs';
 import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide } from './reedbank-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5',F=REEDBANK_FLOOR;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -112,28 +113,37 @@ export async function mountReedbank(host,options,signal){
  layout.setStage(options.progress?.stage??0);const objectiveGuide=createSettlementGuideCache(createReedbankObjectiveGuide(layout));
  const senseStation=createSettlementStationCache(layout.nearestStation);
  const scene=new T.Scene();scene.background=new T.Color('#b4c6d0');scene.fog=new T.FogExp2('#b4c6d0',.005);
- const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
- const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Reedbank Kitchen');root.append(renderer.domElement);host.append(root);
- const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,80),textures=createTextureLifetime(),ownedMaterials=new Set(),listeners=[],keys=createSettlementKeyboardState();let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
- const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
+ let renderer=null,root=null;
+ const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,80),textures=createTextureLifetime(),meshResources=createSettlementMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
  const sessionId='reedbank-kitchen-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',(marker,body)=>console.info(marker,body));
  let stage=options.progress?.stage??0,active=false,orbit=0,pitch=5.2,zoom=6.2,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=reedbankPosition(state),lastRoom=layout.roomAt(state.x,state.n),uiAt=0,lastMap=null,timing=[],density=1.5,rendered=0,lastInteract=-100,lastStep=0;
- const audio={step:null,pickup:null,ambience:null};if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.23;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.33;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.12;audio.ambience.loop=true;}
+ const audio={step:null,pickup:null,ambience:null};
  const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
  const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
  const save=(force=false)=>{const p=reedbankPosition(state);if(force===true||Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1])>.06){lastPos=p;options.onPosition(p);}};
- const dispose=()=>{
-  if(dead)return;dead=true;frameLoop?.dispose();resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});hero?.dispose();hero=null;
-  const geometries=new Set(),materials=new Set(ownedMaterials);ownedMaterials.clear();scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>materials.add(m));});
-  for(const m of materials){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geometries)g.dispose();textures.dispose();renderer.dispose();renderer.forceContextLoss();root.remove();if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;
- };
- listen(signal,'abort',dispose,{once:true});
+ const lifetime=createSettlementSurfaceLifetime({
+  retire:()=>{dead=true;active=false;},checkpoint:()=>save(true),
+  beforeListeners:[()=>frameLoop?.dispose(),()=>resize?.disconnect()],
+  afterListeners:[
+   ()=>releaseSettlementAudio(audio),
+   ()=>{const owned=hero;hero=null;owned?.dispose();},
+   ()=>meshResources.add(scene),()=>meshResources.dispose(),
+   ()=>renderer?.dispose(),()=>renderer?.forceContextLoss(),()=>root?.remove(),
+   ()=>{if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;}
+  ]
+ });
+ const {listen,dispose}=lifetime;
  try{
+  listen(signal,'abort',()=>dispose(),{once:true});
+  if(signal.aborted)throw Error('Reedbank loading cancelled');
+  renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
+  root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Reedbank Kitchen');root.append(renderer.domElement);host.append(root);
+  if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.23;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.33;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.12;audio.ambience.loop=true;}
   const hemi=new T.HemisphereLight('#d3e6ef','#79644c',2),sun=new T.DirectionalLight('#ffe1a7',2.6);sun.position.set(-110,70,40);scene.add(hemi,sun);
   for(const [x,n] of [[-129,-8],[-111,-4]]){const warm=new T.PointLight('#ffca83',8,8,2);warm.position.set(x,F+2.8,-n);scene.add(warm);}
   const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()),[stone,wood]=await loadAll(['aerial_grass_rock','bark_brown_02'].map(n=>materialMaps(loader,n,textures,aniso)));if(dead){textures.dispose();throw Error('Reedbank loading cancelled');}
-  const std=p=>{const material=new T.MeshStandardMaterial(p);ownedMaterials.add(material);return material;},m={plaster:std({...stone,color:'#eee4cd',roughness:.95,normalScale:new T.Vector2(.1,.1)}),cutaway:std({...stone,color:'#e9dfc6',roughness:.95,normalScale:new T.Vector2(.1,.1),transparent:true,opacity:.12,depthWrite:false}),wood:std({...wood,color:'#79634a',roughness:.9}),floor:std({...wood,color:'#b4a07e',roughness:.95,normalScale:new T.Vector2(.25,.25)}),closedFloor:std({color:'#47545a',roughness:1}),door:std({...wood,color:'#4c6870',roughness:.9}),cover:std({color:'#b7b7a0',roughness:1}),basket:std({...wood,color:'#b89564',roughness:.95}),weave:std({color:'#685237',roughness:1}),clay:std({color:'#b3753b',roughness:.8,side:T.DoubleSide}),token:std({color:'#a9362d',roughness:.75}),iron:std({color:'#3b4444',roughness:.7,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.45,roughness:.4})};
+  const std=p=>{const material=new T.MeshStandardMaterial(p);meshResources.addMaterial(material);return material;},m={plaster:std({...stone,color:'#eee4cd',roughness:.95,normalScale:new T.Vector2(.1,.1)}),cutaway:std({...stone,color:'#e9dfc6',roughness:.95,normalScale:new T.Vector2(.1,.1),transparent:true,opacity:.12,depthWrite:false}),wood:std({...wood,color:'#79634a',roughness:.9}),floor:std({...wood,color:'#b4a07e',roughness:.95,normalScale:new T.Vector2(.25,.25)}),closedFloor:std({color:'#47545a',roughness:1}),door:std({...wood,color:'#4c6870',roughness:.9}),cover:std({color:'#b7b7a0',roughness:1}),basket:std({...wood,color:'#b89564',roughness:.95}),weave:std({color:'#685237',roughness:1}),clay:std({color:'#b3753b',roughness:.8,side:T.DoubleSide}),token:std({color:'#a9362d',roughness:.75}),iron:std({color:'#3b4444',roughness:.7,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.45,roughness:.4})};
   const kitchen=buildReedbankKitchen(scene,layout,m);
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Reedbank loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.35;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_REEDBANK_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
@@ -192,7 +202,7 @@ export async function mountReedbank(host,options,signal){
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
   });
-  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>reedbankPosition(state)};
- }catch(e){dispose();throw e;}
+  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>dispose(true),snapshot:()=>reedbankPosition(state)};
+ }catch(e){try{dispose();}catch{/* Preserve the original startup failure. */}throw e;}
 }
 window.madgerMountReedbank=mountReedbank;

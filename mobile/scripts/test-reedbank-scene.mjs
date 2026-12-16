@@ -40,5 +40,63 @@ test('new interior draw inventory remains bounded and every mesh is owned by the
 test('host source hands off one scene and real exits preserve the latest physical pose',()=>{
  const app=fs.readFileSync(new URL('../src/app/expedition.tsx',import.meta.url),'utf8'),scene=fs.readFileSync(new URL('../public/blackroot/reedbank-scene.mjs',import.meta.url),'utf8'),host=fs.readFileSync(new URL('../src/game/expedition/reedbank-kitchen.tsx',import.meta.url),'utf8');
  const enter=app.slice(app.indexOf(' const enterReedbank='),app.indexOf(' const leaveReedbank='));assert.match(enter,/world\?\.at!=='reedbank'\|\|world\.journey/);assert.match(enter,/snapshot\.profile\.checkpoint/);assert(enter.indexOf('sceneRef.current?.dispose()')<enter.indexOf('setReedbankOpen(true)'));assert.match(app,/if\(reedbankOpen\)return <ReedbankKitchen/);assert.match(host,/controller\.signal\.aborted\)\{next\.dispose\(\);return;/);
- assert.match(scene,/listen\(window,'pagehide',\(\)=>\{pageHidden=true;syncActivity\(\);\}\)/);assert.match(scene,/listen\(window,'pageshow',\(\)=>\{pageHidden=false;syncActivity\(\);\}\)/);assert.match(scene,/dispose:\(\)=>\{if\(dead\)return;try\{save\(true\);\}finally\{dispose\(\);\}\}/);assert(scene.indexOf('renderer.render(scene,camera);rendered++')<scene.indexOf('window.madgerSettlementDiagnostics='));assert.match(scene,/place:'reedbank',space:'kitchen'/);assert.match(scene,/carrying:reedbankCarry\(stage\)/);assert.match(scene,/hero\.root\.position\.set\(state\.x,F-\.125,-state\.n\)/);assert.match(scene,/new Set\(ownedMaterials\)/);
+ assert.match(scene,/listen\(window,'pagehide',\(\)=>\{pageHidden=true;syncActivity\(\);\}\)/);assert.match(scene,/listen\(window,'pageshow',\(\)=>\{pageHidden=false;syncActivity\(\);\}\)/);assert.match(scene,/dispose:\(\)=>dispose\(true\)/);assert(scene.indexOf('renderer.render(scene,camera);rendered++')<scene.indexOf('window.madgerSettlementDiagnostics='));assert.match(scene,/place:'reedbank',space:'kitchen'/);assert.match(scene,/carrying:reedbankCarry\(stage\)/);assert.match(scene,/hero\.root\.position\.set\(state\.x,F-\.125,-state\.n\)/);assert.match(scene,/meshResources\.addMaterial\(material\)/);assert.match(host,/try\{session\?\.dispose\(\);\}finally\{surface\.current=null;controller\.abort\(\);\}/);
+});
+
+
+// Exercise the production mount body with an isolated fault-injection platform.
+// Geometry/DOM tests above remain unchanged; these cases do not create WebGL.
+const mountSource=fs.readFileSync(new URL('../public/blackroot/reedbank-scene.mjs',import.meta.url),'utf8');
+function reedbankStartupFixture(source,ownership,faultSite){
+ const calls=[],requests=[],fault=Error('startup '+faultSite),foreign={sessionId:'foreign'},window={madgerSettlementDiagnostics:foreign};
+ let abortListener,aborted=faultSite==='preaborted',saves=0;
+ const signal={get aborted(){return aborted;},addEventListener(name,fn){abortListener=fn;calls.push('listen');if(faultSite==='listen')throw fault;},removeEventListener(name,fn){calls.push('remove listener');if(abortListener===fn)abortListener=null;}};
+ const abort=()=>{aborted=true;const fn=abortListener;if(fn)fn();};
+ const count=name=>calls.filter(x=>x===name).length;
+ const root={style:{},append(){},remove(){calls.push('root remove');}};
+ const renderer={domElement:{style:{},setAttribute(){}},capabilities:{getMaxAnisotropy:()=>4},dispose(){calls.push('renderer dispose');throw Error('secondary renderer cleanup');},forceContextLoss(){calls.push('context loss');}};
+ const T={Scene:class{traverse(fn){fn(this);}add(){}},Color:class{},FogExp2:class{},PerspectiveCamera:class{},HemisphereLight:class{},DirectionalLight:class{position={set(){}};},PointLight:class{position={set(){}};},
+  WebGLRenderer:class{constructor(){calls.push('renderer construct');if(faultSite==='renderer')throw fault;return renderer;}},TextureLoader:class{}};
+ let audioCount=0;
+ class Audio{constructor(){const index=++audioCount;if(faultSite==='audio'&&index===2)throw fault;calls.push('audio '+index);this.pause=()=>{calls.push('audio pause '+index);throw Error('secondary audio cleanup');};this.removeAttribute=()=>calls.push('audio detach '+index);this.load=()=>calls.push('audio load '+index);}}
+ const layout={setStage(){},spawnAt:()=>({x:0,n:0,h:2.4}),nearestStation:()=>null,roomAt:()=> 'Passage'};
+ const deps={...ownership,T,window,Audio,fetch:async()=>{calls.push('fetch');return {ok:true,json:async()=>({})};},
+  el:()=>{if(faultSite==='root')throw fault;return root;},createReedbankLayout:()=>layout,createSettlementGuideCache:x=>x,createReedbankObjectiveGuide:()=>()=>null,
+  createSettlementStationCache:x=>x,createSettlementKeyboardState:()=>({}),createNativeWorldReceipt:()=>()=>{},reedbankPosition:s=>[s.x,s.n,s.h],ASSET:'/blackroot/assets/',CREAM:'cream',F:2.4,
+  materialMaps:(_loader,name,textures)=>new Promise((resolve,reject)=>requests.push({name,resolve:t=>{textures.add(t);resolve({map:t});},reject}))};
+ const body=source.slice(source.indexOf('export async function mountReedbank'),source.lastIndexOf('window.madgerMountReedbank=')).replace('export async function','async function');
+ const mount=Function(...Object.keys(deps),body+'\nreturn mountReedbank;')(...Object.values(deps));
+ const promise=mount({append(){calls.push('host append');if(faultSite==='host')throw fault;}},{progress:{stage:0},sound:true,onPosition(){saves++;}},signal);
+ return {calls,requests,fault,foreign,window,abort,count,promise,saves:()=>saves,hasListener:()=>Boolean(abortListener)};
+}
+async function verifyReedbankStartup(source,ownership,assert){
+ for(const site of ['preaborted','listen','renderer','root','host','audio']){
+  const f=reedbankStartupFixture(source,ownership,site);
+  await assert.rejects(f.promise,site==='preaborted'?/loading cancelled/:e=>e===f.fault);
+  assert.equal(f.saves(),0);assert.equal(f.hasListener(),false);assert.equal(f.window.madgerSettlementDiagnostics,f.foreign);
+  assert.equal(f.count('fetch'),site==='preaborted'?0:1);
+  const allocated=['root','host','audio'].includes(site);
+  assert.equal(f.count('renderer dispose'),Number(allocated));assert.equal(f.count('context loss'),Number(allocated));
+  assert.equal(f.count('root remove'),Number(['host','audio'].includes(site)));
+  if(site==='audio'){assert.equal(f.count('audio pause 1'),1);assert.equal(f.count('audio detach 1'),1);assert.equal(f.count('audio load 1'),1);}
+ }
+ for(const abort of [false,true]){
+  const f=reedbankStartupFixture(source,ownership,'images');
+  const rejected=assert.rejects(f.promise,abort?/loading cancelled/:e=>e===f.fault);
+  for(let i=0;i<10&&f.requests.length<2;i++)await Promise.resolve();
+  assert.equal(f.requests.length,2);
+  const images=[0,1].map(i=>({dispose(){f.calls.push('image '+i);}}));
+  f.requests[0].resolve(images[0]);
+  if(abort){assert.throws(()=>f.abort(),/secondary audio cleanup/);f.requests[1].resolve(images[1]);}
+  else f.requests[1].reject(f.fault);
+  await rejected;
+  assert.equal(f.count('image 0'),1);assert.equal(f.count('image 1'),Number(abort));
+  assert.equal(f.count('renderer dispose'),1);assert.equal(f.count('context loss'),1);assert.equal(f.count('root remove'),1);
+  assert.equal(f.saves(),0);assert.equal(f.hasListener(),false);assert.equal(f.window.madgerSettlementDiagnostics,f.foreign);
+  for(let i=1;i<=3;i++){assert.equal(f.count('audio pause '+i),1);assert.equal(f.count('audio detach '+i),1);assert.equal(f.count('audio load '+i),1);}
+ }
+}
+test('Reedbank startup retirement preserves primary failures, drains late textures and all owned resources',async()=>{
+ const ownership=await import('../public/blackroot/settlement-texture-lifetime.mjs');
+ await verifyReedbankStartup(mountSource,ownership,assert);
 });
