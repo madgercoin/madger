@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-16T03:50:57.590Z",
-  "previousGeneratedAt": "2026-12-15T05:27:45.963Z",
+  "generatedAt": "2026-12-16T19:03:00.245Z",
+  "previousGeneratedAt": "2026-12-16T03:50:57.590Z",
   "window": {
-    "start": "2026-11-16T03:50:57.590Z",
-    "end": "2026-12-16T03:50:57.590Z"
+    "start": "2026-11-16T19:03:00.245Z",
+    "end": "2026-12-16T19:03:00.245Z"
   },
   "organization": {
     "id": "6a67aceacff325d8d2d231e9",
@@ -34,7 +34,7 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-15T05:14:15.010Z",
+      "metricsUpdatedAt": "2026-12-16T04:14:24.853Z",
       "metrics": {
         "postCount": 6,
         "reactions": 0,
@@ -57,7 +57,7 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-15T19:32:23.761Z",
+      "metricsUpdatedAt": "2026-12-16T19:01:07.771Z",
       "metrics": {
         "postCount": 6,
         "reactions": 9,
@@ -83,13 +83,13 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-15T12:46:02.733Z",
+      "metricsUpdatedAt": "2026-12-16T08:01:19.577Z",
       "metrics": {
         "postCount": 6,
         "reactions": 0,
         "comments": 0,
         "engagementRate": 0,
-        "views": 860,
+        "views": 861,
         "shares": 0,
         "reach": 832,
         "totalTimeWatched": 20.67,
