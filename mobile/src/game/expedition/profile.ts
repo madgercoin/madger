@@ -416,10 +416,10 @@ export function roadDecisionReady(saved:StoreSnapshot,run:Expedition,mode:'fork'
     (mode==='fork'||mode==='chamber'||mode==='upgrade')&&run.mode===mode&&!run.finished&&
     JSON.stringify(saved.profile.checkpoint)===JSON.stringify(run);
 }
-/** A choice must be durable before the next simulation step. A later unrelated
- * successful write or an unchanged in-memory profile cannot replace its receipt. */
-export function roadDecisionContinuation(saved:StoreSnapshot,run:Expedition,expected:string,acknowledged:boolean|null):'hold'|'release'|'reject'{
-  if(!saved.ready||saved.error||saved.profile.riverJourney||run.mode!=='running'||run.finished||JSON.stringify(run)!==expected||acknowledged===false)return 'reject';
+/** A departure or choice must be durable before the next simulation step.
+ * A later unrelated successful write or an unchanged in-memory profile cannot replace its receipt. */
+export function roadDecisionContinuation(saved:StoreSnapshot,run:Expedition,expected:string,acknowledged:boolean|null,expectedMode:'running'|'countdown'='running'):'hold'|'release'|'reject'{
+  if(!saved.ready||saved.error||saved.profile.riverJourney||(expectedMode!=='running'&&expectedMode!=='countdown')||run.mode!==expectedMode||run.finished||JSON.stringify(run)!==expected||acknowledged===false)return 'reject';
   if(acknowledged===null)return 'hold';
   if(JSON.stringify(saved.profile.checkpoint)!==expected)return 'reject';
   return saved.saving?'hold':'release';

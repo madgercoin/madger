@@ -1079,3 +1079,31 @@ test('post-choice simulation waits for the exact acknowledged decision',()=>{
   check('reject',saved,run,true,'different');check('hold',{...saved,profile:{checkpoint:null}},run,null);
  }
 });
+
+test('initial road countdown waits for its exact departure receipt',()=>{
+ for(const tag of ['free','WAY-01','WAY-02','WAY-04']){
+  const run={...freshOvergrownExpedition(17,'departure-'+tag),mode:'countdown'};
+  const expected=JSON.stringify(run),saved={ready:true,saving:false,error:null,profile:{...emptyExpeditionProfile(),checkpoint:{...run}}};
+  const check=(want,s=saved,r=run,a=true,e=expected,m='countdown')=>assert.equal(P.roadDecisionContinuation(s,r,e,a,m),want);
+  check('release');check('hold',saved,run,null);check('hold',{...saved,saving:true});check('hold',{...saved,saving:true},run,null);
+  check('reject',saved,run,false);check('reject',{...saved,ready:false});check('reject',{...saved,error:'disk'});
+  check('reject',{...saved,error:'disk'},run,null);check('reject',{...saved,profile:{...saved.profile,riverJourney:{}}});
+  check('reject',{...saved,profile:{...saved.profile,checkpoint:null}});
+  check('reject',{...saved,profile:{...saved.profile,checkpoint:{...run,lane:1}}});
+  check('reject',saved,{...run,tick:1});check('reject',saved,{...run,mode:'paused'});
+  check('reject',saved,{...run,finished:true});check('reject',saved,{...run,id:'other'});
+  check('reject',saved,run,true,'different');check('reject',saved,run,true,expected,'running');
+  check('reject',saved,run,true,expected,'paused');
+ }
+});
+test('free departure receipt coalesces exact writes and fails closed on rejection',async()=>{
+ const {store,writes,durable}=await fixture();
+ const run=freshOvergrownExpedition(17,'departure-receipt');load('core').begin(run);
+ const expected=JSON.stringify(run),status=(ack)=>P.roadDecisionContinuation(store.getSnapshot(),run,expected,ack,'countdown');
+ const first=store.checkpoint(run),same=store.checkpoint(run);
+ await turn();assert.equal(writes.length,1);assert.equal(status(null),'hold');
+ writes[0].reject(Error('disk'));assert.equal(await first,false);assert.equal(await same,false);assert.equal(status(false),'reject');
+ const retry=store.checkpoint(run);await turn();assert.equal(writes.length,2);assert.equal(status(null),'hold');
+ writes[1].resolve();assert.equal(await retry,true);assert.equal(status(true),'release');
+ assert.deepEqual(durable[0].checkpoint,JSON.parse(expected));store.dispose();
+});
