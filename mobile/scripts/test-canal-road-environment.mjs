@@ -84,7 +84,41 @@ test('every actual top triangle leaves the physical gaps open and the hole bed s
     const x=(p.getX(i)-curve(anchor-p.getZ(i))+p.getX(i+1)-curve(anchor-p.getZ(i+1))+p.getX(i+2)-curve(anchor-p.getZ(i+2)))/3;
     assert(!course.some(item=>item.kind==='gap'&&Math.abs(item.d-d)<1.55-1e-5&&Math.abs(item.lane*2.15-x)<.82-1e-5));
    }
-   assert(env.bed.position.y+env.bed.scale.y/2<-2.2);
+   const bed=env.bed.geometry.attributes.position;
+   for(let i=0;i<env.bed.geometry.drawRange.count;i++)assert(bed.getY(i)<-2.2);
+  }
+ }
+ env.dispose();
+});
+
+test('curved gap floor covers pavement edges within a bounded reused strip mesh',()=>{
+ const env=make(),geometry=env.bed.geometry,attrs={...geometry.attributes};
+ for(const seed of [0,0x80000000])for(let distance=0;distance<=1080;distance+=6){
+  env.update(run(distance,seed),1);
+  const lo=Math.max(0,env.anchor-18),hi=Math.min(1080,env.anchor+102),count=geometry.drawRange.count;
+  assert.equal(env.bed.geometry,geometry);assert.equal(geometry.attributes.position,attrs.position);assert.equal(geometry.attributes.normal,attrs.normal);
+  assert.equal(count,Math.ceil((hi-lo)/6)*6);assert(count<=126);assert.equal(env.stats.bedTriangles,count/3);
+  const p=attrs.position,n=attrs.normal,road=env.roadGeometry.attributes.position;
+  for(let i=0;i<count;i+=6){
+   const a=env.anchor-p.getZ(i),b=env.anchor-p.getZ(i+2);
+   assert(Math.abs(a-(lo+i))<1e-5);assert(Math.abs(b-Math.min(hi,a+6))<1e-5);
+   for(let j=i;j<i+6;j++){
+    const d=env.anchor-p.getZ(j);
+    assert(Math.abs(p.getY(j)-(canalRoadFloor(d)-2.44))<1e-5);
+    assert(Math.abs(Math.abs(p.getX(j)-curve(d))-3.27)<1e-5);
+    assert(n.getY(j)>.9999);
+   }
+  }
+  // The bed must cover every road vertex at the same distance, while
+  // remaining well below the collision-matched top surface.
+  for(let i=0;i<env.roadGeometry.drawRange.count;i++){
+   const d=env.anchor-road.getZ(i),j=Math.min(count-6,Math.floor(Math.max(0,d-lo)/6)*6);
+   const a=env.anchor-p.getZ(j),b=env.anchor-p.getZ(j+2),t=(d-a)/(b-a);
+   const left=p.getX(j)+(p.getX(j+5)-p.getX(j))*t;
+   const right=p.getX(j+1)+(p.getX(j+2)-p.getX(j+1))*t;
+   const y=p.getY(j)+(p.getY(j+2)-p.getY(j))*t;
+   assert(road.getX(i)>=left-1e-5&&road.getX(i)<=right+1e-5);
+   assert(road.getY(i)-y>2.2);
   }
  }
  env.dispose();

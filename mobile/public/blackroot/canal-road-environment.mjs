@@ -4,6 +4,8 @@ import * as T from './vendor/build/three.module.js';
 
 export const CANAL_ROAD_VERTEX_LIMIT=4096;
 export const CANAL_ROAD_VIEW_LENGTH=120;
+const BED_STEP=6,BED_HALF_WIDTH=3.27,BED_DEPTH=2.44;
+const BED_VERTEX_LIMIT=(Math.ceil(CANAL_ROAD_VIEW_LENGTH/BED_STEP)+1)*6;
 const curve=d=>Math.sin(d/76)*.8+Math.sin(d/185)*1.1;
 export const canalRoadFloor=d=>Math.sin(d/34)*.12;
 
@@ -65,7 +67,11 @@ export class CanalRoadEnvironment {
   this.roadGeometry.setDrawRange(0,0);
   this.road=new T.Mesh(this.roadGeometry,[gravel,earth]);this.road.name='CANAL_ROAD_WITH_PHYSICAL_GAPS';this.road.frustumCulled=false;this.root.add(this.road);
   const bedMaterial=material({color:'#4c4438',roughness:1});
-  this.bed=new T.Mesh(box,bedMaterial);this.bed.name='CANAL_ROAD_GAP_BED_BELOW_TRAIL';this.bed.frustumCulled=false;this.root.add(this.bed);
+  this.bedGeometry=new T.BufferGeometry();this.geometries.add(this.bedGeometry);
+  for(const name of ['position','normal'])
+   this.bedGeometry.setAttribute(name,new T.BufferAttribute(new Float32Array(BED_VERTEX_LIMIT*3),3).setUsage(T.DynamicDrawUsage));
+  this.bedGeometry.setDrawRange(0,0);
+  this.bed=new T.Mesh(this.bedGeometry,bedMaterial);this.bed.name='CANAL_ROAD_GAP_BED_BELOW_TRAIL';this.bed.frustumCulled=false;this.root.add(this.bed);
  }
  add(batch,x,y,z,width,height,length,tint){
   if(batch.count>=batch.capacity)throw Error('Canal road instance budget exceeded: '+batch.mesh.name);
@@ -112,12 +118,27 @@ export class CanalRoadEnvironment {
    for(const side of [-1,1])this.add(this.banks,curve(d)+side*5.4,canalRoadFloor(d)-.65,anchor-d,4,1.2,b-a+.02,tint);
   }
   this.bed.visible=hi>lo;
-  if(hi>lo){const d=(lo+hi)/2;this.bed.position.set(curve(d),canalRoadFloor(d)-2.5,anchor-d);this.bed.scale.set(6.5,.12,hi-lo);}
+  // A single straight box left the curved pavement's outer edges without
+  // a visible floor. Follow the existing track in bounded six-unit strips.
+  // The 0.02-unit side overlap covers the curve chord error, stays beneath
+  // the playable top, and changes no gap collision.
+  const {position:bp,normal:bn}=this.bedGeometry.attributes;let bv=0;
+  for(let a=lo;a<hi;a+=BED_STEP){
+   const b=Math.min(hi,a+BED_STEP);
+   if(bv+6>BED_VERTEX_LIMIT)throw Error('Canal road bed vertex budget exceeded.');
+   const corners=[[-BED_HALF_WIDTH,a],[BED_HALF_WIDTH,a],[BED_HALF_WIDTH,b],[-BED_HALF_WIDTH,b]];
+   for(const i of [0,1,2,0,2,3]){
+    const [x,d]=corners[i],slope=.12/34*Math.cos(d/34),ny=1/Math.hypot(1,slope);
+    bp.setXYZ(bv,x+curve(d),canalRoadFloor(d)-BED_DEPTH,anchor-d);bn.setXYZ(bv,0,ny,slope*ny);bv++;
+   }
+  }
+  this.bedGeometry.setDrawRange(0,bv);
+  for(const a of [bp,bn]){a.clearUpdateRanges();if(bv){a.addUpdateRange(0,bv*a.itemSize);a.needsUpdate=true;}}
   for(const b of this.batches){
    b.mesh.count=b.count;b.mesh.instanceMatrix.clearUpdateRanges();
    if(b.count){b.mesh.instanceMatrix.addUpdateRange(0,b.count*16);b.mesh.instanceMatrix.needsUpdate=true;if(b.mesh.instanceColor)b.mesh.instanceColor.needsUpdate=true;}
   }
-  this.stats={surfaceRects:surface.length,sourceSurfaceRects:planned.surface.length,roadTriangles:vertex/3,roadDrawGroups:this.roadGeometry.groups.length,
+  this.stats={surfaceRects:surface.length,sourceSurfaceRects:planned.surface.length,roadTriangles:vertex/3,roadDrawGroups:this.roadGeometry.groups.length,bedTriangles:bv/3,
    roadsideMarkers:this.posts.count,optionalVergeStones:this.stones.count,instances:this.batches.reduce((sum,b)=>sum+b.count,0)};
  }
  update(run,quality=1){
