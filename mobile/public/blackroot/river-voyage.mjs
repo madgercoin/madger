@@ -89,12 +89,14 @@ export function mountRiverVoyage(host,options,signal){
  // Pause first, then request the exact checkpoint; never claim durability here.
  const failGraphics=error=>{
   if(dead)return;
-  session.pause('graphics');
-  try{clear();checkpoint();}
-  finally{
-   try{if(error){try{console.error('MADGER_RIVER_FRAME_ERROR',error);}catch{/* A diagnostic sink must not suppress the recovery UI. */}}options.onError('River graphics interrupted. Voyage paused. Confirm the save before retrying graphics.');}
-   finally{dispose();}
-  }
+  retire(()=>{
+   session.pause('graphics');
+   try{clear();checkpoint();}
+   finally{
+    if(error){try{console.error('MADGER_RIVER_FRAME_ERROR',error);}catch{/* A diagnostic sink must not suppress the recovery UI. */}}
+    options.onError('River graphics interrupted. Voyage paused. Confirm the save before retrying graphics.');
+   }
+  });
  };
  const canDrive=()=>!dead&&active&&session.mode==='running'&&!options.isSaveBlocked?.();
  // Do not retain a command unless the pointer is actually captured. A stale
@@ -115,7 +117,29 @@ export function mountRiverVoyage(host,options,signal){
   if(helm){setData(helm,'steer',String(input.steer));setData(helm,'throttle',String(input.throttle));}
   return input;
  };
- const dispose=()=>{if(dead)return;dead=true;frameLoop?.dispose();resize?.disconnect();for(const remove of listeners.splice(0))remove();clear();river?.dispose();renderer?.dispose();renderer?.forceContextLoss();root?.remove();};
+ // Retire the surface before touching any external cleanup API. A failing
+ // resource must not prevent other listeners, captures, GPU resources or the
+ // canvas from being retired. Preserve the first failure for the caller.
+ const dispose=()=>{
+  if(dead)return;dead=true;let failure,failed=false;
+  const attempt=operation=>{try{operation();}catch(error){if(!failed){failed=true;failure=error;}}};
+  attempt(()=>frameLoop?.dispose());attempt(()=>resize?.disconnect());
+  for(const remove of listeners.splice(0))attempt(remove);
+  attempt(clear);attempt(()=>river?.dispose());attempt(()=>renderer?.dispose());
+  attempt(()=>renderer?.forceContextLoss());attempt(()=>root?.remove());
+  if(failed)throw failure;
+ };
+ // A cleanup fault must not replace an earlier checkpoint, mount or recovery
+ // error. Report the secondary failure without granting durable-save success.
+ const retire=operation=>{
+  let failure,failed=false;
+  try{operation();}catch(error){failed=true;failure=error;}
+  try{dispose();}catch(error){
+   if(!failed){failed=true;failure=error;}
+   else{try{console.error('MADGER_RIVER_CLEANUP_ERROR',error);}catch{}}
+  }
+  if(failed)throw failure;
+ };
  try{
   renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});
   renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
@@ -204,7 +228,7 @@ export function mountRiverVoyage(host,options,signal){
   listen(window,'pagehide',()=>{pageHidden=true;syncActivity();});
   listen(window,'pageshow',()=>{pageHidden=false;syncActivity();});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics();});
-  if(signal)listen(signal,'abort',()=>{try{stop('background');}finally{dispose();}},{once:true});
+  if(signal)listen(signal,'abort',()=>retire(()=>stop('background')),{once:true});
   // Repeated layout notifications must not reallocate the same drawing
   // buffer. Keep the existing pixel budget and adaptive density unchanged.
   let sizedWidth=0,sizedHeight=0,sizedRatio=0;
@@ -242,7 +266,7 @@ export function mountRiverVoyage(host,options,signal){
   // Initial actual draw precedes any user input. No hidden time advance.
   river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
   observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());frameLoop.setActive(active);
-  return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;try{stop('background');}finally{dispose();}}};
- }catch(error){dispose();throw error;}
+  return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;retire(()=>stop('background'));}};
+ }catch(error){retire(()=>{throw error;});}
 }
 if(typeof window!=='undefined')window.madgerMountRiverVoyage=mountRiverVoyage;
