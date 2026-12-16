@@ -161,8 +161,9 @@ export function steer(s: Expedition, direction: -1|1) {
 }
 export function jump(s: Expedition, events: GameEvent[]) {
   if(s.mode!=='running') return;
-  if(s.y-(s.groundHeight??0) <= .025 && s.slide <= .01) { s.vy=8.7; s.y=(s.groundHeight??0)+.025; s.groundHeight=0; s.jumpBuffer=0; s.lastJumpAt=s.time; event(s,events,'jump'); }
-  else if(s.y > .025) s.jumpBuffer=.12;
+  if(s.vy<=0 && s.y-(s.groundHeight??0) <= .025 && s.slide <= .01) { s.vy=8.7; s.y=(s.groundHeight??0)+.025; s.groundHeight=0; s.jumpBuffer=0; s.lastJumpAt=s.time; event(s,events,'jump'); }
+  // Buffer only on descent; repeated takeoff input cannot queue a second jump.
+  else if(s.vy<=0 && s.y-(s.groundHeight??0) > .025) s.jumpBuffer=.12;
 }
 /** Down digs beneath overhead obstacles; airborne Down makes a controlled descent.
  * Keep the serialized timers and audio event stable so interrupted older runs resume safely.
@@ -170,7 +171,9 @@ export function jump(s: Expedition, events: GameEvent[]) {
 export function burrow(s: Expedition, events: GameEvent[]) {
   if(s.mode!=='running' || s.slideCooldown>0) return;
   if((s.groundHeight??0)>.1){steer(s,s.x>0?-1:1);return;}
-  if(s.y>.18) { s.vy=Math.min(s.vy,-11); return; }
+  // A Down input during takeoff or descent must not enter the ground-only
+  // burrow state. Cancel any buffered jump so the deliberate dive can land.
+  if(s.y>0 || s.vy!==0) { s.vy=Math.min(s.vy,-11); s.jumpBuffer=0; return; }
   s.slide=.83; s.slideAge=0; s.slideCooldown=1.02; event(s,events,'slide');
 }
 /** Compatibility for older callers; the action now visibly burrows. */

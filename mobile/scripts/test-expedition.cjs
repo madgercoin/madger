@@ -436,3 +436,23 @@ test('incomplete Reedbank pose cannot prepare the basket or persist a broken kit
  const local=store.getSnapshot().profile.world.settlements.reedbank;
  assert.equal(local.stage,3);assert.equal(local.carrying,'prepared');assert.deepEqual(local.position,wash);store.dispose();
 });
+
+test('same-frame and low-altitude actions cannot overlap jump and ground burrow',()=>{
+ const s=running(),events=[];
+ G.jump(s,events);const launched={...s};G.jump(s,events);
+ assert.deepEqual(s,launched);assert.equal(events.filter(e=>e.kind==='jump').length,1);
+ G.burrow(s,events);assert.equal(s.slide,0);assert.equal(s.slideCooldown,0);assert.equal(s.vy,-11);
+ assert.equal(events.filter(e=>e.kind==='slide').length,0);
+ stepFor(s,[],.1,events);assert.equal(s.y,0);assert.equal(s.vy,0);
+ G.burrow(s,events);assert.equal(s.slide,.83);assert.equal(events.filter(e=>e.kind==='slide').length,1);
+ for(const vy of [-4,4]){
+  const low=running(),e=[];low.y=.06;low.vy=vy;low.jumpBuffer=.1;
+  G.burrow(low,e);assert.equal(low.slide,0);assert.equal(low.slideCooldown,0);assert.equal(low.vy,-11);assert.equal(low.jumpBuffer,0);assert.equal(e.length,0);
+ }
+ const deck=running(),deckEvents=[];deck.y=.9;deck.groundHeight=.9;deck.x=G.LANE_WIDTH;deck.lane=1;
+ G.burrow(deck,deckEvents);assert.equal(deck.lane,0);assert.equal(deck.y,.9);assert.equal(deck.slide,0);
+ G.jump(deck,deckEvents);assert.equal(deck.vy,8.7);assert.equal(deck.groundHeight,0);
+ const deckLaunch={...deck};G.jump(deck,deckEvents);assert.deepEqual(deck,deckLaunch);assert.equal(deckEvents.filter(e=>e.kind==='jump').length,1);
+ G.burrow(deck,deckEvents);assert.equal(deck.vy,-11);assert.equal(deck.slide,0);
+ const late=running();late.y=.3;late.vy=-4;G.jump(late,[]);assert.equal(late.jumpBuffer,.12);
+});
