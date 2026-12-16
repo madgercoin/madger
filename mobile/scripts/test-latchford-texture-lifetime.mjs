@@ -75,3 +75,38 @@ test('Burrow scan: failed construction releases unmounted authored materials and
  for(const v of [f.texture,f.geometry,f.material,f.unusedTexture,f.unusedGeometry,f.unusedMaterial,f.tile,f.tile2])assert.equal(f.count(v),1);
  assert.equal(textures.size,0);
 });
+
+test('settlement lifetime drains every retained resource and preserves the first disposal fault',()=>{
+ const owner=createTextureLifetime(),calls=[],fault=Error('first disposal fault');
+ const late={dispose(){calls.push('late');}};
+ const a={dispose(){calls.push('first');owner.dispose();owner.add(late);throw fault;}};
+ const b={dispose(){calls.push('second');throw Error('second fault');}};
+ const c={dispose(){calls.push('last');}};
+ for(const value of [a,b,c,a])owner.add(value);
+ assert.equal(owner.size,3);
+ assert.throws(()=>owner.dispose(),error=>error===fault);
+ assert.deepEqual(calls,['first','late','second','last']);assert.equal(owner.size,0);
+ owner.dispose();for(const value of [a,b,c,late])owner.add(value);
+ assert.deepEqual(calls,['first','late','second','last']);assert.equal(owner.size,0);
+});
+test('settlement lifetime preserves even an undefined thrown value and drains subsequent resources',()=>{
+ const owner=createTextureLifetime();let attempted=0,caught=false;
+ owner.add({dispose(){throw undefined;}});owner.add({dispose(){attempted++;}});
+ try{owner.dispose();}catch(error){caught=true;assert.equal(error,undefined);}
+ assert.equal(caught,true);assert.equal(attempted,1);assert.equal(owner.size,0);
+});
+test('Burrow mesh lifetime closes every resource class even when an earlier class throws',()=>{
+ for(const faultType of ['instance','material','geometry','texture']){
+  const textures=createTextureLifetime(),owner=createBurrowMeshLifetime(textures),calls=[];
+  const fault=Error(faultType),resource=(type,extra={})=>({...extra,dispose(){calls.push(type);if(type===faultType)throw fault;}});
+  const texture=resource('texture',{isTexture:true}),material=resource('material',{map:texture}),geometry=resource('geometry');
+  const tile=resource('instance',{isInstancedMesh:true,material,geometry});
+  const root={traverse(fn){fn(tile);fn(tile);}};
+  owner.add(root);
+  assert.throws(()=>owner.dispose(),error=>error===fault);
+  assert.deepEqual(calls,['instance','material','geometry','texture']);assert.equal(textures.size,0);
+  owner.dispose();owner.add(root);
+  const late=resource('late',{isTexture:true});textures.add(late);
+  assert.deepEqual(calls,['instance','material','geometry','texture','late']);assert.equal(textures.size,0);
+ }
+});

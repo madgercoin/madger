@@ -7,7 +7,7 @@ import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
-import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
+import { createTextureLifetime,loadAll,releaseAll } from './settlement-texture-lifetime.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementKeyboardState } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
@@ -32,7 +32,7 @@ export function createBurrowMeshLifetime(textures){
  return {
   addMaterial,
   add(root){root.traverse(o=>{if(o.isInstancedMesh)instances.add(o);if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(addMaterial);});},
-  dispose(){instances.dispose();materials.dispose();geometries.dispose();textures.dispose();}
+  dispose(){releaseAll([instances,materials,geometries,textures],owner=>owner.dispose());}
  };
 }
 function strip(a,b,width,offset=.045){
