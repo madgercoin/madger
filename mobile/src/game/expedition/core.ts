@@ -466,12 +466,29 @@ export function upcomingChallenge(s:Pick<Expedition,'route'|'distance'|'used'|'x
  return {distance:ahead,kind:item.kind,
   action:item.kind==='roots'||item.kind==='drone'?'burrow':item.kind==='gap'||item.kind==='mud'?'jump':'jump-or-burst'} as const;
 }
+/** Visible, static WAY04 obstacle rows. Keep the authored gap footprint
+ * blocked even after its collision was consumed: jumping it does not fill it.
+ * This is advice only, never steering, reward or checkpoint state. */
+function canalRoadLaneHint(s: Expedition, course: CourseItem[]) {
+  if(s.transitBoard?.id!=='way04-canal-service-road'||s.transitBoard.revision!==1||s.route!=='main')return null;
+  let distance=32,blocked=0;
+  for(const item of course){
+    if(item.route!==s.route||!HAZARDS.has(item.kind))continue;
+    const ahead=item.d-s.distance;
+    if(ahead<=0||ahead>distance||ahead>=32)continue;
+    if(ahead<distance){distance=ahead;blocked=0;}
+    blocked|=1<<(item.lane+1);
+  }
+  if(!blocked||blocked===7)return null;
+  const open=['LEFT','CENTRE','RIGHT'].filter((_,index)=>!(blocked&(1<<index)));
+  return {distance,label:open.join('/')+' OPEN'};
+}
 export function nearbyHint(s: Expedition, course: CourseItem[]) {
   if(s.board==='overgrown'){
-    const gate=upcomingChallenge(s,course);
+    const gate=upcomingChallenge(s,course),roadLane=canalRoadLaneHint(s,course);
     if(gate){
       const name:Partial<Record<Kind,string>>={roots:'LOW ROOT CANOPY',drone:'LOW FLYING DRONE',gap:'BROKEN TRAIL',mud:'DEEP MUD',boulder:'ROLLING BOULDER',saw:'SPINNING SAW',steam:'STEAM VENT',crate:'BARRICADE'};
-      return name[gate.kind]+' · '+(gate.action==='burrow'?'BURROW':gate.action==='jump'?'JUMP':'JUMP OR BURST')+' · '+Math.ceil(gate.distance)+'m';
+      return name[gate.kind]+' · '+(gate.action==='burrow'?'BURROW':gate.action==='jump'?'JUMP':'JUMP OR BURST')+' · '+Math.ceil(gate.distance)+'m'+(roadLane&&roadLane.distance===gate.distance?' · '+roadLane.label:'');
     }
     const bonus=course.find(i=>i.kind==='bonus-ledge'&&i.route===s.route&&i.d-s.distance>0&&i.d-s.distance<22);
     if(bonus)return 'RAISED TREASURE '+Math.ceil(bonus.d-s.distance)+'m · '+(bonus.lane<0?'LEFT':'RIGHT')+' + JUMP · CENTRE ROAD IS SAFE';
@@ -492,6 +509,7 @@ export function nearbyHint(s: Expedition, course: CourseItem[]) {
           ' + '+(fragment.requiredAction==='jump'?'JUMP':'BURROW')+' · '+Math.ceil(fragment.d-s.distance)+'m';
       }
     }
+    if(roadLane)return 'CANAL ROAD · '+roadLane.label+' · '+Math.ceil(roadLane.distance)+'m';
     if(s.transitBoard?.id==='way04-canal-service-road')return s.distance<180?'WAY-04 · CANAL SERVICE ROAD · FOLLOW THE GOLD PATH':s.distance<590?'CANAL ROAD · KEEP AN OPEN LANE · JUMP HIGH, BURROW LOW':s.distance<770?'STAGING STRETCH · COLLECT SUPPLIES BEFORE THE LAST APPROACH':'MILLMERE ROAD APPROACH · 1080m CHALLENGE FINISH';
     const chamber=CHAMBERS.find(c=>c.route===s.route&&c.d>s.distance-1&&c.d<s.distance+(s.courseRevision===2?28:65));
     if(chamber)return s.courseRevision===2?chamber.clue.toUpperCase():`${chamber.clue.toUpperCase()} · ${['LEFT','CENTRE','RIGHT'][chamber.lane+1]} · ${chamber.action==='burrow'?'BURROW':'JUMP'} AT ${chamber.d}m`;

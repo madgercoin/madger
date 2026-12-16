@@ -138,3 +138,41 @@ test('player labels and bounded draw observations distinguish WAY04 without expo
  assert.equal(O.pausedCausewayDrawDue(s,1000,1999),false);assert.equal(O.pausedCausewayDrawDue(s,1000,2000),true);
  for(const patch of [{mode:'running'},{transitBoard:{...board(),revision:2}},{transitBoard:undefined}])assert.equal(O.pausedCausewayDrawDue({...s,...patch},1000,2000),false);
 });
+
+test('WAY04 visible row guidance mirrors actual authored obstacles without revealing secrets or steering',()=>{
+ for(const seed of [0,17,0x80000000,0xffffffff]){
+  const s=run(seed),course=C.buildCanalRoadCourse(seed,board());
+  const rows=C.canalRoadHazardRows(course);
+  assert.equal(rows.size,15);
+  for(const [distance,blocked] of rows){
+   const names=['LEFT','CENTRE','RIGHT'];
+   const open=[-1,0,1].filter(l=>!blocked.has(l)).map(l=>names[l+1]).join('/')+' OPEN';
+   for(const lane of [-1,0,1]){
+    const state={...s,distance:distance-25,lane,x:lane*G.LANE_WIDTH,used:[]};
+    const before=JSON.stringify(state),courseBefore=JSON.stringify(course);
+    const hint=G.nearbyHint(state,course);
+    assert(hint.includes(open),seed+' '+distance+' '+lane+' '+hint);
+    assert(hint.includes('25m'),hint);
+    if(blocked.has(lane))assert.match(hint,/JUMP|BURROW/);
+    assert.equal(JSON.stringify(state),before);
+    assert.equal(JSON.stringify(course),courseBefore);
+   }
+   const used=course.filter(i=>i.d===distance&&G.HAZARDS.has(i.kind)).map(i=>i.id);
+   const state={...s,distance:distance-25,x:0,used};
+   assert(G.nearbyHint(state,course).includes(open),'consumed gap does not become pavement');
+   assert(!G.nearbyHint({...state,distance:distance-32},course).includes(open),'outside visible window');
+   assert(!G.nearbyHint({...state,distance},course).includes(open),'passed row is not ahead');
+  }
+  const secret=course.find(i=>i.secret);
+  assert.equal(G.nearbyHint({...s,distance:secret.d-10,x:0},course),'FRESH CLAW MARKS UNDER THE BANK');
+  assert(!G.nearbyHint({...s,distance:secret.d-30,x:0},course).includes('CACHE'));
+  for(const fragment of course.filter(i=>['snow-sigil','guardian-totem','tech-cell'].includes(i.kind))){
+   const state={...s,distance:fragment.d-10,x:0};
+   assert.match(G.nearbyHint(state,course),/OPTIONAL .* FRAGMENT/);
+  }
+ }
+ const course=C.buildCanalRoadCourse(0,board()),state={...run(0),distance:58,x:0};
+ for(const tag of [undefined,causeway(),{...board(),revision:2}]){
+  assert(!/(LEFT|CENTRE|RIGHT) OPEN/.test(G.nearbyHint({...state,transitBoard:tag},course)),'guidance belongs to revision 1 only');
+ }
+});
