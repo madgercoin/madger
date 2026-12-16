@@ -258,7 +258,14 @@ async function removeWay02Observers({metrics,observer,telemetry,spec,result,reco
    }catch(error){fault(label,error);}
   };
   if(kind==='performance-observer'){
-   const stats=await stage('read-dispose',()=>handle.evaluate(o=>{const value=o.read();o.dispose();return value;}));
+   // A failed in-page snapshot must not leave its RAF running after the
+   // JSHandle is released. Keep one RPC and the same cleanup deadline.
+   const stats=await stage('read-dispose',()=>handle.evaluate(o=>{
+    let value;
+    try{value=o.read();}
+    catch(error){try{o.dispose();}catch{/* Preserve the original read failure. */}throw error;}
+    o.dispose();return value;
+   }));
    if(stats!==undefined)result.performanceSessions.push(stats);
   }else await stage('dispose',()=>handle.evaluate(o=>o.dispose()));
   await stage('release',()=>handle.dispose());

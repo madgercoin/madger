@@ -394,3 +394,27 @@ test('expired resume observer installation releases the late handle without clic
  let timer;try{await Promise.race([released,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Late resume observer leaked')),250);})]);}finally{clearTimeout(timer);}
  assert.deepEqual(calls,['install','listener-dispose','handle-release']);assert.equal(entry.status,'FAIL');
 });
+
+test('linked-road in-page performance read failure still stops its actual observer before handle release',async()=>{
+ for(const spec of [W.WAY02,W.WAY04])for(const disposeFails of [false,true]){
+  const primary=Error('snapshot failed'),secondary=Error('RAF cancellation failed'),calls=[],result={performanceSessions:[]};
+  const metrics={async evaluate(fn){return fn({read(){calls.push('read');throw primary;},dispose(){calls.push('stop RAF');if(disposeFails)throw secondary;}});},async dispose(){calls.push('release metrics');}};
+  const observer={async evaluate(fn){return fn({dispose(){calls.push('stop journey');}});},async dispose(){calls.push('release journey');}};
+  const telemetry={async observe(label,operation,timeout){assert(timeout>0&&timeout<=2000);return operation();}};
+  await assert.rejects(W.removeWay02Observers({metrics,observer,telemetry,spec,result,record(){calls.push('record');}}),error=>error===primary);
+  assert.deepEqual(calls,['read','stop RAF','release metrics','stop journey','release journey','record']);
+  assert.deepEqual(result.performanceSessions,[]);
+  assert.deepEqual(result.cleanupErrors,[{label:spec.key+'.performance-observer.read-dispose',error:String(primary)}]);
+ }
+});
+test('linked-road snapshot success with in-page disposal failure cannot bank timing evidence',async()=>{
+ for(const spec of [W.WAY02,W.WAY04]){
+  const primary=Error('RAF cancellation failed'),calls=[],result={performanceSessions:[]};
+  const metrics={async evaluate(fn){return fn({read(){calls.push('read');return {observedSamples:5};},dispose(){calls.push('stop RAF');throw primary;}});},async dispose(){calls.push('release');}};
+  const telemetry={async observe(label,operation,timeout){assert(timeout>0&&timeout<=2000);return operation();}};
+  await assert.rejects(W.removeWay02Observers({metrics,observer:null,telemetry,spec,result,record(){calls.push('record');}}),error=>error===primary);
+  assert.deepEqual(calls,['read','stop RAF','release','record']);
+  assert.deepEqual(result.performanceSessions,[]);
+  assert.deepEqual(result.cleanupErrors,[{label:spec.key+'.performance-observer.read-dispose',error:String(primary)}]);
+ }
+});
