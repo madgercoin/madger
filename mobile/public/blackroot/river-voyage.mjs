@@ -39,6 +39,29 @@ export function riverBerthHint(physics,s){
   }
  }
 }
+/** Local guidance uses the same seeded obstacle poses as the rendered course.
+ * This is an advisory upstream-relative bearing, not a collision prediction or
+ * autopilot. Only nearby, still-present objects are described. Docking keeps
+ * priority and cargo never takes priority over a nearby hazard. */
+export function riverNavigationHint(physics,s,course=[]){
+ const W=physics.WAY03_RIVER;
+ if(W.berthStart-s.distance<45)return riverBerthHint(physics,s);
+ const c=physics.riverChannel(s.distance),offset=s.x-c.centre;
+ if(c.halfWidth-Math.abs(offset)<=1.2)
+  return 'Bank close on '+(offset<0?'port':'starboard')+' · Steer toward channel centre.';
+ let driftwood=null,cargo=null;
+ for(const item of course){
+  if(s.used.includes(item.id))continue;
+  const p=physics.riverObstaclePose(item,s.tick),ahead=p.d-s.distance;
+  if(ahead<=0)continue;
+  if(item.kind==='driftwood'&&ahead<=22&&(!driftwood||ahead<driftwood.ahead))driftwood={p,ahead};
+  if(item.kind==='cargo'&&ahead<=12&&(!cargo||ahead<cargo.ahead))cargo={p,ahead};
+ }
+ const bearing=p=>Math.abs(p.x-s.x)<=1?'near your line':p.x<s.x?'to port':'to starboard';
+ if(driftwood)return 'Driftwood '+Math.ceil(driftwood.ahead)+' m ahead · '+bearing(driftwood.p)+'. Keep clear.';
+ if(cargo)return 'Cargo '+Math.ceil(cargo.ahead)+' m ahead · '+bearing(cargo.p)+'. Optional pickup.';
+ return riverBerthHint(physics,s);
+}
 const keys={ArrowUp:'throttle',KeyW:'throttle',ArrowDown:'brake',KeyS:'brake',ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'};
 
 /** Shared browser/offline WebView surface. The caller owns actual profile saves,
@@ -140,7 +163,7 @@ export function mountRiverVoyage(host,options,signal){
    setText(alignment,h.approaching?'Berth: '+h.remaining.toFixed(1)+' m ahead | '+side+' of berth | Drift '+Math.abs(h.drift).toFixed(1)+' m/s':'Channel: '+side+' | Upstream current '+h.current.toFixed(1)+' m/s');
    const saveBlocked=Boolean(options.isSaveBlocked?.());
    setAttr(helm,'aria-disabled',String(!active||s.mode!=='running'||saveBlocked));
-   setText(hint,s.mode==='docked'?'Berth secured. Awaiting voyage settlement.':s.mode==='lost'?'Voyage interrupted. No arrival recorded.':s.mode==='paused'?(session.pauseReason==='stall'?'Graphics interrupted; voyage paused. Resume when ready.':'Voyage paused. Resume to continue.') :riverBerthHint(physics,s));
+   setText(hint,s.mode==='docked'?'Berth secured. Awaiting voyage settlement.':s.mode==='lost'?'Voyage interrupted. No arrival recorded.':s.mode==='paused'?(session.pauseReason==='stall'?'Graphics interrupted; voyage paused. Resume when ready.':'Voyage paused. Resume to continue.') :riverNavigationHint(physics,s,river.course));
    setText(toggle,s.mode==='running'?'Pause voyage':s.mode==='paused'?(session.pauseReason==='ready'?'Begin voyage':'Resume voyage'):s.mode==='docked'?'Docked':'Voyage lost');
    setDisabled(toggle,!active||['docked','lost'].includes(s.mode)||saveBlocked);
    for(const b of buttons.values())setDisabled(b,s.mode!=='running'||!active||saveBlocked);

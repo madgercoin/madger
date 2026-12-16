@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {RiverScene} from '../public/blackroot/river-scene.mjs';
-import {riverStickInput,riverHelmReadout,riverBerthHint} from '../public/blackroot/river-voyage.mjs';
+import {riverStickInput,riverHelmReadout,riverBerthHint,riverNavigationHint} from '../public/blackroot/river-voyage.mjs';
 import {createSettlementFrameLoop,hubRenderDensity} from '../public/blackroot/hub-layout.mjs';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-scene-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -187,13 +187,13 @@ function exerciseRiverFrameFailure(source,stage,assert){
  }
  class Scene {add(){}}
  class Light {constructor(){this.position={set(){}};}}
- class River {constructor(){this.camera={};}update(){if(phase==='frame'&&stage==='scene')throw Error('scene fault');}dispose(){sceneDisposed++;}}
+ class River {constructor(){this.camera={};this.course=stage==='navigation-guidance'?P.riverObstacles(29):[];}update(){if(phase==='frame'&&stage==='scene')throw Error('scene fault');}dispose(){sceneDisposed++;}}
  class Observer {constructor(callback){resizeCallback=callback;}observe(){} disconnect(){resizeDisconnected++;}}
  const T={WebGLRenderer:Renderer,Scene,Color:class{},FogExp2:class{},HemisphereLight:Light,DirectionalLight:Light};
  // Load the actual module body with explicit, local fixture dependencies.
  const body=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
  const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','createSettlementFrameLoop','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},stage==='actual-density-pressure'?hubRenderDensity:()=>1,()=>pressure,createSettlementFrameLoop,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
- const physics=stage==='berth-guidance'?P:{WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
+ const physics=['berth-guidance','navigation-guidance'].includes(stage)?P:{WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
  const signal=new Element();signal.aborted=false;
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint')throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
@@ -210,6 +210,25 @@ function exerciseRiverFrameFailure(source,stage,assert){
   const count=sizes.length;pressure=120;deliver();pressure=null;
   assert.equal(sizes.length,count);
   assert.equal(state.mode,'paused');assert.equal(state.tick,0);assert.equal(errors.length,0);
+  surface.dispose();return;
+ }
+ if(stage==='navigation-guidance'){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage');
+  const hint=elements.find(e=>e.textContent.startsWith('Voyage paused.'));
+  assert(hint);toggle.listeners.get('click')({isTrusted:true});
+  const [wood,cargo]=physics.riverObstacles(state.seed);
+  Object.assign(state,{distance:wood.d-11,x:physics.riverChannel(wood.d-11).centre});
+  deliver();assert.match(hint.textContent,/Driftwood .* ahead/);
+  state.used=[wood.id];Object.assign(state,{distance:cargo.d-9,x:physics.riverChannel(cargo.d-9).centre});
+  deliver();assert.match(hint.textContent,/Cargo 8 m ahead/);
+  const c=physics.riverChannel(101);
+  Object.assign(state,{distance:100,x:c.centre+c.halfWidth-.75});
+  deliver();assert.match(hint.textContent,/Bank close on starboard/);
+  Object.assign(state,{distance:710,x:physics.WAY03_RIVER.berthX,speed:.7});
+  deliver();assert.match(hint.textContent,/brake to 0.65/);
+  toggle.listeners.get('click')({isTrusted:true});
+  assert.match(hint.textContent,/Voyage paused/);
+  assert.equal(state.mode,'paused');assert.equal(errors.length,0);
   surface.dispose();return;
  }
  if(stage==='berth-guidance'){
@@ -462,7 +481,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','actual-density-pressure','berth-guidance'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','actual-density-pressure','berth-guidance','navigation-guidance'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
@@ -532,4 +551,48 @@ test('river strip submissions retain every potentially visible row across camera
   assert(maxSubmitted<fullRows/2,'camera must not submit the entire river depth');
   assert(totalRows<views*fullRows/2);
  }finally{scene.dispose();}
+});
+
+test('local river guidance follows actual moving poses, excludes spent and distant objects, and prioritizes hazards and docking',()=>{
+ const s=P.freshRiver(29);
+ const fallback=riverBerthHint(P,s);
+ const wood={id:30000,d:65,x:0,radius:.7,kind:'driftwood'};
+ const cargo={id:30001,d:68,x:2,radius:.55,kind:'cargo'};
+ for(let tick=0;tick<1200;tick+=13){
+  const p=P.riverObstaclePose(wood,tick);
+  Object.assign(s,{tick,distance:p.d-10,x:p.x,used:[]});
+  const before=JSON.stringify(s),course=[cargo,wood];
+  assert.equal(riverNavigationHint(P,s,course),'Driftwood 10 m ahead · near your line. Keep clear.');
+  assert.equal(JSON.stringify(s),before);
+  s.x=p.x+1.5;assert.match(riverNavigationHint(P,s,course),/to port/);
+  s.x=p.x-1.5;assert.match(riverNavigationHint(P,s,course),/to starboard/);
+  s.used=[wood.id];s.distance=cargo.d-8;s.x=cargo.x;
+  assert.equal(riverNavigationHint(P,s,course),'Cargo 8 m ahead · near your line. Optional pickup.');
+  s.used=[wood.id,cargo.id];assert.equal(riverNavigationHint(P,s,course),fallback);
+  s.used=[];s.distance=p.d-22.01;s.x=P.riverChannel(s.distance).centre;
+  assert.equal(riverNavigationHint(P,s,[wood]),fallback);
+  s.distance=p.d+.01;assert.equal(riverNavigationHint(P,s,[wood]),fallback);
+ }
+ // Exact, deterministic nearest choice independent of canonical course ordering.
+ for(let seed=0;seed<32;seed++){
+  const course=P.riverObstacles(seed);
+  for(const item of course){
+   for(const tick of [0,61,277]){
+    const p=P.riverObstaclePose(item,tick);
+    Object.assign(s,{seed,tick,distance:p.d-6,x:P.riverChannel(p.d-6).centre,used:[]});
+    const before=JSON.stringify(s),courseBefore=JSON.stringify(course);
+    const hint=riverNavigationHint(P,s,course);
+    assert.equal(hint,riverNavigationHint(P,s,[...course].reverse()));
+    assert.match(hint,/^(Driftwood|Cargo) /);
+    assert.equal(JSON.stringify(s),before);assert.equal(JSON.stringify(course),courseBefore);
+    s.used=course.map(i=>i.id);assert.equal(riverNavigationHint(P,s,course),fallback);
+   }
+  }
+ }
+ Object.assign(s,{distance:100,x:P.riverChannel(100).centre+P.riverChannel(100).halfWidth-.75,used:[]});
+ assert.match(riverNavigationHint(P,s,[wood,cargo]),/Bank close on starboard/);
+ s.x=P.riverChannel(100).centre-P.riverChannel(100).halfWidth+.75;
+ assert.match(riverNavigationHint(P,s,[]),/Bank close on port/);
+ Object.assign(s,{distance:711,x:W.berthX,speed:.7});
+ assert.match(riverNavigationHint(P,s,[]),/brake to 0.65/);
 });
