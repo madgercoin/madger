@@ -48,3 +48,14 @@ export function releaseSettlementAudio(audio){
   ()=>a.pause(),()=>a.removeAttribute('src'),()=>a.load()
  ],fn=>fn()));
 }
+
+/** Shared ownership for authored settlement meshes and their aliased maps. */
+export function createSettlementMeshLifetime(textures){
+ const instances=createTextureLifetime(),geometries=createTextureLifetime(),materials=createTextureLifetime();
+ const addMaterial=m=>{for(const v of Object.values(m))if(v?.isTexture)textures.add(v);materials.add(m);};
+ return {
+  addMaterial,
+  add(root){root.traverse(o=>{if(o.isInstancedMesh)instances.add(o);if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(addMaterial);});},
+  dispose(){releaseAll([instances,materials,geometries,textures],owner=>owner.dispose());}
+ };
+}

@@ -7,7 +7,7 @@ const previousWindow=globalThis.window;globalThis.window={};
 const {createTextureLifetime,loadLatchfordMaterialMaps,loadAll}=await import('../public/blackroot/latchford-scene.mjs');
 const {loadBurrowMaterialMaps,createBurrowMeshLifetime}=await import('../public/blackroot/hub-scene.mjs');
 if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
-const {createSettlementSurfaceLifetime,releaseSettlementAudio}=await import('../public/blackroot/settlement-texture-lifetime.mjs');
+const {createSettlementSurfaceLifetime,releaseSettlementAudio,createSettlementMeshLifetime}=await import('../public/blackroot/settlement-texture-lifetime.mjs');
 function texture(){const t=new T.Texture();let disposals=0;t.addEventListener('dispose',()=>disposals++);return {t,count:()=>disposals};}
 function loaders(resources,loadMaps){
  const requests=[],loader={loadAsync:url=>new Promise((resolve,reject)=>requests.push({url,resolve,reject}))};
@@ -163,4 +163,11 @@ test('settlement listener registration failure still attempts removal and reject
  const lifetime=createSettlementSurfaceLifetime({retire(){},checkpoint(){calls.push('unexpected save');},beforeListeners:[],afterListeners:[()=>calls.push('root')]});
  assert.throws(()=>lifetime.listen({addEventListener(name,fn){stale=fn;throw fault;},removeEventListener(name,fn){assert.equal(fn,stale);calls.push('remove');}},'input',()=>calls.push('stale')),error=>error===fault);
  lifetime.dispose();stale();assert.deepEqual(calls,['remove','root']);
+});
+
+test('shared settlement mesh owner tracks unmounted materials and aliased scene resources',()=>{
+ const f=meshFixture(),textures=createTextureLifetime(),owner=createSettlementMeshLifetime(textures);
+ owner.addMaterial(f.unusedMaterial);owner.add(f.rendered);owner.add(f.rendered);owner.dispose();owner.dispose();
+ for(const v of [f.texture,f.geometry,f.material,f.unusedTexture,f.unusedMaterial,f.tile,f.tile2])assert.equal(f.count(v),1);
+ assert.equal(f.count(f.unusedGeometry),0);assert.equal(textures.size,0);
 });

@@ -7,7 +7,7 @@ import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
-import { createTextureLifetime,loadAll,releaseAll,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
+import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementKeyboardState } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
@@ -26,15 +26,7 @@ export async function loadBurrowMaterialMaps(loader,name,resources,aniso){
 // Keep the original scan's resources even when a source mesh is not instanced.
  // Shared geometry, material and texture identities are released once, including
  // a scan that resolves after an aborted mount has already closed ownership.
-export function createBurrowMeshLifetime(textures){
- const instances=createTextureLifetime(),geometries=createTextureLifetime(),materials=createTextureLifetime();
- const addMaterial=m=>{for(const v of Object.values(m))if(v?.isTexture)textures.add(v);materials.add(m);};
- return {
-  addMaterial,
-  add(root){root.traverse(o=>{if(o.isInstancedMesh)instances.add(o);if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(addMaterial);});},
-  dispose(){releaseAll([instances,materials,geometries,textures],owner=>owner.dispose());}
- };
-}
+export const createBurrowMeshLifetime=createSettlementMeshLifetime;
 function strip(a,b,width,offset=.045){
  const len=Math.hypot(b[0]-a[0],b[1]-a[1])||1,dx=-(b[1]-a[1])/len*width/2,dn=(b[0]-a[0])/len*width/2;
  const p=[a[0]+dx,a[2]+offset,-a[1]-dn,a[0]-dx,a[2]+offset,-a[1]+dn,b[0]+dx,b[2]+offset,-b[1]-dn,b[0]-dx,b[2]+offset,-b[1]+dn];

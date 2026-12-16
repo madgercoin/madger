@@ -6,7 +6,7 @@ import * as T from './vendor/build/three.module.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
-import { createTextureLifetime,loadAll } from './settlement-texture-lifetime.mjs';
+import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
 import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford,createLatchfordObjectiveGuide } from './latchford-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
@@ -215,26 +215,37 @@ export async function mountLatchford(host,options,signal){
  const senseStation=createSettlementStationCache(layout.nearestStation);if(signal.aborted)throw Error('Latchford loading cancelled');
  const scene=new T.Scene();scene.background=new T.Color('#b4c6d0');scene.fog=new T.FogExp2('#b4c6d0',.0032);
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.12;
- const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Latchford settlement');root.append(renderer.domElement);host.append(root);
- const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,650),textures=createTextureLifetime(),listeners=[],keys=createSettlementKeyboardState();let hero=null,staticCulling=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
- const listen=(target,name,fn,opt)=>{target.addEventListener(name,fn,opt);listeners.push(()=>target.removeEventListener(name,fn,opt));};
+ const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;font-family:system-ui;color:'+CREAM);
+ const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,650),textures=createTextureLifetime(),meshResources=createSettlementMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,staticCulling=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
  const sessionId='latchford-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',(marker,body)=>console.info(marker,body));
  let stage=options.progress?.stage??0,active=false,orbit=0,pitch=5.2,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=latchfordPosition(state),lastRoom=layout.roomAt(state.x,state.n),uiAt=0,lastMap=null,timing=[],density=1.5,rendered=0,lastInteract=-100,lastStep=0;
- const audio={step:null,pickup:null,ambience:null};if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.23;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.33;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.12;audio.ambience.loop=true;}
+ const audio={step:null,pickup:null,ambience:null};
+ const setupAudio=()=>{if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.23;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.33;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.12;audio.ambience.loop=true;}};
  const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
  const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
  const save=(force=false)=>{const p=latchfordPosition(state);if(force===true||Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1])>.06){lastPos=p;options.onPosition(p);}};
- const dispose=()=>{
-  if(dead)return;dead=true;frameLoop?.dispose();resize?.disconnect();listeners.splice(0).forEach(f=>f());Object.values(audio).forEach(a=>{if(a){a.pause();a.removeAttribute('src');a.load();}});hero?.dispose();hero=null;staticCulling?.dispose();staticCulling=null;
-  const geometries=new Set(),materials=new Set();scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>materials.add(m));});
-  for(const m of materials){for(const v of Object.values(m))if(v?.isTexture)textures.add(v);m.dispose();}for(const g of geometries)g.dispose();textures.dispose();renderer.dispose();renderer.forceContextLoss();root.remove();if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;
- };
- listen(signal,'abort',dispose,{once:true});
+ const lifetime=createSettlementSurfaceLifetime({
+  retire:()=>{dead=true;active=false;},checkpoint:()=>save(true),
+  beforeListeners:[()=>frameLoop?.dispose(),()=>resize?.disconnect()],
+  afterListeners:[
+   ()=>releaseSettlementAudio(audio),
+   ()=>{const owned=hero;hero=null;owned?.dispose();},
+   ()=>{const owned=staticCulling;staticCulling=null;owned?.dispose();},
+   ()=>meshResources.add(scene),()=>meshResources.dispose(),
+   ()=>renderer.dispose(),()=>renderer.forceContextLoss(),()=>root.remove(),
+   ()=>{if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;}
+  ]
+ });
+ const {listen,dispose}=lifetime;
  try{
+  listen(signal,'abort',()=>dispose(),{once:true});
+  if(signal.aborted)throw Error('Latchford loading cancelled');
+  renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Latchford settlement');root.append(renderer.domElement);host.append(root);
+  setupAudio();
   const hemi=new T.HemisphereLight('#dfedf5','#65705c',2.1),sun=new T.DirectionalLight('#ffe5b8',3.1);sun.position.set(-120,160,60);scene.add(hemi,sun);
   const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()),[ground,stone,wood]=await loadAll(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>loadLatchfordMaterialMaps(loader,n,textures,aniso)));if(dead){textures.dispose();throw Error('Latchford loading cancelled');}
-  const std=p=>new T.MeshStandardMaterial(p),m={ground:std({...ground,color:'#bec2a9',roughness:1,normalScale:new T.Vector2(.55,.55)}),paving:std({...stone,color:'#c0c1b1',roughness:.95,normalScale:new T.Vector2(.3,.3)}),stone:std({...stone,color:'#b7c1c1',roughness:.92}),plaster:std({...stone,color:'#e4dcc0',roughness:.94,normalScale:new T.Vector2(.13,.13)}),wood:std({...wood,color:'#776653',roughness:.88}),floor:std({...wood,color:'#aa9981',roughness:.94}),roof:std({...wood,color:'#526d86',roughness:.85,side:T.DoubleSide}),door:std({...wood,color:'#506169',roughness:.9}),window:std({color:'#344855',emissive:'#d8b77b',emissiveIntensity:.25,roughness:.45}),cloth:std({color:'#ddd5bf',roughness:1}),water:std({color:'#74a9b1',roughness:.2,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.5,roughness:.4})};
+  const std=p=>{const material=new T.MeshStandardMaterial(p);meshResources.addMaterial(material);return material;},m={ground:std({...ground,color:'#bec2a9',roughness:1,normalScale:new T.Vector2(.55,.55)}),paving:std({...stone,color:'#c0c1b1',roughness:.95,normalScale:new T.Vector2(.3,.3)}),stone:std({...stone,color:'#b7c1c1',roughness:.92}),plaster:std({...stone,color:'#e4dcc0',roughness:.94,normalScale:new T.Vector2(.13,.13)}),wood:std({...wood,color:'#776653',roughness:.88}),floor:std({...wood,color:'#aa9981',roughness:.94}),roof:std({...wood,color:'#526d86',roughness:.85,side:T.DoubleSide}),door:std({...wood,color:'#506169',roughness:.9}),window:std({color:'#344855',emissive:'#d8b77b',emissiveIntensity:.25,roughness:.45}),cloth:std({color:'#ddd5bf',roughness:1}),water:std({color:'#74a9b1',roughness:.2,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.5,roughness:.4})};
   const town=buildSettlement(scene,layout,m,textures),cutaway=createLatchfordCutaway(layout,town.upper,town.accordRoof);staticCulling=town.staticCulling;
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Latchford loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.55;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_LATCHFORD_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
@@ -300,7 +311,7 @@ export async function mountLatchford(host,options,signal){
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
   });
-  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>latchfordPosition(state)};
- }catch(e){dispose();throw e;}
+  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>dispose(true),snapshot:()=>latchfordPosition(state)};
+ }catch(e){try{dispose();}catch{/* Preserve the original mount failure. */}throw e;}
 }
 window.madgerMountLatchford=mountLatchford;
