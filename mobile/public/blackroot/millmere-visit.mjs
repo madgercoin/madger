@@ -7,6 +7,7 @@ import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATION
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
+import {createTextureLifetime,createSettlementMeshLifetime,createSettlementSurfaceLifetime} from './settlement-texture-lifetime.mjs';
 
 const GOLD='#ffd37f',CREAM='#f9ecd3';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -31,30 +32,38 @@ function drawMap(canvas,layout,s,route){
  g.fillStyle=CREAM;g.font='12px system-ui';g.fillText('N ↑',4,13);
 }
 export async function mountMillmere(host,options,signal){
+ if(signal.aborted)throw Error('Millmere loading cancelled.');
  const response=await fetch('/blackroot/canon/millmere-3.0.json',{signal});
  if(!response.ok)throw Error('The bundled Records House plan is unavailable.');
  const layout=createMillmereLayout(await response.json());if(signal.aborted)throw Error('Millmere loading cancelled.');
  const guide=createSettlementGuideCache(createMillmereObjectiveGuide(layout));
  const senseStation=createSettlementStationCache(layout.nearestStation);
  const s=layout.spawnAt(options.progress.position),scene=new T.Scene();scene.background=new T.Color('#96aeb5');
- const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});
- renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.16;
- const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;color:'+CREAM+';font-family:system-ui');
- renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
- renderer.domElement.setAttribute('aria-label','3D Millmere Records House');root.append(renderer.domElement);host.append(root);
- const camera=new T.PerspectiveCamera(55,1,.08,80),look=new T.Vector3(s.x,F+1.25,-s.n),desired=new T.Vector3(),target=new T.Vector3(),keys=createSettlementKeyboardState(),listeners=[],materials=new Set(),textures=new Set();
+ let renderer=null,root=null;
+ const camera=new T.PerspectiveCamera(55,1,.08,80),look=new T.Vector3(s.x,F+1.25,-s.n),desired=new T.Vector3(),target=new T.Vector3(),keys=createSettlementKeyboardState(),textures=createTextureLifetime(),meshResources=createSettlementMeshLifetime(textures),materials={add:meshResources.addMaterial};
  let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null,stage=options.progress.stage,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.9,zoom=6.8,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,lastSaved=position(s),saveAt=0,lastRoom=layout.roomAt(s.x,s.n),uiAt=0,pressureHistory=[],density=1.5,frames=0,lastInteract=-100,exiting=false;
  const sessionId='millmere-records-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',(...args)=>console.info(...args));
- const listen=(t,n,f,o)=>{t.addEventListener(n,f,o);listeners.push(()=>t.removeEventListener(n,f,o));};
  const save=(force=false)=>{if(exiting)return;const p=position(s);if(force||Math.hypot(p[0]-lastSaved[0],p[1]-lastSaved[1])>.06){lastSaved=p;options.onPosition(p);}};
- const dispose=()=>{
-  if(dead)return;dead=true;frameLoop?.dispose();resize?.disconnect();listeners.splice(0).forEach(f=>f());hero?.dispose();hero=null;
-  const geometry=new Set();scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geometry.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>materials.add(m));});geometry.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());renderer.dispose();renderer.forceContextLoss();root.remove();
-  if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;
- };
- listen(signal,'abort',dispose,{once:true});
+ const lifetime=createSettlementSurfaceLifetime({
+  retire:()=>{dead=true;active=false;},checkpoint:()=>save(true),
+  beforeListeners:[()=>frameLoop?.dispose(),()=>resize?.disconnect()],
+  afterListeners:[
+   ()=>{const owned=hero;hero=null;owned?.dispose();},
+   ()=>meshResources.add(scene),()=>meshResources.dispose(),
+   ()=>renderer?.dispose(),()=>renderer?.forceContextLoss(),()=>root?.remove(),
+   ()=>{if(window.madgerSettlementDiagnostics?.sessionId===sessionId)delete window.madgerSettlementDiagnostics;}
+  ]
+ });
+ const {listen,dispose}=lifetime;
  try{
+  listen(signal,'abort',()=>dispose(),{once:true});
+  if(signal.aborted)throw Error('Millmere loading cancelled.');
+  renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});
+  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.16;
+  root=el('div','position:absolute;inset:0;overflow:hidden;background:#18323b;touch-action:none;color:'+CREAM+';font-family:system-ui');
+  renderer.domElement.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
+  renderer.domElement.setAttribute('aria-label','3D Millmere Records House');root.append(renderer.domElement);host.append(root);
   const m=createMillmereMaterials(renderer,materials,textures);
   scene.add(new T.HemisphereLight('#d6e8ff','#7f6249',2.4));const sun=new T.DirectionalLight('#ffe0ae',2.5);sun.position.set(-10,18,6);scene.add(sun);
   const records=buildMillmereRecords(scene,layout,m);
@@ -124,7 +133,7 @@ export async function mountMillmere(host,options,signal){
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),{...snapshot,active:active&&!document.hidden&&window.__madgerNativeActive!==false},Math.hypot(s.vx,s.vn)>.01||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
   });
-  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>{if(dead)return;try{save(true);}finally{dispose();}},snapshot:()=>position(s)};
- }catch(e){dispose();throw e;}
+  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>dispose(true),snapshot:()=>position(s)};
+ }catch(e){try{dispose();}catch{/* Preserve the original mount failure. */}throw e;}
 }
 if(typeof window!=='undefined')window.madgerMountMillmere=mountMillmere;

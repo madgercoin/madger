@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 // Import actual production loading/ownership functions without constructing a
@@ -171,3 +172,42 @@ test('shared settlement mesh owner tracks unmounted materials and aliased scene 
  for(const v of [f.texture,f.geometry,f.material,f.unusedTexture,f.unusedMaterial,f.tile,f.tile2])assert.equal(f.count(v),1);
  assert.equal(f.count(f.unusedGeometry),0);assert.equal(textures.size,0);
 });
+
+// Controlled startup fault injection: execute the complete production mount
+// body with substituted browser/Three APIs. No rendered frame or native pass
+// is claimed. Real-input acceptance stays in millmere-records-browser.cjs.
+const millmereMountSource=readFileSync(new URL('../public/blackroot/millmere-visit.mjs',import.meta.url),'utf8')
+ .replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
+function millmereStartupFixture(kind){
+ const calls=[],primary=Error(kind),secondary=Error('renderer disposal'),foreign={sessionId:'foreign'},window={madgerSettlementDiagnostics:foreign};
+ let listener,resource;
+ const signal={aborted:kind==='pre-aborted',addEventListener(n,fn){listener=fn;calls.push('listen');if(kind==='listener')throw primary;},removeEventListener(){calls.push('remove');}};
+ const node=()=>({style:{},setAttribute(){},append(){},remove(){calls.push('root');}});
+ const Generic=class{constructor(){this.position={set(){}};}};
+ const T={Scene:class{traverse(fn){if(resource)fn(resource);}},Color:Generic,PerspectiveCamera:Generic,Vector3:Generic,
+  WebGLRenderer:class{constructor(){calls.push('renderer');this.domElement=node();if(kind==='renderer')throw primary;}dispose(){calls.push('dispose');throw secondary;}forceContextLoss(){calls.push('context');}}};
+ const document={hidden:false,createElement(){if(kind==='root')throw primary;return node();}};
+ const layout={spawnAt(){return{x:0,n:0,h:1.2};},roomAt(){return'public';},nearestStation(){}};
+ const deps={createTextureLifetime,createSettlementMeshLifetime,createSettlementSurfaceLifetime,T,window,document,
+  fetch:async()=>{calls.push('fetch');return{ok:true,json:async()=>({})};},F:1.2,createMillmereLayout:()=>layout,createMillmereObjectiveGuide:()=>()=>null,
+  createSettlementGuideCache:x=>x,createSettlementStationCache:x=>x,createSettlementKeyboardState:()=>({}),createNativeWorldReceipt:()=>()=>{},
+  createMillmereMaterials:(r,m,t)=>{const tex={isTexture:true,dispose(){calls.push('texture');throw secondary;}},mat={map:tex,dispose(){calls.push('material');}},geo={dispose(){calls.push('geometry');}};t.add(tex);m.add(mat);resource={geometry:geo,material:mat};throw primary;}};
+ const mount=new Function(...Object.keys(deps),millmereMountSource+'\nreturn mountMillmere;')(...Object.values(deps));
+ const host={append(){calls.push('append');if(kind==='append')throw primary;}};
+ return {calls,primary,foreign,window,late:()=>listener?.(),start:()=>mount(host,{progress:{stage:0,position:[0,0,1.2]},onPosition(){calls.push('save');}},signal)};
+}
+for(const kind of ['pre-aborted','listener','renderer','root','append','material']){
+ test('Millmere startup fault: '+kind,async()=>{
+  const f=millmereStartupFixture(kind);
+  if(kind==='pre-aborted'){
+   await assert.rejects(f.start(),{message:'Millmere loading cancelled.'});assert.deepEqual(f.calls,[]);return;
+  }
+  await assert.rejects(f.start(),error=>error===f.primary);
+  assert.equal(f.window.madgerSettlementDiagnostics,f.foreign);
+  assert.equal(f.calls.includes('remove'),true);assert.equal(f.calls.includes('save'),false);
+  if(['root','append','material'].includes(kind)){assert.equal(f.calls.includes('context'),true);assert.equal(f.calls.includes('dispose'),true);}
+  if(['append','material'].includes(kind))assert.equal(f.calls.includes('root'),true);
+  if(kind==='material')for(const name of ['texture','material','geometry'])assert.equal(f.calls.filter(x=>x===name).length,1);
+  const before=[...f.calls];f.late();assert.deepEqual(f.calls,before);
+ });
+}
