@@ -140,6 +140,7 @@ test('player labels and bounded draw observations distinguish WAY04 without expo
 });
 
 test('WAY04 visible row guidance mirrors actual authored obstacles without revealing secrets or steering',()=>{
+ const {parseRoadCue}=require('./visible-road-input.cjs');
  for(const seed of [0,17,0x80000000,0xffffffff]){
   const s=run(seed),course=C.buildCanalRoadCourse(seed,board());
   const rows=C.canalRoadHazardRows(course);
@@ -153,7 +154,12 @@ test('WAY04 visible row guidance mirrors actual authored obstacles without revea
     const hint=G.nearbyHint(state,course);
     assert(hint.includes(open),seed+' '+distance+' '+lane+' '+hint);
     assert(hint.includes('25m'),hint);
-    if(blocked.has(lane))assert.match(hint,/JUMP|BURROW/);
+    const cue=parseRoadCue(hint);
+    if(blocked.has(lane)){
+     assert.match(hint,/JUMP|BURROW/);
+     const hazard=course.find(i=>i.d===distance&&i.lane===lane&&G.HAZARDS.has(i.kind));
+     assert.equal(cue.remaining,25);assert.equal(cue.control,hazard.kind==='roots'?'BURROW':'JUMP');assert.equal(cue.text,hint);
+    }else assert.equal(cue,null,'Open-lane advice alone is not an action command');
     assert.equal(JSON.stringify(state),before);
     assert.equal(JSON.stringify(course),courseBefore);
    }

@@ -53,6 +53,31 @@ for(const hint of ['BROKEN TRAIL · JUMP · 0m','BROKEN TRAIL · JUMP · 33m','B
  'BROKEN TRAIL · JUMP · 2.5m','LOW ROOT CANOPY · BURROW','BROKEN TRAIL · JUMP · 7m · extra'])
  test('malformed known warning fails: '+hint,()=>assert.throws(()=>parseRoadCue(hint)));
 
+test('authored road warnings accept only ordered, nonempty visible open-lane advisories',()=>{
+ for(const [name,action,control] of [
+  ['LOW ROOT CANOPY','BURROW','BURROW'],['BROKEN TRAIL','JUMP','JUMP'],['DEEP MUD','JUMP','JUMP'],['BARRICADE','JUMP OR BURST','JUMP'],
+ ])for(const lanes of ['LEFT','CENTRE','RIGHT','LEFT/CENTRE','LEFT/RIGHT','CENTRE/RIGHT'])for(const metres of [1,12,32]){
+  const text=name+' · '+action+' · '+metres+'m · '+lanes+' OPEN';
+  assert.deepEqual(parseRoadCue(text),{name,control,remaining:metres,text});
+ }
+ for(const lanes of ['','OPEN','LEFT OPEN ','LEFT/LEFT OPEN','RIGHT/LEFT OPEN','LEFT/CENTRE/RIGHT OPEN','UP OPEN','LEFT + JUMP','LEFT OPEN · RIGHT OPEN'])
+  assert.throws(()=>parseRoadCue('BROKEN TRAIL · JUMP · 12m · '+lanes),/Malformed visible road warning/);
+ for(const invalid of ['BROKEN TRAIL · BURROW · 12m','BROKEN TRAIL · JUMP · 0m','BROKEN TRAIL · JUMP · 33m'])
+  assert.throws(()=>parseRoadCue(invalid+' · LEFT OPEN'));
+ for(const hint of ['HIGH ROUTE · LEFT OPEN · 12m','CANAL ROAD · LEFT/RIGHT OPEN · 12m','OPTIONAL SNOW WHITE FRAGMENT · LEFT + JUMP · 12m'])
+  assert.equal(parseRoadCue(hint),null);
+});
+test('open-lane advisory preserves measured action timing, deduplication and freshness',()=>{
+ const planner=createRoadPlanner(),cue=(at,distance,metres)=>sample(at,distance,metres,{hint:'BROKEN TRAIL · JUMP · '+metres+'m · LEFT/RIGHT OPEN'});
+ assert.equal(planner.decide(cue(1000,50,22)),null);
+ assert.equal(planner.decide(cue(1400,58,14)),null);
+ const plan=planner.decide(cue(1700,64,8));
+ assert.equal(plan.control,'JUMP');assert.equal(plan.row,72);assert.equal(plan.remainingAdjusted,7.5);
+ planner.dispatched(plan);
+ assert.equal(planner.decide(cue(1800,66,6)),null);
+ assert.throws(()=>planner.decide({...cue(1900,67,5),roundTripMs:2001}),/stale/);
+});
+
 test('fresh visible PBR observation includes browser HUD age and transport age',()=>{
  assert.equal(validateObservation(observation(),'one-observed-run',2030).hudAgeMs,50);
 });

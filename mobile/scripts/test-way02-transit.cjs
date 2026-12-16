@@ -154,6 +154,7 @@ test('post-draw observations expose a detached board identity without changing l
 });
 
 test('WAY02 guidance follows visible static rows, retired obstacles, optional jumps and persistent gap cuts',()=>{
+ const {parseRoadCue}=require('./visible-road-input.cjs');
  for(const seed of [0,17,414141,0xffffffff]){
   const s=run(seed),course=B.buildTransitCourse(seed,descriptor()),names=['LEFT','CENTRE','RIGHT'];
   const rows=[...new Set(course.filter(i=>G.HAZARDS.has(i.kind)).map(i=>i.d))];
@@ -167,6 +168,9 @@ test('WAY02 guidance follows visible static rows, retired obstacles, optional ju
     const hint=G.nearbyHint(state,hazards);
     assert(hint.includes(label(hazards.map(i=>i.lane))),hint);
     assert(hint.includes('16m'),hint);
+    const cue=parseRoadCue(hint),hazard=hazards.find(i=>i.lane===lane);
+    if(hazard){assert.equal(cue.remaining,16);assert.equal(cue.control,'JUMP');assert.equal(cue.text,hint);}
+    else assert.equal(cue,null,'Open-lane advice alone is not an action command');
     assert.equal(JSON.stringify(state),before);assert.equal(JSON.stringify(hazards),inventory);
     const cleared={...state,used:hazards.map(i=>i.id)};
     const remaining=hazards.filter(i=>i.kind==='gap').map(i=>i.lane);

@@ -24,7 +24,10 @@ function parseRoadCue(hint){
  assert.equal(typeof hint,'string','Player-visible road hint is missing');
  const parts=hint.split(' · '),expected=WARNINGS[parts[0]];
  if(!expected)return null;
- assert(parts.length===3&&parts[1]===expected&&/^[1-9][0-9]?m$/.test(parts[2]),'Malformed visible road warning: '+hint);
+ // Authored WAY02/WAY04 warnings can append a visible open-lane advisory.
+ // It is not an input command: keep the original action and timing contract.
+ const validAdvisory=parts.length===4&&/^(?:LEFT|CENTRE|RIGHT|LEFT\/CENTRE|LEFT\/RIGHT|CENTRE\/RIGHT) OPEN$/.test(parts[3]);
+ assert((parts.length===3||validAdvisory)&&parts[1]===expected&&/^[1-9][0-9]?m$/.test(parts[2]),'Malformed visible road warning: '+hint);
  const remaining=Number(parts[2].slice(0,-1));
  assert(remaining<=32,'Visible road warning exceeds its approach range');
  return {name:parts[0],control:expected==='BURROW'?'BURROW':'JUMP',remaining,text:hint};
