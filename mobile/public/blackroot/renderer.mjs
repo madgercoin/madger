@@ -16,24 +16,45 @@ import { CausewayEnvironment, causewayFloor } from './causeway-environment.mjs';
 import { CanalRoadEnvironment, canalRoadFloor } from './canal-road-environment.mjs';
 
 const ASSETS = '/blackroot/assets/';
-async function loadForestPack(){
+export async function loadForestPack(fetchPack=fetch,urlApi=URL){
  let response;
  for(let attempt=0;attempt<3;attempt++){
-  response=await fetch('/blackroot/forest.pack?v=madger-hero-cavern-20261020-1');
+  response=await fetchPack('/blackroot/forest.pack?v=madger-hero-cavern-20261020-1');
   if(response.ok)break;
   if(![429,502,503,504].includes(response.status)||attempt===2)throw Error('Forest asset download: '+response.status);
   await new Promise(resolve=>setTimeout(resolve,Math.min(5000,Number(response.headers.get('Retry-After'))*1000||1000*(attempt+1))));
  }
- const buffer=await response.arrayBuffer(),header=new DataView(buffer).getUint32(0,true);
- if(header>1000000||header+4>buffer.byteLength)throw Error('Forest asset index is invalid');
+ const buffer=await response.arrayBuffer();
+ if(buffer.byteLength<6||buffer.byteLength>48*1024*1024)throw Error('Forest asset pack size is invalid');
+ const header=new DataView(buffer).getUint32(0,true);
+ if(header<2||header>1000000||header+4>buffer.byteLength)throw Error('Forest asset index is invalid');
  const entries=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,4,header))),urls=new Map();
  const types={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',gltf:'model/gltf+json',glb:'model/gltf-binary',bin:'application/octet-stream',hdr:'application/octet-stream'};
+ // Apply the existing pack-audit bounds before allocating any object URLs.
+ // Reject ambiguous paths and incomplete or overlapping byte ranges atomically.
+ if(!Array.isArray(entries)||entries.length<20||entries.length>=500)throw Error('Forest asset inventory is invalid');
+ const seen=new Set();let cursor=0;
  for(const entry of entries){
-  if(typeof entry.path!=='string'||entry.path.includes('..')||entry.offset<0||entry.length<0||4+header+entry.offset+entry.length>buffer.byteLength)throw Error('Forest asset entry is invalid');
-  const blob=new Blob([new Uint8Array(buffer,4+header+entry.offset,entry.length)],{type:types[entry.path.split('.').pop()]||'application/octet-stream'});
-  urls.set(ASSETS+entry.path,URL.createObjectURL(blob));
+  if(!entry||typeof entry.path!=='string'||entry.path.includes('..')||entry.path.includes('\\')||
+    !entry.path.split('/').every(part=>part&&part!=='.'&&part!=='..')||seen.has(entry.path)||
+    !Number.isSafeInteger(entry.offset)||entry.offset!==cursor||!Number.isSafeInteger(entry.length)||
+    entry.length<=0||entry.length>16*1024*1024||4+header+cursor+entry.length>buffer.byteLength)
+   throw Error('Forest asset entry is invalid');
+  seen.add(entry.path);cursor+=entry.length;
  }
- return urls;
+ if(4+header+cursor!==buffer.byteLength)throw Error('Forest asset payload is invalid');
+ try{
+  for(const entry of entries){
+   const blob=new Blob([new Uint8Array(buffer,4+header+entry.offset,entry.length)],{type:types[entry.path.split('.').pop()]||'application/octet-stream'});
+   urls.set(ASSETS+entry.path,urlApi.createObjectURL(blob));
+  }
+  return urls;
+ }catch(error){
+  // A platform allocation failure must not orphan the successful prefix,
+  // and a cleanup failure must not replace the original startup error.
+  for(const url of urls.values())try{urlApi.revokeObjectURL(url);}catch{}
+  throw error;
+ }
 }
 const hash = n => { const x = Math.sin(n * 127.13 + 91.7) * 43758.5453; return x - Math.floor(x); };
 const curve = d => Math.sin(d / 76) * .8 + Math.sin(d / 185) * 1.1;
