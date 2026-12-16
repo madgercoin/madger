@@ -671,8 +671,13 @@ export function chooseFork(s:Expedition,chosen:Route,events:GameEvent[]){
  if(chosen==='ancient-vault'&&s.keys<1){event(s,events,'hint','ANCIENT VAULT · FIND THE DEEP BURROW KEY');return false;}
  commitFork(s,choice,events);return true;
 }
+/** Keep the support dock and the actual activation on the same rule. */
+export function canActivateHero(s:Expedition,id:CompanionId):boolean{
+ return s.board==='overgrown'&&s.mode==='running'&&!s.finished&&COMPANION_IDS.includes(id)&&
+   s.heroUnlocked?.[id]===true&&s.heroCharge===100&&COMPANION_IDS.every(hero=>s.companions[hero].timeLeft===0);
+}
 export function activateHero(s:Expedition,id:CompanionId,events:GameEvent[]){
- if(s.board!=='overgrown'||s.mode!=='running'||s.heroUnlocked?.[id]!==true||(s.heroCharge??0)<100||COMPANION_IDS.some(hero=>s.companions[hero].timeLeft>0))return false;
+ if(!canActivateHero(s,id))return false;
  s.heroCharge=0;recruitCompanion(s,id,events);return true;
 }
 export function buildOvergrownCourse(seed:number,revision:1|2=2):CourseItem[]{

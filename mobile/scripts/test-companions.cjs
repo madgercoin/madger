@@ -41,3 +41,25 @@ test('Bot face has no protruding fang geometry',()=>{const r=recorder();Models.d
 test('Gorilla rear pads and toes lift together during the return stroke',()=>{function feet(distance){const r=recorder();Models.drawCompanion(r,'gorilla',{x:0,y:0,z:0,time:0,distance,running:true});return {pad:r.calls.find(c=>c[0]==='sphere'&&c[2]>0&&c[5]===.18&&c[6]===.10&&c[7]===.25),toes:r.calls.filter(c=>c[0]==='sphere'&&c[2]>0&&c[5]===.035&&c[6]===.047&&c[7]===.060)};}const stance=feet(1.326),swing=feet(3.026);assert(stance.pad&&swing.pad);assert(swing.pad[3]-stance.pad[3]>.20);for(const pose of [stance,swing]){assert.equal(pose.toes.length,5);for(const toe of pose.toes)assert(Math.abs(toe[3]-pose.pad[3]-.001)<1e-9);}});
 
 test('exhausted Gorilla finishes his brace then releases the hero slot',()=>{const s=G.freshOvergrownExpedition(17,'guard-exit',{snow:G.HERO_SHARD_TARGET,gorilla:G.HERO_SHARD_TARGET,bot:G.HERO_SHARD_TARGET});s.mode='running';support(s,'gorilla');s.companions.gorilla.charges=1;s.distance=99.8;const e=[];G.fixedStep(s,[item('boulder')],e);assert.equal(s.hp,3);assert.equal(s.companions.gorilla.charges,0);assert(s.companions.gorilla.actionRemaining>0);steps(s,[],1.5,e);assert.equal(s.companions.gorilla.timeLeft,0);assert.equal(e.filter(x=>x.kind==='companion-leave').length,1);s.heroCharge=100;assert.equal(G.activateHero(s,'snow',e),true);});
+
+test('manual companion readiness matches activation and preserves the charged support on cold recovery',()=>{
+ for(const id of C.COMPANION_IDS){
+  const make=()=>{const s=G.freshOvergrownExpedition(17,'manual-'+id,{snow:G.HERO_SHARD_TARGET,gorilla:G.HERO_SHARD_TARGET,bot:G.HERO_SHARD_TARGET});s.mode='running';s.heroCharge=100;return s;};
+  for(const alter of [s=>s.mode='countdown',s=>s.mode='paused',s=>s.mode='fork',s=>s.finished=true,s=>s.heroUnlocked[id]=false,s=>s.heroCharge=99,s=>s.heroCharge=NaN,s=>s.heroCharge=Infinity,s=>s.heroCharge=101,s=>s.companions.snow.timeLeft=1,s=>s.companions.bot.timeLeft=NaN]){
+   const s=make();alter(s);const before=JSON.stringify(s),events=[];
+   assert.equal(G.canActivateHero(s,id),false);assert.equal(G.activateHero(s,id,events),false);
+   assert.equal(JSON.stringify(s),before);assert.equal(events.length,0);
+  }
+  const s=make(),events=[];assert.equal(G.canActivateHero(s,id),true);assert.equal(G.activateHero(s,id,events),true);
+  assert.equal(s.heroCharge,0);assert.equal(s.companions[id].arrivals,1);assert.equal(s.companions[id].timeLeft,C.COMPANIONS[id].duration);
+  assert.equal(events.filter(e=>e.kind==='companion-join').length,1);
+  assert.equal(G.canActivateHero(s,id),false);assert.equal(G.activateHero(s,id,events),false);
+  const expected=JSON.stringify(s),saved={ready:true,saving:false,error:null,profile:{...P.emptyExpeditionProfile(),checkpoint:JSON.parse(expected)}};
+  assert.equal(P.roadDecisionContinuation(saved,s,expected,null),'hold');
+  assert.equal(P.roadDecisionContinuation(saved,s,expected,false),'reject');
+  assert.equal(P.roadDecisionContinuation(saved,s,expected,true),'release');
+  const cold=P.sanitizeExpedition(JSON.parse(expected));assert.ok(cold);assert.equal(cold.mode,'paused');
+  assert.equal(cold.heroCharge,0);assert.deepEqual(cold.companions[id],s.companions[id]);
+  G.resume(cold);assert.equal(G.canActivateHero(cold,id),false);
+ }
+});
