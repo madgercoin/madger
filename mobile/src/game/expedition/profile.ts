@@ -372,7 +372,8 @@ export function createExpeditionStore(storage:StorageAdapter) {
       const p=snapshot.profile,level=p.upgrades[id],cost=upgradeCost(id,level);
       if(level>=3||p.coins<cost)return Promise.resolve(false);
       snapshot={...snapshot,profile:{...p,coins:p.coins-cost,upgrades:{...p.upgrades,[id]:level+1}}};
-      return persist().then(()=>true);
+      let written=false;
+      return persist(()=>{written=true;}).then(()=>written);
     },
     retry:()=>snapshot.ready?persist():load(),
     flush:()=>queue,

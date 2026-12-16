@@ -906,3 +906,60 @@ test('malformed live road rewards cannot replace earned checkpoints or bank a da
   store.dispose();
  }
 });
+
+test('a failed workshop purchase reports its own missing receipt and retries without charging twice', async () => {
+  const { store, writes, durable } = await fixture();
+  let done = false;
+  const purchase = store.buy('armor').then(value => { done = true; return value; });
+  await turn();
+  assert.equal(done, false);
+  assert.equal(writes.length, 1);
+  writes[0].reject(new Error('disk full'));
+  assert.equal(await purchase, false);
+  assert.equal(store.getSnapshot().profile.coins, 82);
+  assert.equal(store.getSnapshot().profile.upgrades.armor, 1);
+  assert.match(store.getSnapshot().error, /Retry saving/);
+  assert.equal(await store.buy('armor'), false);
+  assert.equal(writes.length, 1);
+  const retry = store.retry();
+  await turn();
+  writes[1].resolve();
+  await retry;
+  assert.equal(durable[0].coins, 82);
+  assert.equal(durable[0].upgrades.armor, 1);
+  assert.equal(store.getSnapshot().error, null);
+  store.dispose();
+});
+
+test('a later successful profile write cannot retroactively acknowledge a failed workshop receipt', async () => {
+  const { store, writes, durable } = await fixture();
+  const purchase = store.buy('armor'), later = store.preferences({ sound: false });
+  await turn();
+  assert.equal(writes.length, 1);
+  writes[0].reject(new Error('failed receipt'));
+  assert.equal(await purchase, false);
+  await turn();
+  assert.equal(writes.length, 2);
+  writes[1].resolve();
+  await later;
+  assert.equal(durable[0].coins, 82);
+  assert.equal(durable[0].settings.sound, false);
+  assert.equal(store.getSnapshot().error, null);
+  store.dispose();
+});
+
+test('an acknowledged workshop purchase remains acknowledged if a later preference write fails', async () => {
+  const { store, writes, durable } = await fixture();
+  const purchase = store.buy('armor'), later = store.preferences({ music: false });
+  await turn();
+  writes[0].resolve();
+  assert.equal(await purchase, true);
+  await turn();
+  assert.equal(writes.length, 2);
+  writes[1].reject(new Error('later failure'));
+  await later;
+  assert.equal(durable[0].upgrades.armor, 1);
+  assert.equal(durable[0].coins, 82);
+  assert.match(store.getSnapshot().error, /Retry saving/);
+  store.dispose();
+});
