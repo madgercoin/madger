@@ -395,6 +395,13 @@ export async function confirmRoadExit(
   return saved.ready&&(current.finished?saved.profile.completedIds.includes(current.id):
     JSON.stringify(saved.profile.checkpoint)===expected);
 }
+/** A terminal result is not permission to abandon its recovery point.
+ * All activity transitions must wait for the banked profile, not just an
+ * idle write queue: a rejected terminal callback queues no write at all. */
+export function roadActivityReady(saved:StoreSnapshot,run:Pick<Expedition,'id'|'mode'|'finished'>):boolean{
+  if(!saved.ready||saved.saving||saved.error||saved.profile.checkpoint||saved.profile.riverJourney||saved.profile.world?.journey)return false;
+  return run.finished?(run.mode==='won'||run.mode==='lost')&&saved.profile.completedIds.includes(run.id):run.mode==='ready';
+}
 export function isActive(mode:Mode) {return ['running','countdown','paused','fork','chamber','upgrade'].includes(mode);}
 
 /** Open Ways campaign prototype, based on the World Bible 3.4 route register.

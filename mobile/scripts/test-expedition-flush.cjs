@@ -963,3 +963,38 @@ test('an acknowledged workshop purchase remains acknowledged if a later preferen
   assert.match(store.getSnapshot().error, /Retry saving/);
   store.dispose();
 });
+
+test('a rejected or not yet durable terminal result cannot open another road or settlement', () => {
+  const { roadActivityReady } = load('profile');
+  const profile = emptyExpeditionProfile();
+  const run = {id:'finished-road', mode:'won', finished:true};
+  const saved = {ready:true, saving:false, error:null, profile};
+  assert.equal(roadActivityReady(saved,run),false,'an idle queue is not a bank receipt');
+  assert.equal(roadActivityReady({...saved,profile:{...profile,completedIds:['other-road']}},run),false);
+  const banked = {...saved,profile:{...profile,completedIds:[run.id]}};
+  assert.equal(roadActivityReady({...banked,saving:true},run),false);
+  assert.equal(roadActivityReady({...banked,error:'disk full'},run),false);
+  assert.equal(roadActivityReady({...banked,ready:false},run),false);
+  assert.equal(roadActivityReady(banked,run),true);
+  assert.equal(roadActivityReady(banked,{...run,mode:'lost'}),true);
+  assert.equal(roadActivityReady(banked,{...run,mode:'running'}),false);
+  assert.equal(roadActivityReady({...banked,profile:{...banked.profile,checkpoint:{id:run.id}}},run),false);
+  assert.equal(roadActivityReady({...banked,profile:{...banked.profile,world:{journey:{runId:run.id}}}},run),false);
+  assert.equal(roadActivityReady({...banked,profile:{...banked.profile,riverJourney:{runId:'river'}}},run),false);
+});
+test('the ready lobby cannot replace a loaded but not yet mounted recovery point', () => {
+  const { roadActivityReady } = load('profile');
+  const profile = emptyExpeditionProfile();
+  const run = {id:'lobby', mode:'ready', finished:false};
+  const saved = {ready:true, saving:false, error:null, profile};
+  assert.equal(roadActivityReady(saved,run),true);
+  assert.equal(roadActivityReady({...saved,ready:false},run),false);
+  assert.equal(roadActivityReady({...saved,saving:true},run),false);
+  assert.equal(roadActivityReady({...saved,error:'load failed'},run),false);
+  assert.equal(roadActivityReady({...saved,profile:{...profile,checkpoint:{id:'restored-road'}}},run),false);
+  assert.equal(roadActivityReady({...saved,profile:{...profile,world:{journey:{runId:'restored-road'}}}},run),false);
+  assert.equal(roadActivityReady({...saved,profile:{...profile,riverJourney:{runId:'restored-river'}}},run),false);
+  for(const mode of ['countdown','running','paused','fork','chamber','upgrade','won','lost']){
+    assert.equal(roadActivityReady(saved,{...run,mode}),false);
+  }
+});
