@@ -998,3 +998,40 @@ test('the ready lobby cannot replace a loaded but not yet mounted recovery point
     assert.equal(roadActivityReady(saved,{...run,mode}),false);
   }
 });
+
+test('road resume waits for the exact paused save and fails closed until retry',async()=>{
+ const {store,writes}=await fixture();
+ const run={...freshOvergrownExpedition(17,'road-resume'),mode:'paused',tick:240,distance:18};
+ assert.equal(P.roadResumeReady(store.getSnapshot(),run),false);
+ const first=store.checkpoint(run);await turn();
+ assert.equal(P.roadResumeReady(store.getSnapshot(),run),false);
+ writes[0].resolve();assert.equal(await first,true);
+ assert.equal(P.roadResumeReady(store.getSnapshot(),run),true);
+ const newer={...run,tick:241,distance:19};
+ assert.equal(P.roadResumeReady(store.getSnapshot(),newer),false);
+ const second=store.checkpoint(newer);await turn();
+ assert.equal(P.roadResumeReady(store.getSnapshot(),newer),false);
+ writes[1].reject(Error('pause write failed'));assert.equal(await second,false);
+ assert.equal(P.roadResumeReady(store.getSnapshot(),newer),false);
+ const retry=store.retry();await turn();
+ assert.equal(P.roadResumeReady(store.getSnapshot(),newer),false);
+ writes[2].resolve();await retry;
+ assert.equal(P.roadResumeReady(store.getSnapshot(),newer),true);
+ assert.equal(P.roadResumeReady(store.getSnapshot(),run),false);
+ assert.equal(P.roadResumeReady(store.getSnapshot(),{...newer,id:'other-run'}),false);
+ store.dispose();
+});
+test('a normalized cold recovery can resume without rewriting the loaded checkpoint',async()=>{
+ const run={...freshOvergrownExpedition(17,'resume-cold'),mode:'paused',tick:240,distance:18};
+ const {store,writes}=await fixture({...emptyExpeditionProfile(),checkpoint:run});
+ const restored=store.getSnapshot().profile.checkpoint;
+ assert.ok(restored);
+ const saved=store.getSnapshot();
+ assert.equal(P.roadResumeReady(saved,restored),true);
+ assert.equal(P.roadResumeReady({...saved,ready:false},restored),false);
+ assert.equal(P.roadResumeReady({...saved,profile:{...saved.profile,riverJourney:{runId:'river'}}},restored),false);
+ assert.equal(P.roadResumeReady(saved,{...restored,mode:'running'}),false);
+ assert.equal(P.roadResumeReady(saved,{...restored,finished:true}),false);
+ assert.equal(writes.length,0);
+ store.dispose();
+});

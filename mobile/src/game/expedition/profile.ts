@@ -402,6 +402,13 @@ export function roadActivityReady(saved:StoreSnapshot,run:Pick<Expedition,'id'|'
   if(!saved.ready||saved.saving||saved.error||saved.profile.checkpoint||saved.profile.riverJourney||saved.profile.world?.journey)return false;
   return run.finished?(run.mode==='won'||run.mode==='lost')&&saved.profile.completedIds.includes(run.id):run.mode==='ready';
 }
+/** Resume only from the exact durable paused sample. A pending or rejected
+ * checkpoint must not be advanced by a second tap or keyboard toggle. */
+export function roadResumeReady(saved:StoreSnapshot,run:Expedition):boolean{
+  return saved.ready&&!saved.saving&&!saved.error&&!saved.profile.riverJourney&&
+    run.mode==='paused'&&!run.finished&&
+    JSON.stringify(saved.profile.checkpoint)===JSON.stringify(run);
+}
 export function isActive(mode:Mode) {return ['running','countdown','paused','fork','chamber','upgrade'].includes(mode);}
 
 /** Open Ways campaign prototype, based on the World Bible 3.4 route register.
