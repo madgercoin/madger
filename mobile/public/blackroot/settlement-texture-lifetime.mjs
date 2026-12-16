@@ -20,3 +20,31 @@ export function createTextureLifetime(){
   get size(){return retained.size;},
  };
 }
+
+/** Retire a settlement before invoking external callbacks. Even a failed
+ * listener removal cannot let an obsolete surface act on a newer session.
+ * Explicit exit checkpoints once; abort and frame-guard teardown do not. */
+export function createSettlementSurfaceLifetime({retire,checkpoint,beforeListeners,afterListeners}){
+ let closed=false;const listeners=[];
+ const listen=(target,name,fn,opt)=>{
+  if(closed)return;
+  const guarded=function(...args){if(!closed)return fn.apply(this,args);};
+  listeners.push(()=>target.removeEventListener(name,guarded,opt));
+  target.addEventListener(name,guarded,opt);
+ };
+ const dispose=(withCheckpoint=false)=>{
+  if(closed)return;closed=true;
+  releaseAll([
+   retire,...(withCheckpoint===true?[checkpoint]:[]),...beforeListeners,
+   ()=>releaseAll(listeners.splice(0),fn=>fn()),...afterListeners
+  ],fn=>fn());
+ };
+ return {listen,dispose,get closed(){return closed;}};
+}
+
+/** Audio teardown has three independent operations per element. */
+export function releaseSettlementAudio(audio){
+ releaseAll(Object.values(audio).filter(Boolean),a=>releaseAll([
+  ()=>a.pause(),()=>a.removeAttribute('src'),()=>a.load()
+ ],fn=>fn()));
+}

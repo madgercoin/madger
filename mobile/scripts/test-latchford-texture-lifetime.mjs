@@ -7,6 +7,7 @@ const previousWindow=globalThis.window;globalThis.window={};
 const {createTextureLifetime,loadLatchfordMaterialMaps,loadAll}=await import('../public/blackroot/latchford-scene.mjs');
 const {loadBurrowMaterialMaps,createBurrowMeshLifetime}=await import('../public/blackroot/hub-scene.mjs');
 if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
+const {createSettlementSurfaceLifetime,releaseSettlementAudio}=await import('../public/blackroot/settlement-texture-lifetime.mjs');
 function texture(){const t=new T.Texture();let disposals=0;t.addEventListener('dispose',()=>disposals++);return {t,count:()=>disposals};}
 function loaders(resources,loadMaps){
  const requests=[],loader={loadAsync:url=>new Promise((resolve,reject)=>requests.push({url,resolve,reject}))};
@@ -109,4 +110,57 @@ test('Burrow mesh lifetime closes every resource class even when an earlier clas
   const late=resource('late',{isTexture:true});textures.add(late);
   assert.deepEqual(calls,['instance','material','geometry','texture','late']);assert.equal(textures.size,0);
  }
+});
+
+test('settlement surface retires before checkpoint, guards removed listeners and prevents reentrant save',()=>{
+ const calls=[],options={capture:true};let savedListener,lifetime,active=true;
+ const target={
+  addEventListener(name,fn,opt){assert.equal(name,'input');assert.equal(opt,options);savedListener=fn;},
+  removeEventListener(name,fn,opt){assert.equal(name,'input');assert.equal(fn,savedListener);assert.equal(opt,options);calls.push('remove');}
+ };
+ lifetime=createSettlementSurfaceLifetime({
+  retire(){active=false;calls.push('retire');},
+  checkpoint(){assert.equal(lifetime.closed,true);assert.equal(active,false);calls.push('save');savedListener.call(target,'stale');lifetime.dispose(true);lifetime.listen(target,'new',()=>{});},
+  beforeListeners:[()=>calls.push('frame'),()=>calls.push('resize')],
+  afterListeners:[()=>calls.push('scene'),()=>calls.push('renderer'),()=>calls.push('root')]
+ });
+ lifetime.listen(target,'input',function(value){assert.equal(this,target);calls.push(value);},options);
+ savedListener.call(target,'live');
+ lifetime.dispose(true);savedListener.call(target,'stale');lifetime.dispose(true);
+ assert.deepEqual(calls,['live','retire','save','frame','resize','remove','scene','renderer','root']);
+});
+test('settlement surface drains all stages despite any individual cleanup failure',()=>{
+ const expected=['retire','save','frame','resize','remove1','remove2','audio','hero','collect','mesh','renderer','context','root','diagnostics'];
+ for(const site of expected){
+  const calls=[],stale=[],fault=Error(site),step=name=>()=>{calls.push(name);if(name===site)throw fault;};
+  const lifetime=createSettlementSurfaceLifetime({retire:step('retire'),checkpoint:step('save'),beforeListeners:[step('frame'),step('resize')],afterListeners:expected.slice(6).map(step)});
+  for(const name of ['remove1','remove2'])lifetime.listen({addEventListener(event,fn){stale.push(fn);},removeEventListener:step(name)},'input',()=>calls.push('stale'));
+  assert.throws(()=>lifetime.dispose(true),error=>error===fault);
+  assert.equal(lifetime.closed,true);stale.forEach(fn=>fn());lifetime.dispose(true);
+  assert.deepEqual(calls,expected);
+ }
+});
+test('settlement abort skips checkpoint and preserves an undefined original failure',()=>{
+ const calls=[],lifetime=createSettlementSurfaceLifetime({
+  retire(){calls.push('retire');throw undefined;},checkpoint(){calls.push('unexpected checkpoint');},
+  beforeListeners:[()=>{calls.push('second fault');throw Error('secondary');}],
+  afterListeners:[()=>calls.push('root')]
+ });
+ let caught=false;try{lifetime.dispose({type:'abort'});}catch(error){caught=true;assert.equal(error,undefined);}
+ assert.equal(caught,true);assert.equal(lifetime.closed,true);assert.deepEqual(calls,['retire','second fault','root']);
+});
+test('settlement audio attempts every operation on every retained element after a fault',()=>{
+ const expected=['step:pause','step:remove','step:load','ambience:pause','ambience:remove','ambience:load'];
+ for(const site of expected){
+  const calls=[],fault=Error(site),step=name=>{calls.push(name);if(name===site)throw fault;};
+  const element=name=>({pause(){step(name+':pause');},removeAttribute(key){assert.equal(key,'src');step(name+':remove');},load(){step(name+':load');}});
+  assert.throws(()=>releaseSettlementAudio({step:element('step'),pickup:null,ambience:element('ambience')}),error=>error===fault);
+  assert.deepEqual(calls,expected);
+ }
+});
+test('settlement listener registration failure still attempts removal and rejects stale callbacks',()=>{
+ const calls=[],fault=Error('registration failed');let stale;
+ const lifetime=createSettlementSurfaceLifetime({retire(){},checkpoint(){calls.push('unexpected save');},beforeListeners:[],afterListeners:[()=>calls.push('root')]});
+ assert.throws(()=>lifetime.listen({addEventListener(name,fn){stale=fn;throw fault;},removeEventListener(name,fn){assert.equal(fn,stale);calls.push('remove');}},'input',()=>calls.push('stale')),error=>error===fault);
+ lifetime.dispose();stale();assert.deepEqual(calls,['remove','root']);
 });
