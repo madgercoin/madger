@@ -139,10 +139,14 @@ function installWay02PerformanceObserver(input){
   if(document.hidden||!document.hasFocus()){excluded.inactive++;return;}
   const now=window.performance.now();
   if(!Number.isFinite(d.frameAt)||d.frameAt>now||now-d.frameAt>2000||!Number.isSafeInteger(d.renderedFrames)||d.renderedFrames<1||
-   !g||g.biome!==expectedBiome||g.transitBoard?.id!==expectedBoard||g.transitBoard.revision!==1||
+   !g||g.runId!==expectedRunId||g.biome!==expectedBiome||g.transitBoard?.id!==expectedBoard||g.transitBoard.revision!==1||
+   // Pair producer-timed GPU submissions with the completed draw. A retained
+   // diagnostics object from another run or an earlier submission is not proof.
+   !Number.isFinite(g.submittedAt)||g.submittedAt<0||g.submittedAt>d.frameAt||now-g.submittedAt>2000||
+   (last&&(g.submittedAt<=last.submittedAt||g.submittedAt<last.frameAt))||
    !Object.keys(metrics).every(k=>Number.isFinite(g[k])&&(k==='scanCpuMs'||k==='webglSubmitMs'?g[k]>=0:g[k]>0))||
    (last&&(d.contextGeneration!==last.contextGeneration||d.renderedFrames<=last.renderedFrames||d.frameAt<=last.frameAt))){excluded.invalid++;return;}
-  const sample={frameAt:d.frameAt,renderedFrames:d.renderedFrames,contextGeneration:d.contextGeneration,distance_m:d.distance_m,
+  const sample={frameAt:d.frameAt,submittedAt:g.submittedAt,renderedFrames:d.renderedFrames,contextGeneration:d.contextGeneration,distance_m:d.distance_m,
    ...Object.fromEntries(Object.keys(metrics).map(k=>[k,g[k]]))};
   if(last){const delta=d.frameAt-last.frameAt;intervals++;intervalSum+=delta;intervalMin=Math.min(intervalMin,delta);intervalMax=Math.max(intervalMax,delta);unobserved+=d.renderedFrames-last.renderedFrames-1;}
   first??=sample;last=sample;ring[count%limit]=sample;count++;for(const[k,m]of Object.entries(metrics)){m.min=Math.min(m.min,g[k]);m.max=Math.max(m.max,g[k]);m.sum+=g[k];}

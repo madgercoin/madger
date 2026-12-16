@@ -32,3 +32,37 @@ test('a failed draw cannot publish the attempted run or advance its post-draw ma
  assert.throws(()=>h.submit({...state(),id:'never-drawn-run'}),/actual draw failed/);
  assert.equal(h.window.madgerRenderedExpedition,completed);assert.equal(h.env.renderedFrames.current,1);assert.equal(h.env.renderedSnapshot.current.runId,'real-rendered-run');
 });
+
+test('road performance evidence requires a fresh producer submission from the same run and draw interval',()=>{
+ const {installWay02PerformanceObserver}=require('./way02-journey-browser.cjs');
+ for(const [board,biome] of [['way02-raised-causeway','river'],['way04-canal-service-road','service-road']]){
+  let now=5000,next=null,serial=0,cancelled=0;
+  const window={performance:{now:()=>now,timeOrigin:1234}},document={hidden:false,hasFocus:()=>true};
+  const install=vm.runInNewContext('('+installWay02PerformanceObserver.toString()+')',{window,document,
+   requestAnimationFrame:fn=>{next=fn;return ++serial;},cancelAnimationFrame:()=>{next=null;cancelled++;}});
+  const runId='earned-road',transitBoard={id:board,revision:1};
+  const handle=install({runId,board,biome});
+  let frame=0;
+  const draw=(offset=0,changes={},graphics={})=>{
+   now+=40;
+   window.madgerRenderedExpedition={runId,transitBoard,mode:'running',frameAt:now-1,renderedFrames:++frame,contextGeneration:1,distance_m:frame,...changes};
+   window.madgerForestDiagnostics={runId,transitBoard,biome,submittedAt:now-2+offset,drawCalls:7,triangles:100,resolutionScale:1,scanCpuMs:0,webglSubmitMs:1,...graphics};
+   next();
+  };
+  draw();assert.equal(handle.read().observedSamples,1);
+  const first=handle.read().first;
+  // Every case has otherwise legal route/geometry values and a fresh draw.
+  const invalid=[
+   {runId:'earlier-road'},{runId:null},{submittedAt:undefined},{submittedAt:NaN},{submittedAt:Infinity},
+   {submittedAt:-1},{submittedAt:0},{submittedAt:now+1000},{submittedAt:first.submittedAt},
+  ];
+  for(const g of invalid){draw(0,{},g);assert.equal(handle.read().observedSamples,1);}
+  draw(0,{}, {submittedAt:first.frameAt-0.25});assert.equal(handle.read().observedSamples,1);
+  draw();const final=handle.read();assert.equal(final.observedSamples,2);
+  assert.equal(final.first.submittedAt,first.frameAt-1);assert.equal(final.last.submittedAt,final.last.frameAt-1);
+  assert.equal(final.excludedObservations.invalid,invalid.length+1);
+  assert.equal(final.unobservedSnapshotFrameNumbers,invalid.length+1);
+  assert.equal(final.metrics.drawCalls.min,7);assert.equal(final.metrics.triangles.max,100);
+  handle.dispose();handle.dispose();assert.equal(cancelled,1);assert.equal(next,null);
+ }
+});
