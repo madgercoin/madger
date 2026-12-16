@@ -482,3 +482,50 @@ test('river receipts reject impossible travel, dwell and driftwood increments wi
  assert.equal(JSON.parse(text).world.at,'millmere');assert.equal(JSON.parse(text).world.gameDays,7);
  store.dispose();
 });
+
+test('river input waits for the exact durable paused checkpoint without stalling running periodic saves',async()=>{
+ const writes=[];let text=JSON.stringify(fresh());
+ const adapter={getItem:async()=>text,setItem:async(k,v)=>new Promise((resolve,reject)=>writes.push({resolve:()=>{text=v;resolve();},reject}))};
+ let store=P.createExpeditionStore(adapter);await store.init();
+ const id='river-resume';assert(store.departRiver(id,29));
+ const session=new RiverSession(29,store.getSnapshot().profile.riverJourney.state);
+ const blocked=()=>B.riverInputBlocked(store.getSnapshot(),id,session.snapshot());
+ const turn=()=>new Promise(resolve=>setImmediate(resolve));
+ assert.equal(blocked(),true,'departure is not durable yet');
+ await turn();writes[0].resolve();await store.flush();
+ assert.equal(blocked(),false);
+ assert(session.resume());session.advance(0,{steer:0,throttle:1});session.advance(300,{steer:0,throttle:1});
+ const periodic=store.saveRiverCheckpoint(id,session.snapshot());
+ assert.equal(blocked(),false,'periodic writes do not interrupt propulsion');
+ session.pause('user');
+ assert.equal(blocked(),true,'the pause must wait for the same exact receipt');
+ await turn();writes[1].resolve();assert.equal(await periodic,true);
+ assert.equal(blocked(),false);
+ assert(session.resume());session.advance(300,{steer:0,throttle:1});session.advance(600,{steer:0,throttle:1});
+ session.pause('user');
+ assert.equal(blocked(),true,'a newer unsaved pause is not the previous receipt');
+ const pause=store.saveRiverCheckpoint(id,session.snapshot());await turn();
+ assert.equal(blocked(),true);writes[2].reject(Error('disk'));assert.equal(await pause,false);
+ assert.equal(blocked(),true);
+ const retry=store.saveRiverCheckpoint(id,session.snapshot());await turn();
+ assert.equal(blocked(),true);writes[3].resolve();assert.equal(await retry,true);
+ assert.equal(blocked(),false);
+ store.dispose();store=P.createExpeditionStore(adapter);await store.init();
+ assert.equal(blocked(),false,'cold load of the exact normalized pause needs no extra write');
+ assert.equal(writes.length,4);store.dispose();
+});
+
+test('river input rejects competing intent, mismatched voyage and terminal or stale pause samples',()=>{
+ const p=fresh(),id='river-input',journey=J.beginRiverJourney(p,id,29);assert(journey);
+ const state=journey.state,saved={ready:true,saving:false,error:null,profile:{...p,riverJourney:journey}};
+ assert.equal(B.riverInputBlocked(saved,id,state),false);
+ for(const view of [{...saved,ready:false},{...saved,error:'disk'},{...saved,saving:true},
+  {...saved,profile:{...p}},{...saved,profile:{...saved.profile,checkpoint:{id:'road'}}},
+  {...saved,profile:{...saved.profile,world:{...p.world,journey:{runId:'road'}}}}])
+  assert.equal(B.riverInputBlocked(view,id,state),true);
+ assert.equal(B.riverInputBlocked(saved,'other',state),true);
+ for(const sample of [{...state,seed:30},{...state,tick:1},{...state,x:state.x+.1},{...state,mode:'lost'},{...state,mode:'docked'}])
+  assert.equal(B.riverInputBlocked(saved,id,sample),true);
+ assert.equal(B.riverInputBlocked({...saved,saving:true},id,{...state,mode:'running'}),false);
+ assert.equal(B.riverInputBlocked({...saved,error:'disk'},id,{...state,mode:'running'}),true);
+});

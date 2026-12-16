@@ -4,6 +4,18 @@ import type { createExpeditionStore, ExpeditionProfile } from './profile';
 
 type Store = Pick<ReturnType<typeof createExpeditionStore>, 'getSnapshot' | 'saveRiverCheckpoint' | 'finishRiver' | 'flush' | 'retry'>;
 
+/** A running voyage may continue while periodic writes drain, but a paused
+ * voyage must own its exact durable checkpoint before propulsion can resume.
+ * Cold-loaded normalized checkpoints satisfy this gate without a rewrite. */
+export function riverInputBlocked(saved: ReturnType<Store['getSnapshot']>, runId: string, state: RiverState): boolean {
+  const journey = saved.profile.riverJourney;
+  if (!saved.ready || saved.error || saved.profile.checkpoint || saved.profile.world?.journey ||
+      !journey || journey.runId !== runId || journey.state.seed !== state.seed) return true;
+  if (state.mode === 'running') return false;
+  return state.mode !== 'paused' || saved.saving ||
+    JSON.stringify(journey.state) !== JSON.stringify(state);
+}
+
 /** The mounted voyage owns a boundary for its lifetime. A failed terminal
  * write may remove the in-memory intent before becoming durable; only an
  * exact terminal state previously verified by this boundary can be retried. */

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import * as physics from './river';
 import { RiverSession } from './river-session';
-import { createRiverBoundary } from './river-boundary';
+import { createRiverBoundary, riverInputBlocked } from './river-boundary';
 import type { RiverJourney } from './river-journey';
 import type { createExpeditionStore } from './profile';
 
@@ -59,7 +59,7 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
    if(controller.signal.aborted)return;
    const host=document.getElementById('madger-river-host');
    if(!host||!window.madgerMountRiverVoyage)throw Error('The river viewport is unavailable.');
-   surface=window.madgerMountRiverVoyage(host,{physics,session,calm,runId:journey.runId,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||checkpointRejected.current||Boolean(store.getSnapshot().error)},controller.signal);
+   surface=window.madgerMountRiverVoyage(host,{physics,session,calm,runId:journey.runId,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||checkpointRejected.current||riverInputBlocked(store.getSnapshot(),journey.runId,session.snapshot())},controller.signal);
    setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The river scene could not start.'));
   return()=>{surface?.dispose();controller.abort();};
@@ -100,7 +100,7 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
   <View nativeID="madger-river-host" style={StyleSheet.absoluteFill}/>
   {mode==='paused'&&ready&&initialSaved&&!error&&!saveError&&!boundaryError?<View pointerEvents="none" style={styles.saveStatus}>
    <Text accessibilityLiveRegion="polite" style={styles.body}>{saved.saving?'Saving voyage…':
-    saved.profile.riverJourney?.runId===journey.runId&&JSON.stringify(saved.profile.riverJourney.state)===JSON.stringify(session.snapshot())?'Voyage saved':'Voyage save not confirmed'}</Text>
+    !checkpointRejected.current&&!riverInputBlocked(saved,journey.runId,session.snapshot())?'Voyage saved':'Voyage save not confirmed'}</Text>
   </View>:null}
   {!ready||!initialSaved||error||terminal||saveError||boundaryError||busy?<View style={styles.overlay}>
    <Text style={styles.title}>{saveError||boundaryError?'Voyage save needs attention':terminal?(mode==='docked'?'Berth secured':'Voyage interrupted'):error?'River graphics unavailable':'Preparing the river'}</Text>
