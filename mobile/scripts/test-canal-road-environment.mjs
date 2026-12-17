@@ -128,8 +128,8 @@ test('same-chunk frames reuse the plan and reduced detail preserves surfaces and
  let calls=0;const env=make((...args)=>{calls++;return V.planCanalRoadVisuals(...args);});
  env.update(run(640),1);const full=positions(env),markers=env.posts.mesh.count,geometries=[...env.geometries];assert.equal(calls,1);
  env.update({...run(640.5),time:23,lane:1},1);assert.equal(calls,1);assert.deepEqual(positions(env),full);
- env.update(run(640),.4);assert.equal(calls,2);assert.deepEqual(positions(env),full);assert.equal(env.posts.mesh.count,markers);assert.equal(env.stones.mesh.count,0);assert.deepEqual([...env.geometries],geometries);
- env.update(run(646),.4);assert.equal(calls,3);env.update(run(646,0x80000000),.4);assert.equal(calls,4);
+ env.update(run(640),.4);assert.equal(calls,1);assert.deepEqual(positions(env),full);assert.equal(env.posts.mesh.count,markers);assert.equal(env.stones.mesh.count,0);assert.deepEqual([...env.geometries],geometries);
+ env.update(run(646),.4);assert.equal(calls,2);env.update(run(646,0x80000000),.4);assert.equal(calls,3);
  for(const patch of [{distance:-1},{distance:Infinity},{distance:1081},{seed:2**32},{transitBoard:{...board,revision:2}},{transitBoard:{id:'way02-raised-causeway',revision:1}}])assert.throws(()=>env.update({...run(),...patch}));
  env.dispose();
 });
@@ -201,4 +201,29 @@ test('road rebuild evaluates the exact longitudinal profile once per sampled dis
   env.update(run(640,seed),1);
  }finally{Math.cos=original;env.dispose();}
  assert.equal(calls,samples.size,'each distinct longitudinal profile should be sampled only once');
+});
+
+test('same-chunk quality transitions upload only optional stones, preserving required road geometry',()=>{
+ const env=make(),s=run(640,0x80000000);
+ env.update(s,1);
+ const attrs=[...Object.values(env.roadGeometry.attributes),...Object.values(env.bedGeometry.attributes),
+  env.banks.mesh.instanceMatrix,env.banks.mesh.instanceColor,env.posts.mesh.instanceMatrix,env.posts.mesh.instanceColor];
+ const versions=attrs.map(a=>a.version),originalStones=Array.from(env.stones.mesh.instanceMatrix.array.slice(0,env.stones.mesh.count*16));
+ const originalStats={...env.stats},stoneCount=env.stones.mesh.count;
+ assert(stoneCount>0);
+ for(let i=0;i<12;i++){
+  env.update({...s,distance:640.5},.4);
+  assert.deepEqual(attrs.map(a=>a.version),versions);
+  assert.equal(env.stones.mesh.count,0);
+  assert.equal(env.stats.instances,originalStats.instances-stoneCount);
+  env.update(s,1);
+  assert.deepEqual(attrs.map(a=>a.version),versions);
+  assert.deepEqual(env.stats,originalStats);
+  assert.deepEqual(Array.from(env.stones.mesh.instanceMatrix.array.slice(0,stoneCount*16)),originalStones);
+ }
+ env.update(run(646,0x80000000),.4);
+ assert(attrs.some((a,i)=>a.version!==versions[i]),'new chunk must rebuild physical geometry');
+ env.update(run(640,0x80000000),.4);env.update(s,1);
+ assert.deepEqual(Array.from(env.stones.mesh.instanceMatrix.array.slice(0,stoneCount*16)),originalStones);
+ env.dispose();assert.equal(env.optionalStones.length,0);
 });

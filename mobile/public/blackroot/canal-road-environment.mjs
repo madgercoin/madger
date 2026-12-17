@@ -44,7 +44,7 @@ export class CanalRoadEnvironment {
  constructor(scene,stonePbr,woodPbr,plan,palette){
   this.root=new T.Group();this.root.name='WAY04_CANAL_SERVICE_ROAD';this.root.visible=false;scene.add(this.root);
   this.plan=plan;this.palette=palette;this.dead=false;this.anchor=null;this.stats={};
-  this.materials=new Set();this.geometries=new Set();this.batches=[];
+  this.materials=new Set();this.geometries=new Set();this.batches=[];this.optionalStones=[];
   this.matrix=new T.Matrix4();this.position=new T.Vector3();this.scale=new T.Vector3();this.rotation=new T.Quaternion();this.tint=new T.Color();
   const material=values=>{const m=new T.MeshStandardMaterial(values);this.materials.add(m);return m;};
   const gravel=material({...stonePbr,color:'#ffffff',vertexColors:true,roughness:.96,normalScale:new T.Vector2(.18,.18)});
@@ -80,8 +80,28 @@ export class CanalRoadEnvironment {
   if(tint)batch.mesh.setColorAt(batch.count,this.tint.set(tint));
   batch.count++;
  }
+ uploadBatch(b){
+  b.mesh.count=b.count;b.mesh.instanceMatrix.clearUpdateRanges();
+  if(b.count){b.mesh.instanceMatrix.addUpdateRange(0,b.count*16);b.mesh.instanceMatrix.needsUpdate=true;if(b.mesh.instanceColor)b.mesh.instanceColor.needsUpdate=true;}
+ }
+ setStoneTier(anchor,tier){
+  // Detail tiers differ only in optional verge stones. Keep the physical
+  // surface, shoulder and required markers resident on quality transitions.
+  this.stones.count=0;
+  if(tier){
+   let lastDistance,px,py;
+   for(const d of this.optionalStones){
+    if(d.distance!==lastDistance){lastDistance=d.distance;px=curve(lastDistance);py=canalRoadFloor(lastDistance);}
+    this.add(this.stones,px+d.x,py+d.height/2,anchor-d.distance,d.width,d.height,d.length);
+   }
+  }
+  this.uploadBatch(this.stones);
+  this.stats={...this.stats,optionalVergeStones:this.stones.count,instances:this.batches.reduce((sum,b)=>sum+b.count,0)};
+ }
  rebuild(run,anchor,tier){
-  const from=anchor-18,to=from+CANAL_ROAD_VIEW_LENGTH,planned=this.plan(run.seed,run.transitBoard,from,to,tier?'full':'reduced');
+  // The planner's full/reduced contract changes only optional verge stones.
+  // Retain their bounded descriptors for same-chunk tier transitions.
+  const from=anchor-18,to=from+CANAL_ROAD_VIEW_LENGTH,planned=this.plan(run.seed,run.transitBoard,from,to,'full');
   const surface=weldCanalRoadSurface(planned.surface);
   // Shared longitudinal edges, repeated triangle corners, paired markers
   // and the gap bed use the same exact track profile. Scope the cache to
@@ -116,7 +136,9 @@ export class CanalRoadEnvironment {
   this.roadGeometry.setDrawRange(0,vertex);
   for(const a of [p,n,uv,color]){a.clearUpdateRanges();if(vertex){a.addUpdateRange(0,vertex*a.itemSize);a.needsUpdate=true;}}
   for(const b of this.batches)b.count=0;
+  const optionalStones=planned.details.filter(d=>d.kind==='verge-stone').map(d=>({...d}));
   for(const detail of planned.details){
+   if(!tier&&detail.kind==='verge-stone')continue;
    const batch=detail.kind==='verge-stone'?this.stones:this.posts;
    const sample=profile(detail.distance);
    this.add(batch,sample.x+detail.x,sample.y+detail.height/2,anchor-detail.distance,
@@ -147,10 +169,8 @@ export class CanalRoadEnvironment {
   }
   this.bedGeometry.setDrawRange(0,bv);
   for(const a of [bp,bn]){a.clearUpdateRanges();if(bv){a.addUpdateRange(0,bv*a.itemSize);a.needsUpdate=true;}}
-  for(const b of this.batches){
-   b.mesh.count=b.count;b.mesh.instanceMatrix.clearUpdateRanges();
-   if(b.count){b.mesh.instanceMatrix.addUpdateRange(0,b.count*16);b.mesh.instanceMatrix.needsUpdate=true;if(b.mesh.instanceColor)b.mesh.instanceColor.needsUpdate=true;}
-  }
+  for(const b of this.batches)this.uploadBatch(b);
+  this.optionalStones=optionalStones;
   this.stats={surfaceRects:surface.length,sourceSurfaceRects:planned.surface.length,roadTriangles:vertex/3,roadDrawGroups:this.roadGeometry.groups.length,bedTriangles:bv/3,
    roadsideMarkers:this.posts.count,optionalVergeStones:this.stones.count,instances:this.batches.reduce((sum,b)=>sum+b.count,0)};
  }
@@ -158,12 +178,13 @@ export class CanalRoadEnvironment {
   if(this.dead)return;
   const distance=run.distance,anchor=Math.floor(distance/6)*6,tier=quality>.5?1:0;
   if(!Number.isFinite(distance)||distance<0||distance>1080||run.transitBoard?.id!=='way04-canal-service-road'||run.transitBoard.revision!==1)throw Error('Unsupported canal road viewport.');
-  if(this.anchor!==anchor||this.seed!==run.seed||this.tier!==tier){this.rebuild(run,anchor,tier);this.anchor=anchor;this.seed=run.seed;this.tier=tier;}
+  if(this.anchor!==anchor||this.seed!==run.seed){this.rebuild(run,anchor,tier);this.anchor=anchor;this.seed=run.seed;this.tier=tier;}
+  else if(this.tier!==tier){this.setStoneTier(anchor,tier);this.tier=tier;}
   this.root.position.set(-curve(distance),0,distance-anchor);
  }
  dispose(){
   if(this.dead)return;this.dead=true;this.root.removeFromParent();
   for(const b of this.batches)b.mesh.dispose();for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
-  this.batches=[];this.plan=null;this.palette=null;
+  this.batches=[];this.optionalStones=[];this.plan=null;this.palette=null;
  }
 }
