@@ -1,0 +1,57 @@
+'use strict';
+// Controlled component/input-contract tests, not a React DOM or device run.
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
+const compile=file=>ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const mapCode=compile('world-map.tsx'),planCode=compile('atlas-plan.ts');
+// Small representative graph. The existing atlas-plan suite checks the full production register.
+const PLACES=Object.fromEntries(['burrow','latchford','reedbank','millmere'].map((id,i)=>[id,{name:id[0].toUpperCase()+id.slice(1),x:i*12,y:i*20}]));
+const WORLD_ROUTES=[['WAY-01','burrow','latchford',34,2,true],['WAY-02','latchford','reedbank',48,3,true],['WAY-03','reedbank','millmere',58,2,false],['WAY-04','latchford','millmere',44,3,true]].map(([id,from,to,km,days,playable])=>({id,from,to,km,days,playable,mode:playable?'Road':'River',brief:id}));
+const destination=(at,r)=>at===r.from?r.to:at===r.to?r.from:null;
+const availableMapJourneys=(w,supported)=>WORLD_ROUTES.filter(r=>r.playable?destination(w.at,r)!==null:supported&&w.at===r.from&&w.visited.includes('reedbank')&&w.completed.includes('WAY-02')&&!w.journey);
+const profile={PLACES,WORLD_ROUTES,destination,availableMapJourneys};
+const world=(at='latchford')=>({version:1,at,visited:['burrow','latchford',...(at==='reedbank'?['reedbank']:[])],completed:['WAY-01',...(at==='reedbank'?['WAY-02']:[])],gameDays:2,journey:null});
+function harness(){
+ const slots=new Map(),departures=[],plans=[];let current,cursor;
+ const react={useState(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]=initial;return[state[i],value=>{state[i]=value;}];}};
+ const jsx=(type,props,key)=>({type,props,key});
+ const plan={};vm.runInNewContext(planCode,{exports:plan,require:name=>name==='./profile'?profile:assert.fail(name)});
+ const planner=Object.fromEntries(Object.entries(plan).map(([name,fn])=>[name,(...args)=>{plans.push(name);return fn(...args);} ]));
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'react-native':{Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{absoluteFill:{},create:s=>s}},'expo-linear-gradient':{LinearGradient:'Gradient'},'@expo/vector-icons':{MaterialCommunityIcons:'Icon'},'./profile':profile,'./atlas-plan':planner};
+ const exports={};vm.runInNewContext(mapCode,{exports,require:name=>modules[name]??assert.fail(name)});
+ function expand(node){if(Array.isArray(node))return node.map(expand);if(!node||typeof node!=='object')return node;if(typeof node.type==='function'){current=node.type;cursor=0;if(!slots.has(current))slots.set(current,[]);return expand(node.type(node.props));}return {...node,props:{...node.props,children:expand(node.props?.children)}};}
+ const defaults={world:world(),disabled:false,gateRequired:false,riverSupported:true,recordsHouseStatus:'needs-river',onClose:()=>{},onDepart:id=>departures.push(id)};
+ const render=(patch={})=>expand(jsx(exports.WorldMap,{...defaults,...patch}));
+ const nodes=(node,predicate)=>{if(Array.isArray(node))return node.flatMap(n=>nodes(n,predicate));if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...nodes(node.props?.children,predicate)];};
+ const button=(tree,label)=>{const result=nodes(tree,n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.equal(result.length,1,label);return result[0];};
+ const text=node=>Array.isArray(node)?node.map(text).join(' '):node&&typeof node==='object'?text(node.props?.children):typeof node==='string'||typeof node==='number'?String(node):'';
+ const select=(tree,label)=>button(tree,'Select '+label).props.onPress();
+ const layout=tree=>nodes(tree,n=>typeof n.props?.onLayout==='function')[0].props.onLayout({nativeEvent:{layout:{width:320}}});
+ return {render,button,text,select,layout,nodes,departures,plans};
+}
+test('selecting Millmere highlights the exact first leg, never auto-departs or substitutes the outward river itinerary',()=>{
+ const h=harness();h.select(h.render(),'Millmere');let t=h.render();const road=h.button(t,'Travel to Millmere'),reed=h.button(t,'Travel to Reedbank');
+ assert.match(h.text(road),/FIRST LEG OF SELECTED ROUTE/);assert.doesNotMatch(h.text(reed),/FIRST LEG/);assert.match(h.text(t),/Records House · outward river itinerary/);assert.deepEqual(h.departures,[]);
+ road.props.onPress();assert.deepEqual(h.departures,['WAY-04']);h.select(t,'Reedbank');t=h.render();assert.match(h.text(h.button(t,'Travel to Reedbank')),/FIRST LEG/);assert.doesNotMatch(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);
+});
+test('active non-road checkpoint blocks both itinerary calculation and all departure callbacks, then restores planning on recovery',()=>{
+ const h=harness();h.select(h.render(),'Millmere');h.plans.length=0;const t=h.render({recordsHouseStatus:'journey-active'});
+ assert.deepEqual(h.plans,[]);assert.match(h.text(t),/Finish or recover your active journey before planning the next one/);assert.doesNotMatch(h.text(t),/estimated game days/);
+ for(const b of h.nodes(t,n=>n.type==='Pressable'&&n.props.accessibilityLabel?.startsWith('Travel to '))){assert.equal(b.props.disabled,true);assert.equal(b.props.accessibilityState.disabled,true);b.props.onPress();}
+ assert.deepEqual(h.departures,[]);const recovered=h.render();assert.match(h.text(h.button(recovered,'Travel to Millmere')),/FIRST LEG/);assert.equal(h.button(recovered,'Travel to Millmere').props.disabled,false);
+});
+test('active road intent also blocks planning and departures if presentation status lags',()=>{
+ const h=harness();h.select(h.render(),'Millmere');h.plans.length=0;const t=h.render({world:{...world(),journey:{runId:'r',routeId:'WAY-04',from:'latchford',to:'millmere'}}});
+ assert.deepEqual(h.plans,[]);assert.match(h.text(t),/Finish or recover your active journey before planning a Records House visit/);const b=h.button(t,'Travel to Millmere');assert.equal(b.props.disabled,true);b.props.onPress();assert.deepEqual(h.departures,[]);
+});
+test('gate and save locks allow hypothetical planning but never forward a departure callback',()=>{
+ const h=harness(),w=world('burrow');h.select(h.render({world:w}),'Millmere');for(const patch of [{gateRequired:true},{disabled:true}]){const t=h.render({world:w,...patch});const b=h.button(t,'Travel to Latchford');assert.match(h.text(b),/FIRST LEG/);assert.equal(b.props.disabled,true);b.props.onPress();}assert.deepEqual(h.departures,[]);
+});
+test('supported outward river appears as a playable connection and exact recommended first leg; unsupported river stays dim',()=>{
+ const h=harness(),w=world('reedbank');h.select(h.render({world:w}),'Millmere');h.layout(h.render({world:w}));let t=h.render({world:w});const line=tree=>h.nodes(tree,n=>n.type==='View'&&n.key==='WAY-03'&&n.props.pointerEvents==='none')[0];
+ assert.equal(line(t).props.style.opacity,1);const b=h.button(t,'Travel to Millmere');assert.match(h.text(b),/FIRST LEG/);b.props.onPress();assert.deepEqual(h.departures,['WAY-03']);
+ t=h.render({world:w,riverSupported:false});assert.equal(line(t).props.style.opacity,.46);assert.match(h.text(h.button(t,'Travel to Latchford')),/FIRST LEG/);assert.equal(h.nodes(t,n=>n.props?.accessibilityLabel==='Travel to Millmere').length,0);
+});
+test('selected destination stays a planning choice after location changes; reaching it clears the first-leg recommendation',()=>{
+ const h=harness();h.select(h.render(),'Millmere');const t=h.render({world:{...world('millmere'),visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5}});assert.doesNotMatch(h.text(t),/FIRST LEG/);assert.deepEqual(h.departures,[]);
+});

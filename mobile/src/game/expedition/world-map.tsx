@@ -2,15 +2,14 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { planAtlasJourney, planAtlasRiverArrival } from './atlas-plan';
+import { planAtlasJourney, planAtlasRiverArrival, type AtlasPlan } from './atlas-plan';
 import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress, type RecordsHouseAtlasStatus } from './profile';
 
 const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
 const places=Object.keys(PLACES) as PlaceId[];
 const colors={Road:'#B99359',River:'#69B4D8','Guided forest':'#79BD84',Caravan:'#E2AF77',Sky:'#A9A0E8',Mountain:'#BAC9D4',Descent:'#BA96CB',Boat:'#69B4D8'};
-function Atlas({world,riverSupported,recordsHouseStatus}:{world:WorldProgress;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus}){
- const [width,setWidth]=useState(0),[selected,setSelected]=useState<PlaceId>(world.at);
- const plan=planAtlasJourney(world,selected,riverSupported);
+function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan}:{world:WorldProgress;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;selected:PlaceId;onSelect:(id:PlaceId)=>void;plan:AtlasPlan|null}){
+ const [width,setWidth]=useState(0);
  const riverPlan=selected==='millmere'&&recordsHouseStatus==='needs-river'?planAtlasRiverArrival(world,riverSupported):null;
  const planEndsByRiver=plan?.legs[plan.legs.length-1]?.routeId==='WAY-03';
  const height=275,scale=Math.min(Math.max(0,width-32)/435,(height-26)/450);
@@ -22,12 +21,12 @@ function Atlas({world,riverSupported,recordsHouseStatus}:{world:WorldProgress;ri
    {width>0&&WORLD_ROUTES.map(route=>{
     const a=point(route.from),b=point(route.to);if(!a||!b)return null;
     const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),done=world.completed.includes(route.id);
-    return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:2,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-1,backgroundColor:done?MINT:colors[route.mode],opacity:route.playable?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
+    return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:2,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-1,backgroundColor:done?MINT:colors[route.mode],opacity:route.playable||(route.id==='WAY-03'&&riverSupported)?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
    {width>0&&places.map((id,i)=>{
     const p=point(id);if(!p)return null;
     const current=id===world.at,chosen=id===selected,seen=world.visited.includes(id);
-    return <Pressable key={id} accessibilityRole="button" accessibilityLabel={PLACES[id].name+(current?', current location':'')} accessibilityState={{selected:chosen}} aria-pressed={chosen} onPress={()=>setSelected(id)} hitSlop={3} style={[styles.pin,{left:p.x-11,top:p.y-11,borderColor:current?GOLD:chosen?CREAM:seen?MINT:'#597E78',backgroundColor:current?'#F5C669':chosen?'#3D6259':'#17312D'}]}>
+    return <Pressable key={id} accessibilityRole="button" accessibilityLabel={PLACES[id].name+(current?', current location':'')} accessibilityState={{selected:chosen}} aria-pressed={chosen} onPress={()=>onSelect(id)} hitSlop={3} style={[styles.pin,{left:p.x-11,top:p.y-11,borderColor:current?GOLD:chosen?CREAM:seen?MINT:'#597E78',backgroundColor:current?'#F5C669':chosen?'#3D6259':'#17312D'}]}>
      <Text style={[styles.pinNumber,current&&{color:'#15241D'}]}>{i+1}</Text>
     </Pressable>;
    })}
@@ -36,7 +35,7 @@ function Atlas({world,riverSupported,recordsHouseStatus}:{world:WorldProgress;ri
   <Text style={styles.selected}>{places.indexOf(selected)+1}. {PLACES[selected].name}{world.visited.includes(selected)?' · VISITED':''}</Text>
   {selected!==world.at?<View style={styles.plan}>
    <Text style={styles.planTitle}>Route plan · {PLACES[selected].name}</Text>
-   {world.journey?<Text style={styles.small}>Finish or recover your active journey before planning the next one.</Text>:plan?<>
+   {recordsHouseStatus==='journey-active'?<Text style={styles.small}>Finish or recover your active journey before planning the next one.</Text>:plan?<>
     <Text style={styles.body}>{plan.days} estimated game days · {plan.km} km · {plan.legs.length} {plan.legs.length===1?'leg':'legs'}</Text>
     {plan.legs.map((leg,i)=><Text key={i} style={styles.small}>{i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
     <Text style={styles.small}>Complete each journey to reach the next stop. Choose a departure below when you are ready.</Text>
@@ -59,11 +58,18 @@ function Atlas({world,riverSupported,recordsHouseStatus}:{world:WorldProgress;ri
    {recordsHouseStatus!=='journey-active'&&riverSupported?<Text style={styles.small}>Only the public rooms are open. Locked works and archives remain inaccessible.</Text>:null}
   </View>:null}
   <Text style={styles.small}>Schematic regional connections. Bellwater Narrows is a local boat passage from Lumen Tide, not another surface pin.</Text>
-  <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>setSelected(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
+  <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>onSelect(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
 export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId)=>void}){
- const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired;
+ const [selected,setSelected]=useState<PlaceId>(world.at);
+ // A river or standalone checkpoint is not represented by world.journey.
+ // Use the full profile's existing activity status as well as the road intent.
+ const activeJourney=Boolean(world.journey)||recordsHouseStatus==='journey-active';
+ const status=activeJourney?'journey-active':recordsHouseStatus;
+ const plan=activeJourney?null:planAtlasJourney(world,selected,riverSupported);
+ const firstLeg=plan?.legs[0];
+ const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired||activeJourney;
  return <View style={styles.overlay}>
   <ScrollView contentContainerStyle={styles.scroll}>
    <View style={styles.panel}>
@@ -71,16 +77,19 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
     <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
-    <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={recordsHouseStatus}/>
+    <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={setSelected} plan={plan}/>
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
     <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. WAY-04 follows the canal service road toward Millmere, with a recovery stretch before the final approach. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
     {riverSupported?<Text style={styles.small}>Travel upstream from Reedbank to Millmere after completing the causeway. Secure the berth to arrive. The river currently supports this direction only; use the road connections for a return journey.</Text>:null}
+    {activeJourney?<Text style={styles.body}>Finish or recover your active journey before departing again.</Text>:null}
     {gateRequired?<Text style={styles.body}>To depart the Burrow, enter the 3D settlement, walk to the East Gate and interact with the gate keeper. The map is available here for planning.</Text>:null}
     {available.map(route=>{const to=destination(world.at,route)!;const returning=world.at===route.to,river=route.id==='WAY-03';
-     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>onDepart(route.id)} style={[styles.route,departureDisabled&&{opacity:.5}]}>
+     const planned=firstLeg?.routeId===route.id&&firstLeg.from===world.at&&firstLeg.to===to;
+     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>{if(!departureDisabled)onDepart(route.id);}} style={[styles.route,planned&&styles.plannedRoute,departureDisabled&&{opacity:.5}]}>
       <View style={styles.routeTop}><MaterialCommunityIcons name={river?'sail-boat':'compass-outline'} size={23} color={GOLD}/><Text style={styles.routeName}>{PLACES[to].name}</Text><Text style={styles.small}>{route.id}</Text></View>
+      {planned?<Text style={styles.planTitle}>FIRST LEG OF SELECTED ROUTE</Text>:null}
       <Text style={styles.body}>{route.km} km · {route.days} {returning?'prototype return days':'planning days'} · {route.mode}</Text>
-      <Text style={styles.small}>{route.brief}</Text><Text style={styles.action}>{gateRequired?'DEPART AT EAST GATE':river?'BEGIN RIVER VOYAGE':'BEGIN TRAVEL CHALLENGE →'}</Text>
+      <Text style={styles.small}>{route.brief}</Text><Text style={styles.action}>{activeJourney?'FINISH OR RECOVER ACTIVE JOURNEY':gateRequired?'DEPART AT EAST GATE':river?'BEGIN RIVER VOYAGE':'BEGIN TRAVEL CHALLENGE →'}</Text>
      </Pressable>;
     })}
     {available.length===0?<Text style={styles.body}>No playable departure from this location yet.</Text>:null}
@@ -109,6 +118,7 @@ const styles=StyleSheet.create({
  plan:{gap:5,borderWidth:1,borderColor:'#416858',borderRadius:10,padding:10,backgroundColor:'#112F26'},planTitle:{color:GOLD,fontSize:13,fontWeight:'800'},
  section:{fontSize:19,color:CREAM,fontWeight:'800',marginTop:6},
  route:{borderWidth:1,borderColor:'#617E61',borderRadius:12,padding:12,gap:6,backgroundColor:'#16382B'},
+ plannedRoute:{borderColor:GOLD},
  routeTop:{flexDirection:'row',alignItems:'center',gap:8},routeName:{color:CREAM,fontSize:14,fontWeight:'700',flexShrink:1},
  action:{color:GOLD,fontWeight:'800',fontSize:12,letterSpacing:.7,marginTop:4},
  register:{gap:3,borderBottomWidth:1,borderBottomColor:'#29483C',paddingVertical:7},
