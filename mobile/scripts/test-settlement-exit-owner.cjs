@@ -96,9 +96,9 @@ test('throwing disposal still aborts callbacks and clears only the owned surface
  assert.throws(()=>owner.dispose(),e=>e===error);assert(owner.signal.aborted);assert.equal(surface.current,null);assert(!owner.live());assert(!owner.canSavePosition());
 });
 test('an obsolete installed scene cannot clear or save over a replacement surface',()=>{
- const surface={current:null},old=createSettlementMount(surface),current=createSettlementMount(surface);let retired=0;
- old.attach({snapshot:()=>[1,2,3],dispose(){retired++;assert(!old.canSavePosition());assert(!old.live());}});
- const next={snapshot:()=>[4,5,6],dispose(){}};assert(current.attach(next));assert(!old.live());assert(!old.canSavePosition());old.dispose();
+ const surface={current:null},old=createSettlementMount(surface);let retired=0;
+ const installed={snapshot:()=>[1,2,3],dispose(){retired++;assert(!old.canSavePosition());assert(!old.live());}};assert(old.attach(installed));assert.equal(surface.current,installed);assert(old.live());
+ const current=createSettlementMount(surface);const next={snapshot:()=>[4,5,6],dispose(){}};assert(current.attach(next));assert(!old.live());assert(!old.canSavePosition());old.dispose();
  assert.equal(retired,1);assert.equal(surface.current,next);assert(current.canSavePosition());assert(old.signal.aborted);
 });
 test('retiring a pending mount neither clears another owner nor admits late callbacks',()=>{
