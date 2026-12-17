@@ -312,3 +312,41 @@ test('Millmere collision index preserves exhaustive measured hulls, exact contac
   }
  }
 });
+
+test('Millmere cutaway shares horizontal ray clipping across body heights without changing measured visibility',()=>{
+ const reference=(wall,camera,state,heights)=>{
+  const [x,n,w,d]=wall.box,axis=wall.orientation==='V'?0:2,plane=axis===0?x:-n,pad=.45;
+  const b=[x-w/2-pad,MILLMERE_FLOOR+.72,-n-d/2-pad,x+w/2+pad,MILLMERE_FLOOR+wall.height,-n+d/2+pad];
+  const eye=[camera.position.x,camera.position.y,camera.position.z],body=[state.x,MILLMERE_FLOOR,-state.n];
+  if(![...eye,state.x,state.n].every(Number.isFinite)||(plane-body[axis])*(eye[axis]-body[axis])<=1e-7)return false;
+  for(const h of heights){
+   body[1]=MILLMERE_FLOOR+h;let lo=0,hi=1;
+   for(let i=0;i<3;i++){
+    const delta=body[i]-eye[i];
+    if(Math.abs(delta)<1e-9){if(eye[i]<b[i]||eye[i]>b[i+3]){lo=2;break;}continue;}
+    let a=(b[i]-eye[i])/delta,c=(b[i+3]-eye[i])/delta;
+    if(a>c){const swap=a;a=c;c=swap;}
+    lo=Math.max(lo,a);hi=Math.min(hi,c);if(lo>hi)break;
+   }
+   if(lo<=hi&&hi>=0&&lo<1-1e-7)return true;
+  }
+  return false;
+ };
+ const groups=[[layout.wallSegments,[.85,1.5,2.15]],[layout.closedDoors.map(d=>({...d,height:2.2,orientation:d.box[2]<d.box[3]?'V':'H'})),[.3,.85,1.5,2.15]]];
+ for(const [walls,heights] of groups)for(const wall of walls){
+  const [wx,wn]=wall.box;
+  for(const [x,n] of [[0,-7],[-8,-6],[-2,-5],[0,7],[wx,wn],[wx+1e-10,wn-1e-10],[NaN,0]]){
+   for(const cx of [-15,-2,0,2,15,x,x+1e-10])for(const cy of [MILLMERE_FLOOR+.85,MILLMERE_FLOOR+1.5,4,7.1,30])for(const cz of [-20,-5,0,5,20,-n,-n+1e-10]){
+    const state={x,n},camera={position:{x:cx,y:cy,z:cz}};
+    assert.equal(millmereUpperOccludes(wall,camera,state,heights),reference(wall,camera,state,heights));
+   }
+  }
+ }
+ // Synchronous operation-count regression; restore global math even on failure.
+ const wall={box:[-2,-5,.25,2],height:3.2,orientation:'V'},state={x:-3,n:-5},camera={position:{x:1,y:4,z:35}};
+ const abs=Math.abs;let calls=0,hidden;
+ try{Math.abs=v=>{calls++;return abs(v);};hidden=millmereUpperOccludes(wall,camera,state);}
+ finally{Math.abs=abs;}
+ assert.equal(hidden,false);
+ assert.equal(calls,2,'horizontal miss should be classified once, not once per body height');
+});

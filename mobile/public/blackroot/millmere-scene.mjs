@@ -19,13 +19,26 @@ function readSight(camera,state,eye,body){
 }
 function upperOccludes({axis,plane,bounds:b},eye,body,bodyHeights){
  if((plane-body[axis])*(eye[axis]-body[axis])<=1e-7)return false;
+ // Every sampled body height shares the same horizontal ray. Clip it
+ // once against the measured footprint, then test the vertical intervals.
+ // No quantisation, cached visibility or change to the physical hulls.
+ let horizontalLo=0,horizontalHi=1;
+ for(let i=0;i<3;i+=2){
+  const delta=body[i]-eye[i];
+  if(Math.abs(delta)<1e-9){if(eye[i]<b[i]||eye[i]>b[i+3])return false;continue;}
+  let a=(b[i]-eye[i])/delta,c=(b[i+3]-eye[i])/delta;
+  if(a>c){const swap=a;a=c;c=swap;}
+  horizontalLo=Math.max(horizontalLo,a);horizontalHi=Math.min(horizontalHi,c);
+  if(horizontalLo>horizontalHi)return false;
+ }
  for(const h of bodyHeights){
-  body[1]=F+h;let lo=0,hi=1;
-  for(let i=0;i<3;i++){
-   const delta=body[i]-eye[i];
-   if(Math.abs(delta)<1e-9){if(eye[i]<b[i]||eye[i]>b[i+3]){lo=2;break;}continue;}
-   let a=(b[i]-eye[i])/delta,c=(b[i+3]-eye[i])/delta;
-   if(a>c){const swap=a;a=c;c=swap;}lo=Math.max(lo,a);hi=Math.min(hi,c);if(lo>hi)break;
+  body[1]=F+h;let lo=horizontalLo,hi=horizontalHi;
+  const delta=body[1]-eye[1];
+  if(Math.abs(delta)<1e-9){if(eye[1]<b[1]||eye[1]>b[4])continue;}
+  else{
+   let a=(b[1]-eye[1])/delta,c=(b[4]-eye[1])/delta;
+   if(a>c){const swap=a;a=c;c=swap;}
+   lo=Math.max(lo,a);hi=Math.min(hi,c);
   }
   if(lo<=hi&&hi>=0&&lo<1-1e-7)return true;
  }
