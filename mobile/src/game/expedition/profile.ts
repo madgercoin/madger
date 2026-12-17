@@ -227,8 +227,12 @@ export function createExpeditionStore(storage:StorageAdapter) {
     lastWrite=null;
     // Publish ownership before invoking even a synchronous or reentrant adapter.
     loadPromise=Promise.resolve().then(async()=>{
-      try{const text=await storage.getItem(EXPEDITION_KEY);const parsed=text?JSON.parse(text):null;
-        if(text&&(!parsed||parsed.version!==1))throw Error('Unsupported saved record');
+      try{const text=await storage.getItem(EXPEDITION_KEY);
+        // Only an explicit missing key permits a fresh profile. An empty or
+        // non-string storage result must not authorize overwriting a record.
+        if(text!==null&&typeof text!=='string')throw Error('Invalid saved record transfer');
+        const parsed=text===null?null:JSON.parse(text);
+        if(text!==null&&(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||parsed.version!==1))throw Error('Unsupported saved record');
         snapshot={profile:normalizeProfile(parsed),ready:true,saving:false,error:null};
       }catch{snapshot={...snapshot,ready:false,error:'Saved expedition could not be loaded. Retry; your existing record has not been overwritten.'};}
       finally{loadPromise=null;emit();}

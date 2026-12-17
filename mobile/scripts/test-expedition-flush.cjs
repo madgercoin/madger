@@ -1107,3 +1107,52 @@ test('free departure receipt coalesces exact writes and fails closed on rejectio
  writes[1].resolve();assert.equal(await retry,true);assert.equal(status(true),'release');
  assert.deepEqual(durable[0].checkpoint,JSON.parse(expected));store.dispose();
 });
+
+/** A truncated storage value must never be mistaken for an absent save. */
+for(const [label,raw] of [
+ ['empty text',''],['whitespace','  '],['truncated JSON','{"version":1'],
+ ['encoded null','null'],['encoded boolean','false'],['encoded scalar','0'],
+ ['encoded array','[]'],['unsupported version','{"version":2}'],
+ ['undefined adapter result',undefined],['boolean adapter result',false],
+ ['numeric adapter result',0],['object adapter result',{version:1,coins:91}],
+]){
+ test('cold load preserves invalid record: '+label,async()=>{
+  let disk=raw,reads=0,writes=0;
+  const store=createExpeditionStore({
+   getItem:async()=>{reads++;return disk;},
+   setItem:async(_key,value)=>{writes++;disk=value;},
+  });
+  await store.init();
+  assert.equal(store.getSnapshot().ready,false);
+  assert.match(store.getSnapshot().error,/existing record has not been overwritten/);
+  await store.preferences({sound:false});
+  assert.equal(await store.buy('armor'),false);
+  await store.retry();await store.flush();
+  assert.equal(store.getSnapshot().ready,false);
+  assert.equal(reads,2);assert.equal(writes,0);assert.equal(disk,raw);
+  const restored={...emptyExpeditionProfile(),coins:91,runs:3};
+  disk=JSON.stringify(restored);
+  await store.retry();
+  assert.equal(store.getSnapshot().ready,true);
+  assert.equal(store.getSnapshot().error,null);
+  assert.equal(store.getSnapshot().profile.coins,91);
+  assert.equal(store.getSnapshot().profile.runs,3);
+  assert.equal(writes,0,'retrying a repaired record does not rewrite it');
+  await store.preferences({sound:false});await store.flush();
+  assert.equal(writes,1);assert.equal(JSON.parse(disk).coins,91);
+  assert.equal(JSON.parse(disk).runs,3);assert.equal(JSON.parse(disk).settings.sound,false);
+  store.dispose();
+ });
+}
+test('an explicitly absent key still permits fresh progress and a subsequent cold load',async()=>{
+ let disk=null,writes=0;
+ const storage={getItem:async()=>disk,setItem:async(_key,value)=>{writes++;disk=value;}};
+ let store=createExpeditionStore(storage);await store.init();
+ assert.equal(store.getSnapshot().ready,true);assert.equal(store.getSnapshot().error,null);
+ assert.equal(writes,0);assert.equal(store.getSnapshot().profile.coins,0);
+ await store.preferences({music:false});await store.flush();
+ assert.equal(writes,1);store.dispose();
+ store=createExpeditionStore(storage);await store.init();
+ assert.equal(store.getSnapshot().ready,true);assert.equal(store.getSnapshot().profile.settings.music,false);
+ assert.equal(writes,1);store.dispose();
+});
