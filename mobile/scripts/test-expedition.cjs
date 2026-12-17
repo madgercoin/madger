@@ -478,3 +478,28 @@ test('gap rescue retires burrowing and buffered actions without awarding a delib
   assert.equal(events.filter(x=>x.kind==='jump').length,0);
  }
 });
+
+test('zero-height downward velocity resolves contact and restores input',()=>{
+ for(const courseRevision of [undefined,1,2])for(const board of [undefined,'overgrown'])for(const queued of [false,true]){
+  const s=running(),events=[];Object.assign(s,{courseRevision,board,y:0,vy:-3,time:1.2});
+  if(queued)G.jump(s,events);
+  G.fixedStep(s,[],events);
+  assert.equal(s.vy,queued?8.7:0);assert.equal(s.jumpBuffer,0);
+  assert.equal(events.filter(e=>e.kind==='jump').length,queued?1:0);
+  assert.equal(events.filter(e=>e.kind==='land').length,0);
+  if(!queued){G.burrow(s,events);assert.equal(s.slide,.83);}
+ }
+});
+test('active immunity protects grit but does not bypass physical gap recovery',()=>{
+ for(const courseRevision of [undefined,1,2])for(const board of [undefined,'overgrown'])for(const guard of [false,true]){
+  const {s,course,events}=at('gap',{courseRevision,board,y:.12,vy:-2,slide:.5,slideAge:.33,slideCooldown:.8,jumpBuffer:.1,time:1.2,lastJumpAt:1,immune:.5,shields:1,shieldTime:10,score:350});
+  if(guard)Object.assign(s.companions.gorilla,{timeLeft:10,charges:3,cooldown:0});
+  G.fixedStep(s,course,events);
+  assert.equal(s.y,.35);assert.equal(s.vy,6);assert.equal(s.slide,0);assert.equal(s.slideAge,0);
+  assert.equal(s.jumpBuffer,0);assert.equal(s.lastJumpAt,-100);assert.equal(s.hp,3);assert.equal(s.hits,0);
+  assert.equal(s.shields,1);assert.equal(s.score,350);assert.equal(s.companions.gorilla.charges,guard?3:0);
+  assert.deepEqual(s.used,[1]);assert.equal(events.filter(e=>e.kind==='block').length,1);
+  stepFor(s,course,.2,events);assert(!G.actionSatisfied(s,'jump'));assert(!G.actionSatisfied(s,'burrow'));
+  assert.equal(events.filter(e=>e.kind==='block').length,1);
+ }
+});

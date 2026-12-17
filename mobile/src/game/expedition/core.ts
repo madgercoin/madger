@@ -299,7 +299,11 @@ function recoverGap(s: Expedition) {
   s.slide=0;s.slideAge=0;s.jumpBuffer=0;s.lastJumpAt=-100;
 }
 function hurt(s: Expedition, item: CourseItem, events: GameEvent[]) {
-  if(s.immune>0) {event(s,events,'block','RECOVERING');return;}
+  if(s.immune>0) {
+    // Immunity protects grit, not physical support across a broken ledge.
+    if(item.kind==='gap')recoverGap(s);
+    event(s,events,'block','RECOVERING');return;
+  }
   if(s.burst>0 && item.kind!=='gap') { s.score+=125; event(s,events,'block','SMASH +125',125);return; }
   const guard=s.companions.gorilla;
   if(guard.timeLeft>0&&guard.charges>0&&guard.cooldown===0){
@@ -361,7 +365,9 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
   if(s.shieldTime===0)s.shields=0;
   const deck=bonusDeckAt(s,course);
   s.groundHeight=deck&&s.y>=BONUS_LEDGE_HEIGHT-.001?BONUS_LEDGE_HEIGHT:0;
-  if(s.y>0||s.vy>0){
+  // A route-height clamp or recovered checkpoint can leave y=0 with
+  // downward velocity. Resolve ground contact instead of trapping input.
+  if(s.y>0||s.vy!==0){
     s.vy-=24*STEP;const nextY=s.y+s.vy*STEP;
     if(deck&&s.vy<=0&&s.y>=BONUS_LEDGE_HEIGHT-.001&&nextY<=BONUS_LEDGE_HEIGHT){
       s.y=BONUS_LEDGE_HEIGHT;s.vy=0;s.groundHeight=BONUS_LEDGE_HEIGHT;
