@@ -299,5 +299,65 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   console.log('PASS trusted settlement mouse: secondary inert, primary chord release, fresh drag recovery');
   await cdp.detach();await controlsPage.close();
   console.log('PASS trusted mouse and two-contact settlement control fixture: capture recovery, independent ownership, save block and resume');
+
+  // Real simultaneous walking and camera pinch contacts. Load the actual
+  // module (including its private pinch helper), not a replacement gesture.
+  {
+   const fs=require('node:fs'),source=fs.readFileSync(require('node:path').join(__dirname,'../public/blackroot/hub-layout.mjs'),'utf8');
+   const page=await browser.newPage({viewport:{width:480,height:400},hasTouch:true});
+   await page.setContent('<style>body{margin:0;touch-action:none}div{position:absolute;touch-action:none;top:10px;height:370px}#joy{left:0;width:140px}#cam{left:150px;width:330px}</style><div id="joy"></div><div id="cam"></div>');
+   await page.addScriptTag({type:'module',content:source+'\nwindow.bindSettlementPointer=bindSettlementPointer;'});
+   await page.waitForFunction(()=>typeof window.bindSettlementPointer==='function',null,{timeout:3000});
+   await page.evaluate(()=>{
+    const p=window.cameraProof={blocked:false,joy:[],orbit:[],pinch:[],ends:0,errors:[]};
+    window.addEventListener('error',e=>p.errors.push(e.message));
+    const listen=(t,n,f)=>t.addEventListener(n,f),record=e=>[e.clientX,e.clientY,e.isTrusted];
+    window.bindSettlementPointer(listen,document.getElementById('joy'),{blocked:()=>p.blocked,start:e=>p.joy.push(['start',...record(e)]),move:e=>p.joy.push(['move',...record(e)]),end:()=>p.joy.push(['end'])});
+    window.bindSettlementPointer(listen,document.getElementById('cam'),{blocked:()=>p.blocked,start:e=>p.orbit.push(['start',...record(e)]),move:e=>p.orbit.push(['move',...record(e)]),end:()=>p.ends++,pinch:(ratio,baseline)=>p.pinch.push([ratio,baseline])});
+   });
+   const cdp=await page.context().newCDPSession(page),touch=(type,points)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:points.map(([id,x,y])=>({id,x,y}))});
+   const proof=()=>page.evaluate(()=>window.cameraProof),near=(a,b)=>Math.abs(a-b)<.02;
+   const wait=fn=>page.waitForFunction(fn,null,{timeout:3000});
+   await touch('touchStart',[[1,60,60]]);
+   await touch('touchStart',[[1,60,60],[2,230,100]]);
+   await touch('touchStart',[[1,60,60],[2,230,100],[3,330,100]]);
+   await wait(()=>window.cameraProof.pinch.length===1);
+   let p=await proof();assert.deepEqual(p.pinch,[[1,true]]);assert.deepEqual(p.orbit,[['start',230,100,true]]);
+   await touch('touchMove',[[1,85,80],[2,200,100],[3,360,100]]);
+   await wait(()=>window.cameraProof.pinch.length>=3&&window.cameraProof.joy.at(-1)[1]===85);
+   p=await proof();assert(near(p.pinch.at(-1)[0],.625));assert.equal(p.orbit.length,1);
+   // Translation at fixed separation does not introduce lasting zoom drift.
+   await touch('touchMove',[[1,95,90],[2,220,130],[3,380,130]]);
+   await wait(()=>window.cameraProof.joy.at(-1)[1]===95&&window.cameraProof.pinch.length>=5);
+   p=await proof();assert(near(p.pinch.at(-1)[0],.625));assert.equal(p.orbit.length,1);
+   // Returning to the original separation returns to the original zoom.
+   await touch('touchMove',[[1,95,90],[2,250,130],[3,350,130]]);
+   await wait(()=>window.cameraProof.pinch.length>=7);
+   p=await proof();assert(near(p.pinch.at(-1)[0],1));
+   // A third camera finger cannot steal either of the two camera contacts.
+   await touch('touchStart',[[1,95,90],[2,250,130],[3,350,130],[4,420,210]]);
+   const beforeThird=await proof();
+   await touch('touchMove',[[1,95,90],[2,250,130],[3,350,130],[4,450,220]]);
+   assert.deepEqual(await proof(),beforeThird);
+   // CDP touchEnd points identify released contacts, not remaining contacts.
+   // The remaining camera contact rebases; joystick ownership stays intact.
+   await touch('touchEnd',[[4,450,220]]);
+   await touch('touchEnd',[[3,350,130]]);
+   await wait(()=>window.cameraProof.orbit.length===2);
+   p=await proof();assert.deepEqual(p.orbit.at(-1),['start',250,130,true]);assert.equal(p.ends,0);assert.equal(p.joy.filter(x=>x[0]==='end').length,0);
+   await touch('touchMove',[[1,105,100],[2,270,140]]);
+   await wait(()=>window.cameraProof.orbit.length===3&&window.cameraProof.joy.at(-1)[1]===105);
+   p=await proof();assert.deepEqual(p.orbit.at(-1),['move',270,140,true]);
+   await page.evaluate(()=>window.cameraProof.blocked=true);
+   await touch('touchMove',[[1,115,110],[2,290,150]]);
+   await wait(()=>window.cameraProof.ends===1&&window.cameraProof.joy.at(-1)[0]==='end');
+   await touch('touchEnd',[]);await page.evaluate(()=>window.cameraProof.blocked=false);
+   await touch('touchStart',[[5,260,100]]);await touch('touchMove',[[5,280,100]]);
+   await wait(()=>window.cameraProof.orbit.length===5);await touch('touchEnd',[]);
+   await wait(()=>window.cameraProof.ends===2);
+   p=await proof();assert.deepEqual(p.orbit.slice(-2),[['start',260,100,true],['move',280,100,true]]);assert.deepEqual(p.errors,[]);
+   await cdp.detach();await page.close();
+   console.log('PASS trusted settlement pinch: absolute zoom, independent walking, third contact isolation, rebase, save-block recovery');
+  }
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
