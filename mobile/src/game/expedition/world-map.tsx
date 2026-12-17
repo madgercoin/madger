@@ -15,7 +15,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
  const height=275,scale=Math.min(Math.max(0,width-32)/435,(height-26)/450);
  const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-27.5)*scale,y:height/2-(p.y-45)*scale};};
  return <>
-  <View style={styles.atlas} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
+  <View testID="atlas-schematic" style={styles.atlas} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
    <LinearGradient colors={['#19392E','#102C29','#10202C']} style={StyleSheet.absoluteFill}/>
    <Text style={styles.north}>N ↑</Text>
    {width>0&&WORLD_ROUTES.map(route=>{
@@ -28,7 +28,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
     if(legIndex<0)return null;
     const a=point(route.from),b=point(route.to);if(!a||!b)return null;
     const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),thickness=legIndex===0?5:3;
-    return <View key={'plan-'+route.id} pointerEvents="none" style={{position:'absolute',width:len,height:thickness,left:(a.x+b.x-len)/2,top:(a.y+b.y-thickness)/2,backgroundColor:legIndex===0?GOLD:CREAM,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
+    return <View key={'plan-'+route.id} testID={'atlas-plan-'+route.id} pointerEvents="none" style={{position:'absolute',width:len,height:thickness,left:(a.x+b.x-len)/2,top:(a.y+b.y-thickness)/2,backgroundColor:legIndex===0?GOLD:CREAM,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
    {width>0&&places.map((id,i)=>{
     const p=point(id);if(!p)return null;

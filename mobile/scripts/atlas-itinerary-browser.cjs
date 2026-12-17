@@ -2,6 +2,7 @@
 // Fresh exported-app touch UI only. No native bridge, seeded profile or travel grant.
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),assert=require('node:assert/strict'),crypto=require('node:crypto'),cp=require('node:child_process');
 const {chromium}=require('playwright');
+const {assertRouteChoice,assertNoRouteChoice,exerciseRouteChoice}=require('./atlas-route-choice-browser.cjs');
 const mobile=path.resolve(__dirname,'..'),dist=path.join(mobile,'.offline-game'),out=process.env.MADGER_ATLAS_EVIDENCE_DIR;
 assert(out,'MADGER_ATLAS_EVIDENCE_DIR is required');fs.mkdirSync(out,{recursive:false});
 const key='madger-expedition-3d-v1',sha=b=>crypto.createHash('sha256').update(b).digest('hex');
@@ -72,17 +73,27 @@ const server=http.createServer((req,res)=>{try{
     await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-millmere-river.png')});
     await page.getByText('Route plan · Millmere',{exact:true}).scrollIntoViewIfNeeded();
     await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-millmere.png')});
+    result.routeChoices=await exerciseRouteChoice({page,tap,profile,before,layout,capture:async label=>{
+     await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-'+label+'.png')});
+     await page.getByTestId('atlas-schematic').screenshot({path:path.join(out,'atlas-'+viewport.width+'-'+label+'-map.png')});
+    }});
     await tap('Select Lumen Tide');
     assert.equal(await button('Select Lumen Tide').getAttribute('aria-pressed'),'true');
     assert.equal(await button('Select Millmere').getAttribute('aria-pressed'),'false');
     assert.equal(await page.getByText('Records House · outward river itinerary',{exact:true}).count(),0);
     await page.getByText('No playable route to this destination is available yet.',{exact:true}).waitFor();
+    await assertNoRouteChoice(page);
     assert.equal(await button('Travel to Latchford').count(),1,'An unreachable selection must retain the current departure list');
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true');
     await page.getByText('Route plan · Lumen Tide',{exact:true}).scrollIntoViewIfNeeded();
     await layout('Lumen Tide');
     await page.screenshot({path:path.join(out,'atlas-'+viewport.width+'-unavailable.png')});
     assert.equal(await profile(),before,'Planning changed persistent progression');
+    await tap('Select Millmere');result.afterDestinationReset=await assertRouteChoice(page,'shortest');
+    await tap('Follow outward river itinerary');await assertRouteChoice(page,'river');
+    await tap('Close world map');await button('Start expedition').waitFor();
+    await tap('Explore the world map');await tap('Select Millmere');result.afterReopen=await assertRouteChoice(page,'shortest');
+    await tap('Follow outward river itinerary');await assertRouteChoice(page,'river');
     await tap('Close world map');await button('Start expedition').waitFor();
     await page.reload();await button('Start expedition').waitFor({timeout:90000});assert.equal(await profile(),before);
     await tap('Explore the world map');await tap('Select Millmere');
@@ -90,6 +101,7 @@ const server=http.createServer((req,res)=>{try{
     await page.getByText('5 estimated game days · 78 km · 2 legs',{exact:true}).waitFor();
     assert.equal(await button('Travel to Latchford').getAttribute('aria-disabled'),'true');
     await page.getByText('7 estimated game days · 140 km · 3 legs',{exact:true}).waitFor();
+    result.afterReload=await assertRouteChoice(page,'shortest');
     assert.equal(await profile(),before);result.status='PASS';record();
    }finally{record();await context.close();}
   }
