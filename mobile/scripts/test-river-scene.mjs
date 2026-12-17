@@ -675,3 +675,32 @@ test('river advisory broad phase preserves exhaustive guidance and avoids distan
  assert(poses<fullPoses/10,`advisory pose calls ${poses}/${fullPoses}`);
  console.log(`River advisory: ${checks} exact comparisons; moving pose calls ${poses}/${fullPoses}`);
 });
+
+test('river hazard transforms reuse the physical tick and stationary cargo without stale recovery visibility',()=>{
+ const seed=29,course=P.riverObstacles(seed),wood=course.find(i=>i.kind==='driftwood'),cargo=course.find(i=>i.kind==='cargo');
+ const counts={driftwood:0,cargo:0};
+ const observed={...P,riverObstaclePose(item,tick){counts[item.kind]++;return P.riverObstaclePose(item,tick);}};
+ const scene=new RiverScene(new T.Scene(),observed,seed),s=P.freshRiver(seed);
+ const nWood=course.filter(i=>i.kind==='driftwood').length,nCargo=course.length-nWood;
+ const check=(tick,used,aspect)=>{
+  Object.assign(s,{tick,used:[...used]});
+  const before=JSON.stringify(s);
+  scene.update(s,aspect);
+  assert.equal(JSON.stringify(s),before);
+  for(const item of course){
+   const p=P.riverObstaclePose(item,tick),mesh=scene.hazards.get(item.id);
+   assert.deepEqual(mesh.position.toArray(),[p.x,item.kind==='cargo'?.24:.16,-p.d]);
+   assert.equal(mesh.visible,!used.includes(item.id));
+  }
+ };
+ try{
+  assert.deepEqual(counts,{driftwood:nWood,cargo:nCargo});
+  for(let i=0;i<120;i++)check(0,i%2?[cargo.id]:[],i%2?.48:1);
+  assert.deepEqual(counts,{driftwood:nWood,cargo:nCargo});
+  check(120,[wood.id,cargo.id],.48);
+  check(120,[],.48);
+  check(1,[wood.id],1);
+  check(0,[],1);
+  assert.deepEqual(counts,{driftwood:nWood*4,cargo:nCargo});
+ }finally{scene.dispose();}
+});

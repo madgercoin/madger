@@ -155,10 +155,21 @@ export class RiverScene {
    this.waterTime.value=this.calm?0:state.tick*this.W.step;
   this.vessel.position.set(state.x,.035*Math.sin(this.waterTime.value*2.4),-state.distance);
   this.vessel.rotation.set(0,-state.heading,0);
-  const used=new Set(state.used);
-  for(const item of this.course){const a=this.hazards.get(item.id),p=this.physics.riverObstaclePose(item,state.tick);
-   a.visible=!used.has(item.id);a.position.set(p.x,item.kind==='cargo'?.24:.16,-p.d);
+  const used=new Set(state.used),firstPose=this.lastObstacleTick===undefined;
+  const tickChanged=this.lastObstacleTick!==state.tick;
+  for(const item of this.course){
+   const a=this.hazards.get(item.id);
+   // Visibility is checkpoint state, not a function of the motion clock.
+   // Always reconcile it, even when recovery replaces a same-tick snapshot.
+   a.visible=!used.has(item.id);
+   // Cargo is stationary in this course revision; driftwood moves only with
+   // the exact simulation tick. Recompute on rewind as well as forward travel.
+   if(firstPose||(tickChanged&&item.kind==='driftwood')){
+    const p=this.physics.riverObstaclePose(item,state.tick);
+    a.position.set(p.x,item.kind==='cargo'?.24:.16,-p.d);
+   }
   }
+  this.lastObstacleTick=state.tick;
   // A fixed offset follows continuous physics, including backwards current.
   // It snaps to the same pose on cold restore instead of interpolating from spawn.
   const nextAspect=Math.max(.2,Math.min(4,aspect));
