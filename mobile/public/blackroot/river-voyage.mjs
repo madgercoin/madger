@@ -259,7 +259,10 @@ export function mountRiverVoyage(host,options,signal){
     const s=session.snapshot();
     if(s.mode!==before){clear();checkpoint();}
     if(s.mode==='running'&&now-saveAt>=2500){saveAt=now;checkpoint();}
-    river.update(s,Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));
+    // The successfully allocated buffer is the viewport authority. Avoid a
+    // layout read after input/HUD DOM writes, and do not apply a new CSS
+    // aspect to an old buffer before ResizeObserver has reconciled it.
+    river.update(s,sizedWidth/sizedHeight);
     renderer.render(scene,river.camera);if(dead)return;
     rendered++;const renderedAt=Date.now();frameAt=performance.now();
     observeDraw(s,renderedAt,appliedInput);updateHud(s);mode=s.mode;
@@ -267,7 +270,7 @@ export function mountRiverVoyage(host,options,signal){
   };
   frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame,cancelAnimationFrame);
   // Initial actual draw precedes any user input. No hidden time advance.
-  river.update(session.snapshot(),Math.max(2,host.clientWidth)/Math.max(2,host.clientHeight));renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
+  river.update(session.snapshot(),sizedWidth/sizedHeight);renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
   observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());frameLoop.setActive(active);
   return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;retire(()=>stop('background'));}};
  }catch(error){retire(()=>{throw error;});}

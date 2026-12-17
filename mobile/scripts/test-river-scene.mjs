@@ -174,6 +174,10 @@ function exerciseRiverFrameFailure(source,stage,assert){
   getBoundingClientRect(){return {left:0,top:0,width:200,height:100};}
  }
  const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=stage==='initial-inactive';
+ let viewportReads=0;const aspects=[];
+ if(stage==='viewport-authority')for(const name of ['clientWidth','clientHeight']){
+  let value=host[name];Object.defineProperty(host,name,{get(){viewportReads++;return value;},set(next){value=next;}});
+ }
  const frames=new Map(),saves=[],errors=[],logs=[],sizes=[];let sequence=0,phase='setup',renderer,resizeCallback,resizeDisconnected=0,pressure=null,sceneDisposed=0,rendererDisposed=0,contextLost=0,advances=0,draws=0;
  const request=fn=>{frames.set(++sequence,fn);return sequence;},cancel=id=>{frames.delete(id);if(cleanupFault==='raf')throw Error('cleanup raf');};
  const state={seed:29,revision:1,mode:'paused',tick:0,distance:0,x:0,vx:0,speed:0,heading:0,hull:3,berthTicks:0,cargo:0,used:[],contactCooldown:0};
@@ -187,7 +191,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  }
  class Scene {add(){}}
  class Light {constructor(){this.position={set(){}};}}
- class River {constructor(){this.camera={};this.course=stage==='navigation-guidance'?P.riverObstacles(29):[];}update(){if(phase==='frame'&&stage==='scene')throw Error('scene fault');}dispose(){sceneDisposed++;if(cleanupFault==='scene')throw Error('cleanup scene');}}
+ class River {constructor(){this.camera={};this.course=stage==='navigation-guidance'?P.riverObstacles(29):[];}update(s,aspect){if(stage==='viewport-authority')aspects.push(aspect);if(phase==='frame'&&stage==='scene')throw Error('scene fault');}dispose(){sceneDisposed++;if(cleanupFault==='scene')throw Error('cleanup scene');}}
  class Observer {constructor(callback){resizeCallback=callback;}observe(){} disconnect(){resizeDisconnected++;if(cleanupFault==='resize')throw Error('cleanup resize');}}
  const T={WebGLRenderer:Renderer,Scene,Color:class{},FogExp2:class{},HemisphereLight:Light,DirectionalLight:Light};
  // Load the actual module body with explicit, local fixture dependencies.
@@ -216,6 +220,30 @@ function exerciseRiverFrameFailure(source,stage,assert){
   if(stage==='cleanup-primary')assert.equal(logs.at(-1)[0],'MADGER_RIVER_CLEANUP_ERROR');
   retired(16);resizeCallback();surface.dispose();assert.equal(draws,drawCount);
   assert.equal(saves.length,count+1);assert.equal(sceneDisposed,1);return;
+ }
+ if(stage==='viewport-authority'){
+  assert.deepEqual(sizes,[[480,960,1]]);
+  assert.deepEqual(aspects,[.5]);assert.equal(viewportReads,2);
+  const toggle=elements.find(e=>e.textContent==='Begin voyage');
+  toggle.listeners.get('click')({isTrusted:true});
+  for(let i=0;i<120;i++)deliver();
+  assert.equal(viewportReads,2,'steady frames must not force host layout reads');
+  assert(aspects.every(a=>a===.5));
+  // A CSS layout change before the resize notification must not distort
+  // a drawing buffer that still has the previous dimensions.
+  host.clientWidth=960;host.clientHeight=480;deliver();
+  assert.equal(aspects.at(-1),.5);assert.equal(sizes.length,1);
+  resizeCallback();deliver();
+  assert.deepEqual(sizes.at(-1),[960,480,1]);assert.equal(aspects.at(-1),2);
+  assert.equal(viewportReads,4);
+  // The adaptive path also owns an actual buffer resize.
+  win.devicePixelRatio=2;resizeCallback();pressure=60;deliver();pressure=null;
+  assert.deepEqual(sizes.at(-1),[960,480,1]);assert.equal(aspects.at(-1),2);
+  const reads=viewportReads;for(let i=0;i<60;i++)deliver();
+  assert.equal(viewportReads,reads);assert.equal(errors.length,0);
+  assert.equal(receipts,draws,'all completed draws still emit receipts');
+  assert.equal(state.mode,'running');surface.dispose();
+  return;
  }
  if(stage==='actual-density-pressure'){
   assert.deepEqual(sizes[0],[480,960,1]);
@@ -500,7 +528,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
