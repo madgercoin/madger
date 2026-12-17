@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-17T13:10:23.349Z",
+  "generatedAt": "2026-12-17T22:07:58.597Z",
   "commitment": "finalized",
   "mint": "BHauMX8akk2umqkQqnJwpYkCRkZmefGnEBFByeFXRKqv",
   "healthy": true,
@@ -22,8 +22,8 @@
     "freezeAuthority": null,
     "initialized": true,
     "accountSpace": 82,
-    "supplySlot": 482617321,
-    "accountSlot": 482617321
+    "supplySlot": 482766863,
+    "accountSlot": 482766863
   },
   "inference": "Classic SPL Token mint; Token-2022 transfer-fee extensions do not apply."
 }
