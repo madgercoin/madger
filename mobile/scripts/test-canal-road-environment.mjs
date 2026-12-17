@@ -188,3 +188,17 @@ test('fallback cache rejects an unsupported revision before drawing an existing 
  assert.throws(()=>scene.canalRoadScenery({...s,transitBoard:{...board,revision:2}}),/Unsupported canal road revision/);
  assert.equal(scene.canalRoadCache,cache);assert.equal(shapes,drawn,'invalid revision cannot draw cached revision-one surfaces');
 });
+
+test('road rebuild evaluates the exact longitudinal profile once per sampled distance',()=>{
+ const anchor=640-640%6,seed=0x80000000;
+ const plan=V.planCanalRoadVisuals(seed,board,anchor-18,anchor+102,'full');
+ const samples=new Set(weldCanalRoadSurface(plan.surface).flatMap(r=>[r.from,r.to]));
+ for(const d of plan.details)samples.add(d.distance);
+ for(let a=anchor-18;a<anchor+102;a+=6){const b=Math.min(anchor+102,a+6);samples.add(a);samples.add(b);samples.add((a+b)/2);}
+ const env=make(()=>plan),original=Math.cos;let calls=0;
+ try{
+  Math.cos=(x)=>{calls++;return original(x);};
+  env.update(run(640,seed),1);
+ }finally{Math.cos=original;env.dispose();}
+ assert.equal(calls,samples.size,'each distinct longitudinal profile should be sampled only once');
+});

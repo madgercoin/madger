@@ -83,6 +83,18 @@ export class CanalRoadEnvironment {
  rebuild(run,anchor,tier){
   const from=anchor-18,to=from+CANAL_ROAD_VIEW_LENGTH,planned=this.plan(run.seed,run.transitBoard,from,to,tier?'full':'reduced');
   const surface=weldCanalRoadSurface(planned.surface);
+  // Shared longitudinal edges, repeated triangle corners, paired markers
+  // and the gap bed use the same exact track profile. Scope the cache to
+  // this rebuild so travel, rewind and adaptive detail cannot retain it.
+  const profiles=new Map();
+  const profile=d=>{
+   let p=profiles.get(d);
+   if(!p){
+    const slope=.12/34*Math.cos(d/34),ny=1/Math.hypot(1,slope);
+    p={x:curve(d),y:canalRoadFloor(d),ny,nz:slope*ny};profiles.set(d,p);
+   }
+   return p;
+  };
   if(surface.length*6>CANAL_ROAD_VERTEX_LIMIT)throw Error('Canal road vertex budget exceeded.');
   const {position:p,normal:n,uv,color}=this.roadGeometry.attributes;let vertex=0,groupStart=0,groupMaterial=-1;
   this.roadGeometry.clearGroups();
@@ -95,8 +107,8 @@ export class CanalRoadEnvironment {
    this.tint.set(this.palette[r.section].road);
    const corners=[[r.minX,r.from],[r.maxX,r.from],[r.maxX,r.to],[r.minX,r.to]];
    for(const index of [0,1,2,0,2,3]){
-    const [x,d]=corners[index],slope=.12/34*Math.cos(d/34),ny=1/Math.hypot(1,slope);
-    p.setXYZ(vertex,x+curve(d),canalRoadFloor(d),anchor-d);n.setXYZ(vertex,0,ny,slope*ny);
+    const [x,d]=corners[index],sample=profile(d);
+    p.setXYZ(vertex,x+sample.x,sample.y,anchor-d);n.setXYZ(vertex,0,sample.ny,sample.nz);
     uv.setXY(vertex,x*.4,d*.4);color.setXYZ(vertex,this.tint.r,this.tint.g,this.tint.b);vertex++;
    }
   }
@@ -106,7 +118,8 @@ export class CanalRoadEnvironment {
   for(const b of this.batches)b.count=0;
   for(const detail of planned.details){
    const batch=detail.kind==='verge-stone'?this.stones:this.posts;
-   this.add(batch,curve(detail.distance)+detail.x,canalRoadFloor(detail.distance)+detail.height/2,anchor-detail.distance,
+   const sample=profile(detail.distance);
+   this.add(batch,sample.x+detail.x,sample.y+detail.height/2,anchor-detail.distance,
     detail.width,detail.height,detail.length,detail.kind==='staging-marker'?'#e2bd76':detail.kind==='roadside-post'?'#837456':undefined);
   }
   // The shoulder stays beyond the 6.5-unit playable corridor. The visible
@@ -114,8 +127,8 @@ export class CanalRoadEnvironment {
   const lo=Math.max(0,from),hi=Math.min(1080,to);
   for(let a=lo;a<hi;a+=6){
    const b=Math.min(hi,a+6),d=(a+b)/2,section=planned.surface.find(r=>r.from<=d&&r.to>d)?.section;
-   const tint=this.palette[section??'arrival'].verge;
-   for(const side of [-1,1])this.add(this.banks,curve(d)+side*5.4,canalRoadFloor(d)-.65,anchor-d,4,1.2,b-a+.02,tint);
+   const tint=this.palette[section??'arrival'].verge,sample=profile(d);
+   for(const side of [-1,1])this.add(this.banks,sample.x+side*5.4,sample.y-.65,anchor-d,4,1.2,b-a+.02,tint);
   }
   this.bed.visible=hi>lo;
   // A single straight box left the curved pavement's outer edges without
@@ -128,8 +141,8 @@ export class CanalRoadEnvironment {
    if(bv+6>BED_VERTEX_LIMIT)throw Error('Canal road bed vertex budget exceeded.');
    const corners=[[-BED_HALF_WIDTH,a],[BED_HALF_WIDTH,a],[BED_HALF_WIDTH,b],[-BED_HALF_WIDTH,b]];
    for(const i of [0,1,2,0,2,3]){
-    const [x,d]=corners[i],slope=.12/34*Math.cos(d/34),ny=1/Math.hypot(1,slope);
-    bp.setXYZ(bv,x+curve(d),canalRoadFloor(d)-BED_DEPTH,anchor-d);bn.setXYZ(bv,0,ny,slope*ny);bv++;
+    const [x,d]=corners[i],sample=profile(d);
+    bp.setXYZ(bv,x+sample.x,sample.y-BED_DEPTH,anchor-d);bn.setXYZ(bv,0,sample.ny,sample.nz);bv++;
    }
   }
   this.bedGeometry.setDrawRange(0,bv);
