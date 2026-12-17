@@ -28,10 +28,13 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
  const saved=useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
  const [mode,setMode]=useState(session.mode),[ready,setReady]=useState(false),[error,setError]=useState(''),[initialSaved,setInitialSaved]=useState(false);
  const [attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false),[boundaryError,setBoundaryError]=useState('');
- const live=useRef(false),locked=useRef(false),checkpointRejected=useRef(false),initialBoundary=useRef(false),handlers=useRef({onExit,onSettled});
+ const owner=useRef<object|null>(null),locked=useRef(false),checkpointRejected=useRef(false),initialBoundary=useRef(false),handlers=useRef({onExit,onSettled});
  useEffect(()=>{handlers.current={onExit,onSettled};},[onExit,onSettled]);
  useEffect(()=>{
-  live.current=true;return()=>{live.current=false;};
+  // The keyed voyage can replay its effects while a durable write drains.
+  // Only the current lifetime may navigate or release its UI lock.
+  const active={};owner.current=active;locked.current=false;setBusy(false);
+  return()=>{if(owner.current===active)owner.current=null;};
  },[]);
  // New atlas departures are not allowed to move before their initial intent
  // is durably queued and flushed. Subsequent periodic saves do not stall play.
@@ -46,8 +49,8 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
   const save=(state:physics.RiverState)=>{
    // An explicit boundary owns the final write; lifecycle disposal cannot
    // queue a later checkpoint behind it.
-   if(locked.current)return;
-   if(!controller.signal.aborted)setMode(state.mode);
+   if(controller.signal.aborted||locked.current)return;
+   setMode(state.mode);
    void store.saveRiverCheckpoint(journey.runId,state).then(written=>{
     if(!written&&!controller.signal.aborted&&!locked.current){
      checkpointRejected.current=true;session.pause('user');setMode(session.mode);
@@ -59,30 +62,33 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
    if(controller.signal.aborted)return;
    const host=document.getElementById('madger-river-host');
    if(!host||!window.madgerMountRiverVoyage)throw Error('The river viewport is unavailable.');
-   surface=window.madgerMountRiverVoyage(host,{physics,session,calm,runId:journey.runId,onCheckpoint:save,onError:showError,isSaveBlocked:()=>!initialBoundary.current||locked.current||checkpointRejected.current||riverInputBlocked(store.getSnapshot(),journey.runId,session.snapshot())},controller.signal);
+   surface=window.madgerMountRiverVoyage(host,{physics,session,calm,runId:journey.runId,onCheckpoint:save,onError:showError,isSaveBlocked:()=>controller.signal.aborted||!initialBoundary.current||locked.current||checkpointRejected.current||riverInputBlocked(store.getSnapshot(),journey.runId,session.snapshot())},controller.signal);
    setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The river scene could not start.'));
-  return()=>{surface?.dispose();controller.abort();};
+  return()=>{try{surface?.dispose();}finally{controller.abort();}};
  },[attempt,journey.runId,session,store,calm]);
  const boundary=async(settle:boolean)=>{
-  if(locked.current)return;
+  const active=owner.current;
+  if(!active||locked.current)return;
   locked.current=true;setBusy(true);setBoundaryError('');session.pause('user');setMode(session.mode);
   let done=false;
   try{
    done=await persistBoundary(session.snapshot(),settle);
-   if(done&&live.current){if(settle)handlers.current.onSettled();else done=await handlers.current.onExit();}
-   if(!done&&live.current)setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
-  }catch{done=false;if(live.current)setBoundaryError('Voyage save interrupted. Retry before leaving.');}
-  finally{if(!done){locked.current=false;if(live.current)setBusy(false);}}
+   if(done&&owner.current===active){if(settle)handlers.current.onSettled();else done=await handlers.current.onExit();}
+   if(!done&&owner.current===active)setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
+  }catch{done=false;if(owner.current===active)setBoundaryError('Voyage save interrupted. Retry before leaving.');}
+  finally{if(!done&&owner.current===active){locked.current=false;setBusy(false);}}
  };
  const backRef=useRef(boundary);useEffect(()=>{backRef.current=boundary;});
  useEffect(()=>{
-  const back=()=>{void backRef.current(false);};
+  const active=owner.current;
+  const back=()=>{if(active&&owner.current===active)void backRef.current(false);};
   window.addEventListener('madger-native-back',back);return()=>window.removeEventListener('madger-native-back',back);
  },[]);
  const terminal=mode==='docked'||mode==='lost';
  const retry=async()=>{
-  if(locked.current)return;
+  const active=owner.current;
+  if(!active||locked.current)return;
   locked.current=true;setBusy(true);
   try{
    const state=session.snapshot();
@@ -91,10 +97,10 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
    const retryTerminal=(state.mode==='docked'||state.mode==='lost')&&!store.getSnapshot().profile.riverJourney;
    const written=retryTerminal?await persistBoundary(state,true,true):await store.saveRiverCheckpoint(journey.runId,state);
    await store.flush();
-   if(live.current&&written&&!store.getSnapshot().error){checkpointRejected.current=false;setBoundaryError('');}
-   else if(live.current)setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
-  }catch{if(live.current)setBoundaryError('Voyage save interrupted. Retry before leaving.');}
-  finally{locked.current=false;if(live.current)setBusy(false);}
+   if(owner.current===active&&written&&!store.getSnapshot().error){checkpointRejected.current=false;setBoundaryError('');}
+   else if(owner.current===active)setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
+  }catch{if(owner.current===active)setBoundaryError('Voyage save interrupted. Retry before leaving.');}
+  finally{if(owner.current===active){locked.current=false;setBusy(false);}}
  };
  return <View style={styles.root}>
   <View nativeID="madger-river-host" style={StyleSheet.absoluteFill}/>

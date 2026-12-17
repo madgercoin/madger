@@ -1,0 +1,63 @@
+'use strict';
+// Controlled hook/renderer lifecycle tests. No actual browser, Android, or disk IO.
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
+const file=path.join(__dirname,'../src/game/expedition/river-voyage.tsx');
+const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+const drain=()=>new Promise(resolve=>setImmediate(resolve));
+function harness(mode='paused'){
+ const slots=[],effects=[],surfaces=[],requests=[],writes=[],exits=[],listeners=new Map();let cursor=0;
+ const changed=(a,b)=>!a||!b||a.length!==b.length||a.some((v,i)=>!Object.is(v,b[i]));
+ const react={
+  useRef(value){const i=cursor++;return slots[i]??(slots[i]={current:value});},
+  useState(value){const i=cursor++;if(!slots[i])slots[i]={value:typeof value==='function'?value():value};return [slots[i].value,v=>{slots[i].value=typeof v==='function'?v(slots[i].value):v;}];},
+  useEffect(fn,deps){const i=cursor++;if(changed(slots[i]?.deps,deps)){const previous=slots[i];const slot={fn,deps,cleanup:null};slots[i]=slot;effects.push({previous,slot});}},
+  useSyncExternalStore(_subscribe,getSnapshot){cursor++;return getSnapshot();},
+ };
+ const journey={runId:'route-run',state:{mode,seed:7,tick:1}};
+ const saved={profile:{riverJourney:journey},error:null,saving:false};
+ const store={subscribe:()=>()=>{},getSnapshot:()=>saved,flush:()=>Promise.resolve(),saveRiverCheckpoint:(runId,state)=>new Promise((resolve,reject)=>writes.push({runId,state,resolve,reject}))};
+ class RiverSession{constructor(_seed,state){this.state={...state};}get mode(){return this.state.mode;}snapshot(){return {...this.state};}pause(){if(this.state.mode==='running')this.state.mode='paused';}}
+ const window={addEventListener(name,fn){assert(!listeners.has(name));listeners.set(name,fn);},removeEventListener(name,fn){assert.equal(listeners.get(name),fn);listeners.delete(name);},madgerMountRiverVoyage(_host,options,signal){const record={options,signal,throwOnDispose:false,saveOnDispose:false};surfaces.push(record);return{dispose(){if(record.saveOnDispose)options.onCheckpoint(options.session.snapshot());if(record.throwOnDispose)throw Error('dispose failed');}};}};
+ const jsx=(type,props)=>({type,props});
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{absoluteFill:{},create:x=>x}},'./river':{},'./river-session':{RiverSession},'./river-boundary':{riverInputBlocked:()=>false,createRiverBoundary:()=> (state,settle,retry)=>new Promise((resolve,reject)=>requests.push({state,settle,retry,resolve,reject}))}};
+ const exports={};vm.runInNewContext(code,{exports,window,document:{getElementById:()=>({})},AbortController,require:name=>modules[name]??assert.fail(name)});
+ const defaults={journey,store,calm:false,saveError:null,onExit:async()=>{exits.push('exit');return true;},onSettled:()=>exits.push('settled')};
+ const render=(patch={})=>{cursor=0;const tree=exports.RiverVoyage({...defaults,...patch});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return tree;};
+ const replay=()=>{const active=slots.filter(s=>s?.fn&&Object.hasOwn(s,'cleanup'));for(const s of active)s.cleanup?.();for(const s of active)s.cleanup=s.fn();};
+ const unmount=()=>{for(const s of slots)s?.cleanup?.();};
+ const press=(tree,label)=>{const search=node=>{if(!node||typeof node!=='object')return null;if(Array.isArray(node)){for(const item of node){const hit=search(item);if(hit)return hit;}return null;}if(node.type==='Pressable'&&node.props.children?.props?.children===label)return node.props;return search(node.props?.children);};const button=search(tree);assert(button,'missing '+label);assert.notEqual(button.disabled,true,'disabled '+label);button.onPress();};
+ return{render,replay,unmount,press,surfaces,requests,writes,exits,listeners,journey,saved};
+}
+test('retired graphics callback cannot write a new checkpoint or report drive-ready; final disposal checkpoint still writes',async()=>{
+ const h=harness();h.render();await drain();const old=h.surfaces[0];old.saveOnDispose=true;h.render({calm:true});await drain();
+ assert.equal(h.surfaces.length,2);assert.equal(old.signal.aborted,true);assert.equal(h.writes.length,1);h.writes[0].resolve(true);
+ old.options.onCheckpoint({...h.journey.state,tick:2});assert.equal(h.writes.length,1);assert.equal(old.options.isSaveBlocked(),true);
+ const active=h.surfaces[1];assert.equal(active.options.isSaveBlocked(),false);active.options.onCheckpoint({...h.journey.state,tick:3});assert.equal(h.writes.length,2);h.writes[1].resolve(true);await drain();h.unmount();
+});
+test('a graphics disposer that throws still retires its callback and aborts',async()=>{
+ const h=harness();h.render();await drain();const old=h.surfaces[0];old.throwOnDispose=true;
+ assert.throws(()=>h.unmount(),/dispose failed/);assert.equal(old.signal.aborted,true);
+ old.options.onCheckpoint(h.journey.state);assert.equal(h.writes.length,0);assert.equal(old.options.isSaveBlocked(),true);
+});
+test('an old native Back listener and durable exit completion cannot navigate a replayed owner',async()=>{
+ const h=harness();h.render();await drain();const oldBack=h.listeners.get('madger-native-back');oldBack();assert.equal(h.requests.length,1);h.replay();await drain();
+ oldBack();assert.equal(h.requests.length,1);h.listeners.get('madger-native-back')();assert.equal(h.requests.length,2);
+ h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,[]);
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,2,'new boundary remains locked');
+ h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
+});
+test('obsolete terminal completion cannot settle a replayed owner; the new receipt can',async()=>{
+ const h=harness('docked');h.render();await drain();h.press(h.render(),'Confirm Millmere arrival');assert.equal(h.requests.length,1);h.replay();await drain();
+ h.press(h.render(),'Confirm Millmere arrival');assert.equal(h.requests.length,2);assert.equal(h.requests[1].settle,true);
+ h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,[]);h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['settled']);h.unmount();
+});
+test('obsolete save retry cannot unlock a newer departure or report its failure',async()=>{
+ const h=harness();h.render();await drain();h.press(h.render({saveError:'retry needed'}),'Retry voyage save');assert.equal(h.writes.length,1);h.replay();await drain();
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.writes[0].resolve(false);await drain();
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
+});
+test('current owner can recover a failed exit and use the latest handler',async()=>{
+ const h=harness();h.render();await drain();h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.requests[0].resolve(false);await drain();
+ const tree=h.render({onExit:async()=>{h.exits.push('latest');return true;}});h.press(tree,'Save voyage and exit');assert.equal(h.requests.length,2);h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['latest']);h.unmount();
+});
