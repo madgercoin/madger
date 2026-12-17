@@ -144,6 +144,14 @@ export class RiverScene {
    if(item.kind==='cargo')a.scale.set(.66,.48,.66);
    this.hazards.set(item.id,a);
   }
+  // Scenery is authored once. Bake its local matrices so each render does
+  // not recompose static TRS for banks, markers, wharf and berth meshes.
+  // Keep world-matrix propagation enabled: parent transforms still apply.
+  // The vessel/hero and all obstacle meshes remain fully dynamic.
+  const dynamic=new Set([this.vessel,...this.hazards.values()]);
+  for(const child of this.root.children)if(!dynamic.has(child))child.traverse(object=>{
+   object.updateMatrix();object.matrixAutoUpdate=false;
+  });
   this.camera=new T.PerspectiveCamera(54,1,.1,160);
   this.update(physics.freshRiver(seed));
  }

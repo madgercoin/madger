@@ -732,3 +732,46 @@ test('river hazard transforms reuse the physical tick and stationary cargo witho
   assert.deepEqual(counts,{driftwood:nWood*4,cargo:nCargo});
  }finally{scene.dispose();}
 });
+
+test('river static scenery skips local matrix recomposition without freezing world propagation or moving actors',()=>{
+ const parent=new T.Scene(),scene=new RiverScene(parent,P,29),state=P.freshRiver(29),course=P.riverObstacles(29);
+ const dynamic=new Set([scene.vessel,...scene.hazards.values()]),staticNodes=[];
+ for(const child of scene.root.children)if(!dynamic.has(child))child.traverse(o=>staticNodes.push(o));
+ const local=new T.Matrix4(),world=new T.Matrix4();
+ let staticCalls=0;
+ try{
+  assert(staticNodes.length>50);
+  for(const o of staticNodes){
+   assert.equal(o.matrixAutoUpdate,false);
+   assert.equal(o.matrixWorldAutoUpdate,true);
+   const update=o.updateMatrix.bind(o);
+   o.updateMatrix=()=>{staticCalls++;update();};
+  }
+  for(const o of dynamic)assert.equal(o.matrixAutoUpdate,true);
+  for(let i=0;i<120;i++){
+   if(i<60)for(let j=0;j<4;j++)P.stepRiver(state,{steer:Math.sin(i*.04)*.3,throttle:.8},course);
+   if(i===75)Object.assign(state,{tick:500,distance:350,x:P.riverChannel(350).centre,used:[course[0].id]});
+   if(i===90)Object.assign(state,{tick:500,distance:711,x:W.berthX,used:[]});
+   if(i===100)Object.assign(state,P.freshRiver(29));
+   if(i===110){scene.root.position.set(3,1,-4);scene.root.rotation.y=.15;}
+   const saved=JSON.stringify(state);
+   scene.update(state,i%2?.48:1.6);
+   parent.updateMatrixWorld(true);
+   assert.equal(JSON.stringify(state),saved);
+   for(const o of staticNodes){
+    local.compose(o.position,o.quaternion,o.scale);
+    world.multiplyMatrices(o.parent.matrixWorld,local);
+    assert.deepEqual(o.matrix.toArray(),local.toArray());
+    assert.deepEqual(o.matrixWorld.toArray(),world.toArray());
+   }
+   assert.equal(scene.vessel.position.x,state.x);
+   assert.equal(scene.vessel.position.z,-state.distance);
+   for(const item of course){
+    const o=scene.hazards.get(item.id),p=P.riverObstaclePose(item,state.tick);
+    assert.equal(o.position.x,p.x);assert.equal(o.position.z,-p.d);
+    assert.equal(o.visible,!state.used.includes(item.id));
+   }
+  }
+  assert.equal(staticCalls,0,'static local matrices must not be recomposed each frame');
+ }finally{scene.dispose();}
+});
