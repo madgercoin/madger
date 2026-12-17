@@ -168,3 +168,62 @@ test('mirror and diagnostic failures together do not invalidate a committed save
  const cold=fixture({native,local});const restored=cold.client.getItem();await turn();assert.equal(await cold.commit(0),true);
  assert.equal(await restored,payload(2));assert.equal(cold.writes.length,0);assert.equal(cold.observations[0].generation,2);
 });
+
+/** Storage-selection contract; exact native ACK handling is tested above. */
+function hostedStorageFixture(search='',hasWindow=true){
+ const calls=[],nativeCalls=[],window={location:{search},addEventListener(){}},client={
+  getItem:async()=>{nativeCalls.push('get');return payload(17);},
+  setItem:async value=>{nativeCalls.push(['set',value]);}
+ };
+ const exports={};
+ const storage={getItem:async key=>{calls.push(['get',key]);return payload(2);},setItem:async(key,value)=>{calls.push(['set',key,value]);}};
+ const modules={'@react-native-async-storage/async-storage':{default:storage},'./profile':{EXPEDITION_KEY:legacy},'./native-save-protocol':{
+  createNativeSaveClient:()=>client,nativeSaveObservation:()=>({}),NATIVE_SAVE_EVENT:'ack'
+ }};
+ vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,'src/game/expedition/native-host.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+  {exports,require:name=>{assert(modules[name]);return modules[name];},...(hasWindow?{window}:{}),URLSearchParams,localStorage:{},console});
+ const bridge={getInitialStorage:()=> '{}',postMessage(){}};
+ const connect=()=>{window.MadgerNative=bridge;};
+ return {storage:exports.expeditionStorage,window,calls,nativeCalls,connect};
+}
+test('Android hosted startup without a bridge never reads or writes browser progress',async()=>{
+ for(const search of ['?nativeHost=1','?other=1&nativeHost=1']){
+  const f=hostedStorageFixture(search);
+  await assert.rejects(f.storage.getItem(legacy),/bridge is unavailable/);
+  await assert.rejects(f.storage.setItem(legacy,payload(8)),/bridge is unavailable/);
+  assert.equal(f.calls.length,0);assert.equal(f.nativeCalls.length,0);
+  f.connect();assert.equal(await f.storage.getItem(legacy),payload(17));
+  await f.storage.setItem(legacy,payload(18));assert.deepEqual(f.nativeCalls,['get',['set',payload(18)]]);
+  assert.equal(f.calls.length,0);
+ }
+});
+test('native lifecycle markers and incomplete bridges cannot authorize local fallback',async()=>{
+ for(const active of [true,false]){
+  const f=hostedStorageFixture();f.window.__madgerNativeActive=active;
+  await assert.rejects(f.storage.getItem(legacy),/bridge is unavailable/);
+  await assert.rejects(f.storage.setItem(legacy,payload(3)),/bridge is unavailable/);assert.equal(f.calls.length,0);
+ }
+ for(const bridge of [{},{getInitialStorage(){return '{}';}},{postMessage(){}}]){
+  const f=hostedStorageFixture();f.window.MadgerNative=bridge;
+  await assert.rejects(f.storage.getItem(legacy),/bridge is unavailable/);
+  await assert.rejects(f.storage.setItem(legacy,payload(3)),/bridge is unavailable/);assert.equal(f.calls.length,0);
+ }
+});
+test('hosted ownership survives a missing bridge and query change until bridge restoration',async()=>{
+ const f=hostedStorageFixture('?nativeHost=1');f.connect();
+ assert.equal(await f.storage.getItem(legacy),payload(17));
+ delete f.window.MadgerNative;f.window.location.search='';
+ await assert.rejects(f.storage.getItem(legacy),/bridge is unavailable/);
+ await assert.rejects(f.storage.setItem(legacy,payload(9)),/bridge is unavailable/);
+ assert.equal(f.calls.length,0);assert.deepEqual(f.nativeCalls,['get']);
+ f.connect();await f.storage.setItem(legacy,payload(10));assert.deepEqual(f.nativeCalls,['get',['set',payload(10)]]);
+});
+test('ordinary browser and non-window storage retain their existing paths',async()=>{
+ for(const f of [hostedStorageFixture(),hostedStorageFixture('?nativeHost=0'),hostedStorageFixture('',false)]){
+  assert.equal(await f.storage.getItem(legacy),payload(2));await f.storage.setItem(legacy,payload(3));
+  assert.deepEqual(f.calls,[['get',legacy],['set',legacy,payload(3)]]);assert.equal(f.nativeCalls.length,0);
+ }
+ const f=hostedStorageFixture('?nativeHost=1');
+ assert.equal(await f.storage.getItem('unrelated'),payload(2));await f.storage.setItem('unrelated',payload(3));
+ assert.deepEqual(f.calls,[['get','unrelated'],['set','unrelated',payload(3)]]);
+});

@@ -4,14 +4,28 @@ import { createNativeSaveClient, nativeSaveObservation, NATIVE_SAVE_EVENT } from
 declare global { interface Window { __madgerNativeActive?: boolean; MadgerNative?: {getInitialStorage:()=>string;postMessage:(message:string)=>void}; } }
 export function nativeGameHost(){return typeof window!=='undefined'?window.MadgerNative:undefined;}
 let client: ReturnType<typeof createNativeSaveClient> | null = null;
+// The Android view explicitly loads /expedition?nativeHost=1. Once hosted
+// intent is observed, a missing bridge must never authorize browser storage.
+let expectsNative = false;
+function bridgeAvailable(host:ReturnType<typeof nativeGameHost>){
+ return Boolean(host&&typeof host.getInitialStorage==='function'&&typeof host.postMessage==='function');
+}
 export function installNativeGameStorage(){
- const host=nativeGameHost();if(!host||client)return;
+ const host=nativeGameHost();
+ if(host||(typeof window!=='undefined'&&(typeof window.__madgerNativeActive==='boolean'||new URLSearchParams(window.location.search).get('nativeHost')==='1')))expectsNative=true;
+ if(!host||!bridgeAvailable(host)||client)return;
  // Initialization and migration are awaited by store.load, before it is ready.
  client=createNativeSaveClient({legacyKey:EXPEDITION_KEY,initial:()=>JSON.parse(host.getInitialStorage()),local:localStorage,
   post:message=>host.postMessage(message),listen:receive=>window.addEventListener(NATIVE_SAVE_EVENT,event=>receive((event as CustomEvent).detail)),
   observe:(request,mirrored)=>console.info('MADGER_NATIVE_SAVE_ACK',JSON.stringify(nativeSaveObservation(request,Date.now(),mirrored)))});
 }
+function expeditionClient(key:string){
+ if(key!==EXPEDITION_KEY)return null;
+ installNativeGameStorage();
+ if(expectsNative&&(!client||!bridgeAvailable(nativeGameHost())))throw Error('Android save bridge is unavailable. Retry when the game host is connected.');
+ return client;
+}
 export const expeditionStorage={
- async getItem(key:string){installNativeGameStorage();return key===EXPEDITION_KEY&&client?client.getItem():AsyncStorage.getItem(key);},
- async setItem(key:string,value:string){installNativeGameStorage();if(key===EXPEDITION_KEY&&client)await client.setItem(value);else await AsyncStorage.setItem(key,value);},
+ async getItem(key:string){const native=expeditionClient(key);return native?native.getItem():AsyncStorage.getItem(key);},
+ async setItem(key:string,value:string){const native=expeditionClient(key);if(native)await native.setItem(value);else await AsyncStorage.setItem(key,value);},
 };
