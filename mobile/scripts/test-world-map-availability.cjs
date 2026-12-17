@@ -55,3 +55,28 @@ test('supported outward river appears as a playable connection and exact recomme
 test('selected destination stays a planning choice after location changes; reaching it clears the first-leg recommendation',()=>{
  const h=harness();h.select(h.render(),'Millmere');const t=h.render({world:{...world('millmere'),visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5}});assert.doesNotMatch(h.text(t),/FIRST LEG/);assert.deepEqual(h.departures,[]);
 });
+test('explicit Records House itinerary switches next-leg guidance and highlights the chosen path without travel',()=>{
+ const h=harness();h.select(h.render(),'Millmere');h.layout(h.render());let t=h.render();
+ const stroke=(tree,id)=>h.nodes(tree,n=>n.type==='View'&&n.key==='plan-'+id&&n.props.pointerEvents==='none')[0];
+ assert.equal(stroke(t,'WAY-04').props.style.backgroundColor,'#FFD078');assert.equal(stroke(t,'WAY-02'),undefined);
+ const choose=h.button(t,'Follow outward river itinerary');assert.equal(choose.props.accessibilityState.selected,false);assert.equal(choose.props.style[0].minHeight,44);choose.props.onPress();t=h.render();
+ assert.equal(h.button(t,'Follow outward river itinerary').props.accessibilityState.selected,true);
+ assert.match(h.text(h.button(t,'Travel to Reedbank')),/FIRST LEG/);assert.doesNotMatch(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);
+ assert.equal(stroke(t,'WAY-02').props.style.backgroundColor,'#FFD078');assert.equal(stroke(t,'WAY-03').props.style.backgroundColor,'#F9EED6');assert.equal(stroke(t,'WAY-04'),undefined);assert.deepEqual(h.departures,[]);
+ h.button(t,'Follow shortest route').props.onPress();t=h.render();assert.match(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);assert.equal(stroke(t,'WAY-04').props.style.backgroundColor,'#FFD078');assert.deepEqual(h.departures,[]);
+});
+test('a road arrival at Millmere can choose a fresh outward itinerary, never reverse WAY-03',()=>{
+ const h=harness(),w={...world('millmere'),visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5};let t=h.render({world:w});
+ assert.doesNotMatch(h.text(t),/FIRST LEG/);h.button(t,'Follow outward river itinerary').props.onPress();t=h.render({world:w});
+ assert.match(h.text(h.button(t,'Travel to Latchford')),/FIRST LEG/);assert.equal(h.nodes(t,n=>n.props?.accessibilityLabel==='Travel to Reedbank').length,0);assert.match(h.text(t),/River leg\s+1\s*\.\s+Millmere\s+→\s+Latchford\s+·\s+WAY-04\s+·\s+3\s+prototype return days/);assert.deepEqual(h.departures,[]);
+});
+test('river itinerary guidance obeys active journey, gate, save and earned-access boundaries',()=>{
+ const h=harness();h.select(h.render(),'Millmere');h.layout(h.render());h.button(h.render(),'Follow outward river itinerary').props.onPress();
+ for(const patch of [{disabled:true},{gateRequired:true}]){const t=h.render(patch);const b=h.button(t,'Travel to Reedbank');assert.match(h.text(b),/FIRST LEG/);assert.equal(b.props.disabled,true);b.props.onPress();}
+ h.plans.length=0;let t=h.render({recordsHouseStatus:'journey-active'});assert.deepEqual(h.plans,[]);assert.equal(h.nodes(t,n=>n.key?.startsWith('plan-')).length,0);assert.equal(h.nodes(t,n=>n.props?.accessibilityLabel==='Follow outward river itinerary').length,0);assert.doesNotMatch(h.text(t),/FIRST LEG/);
+ for(const patch of [{riverSupported:false},{recordsHouseStatus:'earned-away'}]){t=h.render(patch);assert.match(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);assert.equal(h.nodes(t,n=>n.props?.accessibilityLabel==='Follow outward river itinerary').length,0);assert.equal(h.nodes(t,n=>n.key==='plan-WAY-03').length,0);}
+ assert.deepEqual(h.departures,[]);
+});
+test('choosing a different destination clears the optional river preference',()=>{
+ const h=harness();h.select(h.render(),'Millmere');h.button(h.render(),'Follow outward river itinerary').props.onPress();h.select(h.render(),'Burrow');h.select(h.render(),'Millmere');const t=h.render();assert.match(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);assert.equal(h.button(t,'Follow shortest route').props.accessibilityState.selected,true);assert.deepEqual(h.departures,[]);
+});

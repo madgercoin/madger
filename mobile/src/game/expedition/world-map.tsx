@@ -8,9 +8,9 @@ import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, 
 const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
 const places=Object.keys(PLACES) as PlaceId[];
 const colors={Road:'#B99359',River:'#69B4D8','Guided forest':'#79BD84',Caravan:'#E2AF77',Sky:'#A9A0E8',Mountain:'#BAC9D4',Descent:'#BA96CB',Boat:'#69B4D8'};
-function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan}:{world:WorldProgress;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;selected:PlaceId;onSelect:(id:PlaceId)=>void;plan:AtlasPlan|null}){
+function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,riverPlan,followingRiver,onFollowRiver}:{world:WorldProgress;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;selected:PlaceId;onSelect:(id:PlaceId)=>void;plan:AtlasPlan|null;riverPlan:AtlasPlan|null;followingRiver:boolean;onFollowRiver:(value:boolean)=>void}){
  const [width,setWidth]=useState(0);
- const riverPlan=selected==='millmere'&&recordsHouseStatus==='needs-river'?planAtlasRiverArrival(world,riverSupported):null;
+ const followedPlan=followingRiver?riverPlan:plan;
  const planEndsByRiver=plan?.legs[plan.legs.length-1]?.routeId==='WAY-03';
  const height=275,scale=Math.min(Math.max(0,width-32)/435,(height-26)/450);
  const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-27.5)*scale,y:height/2-(p.y-45)*scale};};
@@ -23,6 +23,13 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan}:
     const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),done=world.completed.includes(route.id);
     return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:2,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-1,backgroundColor:done?MINT:colors[route.mode],opacity:route.playable||(route.id==='WAY-03'&&riverSupported)?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
+   {width>0&&followedPlan&&WORLD_ROUTES.map(route=>{
+    const legIndex=followedPlan.legs.findIndex(leg=>leg.routeId===route.id);
+    if(legIndex<0)return null;
+    const a=point(route.from),b=point(route.to);if(!a||!b)return null;
+    const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),thickness=legIndex===0?5:3;
+    return <View key={'plan-'+route.id} pointerEvents="none" style={{position:'absolute',width:len,height:thickness,left:(a.x+b.x-len)/2,top:(a.y+b.y-thickness)/2,backgroundColor:legIndex===0?GOLD:CREAM,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
+   })}
    {width>0&&places.map((id,i)=>{
     const p=point(id);if(!p)return null;
     const current=id===world.at,chosen=id===selected,seen=world.visited.includes(id);
@@ -31,14 +38,15 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan}:
     </Pressable>;
    })}
   </View>
-  <Text style={styles.small}>Gold: current · mint: travelled · select a numbered location</Text>
+  <Text style={styles.small}>Gold pin: current · mint line: travelled · select a numbered location</Text>
+  {followedPlan&&followedPlan.legs.length>0?<Text style={styles.small}>Selected itinerary: {followingRiver?'Records House':'shortest route'} · thick gold line: first leg · cream lines: later legs. See the ordered legs below for direction and repeat connections.</Text>:null}
   <Text style={styles.selected}>{places.indexOf(selected)+1}. {PLACES[selected].name}{world.visited.includes(selected)?' · VISITED':''}</Text>
   {selected!==world.at?<View style={styles.plan}>
    <Text style={styles.planTitle}>Route plan · {PLACES[selected].name}</Text>
    {recordsHouseStatus==='journey-active'?<Text style={styles.small}>Finish or recover your active journey before planning the next one.</Text>:plan?<>
     <Text style={styles.body}>{plan.days} estimated game days · {plan.km} km · {plan.legs.length} {plan.legs.length===1?'leg':'legs'}</Text>
     {plan.legs.map((leg,i)=><Text key={i} style={styles.small}>{i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
-    <Text style={styles.small}>Complete each journey to reach the next stop. Choose a departure below when you are ready.</Text>
+    <Text style={styles.small}>{followingRiver&&!planEndsByRiver?'This is the shortest route for ordinary travel. The selected Records House itinerary is shown below.':'Complete each journey to reach the next stop. Choose a departure below when you are ready.'}</Text>
     {selected==='millmere'&&recordsHouseStatus==='needs-river'?<Text style={styles.small}>Reach Millmere by river to unlock the Records House visit.</Text>:null}
    </>:<Text style={styles.small}>No playable route to this destination is available yet.</Text>}
   </View>:null}
@@ -49,7 +57,11 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan}:
      <Text style={styles.body}>{riverPlan.days} estimated game days · {riverPlan.km} km · {riverPlan.legs.length} {riverPlan.legs.length===1?'leg':'legs'}</Text>
      {riverPlan.legs.map((leg,i)=><Text key={i} style={styles.small}>River leg {i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
     </>}
-    <Text style={styles.small}>If you still need to unlock the Records House, follow this itinerary and secure the berth on WAY-03. Planning alone grants no access; complete each leg and use the departure list at each stop.</Text>
+    {!planEndsByRiver?<View style={styles.legend}>
+     <Pressable accessibilityRole="button" accessibilityLabel="Follow shortest route" accessibilityState={{selected:!followingRiver}} aria-pressed={!followingRiver} onPress={()=>onFollowRiver(false)} style={[styles.legendChip,!followingRiver&&styles.legendSelected]}><Text style={styles.legendText}>Follow shortest route</Text></Pressable>
+     <Pressable accessibilityRole="button" accessibilityLabel="Follow outward river itinerary" accessibilityState={{selected:followingRiver}} aria-pressed={followingRiver} onPress={()=>onFollowRiver(true)} style={[styles.legendChip,followingRiver&&styles.legendSelected]}><Text style={styles.legendText}>Follow outward river itinerary</Text></Pressable>
+    </View>:null}
+    <Text style={styles.small}>If you still need to unlock the Records House, follow this itinerary and secure the berth on WAY-03. Planning alone grants no access. The highlight is local to this open atlas; recheck the itinerary and use the departure list at each stop.</Text>
    </>:<Text style={styles.small}>No playable outward river itinerary from this location is available yet.</Text>}
   </View>:null}
   {selected==='millmere'&&recordsHouseStatus!=='needs-river'?<View style={styles.plan}>
@@ -63,12 +75,16 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan}:
 }
 export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId)=>void}){
  const [selected,setSelected]=useState<PlaceId>(world.at);
+ const [preferRiver,setPreferRiver]=useState(false);
+ const select=(id:PlaceId)=>{if(id!==selected)setPreferRiver(false);setSelected(id);};
  // A river or standalone checkpoint is not represented by world.journey.
  // Use the full profile's existing activity status as well as the road intent.
  const activeJourney=Boolean(world.journey)||recordsHouseStatus==='journey-active';
  const status=activeJourney?'journey-active':recordsHouseStatus;
  const plan=activeJourney?null:planAtlasJourney(world,selected,riverSupported);
- const firstLeg=plan?.legs[0];
+ const riverPlan=selected==='millmere'&&status==='needs-river'?planAtlasRiverArrival(world,riverSupported):null;
+ const followingRiver=preferRiver&&riverPlan!==null;
+ const firstLeg=(followingRiver?riverPlan:plan)?.legs[0];
  const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired||activeJourney;
  return <View style={styles.overlay}>
   <ScrollView contentContainerStyle={styles.scroll}>
@@ -77,7 +93,7 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
     <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
-    <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={setSelected} plan={plan}/>
+    <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={select} plan={plan} riverPlan={riverPlan} followingRiver={followingRiver} onFollowRiver={setPreferRiver}/>
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
     <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. WAY-04 follows the canal service road toward Millmere, with a recovery stretch before the final approach. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
     {riverSupported?<Text style={styles.small}>Travel upstream from Reedbank to Millmere after completing the causeway. Secure the berth to arrive. The river currently supports this direction only; use the road connections for a return journey.</Text>:null}
