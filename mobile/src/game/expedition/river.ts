@@ -49,11 +49,19 @@ export function riverObstacles(seed: number): RiverObstacle[] {
   }
   return items;
 }
+// Keep the advisory broad phase tied to the same longitudinal excursion as
+// the rendered and colliding driftwood. It is not a collision predicate.
+const RIVER_DRIFT_LONGITUDINAL = .45;
+/** Conservative forward-range filter; exact moving pose still decides visibility. */
+export function riverObstacleMayBeAhead(item: RiverObstacle, distance: number, maxAhead: number): boolean {
+  const excursion = item.kind === 'driftwood' ? RIVER_DRIFT_LONGITUDINAL : 0;
+  return item.d + excursion - distance > 0 && item.d - excursion - distance <= maxAhead;
+}
 /** Shared pose for eventual renderer and collision, deterministic across reload. */
 export function riverObstaclePose(item: RiverObstacle, tick: number) {
   const phase = item.id * .73 + tick * W.step * .9;
   return { x: item.x + (item.kind === 'driftwood' ? Math.sin(phase) * .22 : 0),
-    d: item.d + (item.kind === 'driftwood' ? Math.cos(phase) * .45 : 0) };
+    d: item.d + (item.kind === 'driftwood' ? Math.cos(phase) * RIVER_DRIFT_LONGITUDINAL : 0) };
 }
 /** Read-only explanation of the exact physical berth predicate. Keep the
  * thresholds shared by the simulation and its player-facing guidance. */

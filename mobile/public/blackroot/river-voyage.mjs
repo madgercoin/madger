@@ -51,7 +51,10 @@ export function riverNavigationHint(physics,s,course=[]){
   return 'Bank close on '+(offset<0?'port':'starboard')+' · Steer toward channel centre.';
  let driftwood=null,cargo=null;
  for(const item of course){
-  if(s.used.includes(item.id))continue;
+  // Cull only objects whose entire longitudinal motion envelope is outside
+  // the advisory range. Exact poses below retain boundary/tie behavior.
+  const range=item.kind==='driftwood'?22:item.kind==='cargo'?12:0;
+  if(!range||!physics.riverObstacleMayBeAhead(item,s.distance,range)||s.used.includes(item.id))continue;
   const p=physics.riverObstaclePose(item,s.tick),ahead=p.d-s.distance;
   if(ahead<=0)continue;
   if(item.kind==='driftwood'&&ahead<=22&&(!driftwood||ahead<driftwood.ahead))driftwood={p,ahead};

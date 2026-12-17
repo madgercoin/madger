@@ -615,3 +615,63 @@ test('local river guidance follows actual moving poses, excludes spent and dista
  Object.assign(s,{distance:711,x:W.berthX,speed:.7});
  assert.match(riverNavigationHint(P,s,[]),/brake to 0.65/);
 });
+
+test('river advisory broad phase preserves exhaustive guidance and avoids distant moving-pose work',()=>{
+ // Independent exhaustive predecessor: use every actual moving pose before
+ // selecting the nearest hazard/cargo, preserving original priority and ties.
+ const exhaustive=(s,course)=>{
+  if(W.berthStart-s.distance<45)return riverBerthHint(P,s);
+  const c=P.riverChannel(s.distance),offset=s.x-c.centre;
+  if(c.halfWidth-Math.abs(offset)<=1.2)return 'Bank close on '+(offset<0?'port':'starboard')+' · Steer toward channel centre.';
+  let driftwood=null,cargo=null;
+  for(const item of course){
+   if(s.used.includes(item.id))continue;
+   const p=P.riverObstaclePose(item,s.tick),ahead=p.d-s.distance;
+   if(ahead<=0)continue;
+   if(item.kind==='driftwood'&&ahead<=22&&(!driftwood||ahead<driftwood.ahead))driftwood={p,ahead};
+   if(item.kind==='cargo'&&ahead<=12&&(!cargo||ahead<cargo.ahead))cargo={p,ahead};
+  }
+  const bearing=p=>Math.abs(p.x-s.x)<=1?'near your line':p.x<s.x?'to port':'to starboard';
+  if(driftwood)return 'Driftwood '+Math.ceil(driftwood.ahead)+' m ahead · '+bearing(driftwood.p)+'. Keep clear.';
+  if(cargo)return 'Cargo '+Math.ceil(cargo.ahead)+' m ahead · '+bearing(cargo.p)+'. Optional pickup.';
+  return riverBerthHint(P,s);
+ };
+ let poses=0,fullPoses=0,checks=0;
+ const observed={...P,riverObstaclePose(...args){poses++;return P.riverObstaclePose(...args);}};
+ const compare=(s,course)=>{
+  const before=JSON.stringify(s);
+  const c=P.riverChannel(s.distance);
+  if(W.berthStart-s.distance>=45&&c.halfWidth-Math.abs(s.x-c.centre)>1.2)
+   fullPoses+=course.filter(i=>!s.used.includes(i.id)).length;
+  assert.equal(riverNavigationHint(observed,s,course),exhaustive(s,course));
+  assert.equal(JSON.stringify(s),before);checks++;
+ };
+ for(const seed of [0,1,29,4294967295]){
+  const s=P.freshRiver(seed),course=P.riverObstacles(seed);
+  for(const tick of [0,61,277,6000]){
+   for(let distance=0;distance<=W.length;distance+=3){
+    Object.assign(s,{tick,distance,x:P.riverChannel(distance).centre,used:distance%2?[]:course.filter((_,i)=>i%5===0).map(i=>i.id)});
+    compare(s,course);
+   }
+   for(const item of course){
+    const p=P.riverObstaclePose(item,tick),range=item.kind==='driftwood'?22:12;
+    for(const ahead of [-.000001,0,.000001,range-.000001,range,range+.000001]){
+     const distance=p.d-ahead;
+     Object.assign(s,{tick,distance,x:P.riverChannel(distance).centre,used:[]});
+     compare(s,course);
+    }
+   }
+  }
+ }
+ // Two overlapping objects and reversed ordering preserve exact tie selection.
+ const s=P.freshRiver(3),wood={id:30000,d:65,x:0,radius:.7,kind:'driftwood'};
+ const cargo={id:30001,d:65,x:0,radius:.55,kind:'cargo'};
+ for(const tick of [0,31,91]){
+  const distance=P.riverObstaclePose(wood,tick).d-10;
+  Object.assign(s,{tick,distance,x:P.riverChannel(distance).centre});
+  compare(s,[wood,cargo]);compare(s,[cargo,wood]);
+ }
+ assert(checks>6000);
+ assert(poses<fullPoses/10,`advisory pose calls ${poses}/${fullPoses}`);
+ console.log(`River advisory: ${checks} exact comparisons; moving pose calls ${poses}/${fullPoses}`);
+});
