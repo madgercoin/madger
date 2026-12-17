@@ -127,6 +127,8 @@ export function sanitizeExpedition(input:unknown):Expedition|null {
     }
   }
   s.groundHeight=bonusDeckAt(s,course)&&Math.abs(s.y-BONUS_LEDGE_HEIGHT)<.01&&s.vy<=0?BONUS_LEDGE_HEIGHT:0;
+  // Older grounded checkpoints may still carry the preceding jump's time.
+  if(s.lastJumpAt!==undefined&&s.vy===0&&s.y<=s.groundHeight)s.lastJumpAt=-100;
   return s;
 }
 export function normalizeProfile(input:unknown):ExpeditionProfile {

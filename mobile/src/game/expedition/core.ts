@@ -371,13 +371,15 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
     s.vy-=24*STEP;const nextY=s.y+s.vy*STEP;
     if(deck&&s.vy<=0&&s.y>=BONUS_LEDGE_HEIGHT-.001&&nextY<=BONUS_LEDGE_HEIGHT){
       s.y=BONUS_LEDGE_HEIGHT;s.vy=0;s.groundHeight=BONUS_LEDGE_HEIGHT;
+      // Contact ends the old takeoff; a buffered new jump earns its own timestamp.
+      if(s.lastJumpAt!==undefined)s.lastJumpAt=-100;
       if(oldY>BONUS_LEDGE_HEIGHT+.01)event(s,events,'land');
       if(s.jumpBuffer>0)jump(s,events);
     }else{
       s.groundHeight=0;s.y=Math.max(0,nextY);
-      if(s.y===0){s.vy=0;if(oldY>0)event(s,events,'land');if(s.jumpBuffer>0)jump(s,events);}
+      if(s.y===0){s.vy=0;if(s.lastJumpAt!==undefined)s.lastJumpAt=-100;if(oldY>0)event(s,events,'land');if(s.jumpBuffer>0)jump(s,events);}
     }
-  }
+  }else if(s.lastJumpAt!==undefined)s.lastJumpAt=-100;
   const base=9.8+Math.min(3.5,s.distance/300);
   const targetSpeed=base*(s.mud>0?.65:1)*(s.burst>0?(s.courseRevision===2?1.22:1.10):1);
   s.speed+=(targetSpeed-s.speed)*Math.min(1,STEP*5);
@@ -430,7 +432,7 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
       if(!chamber||s.secrets.includes(chamber.id))continue;
       const entered=actionSatisfied(s,chamber.action);
       if(entered){
-        s.chamber=chamber.id;s.mode='chamber';s.y=0;s.vy=0;s.slide=0;s.slideAge=0;s.jumpBuffer=0;
+        s.chamber=chamber.id;s.mode='chamber';s.y=0;s.vy=0;s.groundHeight=0;s.slide=0;s.slideAge=0;s.jumpBuffer=0;if(s.lastJumpAt!==undefined)s.lastJumpAt=-100;
         used.add(item.id);event(s,events,'secret',chamber.name.toUpperCase()+' DISCOVERED');break;
       }
       continue;

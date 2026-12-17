@@ -193,7 +193,7 @@ test('secret entrances require their own route, lane and movement action',()=>{
   const miss=chamberApproach(meta);for(let i=0;i<20;i++)step(miss,course,[]);assert.equal(miss.mode,'running');
   const s=chamberApproach(meta);prepareChamberAction(s,meta);
   for(let i=0;i<8&&s.mode==='running';i++)step(s,course,[]);
-  assert.equal(s.mode,'chamber',meta.id);assert.equal(s.chamber,meta.id);
+  assert.equal(s.mode,'chamber',meta.id);assert.equal(s.chamber,meta.id);assert.equal(s.groundHeight,0);assert.equal(s.lastJumpAt,-100);
   const before=JSON.stringify(s);for(let i=0;i<400;i++)step(s,course,[]);assert.equal(JSON.stringify(s),before,'world, support and action timers freeze');
   const approach=chamberApproach(meta),cue=G.upcomingChallenge(approach,course),hint=G.nearbyHint(approach,course);
   if(cue)assert(hint.includes(cue.action==='burrow'?'BURROW':'JUMP'),'visible danger takes priority');

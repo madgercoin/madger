@@ -523,3 +523,30 @@ test('workshop requires deliberate jump attribution and preserves an earned jump
  }
  const historical=P.sanitizeExpedition(running());assert(historical);assert.equal(historical.lastJumpAt,undefined);
 });
+
+test('a real terrace landing consumes the old jump before walking off the edge',()=>{
+ const deck={id:1,kind:'bonus-ledge',route:'main',d:100,lane:1,phase:0};
+ for(const courseRevision of [undefined,1,2])for(const distance of [105.4,105.6]){
+  const s=running(),events=[];Object.assign(s,{courseRevision,distance,time:5,x:G.LANE_WIDTH,lane:1,y:.9,groundHeight:.9});
+  G.jump(s,events);let landed=false,walked=false;
+  for(let i=0;i<140;i++){
+   G.fixedStep(s,[deck],events);
+   if(events.some(e=>e.kind==='land')&&s.groundHeight===.9){landed=true;assert.equal(s.lastJumpAt,-100);}
+   if(landed&&s.groundHeight===0&&s.y>.65&&s.time-5<.85){walked=true;assert(!G.actionSatisfied(s,'jump'));}
+   if(s.y===0&&s.vy===0)break;
+  }
+  assert(landed&&walked,'must exercise a real landing and early fall');
+ }
+});
+test('grounded cold recovery retires prior jump while a buffered new jump earns its own timestamp',()=>{
+ const grounded=running();Object.assign(grounded,{time:5,lastJumpAt:4.8});
+ const recovered=P.sanitizeExpedition(grounded);assert(recovered);assert.equal(recovered.lastJumpAt,-100);
+ const old=P.sanitizeExpedition(running());assert(old);assert.equal(old.lastJumpAt,undefined);
+ for(const height of [0,.9]){
+  const s=running(),events=[];Object.assign(s,{time:5,distance:height?104:20,y:height+.04,vy:-2,lastJumpAt:4.8,x:height?G.LANE_WIDTH:0,lane:height?1:0});
+  const course=height?[{id:1,kind:'bonus-ledge',route:'main',d:100,lane:1,phase:0}]:[];
+  G.jump(s,events);assert(s.jumpBuffer>0);
+  for(let i=0;i<8&&s.vy<=0;i++)G.fixedStep(s,course,events);
+  assert(s.vy>0);assert(s.lastJumpAt>5);assert.equal(events.filter(e=>e.kind==='jump').length,1);
+ }
+});
