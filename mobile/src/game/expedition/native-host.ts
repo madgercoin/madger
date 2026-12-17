@@ -34,6 +34,12 @@ function expeditionClient(key:string){
  return client;
 }
 export const expeditionStorage={
- async getItem(key:string){const native=expeditionClient(key);return native?native.getItem():AsyncStorage.getItem(key);},
+ async getItem(key:string){
+  const native=expeditionClient(key);if(!native)return AsyncStorage.getItem(key);
+  const host=installedHost,value=await native.getItem();
+  // A queued or restored read may finish from the ACK client's cache without
+  // contacting the bridge. Do not publish even a null profile to a retired view.
+  requireCurrentHost(host);return value;
+ },
  async setItem(key:string,value:string){const native=expeditionClient(key);if(native)await native.setItem(value);else await AsyncStorage.setItem(key,value);},
 };

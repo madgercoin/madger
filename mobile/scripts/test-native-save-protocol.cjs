@@ -269,3 +269,35 @@ test('queued saves cannot dispatch to a detached host after the preceding exact 
  assert.equal(protocol.parseEnvelope(request.envelope).generation,2);assert.equal(protocol.parseEnvelope(request.envelope).payload,payload(8));
  await f.commit(1);await retry;assert.equal(f.writes.length,2);assert.equal(await f.storage.getItem(legacy),payload(8));assert.equal(f.timers.size,0);
 });
+
+test('a warm empty read cannot authorize a new profile after host detachment',async()=>{
+ const f=bridgeLifetimeFixture();assert.equal(await f.storage.getItem(legacy),null);
+ const read=f.storage.getItem(legacy);delete f.window.MadgerNative;
+ await assert.rejects(read,/bridge is unavailable/);assert.deepEqual(f.requests,[]);assert.deepEqual(f.writes,[]);assert.deepEqual(f.fallback,[]);
+ f.window.MadgerNative=f.original;assert.equal(await f.storage.getItem(legacy),null);assert.deepEqual(f.reads,['original-host']);
+});
+test('queued warm reads cannot publish an old host profile after an exact save ACK',async()=>{
+ for(const replace of [false,true]){
+  const f=bridgeLifetimeFixture();await f.storage.getItem(legacy);
+  const save=f.storage.setItem(legacy,payload(7));await turn();
+  const read=f.storage.getItem(legacy),outcome=assert.rejects(read,/bridge is unavailable/);outcome.catch(()=>{});
+  if(replace)f.window.MadgerNative=f.replacement;else delete f.window.MadgerNative;
+  await f.commit(0);await save;await outcome;
+  assert.equal(f.requests.length,1);assert.equal(f.writes.length,1);assert.equal(f.local.get(key),f.native.get(key));assert.deepEqual(f.fallback,[]);assert.equal(f.timers.size,0);
+  f.window.MadgerNative=f.original;assert.equal(await f.storage.getItem(legacy),payload(7));assert.equal(f.requests.length,1);
+ }
+});
+test('a cold restore ACK preserves the record but cannot publish it to a detached host',async()=>{
+ const f=bridgeLifetimeFixture(),record=envelope(3,payload(9));f.native.set(key,record);
+ const read=f.storage.getItem(legacy),outcome=assert.rejects(read,/bridge is unavailable/);outcome.catch(()=>{});await turn();
+ assert.equal(f.requests.length,1);assert.equal(f.requests[0].request.operation,'restore');
+ f.window.MadgerNative=f.replacement;await f.commit(0);await outcome;
+ assert.equal(f.native.get(key),record);assert.equal(f.local.get(key),record);assert.deepEqual(f.writes,[]);assert.deepEqual(f.fallback,[]);assert.equal(f.timers.size,0);
+ f.window.MadgerNative=f.original;assert.equal(await f.storage.getItem(legacy),payload(9));assert.equal(f.requests.length,1);
+});
+test('warm reads behind an exact ACK still deliver acknowledged progress to the current host',async()=>{
+ const f=bridgeLifetimeFixture();await f.storage.getItem(legacy);
+ const save=f.storage.setItem(legacy,payload(8)),read=f.storage.getItem(legacy);let delivered=false;
+ read.then(()=>{delivered=true;});await turn();assert.equal(delivered,false);assert.equal(f.requests.length,1);
+ await f.commit(0);await save;assert.equal(await read,payload(8));assert.equal(f.writes.length,1);assert.deepEqual(f.fallback,[]);assert.equal(f.timers.size,0);
+});
