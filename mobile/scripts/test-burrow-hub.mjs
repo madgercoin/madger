@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
@@ -356,11 +357,23 @@ test('settlement pointer ownership ignores same-id synthetic events but retains 
 });
 
 function settlementLifecycleFixture(source){
- const saveStart=source.indexOf('const save=(force=false)=>'),saveEnd=source.indexOf('const dispose=',saveStart);
+ const saveStart=source.indexOf('const save=(force=false)=>'),saveEnd=source.indexOf('const lifetime=',saveStart);
+ const lifetimeEnd=source.indexOf('const {listen,dispose}=lifetime;',saveEnd);
  const lifecycleStart=source.indexOf('const setActive=value=>'),lifecycleEnd=source.indexOf('const frameGuard=',lifecycleStart);
- const exitStart=source.indexOf('return {dispose:()=>{if(dead)return;try{save('),exitEnd=source.indexOf(';',source.indexOf('snapshot:()=>',exitStart));
- if([saveStart,saveEnd,lifecycleStart,lifecycleEnd,exitStart,exitEnd].some(v=>v<0))throw Error('Missing production lifecycle boundary');
- return new Function("const window={},document={hidden:false},listeners=new Map(),writes=[],frameStates=[],frameLoop={setActive:v=>frameStates.push(v)},state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};let active=true,last=100,timing=[],pressureHistory=[],lastPos=[0,0,0],lastSaved=[0,0,0],current=[0,0,0],dead=false,exiting=false,pageHidden=false;const options={onPosition:p=>writes.push(p.slice())},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;},listen=(t,n,f)=>listeners.set(n,f),dispose=()=>{dead=true;};"+source.slice(saveStart,saveEnd)+source.slice(lifecycleStart,lifecycleEnd)+"const session=(()=>{"+source.slice(exitStart,exitEnd)+"})();return {writes,frameStates,keys,state,clock:()=>last,active:()=>active,move:p=>current=p,hide:()=>{document.hidden=true;},show:()=>{document.hidden=false;},native:v=>{window.__madgerNativeActive=v;},save,fire:(n,e={})=>listeners.get(n)?.(e),dispose:session.dispose};")();
+ const exitStart=source.indexOf('return {dispose:()=>dispose(true),snapshot:()=>'),exitEnd=source.indexOf(';',exitStart);
+ if([saveStart,saveEnd,lifetimeEnd,lifecycleStart,lifecycleEnd,exitStart,exitEnd].some(v=>v<0))throw Error('Missing production lifecycle boundary');
+ // Run the real mounted checkpoint, lifetime and event callbacks. Only
+ // resources unrelated to the lifecycle (GPU, audio, DOM) are stand-ins.
+ return new Function('createSettlementSurfaceLifetime','releaseSettlementAudio',
+  "const listeners=new Map(),captured=new Map(),writes=[],frameStates=[],cleanup=[];"+
+  "const target=()=>({addEventListener(n,f){listeners.set(n,f);captured.set(n,f);},removeEventListener(n,f){if(listeners.get(n)===f)listeners.delete(n);}});"+
+  "const window=target(),document=Object.assign(target(),{hidden:false}),frameLoop={setActive:v=>frameStates.push(v),dispose:()=>cleanup.push('frame')},resize={disconnect:()=>cleanup.push('resize')},state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};"+
+  "let active=true,last=100,timing=[],pressureHistory=[],lastPos=[0,0,0],lastSaved=[0,0,0],current=[0,0,0],dead=false,exiting=false,pageHidden=false,hero=null,staticCulling=null;"+
+  "const nativeHubSession='hub',sessionId='settlement',scene={},meshResources={add(){},dispose:()=>cleanup.push('meshes')},renderer={dispose:()=>cleanup.push('renderer'),forceContextLoss:()=>cleanup.push('context')},root={remove:()=>cleanup.push('root')};"+
+  "const options={onPosition:p=>writes.push(p.slice())},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;};"+
+  source.slice(saveStart,lifetimeEnd+'const {listen,dispose}=lifetime;'.length)+source.slice(lifecycleStart,lifecycleEnd)+
+  "const session=(()=>{"+source.slice(exitStart,exitEnd)+"})();return {writes,frameStates,cleanup,keys,state,clock:()=>last,active:()=>active,move:p=>current=p,hide:()=>{document.hidden=true;},show:()=>{document.hidden=false;},native:v=>{window.__madgerNativeActive=v;},save,fire:(n,e={})=>listeners.get(n)?.(e),stale:(n,e={})=>captured.get(n)?.(e),listenerCount:()=>listeners.size,dispose:session.dispose};"
+ )(createSettlementSurfaceLifetime,releaseSettlementAudio);
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
  for(const boundary of ['blur','visibilitychange','madger-native-lifecycle','pagehide','dispose']){
@@ -373,6 +386,20 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
    assert.deepEqual(f.writes,[p],'disposal remains idempotent and periodic sampling remains thresholded');
   });
  }
+}
+
+
+for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+ test(name+' explicit exit retires real listeners and GPU ownership exactly once',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8'),f=settlementLifecycleFixture(source);
+  assert.equal(f.listenerCount(),6);
+  const p=[.01,.01,1.2];f.move(p);f.dispose();
+  assert.equal(f.active(),false);assert.deepEqual(f.writes,[p]);assert.equal(f.listenerCount(),0);
+  assert.deepEqual(f.cleanup,['frame','resize','meshes','renderer','context','root']);
+  f.move([2,3,1.2]);f.stale('focus');f.stale('pageshow');f.stale('madger-native-lifecycle',{detail:{active:true}});f.stale('blur');
+  f.dispose();assert.equal(f.active(),false);assert.deepEqual(f.writes,[p]);assert.deepEqual(f.frameStates,[]);
+  assert.deepEqual(f.cleanup,['frame','resize','meshes','renderer','context','root']);
+ });
 }
 
 function settlementStartupFixture(source){
@@ -624,7 +651,7 @@ function exerciseSettlementResize(source,fault,initialFault=false){
  const camera={aspect:1,updateProjectionMatrix(){projectionCount++;if(failure==='projection')throw Error('projection fault');}};
  const guard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;events.push('pause');},checkpoint:()=>{assert.equal(active,false);saveCount++;events.push('save:exact-pose');},dispose:()=>{dead=true;events.push('dispose');},onError:message=>{errors.push(message);events.push('error');}});
  class Observer{constructor(fn){callback=fn;}observe(target){assert.equal(target,host);}}
- new Function('T','host','window','renderer','camera','frameGuard','ResizeObserver','let dead=false,resize=null,density=1.5;'+body)(T,host,win,renderer,camera,guard,Observer);
+ new Function('T','host','window','renderer','camera','frameGuard','ResizeObserver','lifetime','let dead=false,resize=null,density=1.5;'+body)(T,host,win,renderer,camera,guard,Observer,{get closed(){return dead;}});
  assert.deepEqual(sizes,[[480,960,1]]);
  for(let i=0;i<100;i++)callback([]);
  assert.equal(bufferAttempts,1);assert.equal(projectionCount,1);assert.equal(saveCount,0);
