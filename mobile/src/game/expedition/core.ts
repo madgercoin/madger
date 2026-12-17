@@ -317,7 +317,7 @@ function hurt(s: Expedition, item: CourseItem, events: GameEvent[]) {
   }
   if(s.shields>0 && item.kind!=='gap') {s.shields--;s.immune=.9+(s.metaArmor??0)*.15;event(s,events,'block','SHIELD BLOCK');return;}
   if(item.kind==='mud') {s.mud=2.5;s.combo=0;event(s,events,'splash','MUD! JUMP TO AVOID');return;}
-  s.hp--;s.hits++;s.combo=0;s.immune=1.7+(s.metaArmor??0)*.15;s.lastHurt=s.time;if(s.courseRevision===2)s.lastJumpAt=-100;event(s,events,'hit',item.kind==='gap'?'LEDGE RECOVERY · −1 GRIT':'OUCH! −1 GRIT',-1);
+  s.hp--;s.hits++;s.combo=0;s.immune=1.7+(s.metaArmor??0)*.15;s.lastHurt=s.time;s.lastJumpAt=-100;event(s,events,'hit',item.kind==='gap'?'LEDGE RECOVERY · −1 GRIT':'OUCH! −1 GRIT',-1);
   if(item.kind==='gap')recoverGap(s);
   if(s.hp<=0) {
     if(s.lives>0) {s.lives--;s.hp=3;s.immune=3;s.shields=Math.max(1,s.shields);s.shieldTime=3;s.lastGood=s.time;event(s,events,'revive','EXTRA LIFE! BACK IN THE RUN');}
@@ -428,7 +428,7 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
     if(item.kind==='chamber-door') {
       const chamber=CHAMBERS.find(c=>c.route===item.route&&c.d===item.d);
       if(!chamber||s.secrets.includes(chamber.id))continue;
-      const entered=chamber.action==='burrow'?s.slide>0&&s.y<.25:s.y>.65;
+      const entered=actionSatisfied(s,chamber.action);
       if(entered){
         s.chamber=chamber.id;s.mode='chamber';s.y=0;s.vy=0;s.slide=0;s.slideAge=0;s.jumpBuffer=0;
         used.add(item.id);event(s,events,'secret',chamber.name.toUpperCase()+' DISCOVERED');break;
@@ -446,7 +446,7 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
       continue;
     }
     if(item.kind==='workshop') {
-      if(s.y>.55){s.mode='upgrade';s.secrets.push('workshop');s.score+=500;used.add(item.id);event(s,events,'secret','HIDDEN WORKSHOP · CHOOSE AN UPGRADE',500);break;}
+      if(deliberateJumpAbove(s,.55)){s.mode='upgrade';s.secrets.push('workshop');s.score+=500;used.add(item.id);event(s,events,'secret','HIDDEN WORKSHOP · CHOOSE AN UPGRADE',500);break;}
       used.add(item.id);hurt(s,{...item,kind:'crate'},events);if(s.finished)break;continue;
     }
     if(isHazard) {
@@ -557,10 +557,12 @@ export const HERO_SHARD_TARGET=8;
 /** Build-33 unlocks are permanent; new expeditions earn the larger target. */
 export const LEGACY_HERO_SHARD_TARGET=4;
 export const secretRevealDistance=(s:Pick<Expedition,'metaFortune'>)=>18+clamp(s.metaFortune??0,0,3)*4;
+// A raised terrace, a fall or a forced recovery bounce is not an earned jump.
+function deliberateJumpAbove(s:Pick<Expedition,'y'|'groundHeight'|'time'|'lastJumpAt'|'lastHurt'>,height:number){
+ return s.lastJumpAt!==undefined&&Number.isFinite(s.lastJumpAt)&&s.lastJumpAt>=0&&s.time-s.lastJumpAt>=0&&s.time-s.lastJumpAt<.85&&s.lastJumpAt>=s.lastHurt&&s.y-(s.groundHeight??0)>height;
+}
 export function actionSatisfied(s:Pick<Expedition,'y'|'groundHeight'|'slide'|'burst'|'time'|'lastJumpAt'|'lastHurt'>,action:CourseAction){
- // A damage/guardian recovery bounce must never count as an earned jump.
- const deliberateJump=s.lastJumpAt!==undefined&&Number.isFinite(s.lastJumpAt)&&s.lastJumpAt>=0&&s.time-s.lastJumpAt>=0&&s.time-s.lastJumpAt<.85&&s.lastJumpAt>=s.lastHurt;
- return action==='burst'?s.burst>0:action==='burrow'?s.slide>0&&s.y<.25:deliberateJump&&s.y-(s.groundHeight??0)>.65;
+ return action==='burst'?s.burst>0:action==='burrow'?s.slide>0&&s.y<.25:deliberateJumpAbove(s,.65);
 }
 const shieldCapacity=(s:Expedition)=>s.upgrade==='armor'?2:1+Math.floor(clamp(s.metaArmor??0,0,3)/2);
 const shieldDuration=(s:Expedition)=>18+clamp(s.metaArmor??0,0,3)*10;

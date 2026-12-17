@@ -28,7 +28,7 @@ test('dead runs cannot score, move or emit another failure',()=>{const {s,course
 test('pause freezes physics, hazards, upgrade timers and score',()=>{const s=running(),c=G.buildCourse(17),e=[];s.magnet=5;s.shieldTime=6;G.pause(s);const before=JSON.stringify(s);G.advance(s,c,10,G.createClock(),e);assert.equal(JSON.stringify(s),before);assert.equal(e.length,0);G.resume(s);assert.equal(s.mode,'running');});
 test('30 and 144 Hz displays produce identical simulation; long stalls pause safely',()=>{const course=G.buildCourse(9),a=running(9),b=running(9),ca=G.createClock(),cb=G.createClock();for(let i=0;i<300;i++)G.advance(a,course,1/30,ca,[]);for(let i=0;i<1440;i++)G.advance(b,course,1/144,cb,[]);assert.deepEqual(a,b);const before=a.distance,hp=a.hp;G.advance(a,course,1.2,ca,[]);assert.equal(a.mode,'paused');assert.equal(a.distance,before);assert.equal(a.hp,hp);});
 test('hidden gate needs a burrow and provides a continuous, safe, valuable shortcut',()=>{const s=running(),course=G.buildCourse(17),gate=course.find(i=>i.kind==='burrow');s.distance=gate.d-.2;s.x=gate.lane*G.LANE_WIDTH;s.lane=gate.lane;G.fixedStep(s,course,[]);assert.equal(s.route,'main');const e=[];G.burrow(s,e);G.fixedStep(s,course,e);assert.equal(s.route,'hollow');assert(s.secrets.includes('hollow'));assert(s.score>=500);assert(Math.abs(G.routeOffset(s)-gate.lane*G.LANE_WIDTH)<.05);assert.equal(G.branchOffset(270,180,270,1),0);s.distance=269.99;G.fixedStep(s,course,e);assert.equal(s.route,'main');assert(s.immune>=1.9);});
-test('workshop opens by jumping, freezes play and grants a functional upgrade',()=>{const miss=at('workshop');G.fixedStep(miss.s,miss.course,miss.events);assert.equal(miss.s.mode,'running');assert.equal(miss.s.hp,2);const {s,course,events}=at('workshop',{y:.9});G.fixedStep(s,course,events);assert.equal(s.mode,'upgrade');const d=s.distance;stepFor(s,course,1,events);assert.equal(s.distance,d);G.chooseUpgrade(s,'armor',events);assert.equal(s.shields,2);assert.equal(s.mode,'running');});
+test('workshop opens by jumping, freezes play and grants a functional upgrade',()=>{const miss=at('workshop');G.fixedStep(miss.s,miss.course,miss.events);assert.equal(miss.s.mode,'running');assert.equal(miss.s.hp,2);const {s,course,events}=at('workshop',{distance:96.5});G.jump(s,events);for(let i=0;i<60&&s.mode==='running';i++)G.fixedStep(s,course,events);assert.equal(s.mode,'upgrade');const d=s.distance;stepFor(s,course,1,events);assert.equal(s.distance,d);G.chooseUpgrade(s,'armor',events);assert.equal(s.shields,2);assert.equal(s.mode,'running');});
 test('a vault consumes a real key and cannot be farmed repeatedly',()=>{const {s,course,events}=at('vault',{keys:1});stepFor(s,course,.1,events);assert.equal(s.keys,0);assert.equal(s.lives,1);assert.equal(s.score,1800);assert(s.secrets.includes('sealed-vault'));});
 test('magnet reaches adjacent lanes; full life reserves convert to a bonus',()=>{const {s,course,events}=at('gem',{x:2.15,lane:1,magnet:5});G.fixedStep(s,course,events);assert.equal(s.gems,1);const life=at('life',{lives:2});G.fixedStep(life.s,life.course,life.events);assert.equal(life.s.lives,2);assert.equal(life.s.score,750);});
 test('finish is banked once and does not use the legacy storage key',()=>{const s=running();s.distance=1079.99;G.fixedStep(s,[],[]);assert.equal(s.mode,'won');const p=P.bankExpedition(P.emptyExpeditionProfile(),s,'2026-10-18T00:00:00Z');assert.equal(p.runs,1);assert.equal(P.bankExpedition(p,s),p);assert(P.EXPEDITION_KEY.includes('expedition'));assert.equal(p.best,2500);});
@@ -502,4 +502,24 @@ test('active immunity protects grit but does not bypass physical gap recovery',(
   stepFor(s,course,.2,events);assert(!G.actionSatisfied(s,'jump'));assert(!G.actionSatisfied(s,'burrow'));
   assert.equal(events.filter(e=>e.kind==='block').length,1);
  }
+});
+
+
+test('workshop requires deliberate jump attribution and preserves an earned jump on cold recovery',()=>{
+ for(const lastJumpAt of [undefined,-100,3,6,NaN,Infinity]){
+  const {s,course,events}=at('workshop',{time:5,y:1,vy:0,lastJumpAt});
+  G.fixedStep(s,course,events);assert.equal(s.mode,'running');assert(!s.secrets.includes('workshop'));assert.equal(s.score,0);
+ }
+ const {s,course,events}=at('workshop',{time:5,y:1,vy:0,lastJumpAt:4.8,lastHurt:4.9});
+ G.fixedStep(s,course,events);assert.equal(s.mode,'running');assert.equal(s.score,0);
+ const approach=at('workshop',{distance:96.5,time:5});
+ G.jump(approach.s,approach.events);stepFor(approach.s,[],.2,approach.events);
+ const restored=P.sanitizeExpedition(JSON.parse(JSON.stringify(approach.s)));
+ assert(restored);assert.equal(restored.lastJumpAt,5);G.resume(restored);
+ for(let i=0;i<60&&restored.mode==='running';i++)G.fixedStep(restored,approach.course,approach.events);
+ assert.equal(restored.mode,'upgrade');assert(restored.secrets.includes('workshop'));assert.equal(restored.score,500);
+ for(const timestamp of [-1,Infinity,NaN,6]){
+  const invalid=P.sanitizeExpedition({...approach.s,lastJumpAt:timestamp});assert(invalid);assert.equal(invalid.lastJumpAt,-100);
+ }
+ const historical=P.sanitizeExpedition(running());assert(historical);assert.equal(historical.lastJumpAt,undefined);
 });

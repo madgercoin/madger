@@ -102,6 +102,9 @@ export function sanitizeExpedition(input:unknown):Expedition|null {
     companions:sanitizeCompanions(p.companions,ids,finite(p.time,0,2000)),
     resumeMode:p.mode==='countdown'||p.resumeMode==='countdown'?'countdown':'running',mode:p.mode==='upgrade'?'upgrade':p.mode==='fork'?'fork':'paused',
   });
+  // Keep deliberate jump attribution on legacy roads too. Old records with
+  // no timestamp retain their shape and cannot earn a jump from height alone.
+  if(overgrown||p.lastJumpAt!==undefined)s.lastJumpAt=typeof p.lastJumpAt==='number'&&Number.isFinite(p.lastJumpAt)&&p.lastJumpAt>=0&&p.lastJumpAt<=s.time?p.lastJumpAt:-100;
   if(overgrown){
     const {stage,major,sub}=topology;
     s.board='overgrown';s.courseRevision=revision;s.forkStage=stage;s.majorPath=major?.id;s.subPath=sub?.id;
@@ -114,7 +117,7 @@ export function sanitizeExpedition(input:unknown):Expedition|null {
         (p.heroUnlocked?.[id]===true&&s.baseShards[id]>=LEGACY_HERO_SHARD_TARGET);
     }
     s.heroCharge=finite(p.heroCharge,0,100);s.metaFortune=int(p.metaFortune,3);
-    s.metaArmor=int(p.metaArmor,3);s.metaMagnet=int(p.metaMagnet,3);s.lastJumpAt=typeof p.lastJumpAt==='number'&&Number.isFinite(p.lastJumpAt)&&p.lastJumpAt>=0&&p.lastJumpAt<=s.time?p.lastJumpAt:-100;
+    s.metaArmor=int(p.metaArmor,3);s.metaMagnet=int(p.metaMagnet,3);
     if(p.mode==='fork')s.mode='fork';
     if(p.mode==='chamber'){
       const chamber=CHAMBERS.find(c=>c.id===p.chamber&&c.route===s.route);

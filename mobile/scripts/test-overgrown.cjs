@@ -178,13 +178,20 @@ function chamberApproach(meta){
  s.distance=meta.d-.7;s.x=meta.lane*G.LANE_WIDTH;s.lane=meta.lane;
  return s;
 }
+function prepareChamberAction(s,meta){
+ if(meta.action==='burrow'){G.burrow(s,[]);return;}
+ // Earn the approach through the fixed-step jump, not an injected height.
+ s.distance=meta.d-3.5;G.jump(s,[]);
+ while(s.distance<meta.d-.7)step(s,[],[]);
+ assert(G.actionSatisfied(s,'jump'));
+}
 test('secret entrances require their own route, lane and movement action',()=>{
  const course=G.buildOvergrownCourse(23);
  assert.equal(course.filter(i=>i.kind==='chamber-door').length,3);
  const legacy=G.buildOvergrownCourse(23,1);for(const door of course.filter(i=>i.kind==='chamber-door'))assert.deepEqual(door,legacy.find(i=>i.id===door.id),'chamber identity survives both course revisions');
  for(const meta of G.CHAMBERS){
   const miss=chamberApproach(meta);for(let i=0;i<20;i++)step(miss,course,[]);assert.equal(miss.mode,'running');
-  const s=chamberApproach(meta);if(meta.action==='burrow')G.burrow(s,[]);else{s.y=1;s.vy=0;}
+  const s=chamberApproach(meta);prepareChamberAction(s,meta);
   for(let i=0;i<8&&s.mode==='running';i++)step(s,course,[]);
   assert.equal(s.mode,'chamber',meta.id);assert.equal(s.chamber,meta.id);
   const before=JSON.stringify(s);for(let i=0;i<400;i++)step(s,course,[]);assert.equal(JSON.stringify(s),before,'world, support and action timers freeze');
@@ -196,7 +203,7 @@ test('secret entrances require their own route, lane and movement action',()=>{
 test('chambers cold-restore exactly and bank each choice only once',async()=>{
  const course=G.buildOvergrownCourse(23);
  for(const meta of G.CHAMBERS)for(const choice of ['fragment','supplies']){
-  const s=chamberApproach(meta);s.hp=1;if(meta.action==='burrow')G.burrow(s,[]);else{s.y=1;s.vy=0;}
+  const s=chamberApproach(meta);s.hp=1;prepareChamberAction(s,meta);
   for(let i=0;i<8&&s.mode==='running';i++)step(s,course,[]);
   const restore=P.sanitizeExpedition(JSON.parse(JSON.stringify(s)));assert(restore,meta.id);assert.equal(restore.mode,'chamber');
   const charge=restore.heroCharge;
@@ -355,4 +362,21 @@ test('new running UI gives environmental clues without named route cards or stee
  assert(!ui.includes('LIVE PATH'));assert(!ui.includes('STEER BEFORE THE JUNCTION'));assert(!ui.includes('liveSplitOptions'));
  const s=run();s.distance=125;
  assert.match(G.nearbyHint(s,[]),/STONE|CLAW/);assert.doesNotMatch(G.nearbyHint(s,[]),/STEER|LEFT|MIDDLE|RIGHT/);
+});
+
+
+test('capacitor chamber rejects falls, stale jumps and guardian recovery bounces',()=>{
+ const meta=G.CHAMBERS.find(c=>c.action==='jump');
+ for(const revision of [1,2]){
+  const door=G.buildOvergrownCourse(23,revision).find(i=>i.kind==='chamber-door'&&i.route===meta.route);
+  assert(door);
+  for(const lastJumpAt of [undefined,-100,3,6,NaN,Infinity,4.8]){
+   const s=chamberApproach(meta),events=[];
+   Object.assign(s,{courseRevision:revision,time:5,y:1,vy:0,lastJumpAt,lastHurt:lastJumpAt===4.8?4.9:-10});
+   step(s,[door],events);assert.equal(s.mode,'running');assert(!s.used.includes(door.id));assert(!s.secrets.includes(meta.id));assert.equal(s.score,0);
+  }
+  const s=chamberApproach(meta),events=[];s.courseRevision=revision;prepareChamberAction(s,meta);
+  for(let i=0;i<8&&s.mode==='running';i++)step(s,[door],events);
+  assert.equal(s.mode,'chamber');assert(s.used.includes(door.id));
+ }
 });
