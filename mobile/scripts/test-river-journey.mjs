@@ -529,3 +529,37 @@ test('river input rejects competing intent, mismatched voyage and terminal or st
  assert.equal(B.riverInputBlocked({...saved,saving:true},id,{...state,mode:'running'}),false);
  assert.equal(B.riverInputBlocked({...saved,error:'disk'},id,{...state,mode:'running'}),true);
 });
+
+test('running river input permits forward periodic saves but rejects superseded and divergent samples',()=>{
+ const id='river-live-checkpoint',seed=29,state=R.freshRiver(seed),course=R.riverObstacles(seed);
+ const view=(checkpoint,saving=false)=>({ready:true,saving,error:null,profile:{checkpoint:null,world:{journey:null},riverJourney:{runId:id,state:checkpoint}}});
+ const initial=R.restoreRiver(state),older=round(state);assert(initial);
+ assert.equal(B.riverInputBlocked(view(initial),id,state),false);
+ for(let i=0;i<120;i++)R.stepRiver(state,{steer:.1,throttle:1},course);
+ assert.equal(state.mode,'running');const current=R.restoreRiver(state);assert(current);
+ for(const saving of [false,true]){
+  assert.equal(B.riverInputBlocked(view(initial,saving),id,state),false,'live simulation may lead a periodic save');
+  assert.equal(B.riverInputBlocked(view(current,saving),id,state),false,'the exact running pose may continue');
+  assert.equal(B.riverInputBlocked(view(current,saving),id,older),true,'an older surface cannot advance');
+  const divergent={...state,heading:state.heading+.01};assert(R.restoreRiver(divergent));
+  assert.equal(B.riverInputBlocked(view(current,saving),id,divergent),true,'a different same-tick pose cannot advance');
+ }
+ assert.equal(B.riverInputBlocked(view(current),id,current),false,'an exact durable paused checkpoint may resume');
+ assert.equal(B.riverInputBlocked(view(current,true),id,current),true,'paused input still waits for durability');
+});
+
+test('terminal river checkpoints retire running input without granting another voyage or arrival',()=>{
+ const id='river-terminal-checkpoint',seed=29,course=R.riverObstacles(seed),w=R.WAY03_RIVER;
+ const dock={...R.freshRiver(seed),tick:240,distance:w.berthStart,x:w.berthX,berthTicks:w.dwellTicks-1};
+ R.stepRiver(dock,{steer:0,throttle:0},course);assert.equal(dock.mode,'docked');
+ const loss=R.freshRiver(seed);for(let i=0;i<6000&&loss.mode==='running';i++)R.stepRiver(loss,{steer:1,throttle:1},course);
+ assert.equal(loss.mode,'lost');
+ for(const terminal of [dock,loss]){
+  const checkpoint=R.restoreRiver(terminal);assert(checkpoint);
+  const view={ready:true,saving:false,error:null,profile:{checkpoint:null,world:{journey:null},riverJourney:{runId:id,state:checkpoint}}};
+  const live=R.freshRiver(seed);live.tick=terminal.tick+1;assert(R.restoreRiver(live));
+  assert.equal(B.riverInputBlocked(view,id,live),true,'even a later running tick cannot supersede terminal progress');
+  assert.equal(B.riverInputBlocked(view,id,terminal),true);
+  assert.equal(B.riverInputBlocked({...view,saving:true},id,live),true);
+ }
+});

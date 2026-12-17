@@ -11,7 +11,13 @@ export function riverInputBlocked(saved: ReturnType<Store['getSnapshot']>, runId
   const journey = saved.profile.riverJourney;
   if (!saved.ready || saved.error || saved.profile.checkpoint || saved.profile.world?.journey ||
       !journey || journey.runId !== runId || journey.state.seed !== state.seed) return true;
-  if (state.mode === 'running') return false;
+  if (state.mode === 'running') {
+    // A running surface may be ahead of a periodic save, never behind it.
+    // A terminal checkpoint or a different same-tick pose retires that surface.
+    const checkpoint = journey.state;
+    return checkpoint.mode !== 'paused' || checkpoint.tick > state.tick ||
+      (checkpoint.tick === state.tick && JSON.stringify(checkpoint) !== JSON.stringify({...state, mode: 'paused'}));
+  }
   return state.mode !== 'paused' || saved.saving ||
     JSON.stringify(journey.state) !== JSON.stringify(state);
 }
