@@ -227,3 +227,45 @@ test('ordinary browser and non-window storage retain their existing paths',async
  assert.equal(await f.storage.getItem('unrelated'),payload(2));await f.storage.setItem('unrelated',payload(3));
  assert.deepEqual(f.calls,[['get','unrelated'],['set','unrelated',payload(3)]]);
 });
+
+/** Actual ACK client and CAS, with controlled WebView bridge lifetimes. */
+function bridgeLifetimeFixture(){
+ const native=new Map(),local=new Map(),requests=[],writes=[],fallback=[],reads=[],timers=new Map();let receive,timerId=0;
+ const api=loadProtocol({setTimeout:(callback,ms)=>{assert.equal(ms,10_000);timers.set(++timerId,callback);return timerId;},clearTimeout:id=>timers.delete(id)});
+ const bridgeFor=session=>({getInitialStorage(){reads.push(session);return JSON.stringify({[sessionKey]:session,[key]:native.get(key)??null,[legacy]:null});},
+  postMessage(message){requests.push({session,request:api.parseSaveRequest(message)});}});
+ const original=bridgeFor('original-host'),replacement=bridgeFor('replacement-host');
+ const window={location:{search:'?nativeHost=1'},MadgerNative:original,addEventListener(event,callback){assert.equal(event,api.NATIVE_SAVE_EVENT);assert.equal(receive,undefined);receive=callback;}};
+ const localStorage={getItem:k=>local.get(k)??null,setItem:(k,v)=>local.set(k,v)};
+ const storage={getItem:async k=>native.get(k)??null,setItem:async(k,v)=>{writes.push(v);native.set(k,v);}};
+ const modules={'@react-native-async-storage/async-storage':{default:{getItem:async k=>{fallback.push(k);return null;},setItem:async k=>{fallback.push(k);}}},'./profile':{EXPEDITION_KEY:legacy},'./native-save-protocol':api};
+ const exports={};vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,'src/game/expedition/native-host.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
+  {exports,require:name=>{assert(modules[name]);return modules[name];},window,URLSearchParams,localStorage,console:{info(){}}});
+ return {storage:exports.expeditionStorage,window,original,replacement,requests,writes,fallback,reads,timers,local,native,
+  async commit(index){const {session,request}=requests[index];assert.equal(session,request.hostSessionId);await api.commitNativeSave(storage,request);receive({detail:api.saveAcknowledgement(request,true)});}};
+}
+test('a detached bridge cannot service a cold read queued before its removal',async()=>{
+ const f=bridgeLifetimeFixture(),read=f.storage.getItem(legacy);delete f.window.MadgerNative;
+ await assert.rejects(read,/bridge is unavailable/);assert.deepEqual(f.reads,[]);assert.deepEqual(f.requests,[]);assert.deepEqual(f.fallback,[]);
+ f.window.MadgerNative=f.original;assert.equal(await f.storage.getItem(legacy),null);assert.deepEqual(f.reads,['original-host']);
+});
+test('replacement bridge cannot inherit an established native save client',async()=>{
+ const f=bridgeLifetimeFixture();assert.equal(await f.storage.getItem(legacy),null);
+ const save=f.storage.setItem(legacy,payload(7));await turn();await f.commit(0);await save;
+ f.window.MadgerNative=f.replacement;await assert.rejects(f.storage.getItem(legacy),/bridge is unavailable/);
+ await assert.rejects(f.storage.setItem(legacy,payload(8)),/bridge is unavailable/);
+ assert.equal(f.requests.length,1);assert.equal(f.writes.length,1);assert.deepEqual(f.reads,['original-host']);assert.deepEqual(f.fallback,[]);
+ f.window.MadgerNative=f.original;assert.equal(await f.storage.getItem(legacy),payload(7));
+});
+test('queued saves cannot dispatch to a detached host after the preceding exact ACK',async()=>{
+ const f=bridgeLifetimeFixture();await f.storage.getItem(legacy);
+ const a=f.storage.setItem(legacy,payload(7)),b=f.storage.setItem(legacy,payload(8));
+ const outcome=b.then(()=>null,error=>error);await turn();assert.equal(f.requests.length,1);
+ f.window.MadgerNative=f.replacement;await f.commit(0);await a;await turn();
+ assert.equal(f.requests.length,1,'queued B must not call either bridge');assert.match((await outcome).message,/could not be sent/);
+ assert.equal(f.timers.size,0);assert.equal(f.writes.length,1);assert.equal(f.local.get(key),f.native.get(key));assert.deepEqual(f.fallback,[]);
+ f.window.MadgerNative=f.original;const retry=f.storage.setItem(legacy,payload(8));await turn();
+ assert.equal(f.requests.length,2);const request=f.requests[1].request;assert.equal(request.expected,f.requests[0].request.envelope);
+ assert.equal(protocol.parseEnvelope(request.envelope).generation,2);assert.equal(protocol.parseEnvelope(request.envelope).payload,payload(8));
+ await f.commit(1);await retry;assert.equal(f.writes.length,2);assert.equal(await f.storage.getItem(legacy),payload(8));assert.equal(f.timers.size,0);
+});

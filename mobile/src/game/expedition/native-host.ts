@@ -7,6 +7,13 @@ let client: ReturnType<typeof createNativeSaveClient> | null = null;
 // The Android view explicitly loads /expedition?nativeHost=1. Once hosted
 // intent is observed, a missing bridge must never authorize browser storage.
 let expectsNative = false;
+let installedHost: ReturnType<typeof nativeGameHost>;
+// One Android view owns one bridge and one ACK client. Never send a queued
+// transaction to a detached bridge or silently bind its generation to another.
+function requireCurrentHost(host:ReturnType<typeof nativeGameHost>){
+ if(!host||host!==nativeGameHost()||!bridgeAvailable(host))throw Error('Android save bridge is unavailable. Retry when the game host is connected.');
+ return host;
+}
 function bridgeAvailable(host:ReturnType<typeof nativeGameHost>){
  return Boolean(host&&typeof host.getInitialStorage==='function'&&typeof host.postMessage==='function');
 }
@@ -15,14 +22,15 @@ export function installNativeGameStorage(){
  if(host||(typeof window!=='undefined'&&(typeof window.__madgerNativeActive==='boolean'||new URLSearchParams(window.location.search).get('nativeHost')==='1')))expectsNative=true;
  if(!host||!bridgeAvailable(host)||client)return;
  // Initialization and migration are awaited by store.load, before it is ready.
- client=createNativeSaveClient({legacyKey:EXPEDITION_KEY,initial:()=>JSON.parse(host.getInitialStorage()),local:localStorage,
-  post:message=>host.postMessage(message),listen:receive=>window.addEventListener(NATIVE_SAVE_EVENT,event=>receive((event as CustomEvent).detail)),
+ client=createNativeSaveClient({legacyKey:EXPEDITION_KEY,initial:()=>JSON.parse(requireCurrentHost(host).getInitialStorage()),local:localStorage,
+  post:message=>requireCurrentHost(host).postMessage(message),listen:receive=>window.addEventListener(NATIVE_SAVE_EVENT,event=>receive((event as CustomEvent).detail)),
   observe:(request,mirrored)=>console.info('MADGER_NATIVE_SAVE_ACK',JSON.stringify(nativeSaveObservation(request,Date.now(),mirrored)))});
+ installedHost=host;
 }
 function expeditionClient(key:string){
  if(key!==EXPEDITION_KEY)return null;
  installNativeGameStorage();
- if(expectsNative&&(!client||!bridgeAvailable(nativeGameHost())))throw Error('Android save bridge is unavailable. Retry when the game host is connected.');
+ if(expectsNative)requireCurrentHost(installedHost);
  return client;
 }
 export const expeditionStorage={
