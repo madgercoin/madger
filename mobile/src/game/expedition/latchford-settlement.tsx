@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSettlementExit } from './use-settlement-exit';
+import { createSettlementMount } from './settlement-mount';
 import type { createExpeditionStore, HubPosition, LatchfordProgress, LatchfordReply, LatchfordStation } from './profile';
 type ExitMode='close'|'map';
-type Options={progress:LatchfordProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:LatchfordStation,p:HubPosition)=>LatchfordReply;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type Options={progress:LatchfordProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:LatchfordStation,p:HubPosition)=>LatchfordReply|null;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type Session={dispose:()=>void;snapshot:()=>HubPosition};
 declare global {interface Window {madgerMountLatchford?:(host:HTMLElement,options:Options,signal:AbortSignal)=>Promise<Session>;}}
 let moduleLoad:Promise<void>|null=null;
@@ -20,14 +21,14 @@ export function LatchfordSettlement(props:Omit<Options,'onError'>&{store:ReturnT
  const {surface,locked,blocked,dismiss,requestExit,pending,boundaryError}=useSettlementExit(props.store,'latchford',props.onExit);
  const handlers=useRef(props);useEffect(()=>{handlers.current=props;},[props]);
  useEffect(()=>{
-  if(Platform.OS!=='web')return;const controller=new AbortController();let session:Session|null=null;
-  const showError=(message:string)=>{if(!controller.signal.aborted){setError(message);setReady(false);}};
+  if(Platform.OS!=='web')return;const mount=createSettlementMount(surface);
+  const showError=(message:string)=>{if(mount.live()){setError(message);setReady(false);}};
   void loadSettlement().then(async()=>{
-   if(controller.signal.aborted)return;const host=document.getElementById('madger-latchford-host');if(!host||!window.madgerMountLatchford)throw Error('The Latchford viewport is unavailable.');
-   const next=await window.madgerMountLatchford(host,{...initial,onPosition:p=>{if(!locked.current)handlers.current.onPosition(p);},onInteract:(id,p)=>handlers.current.onInteract(id,p),onExit:mode=>{void requestExit(mode);},onError:showError,isSaveBlocked:()=>blocked()||handlers.current.isSaveBlocked()},controller.signal);
-   if(controller.signal.aborted){next.dispose();return;}session=next;surface.current=next;setReady(true);
+   if(!mount.live())return;const host=document.getElementById('madger-latchford-host');if(!host||!window.madgerMountLatchford)throw Error('The Latchford viewport is unavailable.');
+   const next=await window.madgerMountLatchford(host,{...initial,onPosition:p=>{if(mount.canSavePosition()&&!locked.current)handlers.current.onPosition(p);},onInteract:(id,p)=>mount.live()?handlers.current.onInteract(id,p):null,onExit:mode=>{if(mount.live())void requestExit(mode);},onError:showError,isSaveBlocked:()=>!mount.live()||blocked()||handlers.current.isSaveBlocked()},mount.signal);
+   if(mount.attach(next))setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The Latchford scene could not start.'));
-  return()=>{session?.dispose();surface.current=null;controller.abort();};
+  return mount.dispose;
  },[initial,blocked,locked,requestExit,surface]);
  return <View style={styles.root}><View nativeID="madger-latchford-host" style={StyleSheet.absoluteFill}/>{!ready||error?<View style={styles.loading}><Text style={styles.title}>{error?'Latchford graphics unavailable':'Entering Latchford'}</Text><Text style={styles.body}>{error||'Preparing the civic settlement and the Accord Convoy House.'}</Text><Pressable accessibilityRole="button" disabled={pending||Boolean(props.saveError)} onPress={()=>{void requestExit('close');}} style={styles.button}><Text style={styles.buttonText}>Return to Expedition</Text></Pressable></View>:null}{props.saveError?<View style={styles.loading}><Text style={styles.title}>Settlement save interrupted</Text><Text style={styles.body}>{props.saveError}</Text><Text style={styles.body}>Your latest progress is held here. Retry the save to continue exploring.</Text><Pressable accessibilityRole="button" disabled={pending} onPress={props.onRetrySave} style={styles.button}><Text style={styles.buttonText}>Retry settlement save</Text></Pressable></View>:null}{pending?<View style={styles.loading}><Text style={styles.title}>Saving your departure</Text><Text style={styles.body}>Waiting for the exact position and quest progress to be saved.</Text></View>:null}{boundaryError&&!props.saveError?<View style={styles.loading}><Text style={styles.title}>Departure save not confirmed</Text><Text style={styles.body}>Your settlement remains open. Continue exploring, then try leaving again.</Text><Pressable accessibilityRole="button" onPress={dismiss} style={styles.button}><Text style={styles.buttonText}>Continue exploring</Text></Pressable></View>:null}</View>;
 }

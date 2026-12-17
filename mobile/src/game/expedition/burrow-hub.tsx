@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSettlementExit } from './use-settlement-exit';
+import { createSettlementMount } from './settlement-mount';
 import type { createExpeditionStore, HubPosition, HubProgress, HubReply, HubStation } from './profile';
 type ExitMode='close'|'map'|'shop';
-type HubOptions={progress:HubProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:HubStation,p:HubPosition)=>HubReply;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type HubOptions={progress:HubProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:HubStation,p:HubPosition)=>HubReply|null;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type HubSession={dispose:()=>void;snapshot:()=>HubPosition};
 declare global {interface Window {madgerMountBurrowHub?:(host:HTMLElement,options:HubOptions,signal:AbortSignal)=>Promise<HubSession>;}}
 let moduleLoad:Promise<void>|null=null;
@@ -26,17 +27,16 @@ export function BurrowHub(props:Props){
  useEffect(()=>{handlers.current=props;},[props]);
  useEffect(()=>{
   if(Platform.OS!=='web')return;
-  const controller=new AbortController();let session:HubSession|null=null;
-  const showError=(message:string)=>{if(!controller.signal.aborted){setError(message);setReady(false);}};
+  const mount=createSettlementMount(surface);
+  const showError=(message:string)=>{if(mount.live()){setError(message);setReady(false);}};
   void loadHub().then(async()=>{
-   if(controller.signal.aborted)return;
+   if(!mount.live())return;
    const host=document.getElementById('madger-burrow-hub-host');
    if(!host||!window.madgerMountBurrowHub)throw Error('The Burrow viewport is unavailable.');
-   const next=await window.madgerMountBurrowHub(host,{...initial,onPosition:p=>{if(!locked.current)handlers.current.onPosition(p);},onInteract:(id,p)=>handlers.current.onInteract(id,p),onExit:mode=>{void requestExit(mode);},onError:showError,isSaveBlocked:()=>blocked()||handlers.current.isSaveBlocked()},controller.signal);
-   if(controller.signal.aborted){next.dispose();return;}
-   session=next;surface.current=next;setReady(true);
+   const next=await window.madgerMountBurrowHub(host,{...initial,onPosition:p=>{if(mount.canSavePosition()&&!locked.current)handlers.current.onPosition(p);},onInteract:(id,p)=>mount.live()?handlers.current.onInteract(id,p):null,onExit:mode=>{if(mount.live())void requestExit(mode);},onError:showError,isSaveBlocked:()=>!mount.live()||blocked()||handlers.current.isSaveBlocked()},mount.signal);
+   if(mount.attach(next))setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The Burrow scene could not start.'));
-  return()=>{session?.dispose();surface.current=null;controller.abort();};
+  return mount.dispose;
  },[initial,blocked,locked,requestExit,surface]);
  return <View style={styles.root}>
   <View nativeID="madger-burrow-hub-host" style={StyleSheet.absoluteFill}/>

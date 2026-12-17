@@ -72,3 +72,36 @@ test('native Back is owned by the active effect and cannot replay a retired list
  h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);assert.equal(a.locked.current,true);
  h.requests[0].resolve(true);await new Promise(resolve=>setImmediate(resolve));assert.deepEqual(h.exits,['close']);h.unmount();
 });
+
+// Controlled mount/disposal ownership tests; no graphics or storage claims.
+const mountFile=path.join(__dirname,'../src/game/expedition/settlement-mount.ts');
+const mountCode=ts.transpileModule(fs.readFileSync(mountFile,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const mountExports={};vm.runInNewContext(mountCode,{exports:mountExports,AbortController});
+const {createSettlementMount}=mountExports;
+test('late scene disposal cannot write a position or replace the active surface',()=>{
+ const surface={current:null},old=createSettlementMount(surface);old.dispose();
+ const current=createSettlementMount(surface),next={snapshot:()=>[4,5,6],dispose(){}};assert(current.attach(next));
+ let disposed=0;const late={snapshot:()=>[1,2,3],dispose(){disposed++;assert(!old.canSavePosition());assert(!old.live());}};
+ assert.equal(old.attach(late),false);assert.equal(disposed,1);assert.equal(surface.current,next);assert(old.signal.aborted);assert(current.live());
+});
+test('installed scene preserves its final checkpoint but cannot interact or depart during cleanup',()=>{
+ const surface={current:null},owner=createSettlementMount(surface);let writes=0;
+ const s={snapshot:()=>[1,2,3],dispose(){assert(!owner.live());assert(owner.canSavePosition());assert(!owner.signal.aborted);writes++;owner.dispose();}};
+ assert(owner.attach(s));assert(owner.live());assert(owner.canSavePosition());owner.dispose();owner.dispose();
+ assert.equal(writes,1);assert.equal(surface.current,null);assert(owner.signal.aborted);assert(!owner.canSavePosition());assert(!owner.live());
+});
+test('throwing disposal still aborts callbacks and clears only the owned surface',()=>{
+ const surface={current:null},owner=createSettlementMount(surface),error=Error('graphics disposal failed');
+ owner.attach({snapshot:()=>[1,2,3],dispose(){throw error;}});
+ assert.throws(()=>owner.dispose(),e=>e===error);assert(owner.signal.aborted);assert.equal(surface.current,null);assert(!owner.live());assert(!owner.canSavePosition());
+});
+test('an obsolete installed scene cannot clear or save over a replacement surface',()=>{
+ const surface={current:null},old=createSettlementMount(surface),current=createSettlementMount(surface);let retired=0;
+ old.attach({snapshot:()=>[1,2,3],dispose(){retired++;assert(!old.canSavePosition());assert(!old.live());}});
+ const next={snapshot:()=>[4,5,6],dispose(){}};assert(current.attach(next));assert(!old.live());assert(!old.canSavePosition());old.dispose();
+ assert.equal(retired,1);assert.equal(surface.current,next);assert(current.canSavePosition());assert(old.signal.aborted);
+});
+test('retiring a pending mount neither clears another owner nor admits late callbacks',()=>{
+ const surface={current:null},old=createSettlementMount(surface),current=createSettlementMount(surface);const next={snapshot:()=>[4,5,6],dispose(){}};
+ current.attach(next);assert(!old.live());assert(!old.canSavePosition());old.dispose();assert.equal(surface.current,next);assert(!old.live());assert(!old.canSavePosition());assert(current.live());
+});

@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { millmereEligible, normalizeMillmere, type createExpeditionStore, type HubPosition, type MillmereProgress, type MillmereReply, type MillmereStation } from './profile';
 import { useSettlementExit } from './use-settlement-exit';
+import { createSettlementMount } from './settlement-mount';
 
 type ExitMode='close'|'map';
 type Store=ReturnType<typeof createExpeditionStore>;
-type Options={progress:MillmereProgress;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:MillmereStation,p:HubPosition)=>MillmereReply;onExit:(mode:ExitMode,p:HubPosition)=>Promise<boolean>;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type Options={progress:MillmereProgress;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:MillmereStation,p:HubPosition)=>MillmereReply|null;onExit:(mode:ExitMode,p:HubPosition)=>Promise<boolean>;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type Session={dispose:()=>void;snapshot:()=>HubPosition};
 declare global {interface Window {madgerMountMillmere?:(host:HTMLElement,options:Options,signal:AbortSignal)=>Promise<Session>;}}
 let moduleLoad:Promise<void>|null=null;
@@ -25,18 +26,18 @@ export function MillmereRecords({store,progress,calm,onExit,saveError}:{store:St
  const busy=pending||retrying;
  useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
  useEffect(()=>{
-  const controller=new AbortController();let session:Session|null=null;
-  const showError=(message:string)=>{if(!controller.signal.aborted){setError(message);setReady(false);}};
+  const mount=createSettlementMount(surface);
+  const showError=(message:string)=>{if(mount.live()){setError(message);setReady(false);}};
   void loadRecords().then(async()=>{
-   if(controller.signal.aborted)return;
+   if(!mount.live())return;
    const host=document.getElementById('madger-millmere-host');if(!host||!window.madgerMountMillmere)throw Error('The Records House viewport is unavailable.');
    const current=store.getSnapshot();
    if(!current.ready||!millmereEligible(current.profile))throw Error('Complete the outward river arrival before entering.');
    const next=await window.madgerMountMillmere(host,{...initial,progress:normalizeMillmere(current.profile.world?.settlements?.millmere),
-    onPosition:p=>{if(!locked.current)void store.saveMillmerePosition(p);},onInteract:store.interactMillmere,onExit:mode=>requestExit(mode),onError:showError,isSaveBlocked:blocked},controller.signal);
-   if(controller.signal.aborted){next.dispose();return;}session=next;surface.current=next;setReady(true);
+    onPosition:p=>{if(mount.canSavePosition()&&!locked.current)void store.saveMillmerePosition(p);},onInteract:(id,p)=>mount.live()?store.interactMillmere(id,p):null,onExit:mode=>mount.live()?requestExit(mode):Promise.resolve(false),onError:showError,isSaveBlocked:()=>!mount.live()||blocked()},mount.signal);
+   if(mount.attach(next))setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The Records House scene could not start.'));
-  return()=>{session?.dispose();surface.current=null;controller.abort();};
+  return mount.dispose;
  },[attempt,initial,store,requestExit,blocked,locked,surface]);
  const retry=async()=>{
   if(locked.current)return;locked.current=true;setRetrying(true);
