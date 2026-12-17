@@ -456,3 +456,25 @@ test('same-frame and low-altitude actions cannot overlap jump and ground burrow'
  G.burrow(deck,deckEvents);assert.equal(deck.vy,-11);assert.equal(deck.slide,0);
  const late=running();late.y=.3;late.vy=-4;G.jump(late,[]);assert.equal(late.jumpBuffer,.12);
 });
+
+test('late descent buffers until physical landing, including a raised deck',()=>{
+ for(const height of [0,.9]){
+  const s=running(),e=[];s.y=height+.01;s.vy=-3;s.groundHeight=height;
+  let course=[];
+  if(height){s.distance=105;s.x=G.LANE_WIDTH;s.lane=1;course=[{id:1,d:100,lane:1,kind:'bonus-ledge',route:'main',phase:0}];}
+  G.jump(s,e);assert.equal(s.vy,-3);assert.equal(s.jumpBuffer,.12);assert.equal(e.length,0);
+  G.fixedStep(s,course,e);assert.equal(s.vy,8.7);assert.equal(s.jumpBuffer,0);
+  assert.equal(e.filter(x=>x.kind==='jump').length,1);
+ }
+});
+test('gap rescue retires burrowing and buffered actions without awarding a deliberate jump',()=>{
+ for(const courseRevision of [undefined,1,2])for(const guard of [false,true]){
+  const {s,course,events}=at('gap',{courseRevision,y:.12,vy:-2,slide:.5,slideAge:.33,slideCooldown:.8,jumpBuffer:.1,time:1.2,lastJumpAt:1});
+  if(guard)Object.assign(s.companions.gorilla,{timeLeft:10,charges:3,cooldown:0});
+  G.fixedStep(s,course,events);assert.equal(s.y,.35);assert.equal(s.vy,6);
+  assert.equal(s.slide,0);assert.equal(s.slideAge,0);assert.equal(s.jumpBuffer,0);assert.equal(s.lastJumpAt,-100);
+  assert.equal(s.hp,guard?3:2);assert.equal(s.companions.gorilla.charges,guard?2:0);
+  stepFor(s,[],.2,events);assert(!G.actionSatisfied(s,'jump'));assert(!G.actionSatisfied(s,'burrow'));
+  assert.equal(events.filter(x=>x.kind==='jump').length,0);
+ }
+});

@@ -161,9 +161,9 @@ export function steer(s: Expedition, direction: -1|1) {
 }
 export function jump(s: Expedition, events: GameEvent[]) {
   if(s.mode!=='running') return;
-  if(s.vy<=0 && s.y-(s.groundHeight??0) <= .025 && s.slide <= .01) { s.vy=8.7; s.y=(s.groundHeight??0)+.025; s.groundHeight=0; s.jumpBuffer=0; s.lastJumpAt=s.time; event(s,events,'jump'); }
+  if(s.vy===0 && s.y-(s.groundHeight??0) <= .025 && s.slide <= .01) { s.vy=8.7; s.y=(s.groundHeight??0)+.025; s.groundHeight=0; s.jumpBuffer=0; s.lastJumpAt=s.time; event(s,events,'jump'); }
   // Buffer only on descent; repeated takeoff input cannot queue a second jump.
-  else if(s.vy<=0 && s.y-(s.groundHeight??0) > .025) s.jumpBuffer=.12;
+  else if(s.vy<0 || (s.vy===0 && s.y-(s.groundHeight??0) > .025)) s.jumpBuffer=.12;
 }
 /** Down digs beneath overhead obstacles; airborne Down makes a controlled descent.
  * Keep the serialized timers and audio event stable so interrupted older runs resume safely.
@@ -292,6 +292,12 @@ function reward(s: Expedition, item: CourseItem, events: GameEvent[]) {
   }
   s.lastGood=s.time;
 }
+/** Forced recovery is not a deliberate traversal action. Leave the
+ * burrow cooldown intact, but retire conflicting active/buffered actions. */
+function recoverGap(s: Expedition) {
+  s.y=Math.max(s.y,.35);s.vy=6;s.groundHeight=0;
+  s.slide=0;s.slideAge=0;s.jumpBuffer=0;s.lastJumpAt=-100;
+}
 function hurt(s: Expedition, item: CourseItem, events: GameEvent[]) {
   if(s.immune>0) {event(s,events,'block','RECOVERING');return;}
   if(s.burst>0 && item.kind!=='gap') { s.score+=125; event(s,events,'block','SMASH +125',125);return; }
@@ -302,13 +308,13 @@ function hurt(s: Expedition, item: CourseItem, events: GameEvent[]) {
     // Finish the final brace, then allow the normal .65s departure before freeing the summon slot.
     if(guard.charges===0)guard.timeLeft=Math.min(guard.timeLeft,COMPANIONS.gorilla.actionDuration+.65);
     s.immune=Math.max(s.immune,s.courseRevision===2?1.1:.8);s.mud=0;if(s.courseRevision===2)s.slideCooldown=0;s.lastGood=s.time;
-    if(item.kind==='gap'){s.y=Math.max(s.y,.35);s.vy=6;if(s.courseRevision===2)s.lastJumpAt=-100;}
+    if(item.kind==='gap')recoverGap(s);
     allyEvent(s,events,'companion-guard','gorilla',item.kind==='gap'?'GORILLA WHITE · LEDGE RESCUE':'GORILLA WHITE · BODYGUARD SAVE',0,item);return;
   }
   if(s.shields>0 && item.kind!=='gap') {s.shields--;s.immune=.9+(s.metaArmor??0)*.15;event(s,events,'block','SHIELD BLOCK');return;}
   if(item.kind==='mud') {s.mud=2.5;s.combo=0;event(s,events,'splash','MUD! JUMP TO AVOID');return;}
   s.hp--;s.hits++;s.combo=0;s.immune=1.7+(s.metaArmor??0)*.15;s.lastHurt=s.time;if(s.courseRevision===2)s.lastJumpAt=-100;event(s,events,'hit',item.kind==='gap'?'LEDGE RECOVERY · −1 GRIT':'OUCH! −1 GRIT',-1);
-  if(item.kind==='gap') {s.vy=6;s.y=.35;}
+  if(item.kind==='gap')recoverGap(s);
   if(s.hp<=0) {
     if(s.lives>0) {s.lives--;s.hp=3;s.immune=3;s.shields=Math.max(1,s.shields);s.shieldTime=3;s.lastGood=s.time;event(s,events,'revive','EXTRA LIFE! BACK IN THE RUN');}
     else {s.mode='lost';s.finished=true;event(s,events,'lose','DUST OFF. DIG AGAIN.');}
