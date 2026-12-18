@@ -174,3 +174,38 @@ test('river reachability admits actual earned states across short and long save 
  console.log(JSON.stringify({steps,samples,docked,lost,pickups,drift,partial}));
 });
 }
+
+test('river recovery cannot erase or invent a physical contact cooldown',()=>{
+ const {riverCheckpointReachable}=require(out);
+ const seed=29,s=freshRiver(seed),course=riverObstacles(seed),origin=restoreRiver(s);
+ let prior=origin,beforeHit=null,hit=null,afterHit=null,samples=0;
+ for(let i=0;i<2000&&s.mode==='running';i++){
+  stepRiver(s,{steer:1,throttle:1},course);
+  const current=restoreRiver(s);assert(current);
+  if(!hit&&current.hull<prior.hull){beforeHit=prior;hit=current;}
+  if(hit&&current.tick===hit.tick+10)afterHit=current;
+  if(i%37===0||current.hull<prior.hull||s.mode==='lost'){
+   for(let cooldown=0;cooldown<=120;cooldown++){
+    const altered=restoreRiver({...current,contactCooldown:cooldown});
+    assert(altered);
+    assert.equal(riverCheckpointReachable(prior,altered),cooldown===current.contactCooldown,
+      'single tick '+current.tick+' cooldown '+cooldown);
+   }
+   samples++;
+  }
+  prior=current;
+ }
+ assert(samples>10);assert(hit&&beforeHit&&afterHit);
+ assert.equal(s.mode,'lost');assert.equal(prior.hull,0);
+ assert.equal(hit.contactCooldown,120);assert.equal(afterHit.contactCooldown,110);
+ for(const start of [beforeHit,hit]){
+  assert(riverCheckpointReachable(start,afterHit));
+  // The real contact happened too recently for these timer values.
+  for(let cooldown=0;cooldown<110;cooldown++)
+   assert.equal(riverCheckpointReachable(start,{...afterHit,contactCooldown:cooldown}),false);
+ }
+ assert(riverCheckpointReachable(origin,prior));
+ for(let cooldown=0;cooldown<120;cooldown++)
+  assert.equal(riverCheckpointReachable(origin,{...prior,contactCooldown:cooldown}),false,
+    'fatal contact must be the last physical step');
+});

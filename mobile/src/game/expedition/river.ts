@@ -186,7 +186,17 @@ export function riverCheckpointReachable(before: RiverState, next: RiverState): 
   const maxDamage = elapsed < firstContact ? 0 : 1 + Math.floor((elapsed - firstContact) / CONTACT_COOLDOWN);
   const damage = before.hull - next.hull;
   const newDriftwood = next.used.length - before.used.length - (next.cargo - before.cargo);
-  if (damage > maxDamage || newDriftwood > damage) return false;
+  if (damage < 0 || damage > maxDamage || newDriftwood > damage) return false;
+  // A save cannot shorten or restart the contact timer independently of a
+  // physical strike. With damage, the earliest possible final contact is
+  // constrained by the shared cooldown; a fatal strike must be the last step.
+  const earliestLastContact = firstContact + (damage - 1) * CONTACT_COOLDOWN;
+  const minCooldown = damage === 0
+    ? Math.max(0, before.contactCooldown - elapsed)
+    : next.hull === 0 ? CONTACT_COOLDOWN
+      : Math.max(0, CONTACT_COOLDOWN - (elapsed - earliestLastContact));
+  const maxCooldown = damage === 0 ? minCooldown : CONTACT_COOLDOWN;
+  if (next.contactCooldown < minCooldown || next.contactCooldown > maxCooldown) return false;
   // Every newly recorded obstacle must have been within the actual contact
   // broad phase at some step. Include travel in both directions from both
   // endpoints: a genuine pickup remains valid after downstream drift.
