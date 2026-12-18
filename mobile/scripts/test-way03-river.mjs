@@ -209,3 +209,41 @@ test('river recovery cannot erase or invent a physical contact cooldown',()=>{
   assert.equal(riverCheckpointReachable(origin,{...prior,contactCooldown:cooldown}),false,
     'fatal contact must be the last physical step');
 });
+
+test('river checkpoints reject lateral jumps and impossible heading changes but admit real helm movement',()=>{
+ const {riverCheckpointReachable}=require(out);
+ let valid=0,invalid=0,bankContacts=0;
+ for(const seed of [0,1,2,17,29,42,123,0xffffffff])for(const direction of [-1,1]){
+  const s=freshRiver(seed),course=riverObstacles(seed),origin=restoreRiver(s);
+  for(const elapsed of [1,2,5,12]){
+   for(const delta of [-1,1]){
+    const lateral=restoreRiver({...origin,tick:elapsed,x:delta*(elapsed*W.step*6.2+.02)});
+    const heading=restoreRiver({...origin,tick:elapsed,heading:delta*(.48*(1-(1-W.step*3.5)**elapsed)+.01)});
+    for(const sample of [lateral,heading]){
+     assert(sample);assert.equal(riverCheckpointReachable(origin,sample),false);invalid++;
+    }
+   }
+  }
+  let prior=origin;
+  for(let i=0;i<2000&&s.mode==='running';i++){
+   stepRiver(s,{steer:direction,throttle:1},course);
+   const saved=restoreRiver(s);assert(saved);assert(riverCheckpointReachable(prior,saved));valid++;
+   if(saved.hull<prior.hull)bankContacts++;
+   for(const delta of [-1,1]){
+    const altered=restoreRiver({...saved,x:prior.x+delta*.1});
+    if(altered){assert.equal(riverCheckpointReachable(prior,altered),false);invalid++;}
+   }
+   if(i%7===0){
+    const blend=W.step*3.5;
+    for(const bound of [prior.heading+(-.48-prior.heading)*blend-.001,prior.heading+(.48-prior.heading)*blend+.001]){
+     const altered=restoreRiver({...saved,heading:bound});
+     if(altered){assert.equal(riverCheckpointReachable(prior,altered),false);invalid++;}
+    }
+   }
+   prior=saved;
+  }
+  assert.equal(s.mode,'lost');
+ }
+ assert(valid>1000);assert(invalid>1000);assert(bankContacts>0);
+ console.log(JSON.stringify({valid,invalid,bankContacts}));
+});

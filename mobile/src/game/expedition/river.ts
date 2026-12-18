@@ -19,6 +19,7 @@ const W = WAY03_RIVER;
 const MAX_SPEED = 10.5, CURRENT_BASE = 1.15, CURRENT_AMPLITUDE = .4;
 const FORWARD_ACCELERATION = 2.4, BRAKE_ACCELERATION = 5.8, BERTH_SPEED = .65, CONTACT_COOLDOWN = 120;
 const OBSTACLE_CONTACT_RANGE = 2;
+const MAX_LATERAL_SPEED = 6.2, MAX_HEADING = .48, HEADING_RESPONSE = 3.5;
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 export function riverChannel(d: number) {
   // Coordinates are an arcade course, not local shoreline or surveyed berth data.
@@ -100,7 +101,7 @@ export function stepRiver(s: RiverState, input: RiverInput, course: readonly Riv
   const target = throttle > 0 ? throttle * MAX_SPEED : 0;
   const accel = throttle < 0 ? BRAKE_ACCELERATION : FORWARD_ACCELERATION;
   s.speed += clamp(target - s.speed, -accel * dt, accel * dt);
-  s.heading += (steer * .48 - s.heading) * Math.min(1, dt * 3.5);
+  s.heading += (steer * MAX_HEADING - s.heading) * Math.min(1, dt * HEADING_RESPONSE);
   const lateral = Math.sin(s.heading) * (s.speed + .8) + c.crossCurrent;
   s.vx += (lateral - s.vx) * Math.min(1, dt * 2.7);
   const prevD = s.distance, prevX = s.x;
@@ -150,7 +151,7 @@ export function restoreRiver(raw: unknown): RiverState | null {
     || !Number.isSafeInteger(s.berthTicks) || s.berthTicks < 0 || s.berthTicks > W.dwellTicks || s.berthTicks > s.tick
     || ![s.distance, s.x, s.vx, s.speed, s.heading].every(finite)
     || s.distance < 0 || s.distance > W.length || s.speed < 0 || s.speed > MAX_SPEED
-    || Math.abs(s.heading) > .48 || Math.abs(s.vx) > 6.2
+    || Math.abs(s.heading) > MAX_HEADING || Math.abs(s.vx) > MAX_LATERAL_SPEED
     || !Array.isArray(s.used) || new Set(s.used).size !== s.used.length
     || !Number.isSafeInteger(s.cargo) || s.cargo < 0) return null;
   const c = riverChannel(s.distance);
@@ -176,6 +177,16 @@ export function riverCheckpointReachable(before: RiverState, next: RiverState): 
   const distance = next.distance - before.distance;
   // Per-step rounding tolerance for accumulated floating-point positions.
   const epsilon = elapsed * 1e-9;
+  // Lateral integration is bounded by the restored drift limit. A bank
+  // projection cannot move the hull farther: the channel edge varies by
+  // less than .006 m per step at maximum longitudinal speed, below the
+  // lateral step budget. The heading filter is a convex interpolation
+  // toward a bounded rudder target, even on a collision or terminal tick.
+  const headingBlend = 1 - Math.pow(1 - Math.min(1, W.step * HEADING_RESPONSE), elapsed);
+  const minHeading = before.heading + (-MAX_HEADING - before.heading) * headingBlend;
+  const maxHeading = before.heading + (MAX_HEADING - before.heading) * headingBlend;
+  if (Math.abs(next.x - before.x) > elapsed * W.step * MAX_LATERAL_SPEED + epsilon ||
+      next.heading < minHeading - epsilon || next.heading > maxHeading + epsilon) return false;
   // The first dwell tick can enter the berth from outside. Every subsequent
   // tick starts at berth speed, so it cannot also earn full-speed distance.
   // Use an upper bound even if the step subsequently collides or docks.

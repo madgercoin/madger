@@ -445,6 +445,8 @@ test('river receipts reject impossible travel, dwell and driftwood increments wi
  const driftwood=R.riverObstacles(29).find(o=>o.kind==='driftwood');
  const malformed=[
   {...initial,tick:1,distance:1},
+  {...initial,tick:1,x:.3},
+  {...initial,tick:1,heading:.2},
   {...initial,tick:1,used:[driftwood.id]},
   {...initial,tick:240,distance:R.WAY03_RIVER.berthStart,x:R.WAY03_RIVER.berthX,mode:'docked',berthTicks:240},
  ];
@@ -570,7 +572,7 @@ test('cold journey rejects structurally valid but impossible origin progress and
  assert.deepEqual(J.restoreRiverJourney(p,round(j)),j);
  for(const state of [
   {...s,x:.1}, {...s,speed:.1}, {...s,hull:2}, {...s,used:[30001],cargo:1},
-  {...s,tick:1,distance:1}, {...s,tick:1,used:[30000]},
+  {...s,tick:1,distance:1}, {...s,tick:1,x:.3}, {...s,tick:1,heading:.2}, {...s,tick:1,used:[30000]},
   {...s,tick:240,distance:W.berthStart,x:W.berthX,mode:'docked',berthTicks:W.dwellTicks},
  ]){
   assert(R.restoreRiver(state),'exercise journey-level rejection, not structural rejection');
