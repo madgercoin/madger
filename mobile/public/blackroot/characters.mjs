@@ -2445,6 +2445,10 @@ class ExpeditionScene {
             return;
         if (s.transitBoard.revision !== 1)
             throw Error('Unsupported canal road revision.');
+        if (Object.keys(s.transitBoard).length !== 2 || !Object.hasOwn(s.transitBoard, 'id') || !Object.hasOwn(s.transitBoard, 'revision'))
+            throw Error('Unsupported canal road descriptor.');
+        if (!Number.isSafeInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff || !Number.isFinite(s.distance) || s.distance < 0 || s.distance > 1080)
+            throw Error('Unsupported canal road viewport.');
         const d = s.distance, anchor = Math.floor(d / 6) * 6, base = curve(d), from = anchor - 18, to = from + 120;
         const detail = this.renderer.sceneryBudget === 2 ? 'full' : 'reduced';
         if (!this.canalRoadCache || this.canalRoadCache.seed !== s.seed || this.canalRoadCache.anchor !== anchor || this.canalRoadCache.detail !== detail)

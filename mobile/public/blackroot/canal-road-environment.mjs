@@ -178,6 +178,8 @@ export class CanalRoadEnvironment {
   if(this.dead)return;
   const distance=run.distance,anchor=Math.floor(distance/6)*6,tier=quality>.5?1:0;
   if(!Number.isFinite(distance)||distance<0||distance>1080||run.transitBoard?.id!=='way04-canal-service-road'||run.transitBoard.revision!==1)throw Error('Unsupported canal road viewport.');
+  if(Object.keys(run.transitBoard).length!==2||!Object.hasOwn(run.transitBoard,'id')||!Object.hasOwn(run.transitBoard,'revision'))throw Error('Unsupported canal road descriptor.');
+  if(!Number.isSafeInteger(run.seed)||run.seed<0||run.seed>0xffffffff)throw Error('Unsupported canal road seed.');
   if(this.anchor!==anchor||this.seed!==run.seed){this.rebuild(run,anchor,tier);this.anchor=anchor;this.seed=run.seed;this.tier=tier;}
   else if(this.tier!==tier){this.setStoneTier(anchor,tier);this.tier=tier;}
   this.root.position.set(-curve(distance),0,distance-anchor);

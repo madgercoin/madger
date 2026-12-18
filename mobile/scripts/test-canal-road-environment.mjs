@@ -227,3 +227,29 @@ test('same-chunk quality transitions upload only optional stones, preserving req
  assert.deepEqual(Array.from(env.stones.mesh.instanceMatrix.array.slice(0,stoneCount*16)),originalStones);
  env.dispose();assert.equal(env.optionalStones.length,0);
 });
+
+test('both WAY04 render paths reject malformed cached descriptors before touching existing geometry',()=>{
+ const env=make(),bridge=legacyCharacters(class {}),scene=Object.create(bridge.Scene.prototype);
+ let draws=0;scene.renderer={authoredWorld:false,sceneryBudget:2};scene.shape=()=>draws++;
+ const s=run(1080,17);env.update(s);scene.canalRoadScenery(s);
+ const cache=scene.canalRoadCache,anchor=env.anchor,pos=env.root.position.toArray(),drawn=draws;
+ const versions=Object.values(env.roadGeometry.attributes).map(a=>a.version);
+ for(const patch of [
+  {transitBoard:{...board,extra:true}},
+  {transitBoard:Object.create(board)},
+  {transitBoard:Object.assign(Object.create({id:board.id}),{revision:1})},
+  {transitBoard:{...board,revision:2}},
+  {distance:1080.1},{seed:-1},{seed:2**32},{seed:NaN}
+ ]){
+  assert.throws(()=>env.update({...s,...patch}),/Unsupported canal road/);
+  assert.throws(()=>scene.canalRoadScenery({...s,...patch}),/Unsupported canal road/);
+  assert.equal(scene.canalRoadCache,cache);assert.equal(draws,drawn);
+  assert.equal(env.anchor,anchor);assert.deepEqual(env.root.position.toArray(),pos);
+  assert.deepEqual(Object.values(env.roadGeometry.attributes).map(a=>a.version),versions);
+ }
+ // A new but valid descriptor on the same anchor retains the reviewed cache.
+ env.update({...s,transitBoard:{...board}});scene.canalRoadScenery({...s,transitBoard:{...board}});
+ assert.equal(scene.canalRoadCache,cache);assert(draws>drawn);
+ assert.deepEqual(Object.values(env.roadGeometry.attributes).map(a=>a.version),versions);
+ env.dispose();
+});
