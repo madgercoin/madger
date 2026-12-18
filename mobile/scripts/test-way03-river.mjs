@@ -82,3 +82,43 @@ test('river checkpoint obstacle ledger must be dense before serialization',()=>{
   }
  }
 });
+
+// Replay the same actual helm commands on uninterrupted and cold-restored
+// physics. Reconstruct only from serialized, naturally earned checkpoints.
+// This is a deterministic simulation contract, not browser or Android proof.
+test('repeated cold river recovery preserves earned movement and both terminal outcomes',()=>{
+ const {riverCheckpointReachable}=require(out);
+ const clamp=n=>Math.max(-1,Math.min(1,n));
+ let samples=0,damage=0,cargo=0,losses=0,docked=0,downstream=0,partialBerth=0;
+ for(const seed of [0,1,2,17,29,42,123,0xffffffff])for(const shouldDock of [true,false]){
+  const course=riverObstacles(seed),a=freshRiver(seed);let b=freshRiver(seed),prior=restoreRiver(b),nextSample=97;
+  for(let i=0;i<24000&&a.mode==='running';i++){
+   const c=riverChannel(a.distance),target=shouldDock&&a.distance>670?W.berthX:
+    a.distance>45&&a.distance<77?course.find(item=>item.kind==='cargo').x:c.centre;
+   let steer=clamp((target-a.x)*.7-a.vx*.35-c.crossCurrent*.22);
+   let throttle=shouldDock?(a.distance<680?1:a.distance<707?.35:a.distance<712?.18:-1):1;
+   // A short genuine upstream braking interval tests signed drift; a sustained
+   // rudder command on the loss path exercises real bank contact and damage.
+   if(a.tick>=900&&a.tick<1600){steer=clamp((c.centre-a.x)*.7-a.vx*.35);throttle=-1;}
+   if(!shouldDock&&a.distance>230)steer=1;
+   if(shouldDock&&a.distance>=W.berthStart&&Math.abs(a.x-W.berthX)<.35&&Math.abs(a.vx)<.2)steer=0;
+   const input={steer,throttle},before=a.distance;
+   stepRiver(a,input,course);stepRiver(b,input,course);
+   if(a.distance<before)downstream++;
+   if(a.tick>=nextSample||a.mode!=='running'||(a.berthTicks>0&&a.berthTicks%31===0)){
+    assert.deepEqual(b,a,`seed ${seed}, tick ${a.tick}`);
+    const expected=JSON.parse(JSON.stringify(a));if(expected.mode==='running')expected.mode='paused';
+    pauseRiver(b);const durable=JSON.parse(JSON.stringify(b)),restored=restoreRiver(durable);
+    assert.deepEqual(restored,expected);assert(riverCheckpointReachable(prior,restored));
+    assert.notEqual(restored.used,b.used);prior=restored;b=restored;samples++;
+    if(b.berthTicks>0&&b.berthTicks<W.dwellTicks)partialBerth++;
+    if(a.mode==='running'){resumeRiver(b);nextSample=a.tick+97+(a.tick%67);}
+   }
+  }
+  assert.deepEqual(b,a);assert.equal(a.mode,shouldDock?'docked':'lost',`seed ${seed}`);
+  if(a.mode==='docked')docked++;else losses++;
+  damage+=3-a.hull;cargo+=a.cargo;
+  const final=JSON.stringify(a);stepRiver(a,{steer:1,throttle:1},course);assert.equal(JSON.stringify(a),final);
+ }
+ assert.equal(docked,8);assert.equal(losses,8);assert(samples>500);assert(damage>0);assert(cargo>0);assert(downstream>0);assert(partialBerth>0);
+});
