@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -1029,5 +1029,48 @@ test('north-up settlement arrows preserve locomotion facing and wrapped redraw t
   const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
   assert.match(source,/drawSettlementHeading\(g,/);
   assert.match(source,/settlementHeadingChanged\(lastMap\.heading,/);
+ }
+});
+
+test('settlement movement follows the displayed camera while a new orbit is still damping',()=>{
+ const close=(a,b)=>assert(Math.abs(a-b)<1e-9,`${a} != ${b}`);
+ for(const yaw of [0,.2,Math.PI/2,Math.PI,-Math.PI/2,-2.8]){
+  for(const orbit of [0,Math.PI/2,Math.PI,-Math.PI/2]){
+   for(const [x,n] of [[0,1],[1,0],[0,-1],[-1,0],[.3,.4],[.01,-.02],[0,0]]){
+    for(const sprint of [false,true]){
+     const look={x:12,y:1.3,z:-6},eye={x:12+Math.sin(yaw)*8,y:6,z:-6+Math.cos(yaw)*8};
+     const input=settlementCameraInput(x,n,sprint,eye,look,orbit);
+     close(input.x,x*Math.cos(yaw)-n*Math.sin(yaw));
+     close(input.n,x*Math.sin(yaw)+n*Math.cos(yaw));
+     close(Math.hypot(input.x,input.n),Math.hypot(x,n));assert.equal(input.sprint,sprint);
+    }
+   }
+  }
+ }
+ // A vertical view has no horizontal bearing; retain the existing orbit
+ // fallback rather than divide by zero or inject movement.
+ const look={x:3,y:1,z:4};
+ const fallback=settlementCameraInput(0,1,true,{x:3,y:5,z:4},look,Math.PI/2);
+ close(fallback.x,-1);close(fallback.n,0);assert.equal(fallback.sprint,true);
+});
+
+test('all four settlement movement call sites use the previous displayed bearing',()=>{
+ for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+file,import.meta.url),'utf8');
+  const line=source.split('\n').find(line=>/if\(dt>0\)step(Hub|Latchford|Reedbank|Millmere)\(/.test(line));
+  assert(line,file);
+  const match=line.match(/step(?:Hub|Latchford|Reedbank|Millmere)\((?:state|s),(.+),dt(?:,layout)?\);/);
+  assert(match,file);
+  const convert=new Function('settlementCameraInput','ix','yn','sprint','keys','camera','look','orbit','return '+match[1]);
+  // The player just rotated the requested orbit by 180 degrees. Until the
+  // next draw, pressing forward must still walk up the visible screen.
+  const input=convert(settlementCameraInput,0,1,false,new Set(),{position:{x:0,y:5,z:10}},{x:0,y:1,z:0},Math.PI);
+  assert(input.n>.999&&Math.abs(input.x)<1e-9,file);
+  // Run the exact emitted movement vector through real Burrow locomotion
+  // on its measured public spawn, without a lane snap or input teleport.
+  const state=spawnAt(SPAWN);
+  stepHub(state,input,.25);
+  assert(state.n>SPAWN[1]&&state.n<SPAWN[1]+1.8,file);
+  assert(Math.abs(state.x-SPAWN[0])<1e-9,file);
  }
 });

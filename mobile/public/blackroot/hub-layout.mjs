@@ -942,6 +942,16 @@ export function hubRenderDensity(density,p75,renderedDensity=density){
  if(p75<19)return Math.min(1.7,density+.04);
  return density;
 }
+/** Convert camera-relative input using the view actually drawn on the previous
+ * frame, not the requested orbit angle (which the damped camera is still
+ * approaching). Keep analogue strength, sprint and world collision unchanged. */
+export function settlementCameraInput(x,n,sprint,eye,look,orbit){
+ const dx=eye.x-look.x,dz=eye.z-look.z,length=Math.hypot(dx,dz);
+ const valid=Number.isFinite(length)&&length>1e-6;
+ const c=valid?dz/length:Math.cos(orbit),s=valid?dx/length:Math.sin(orbit);
+ return {x:x*c-n*s,n:x*s+n*c,sprint};
+}
+
 /** North-up minimaps use the same facing angle as settlement locomotion:
  * heading zero faces north; positive yaw turns west. Use the shortest wrapped
  * difference so crossing +/-pi does not cause a spurious map refresh. */
