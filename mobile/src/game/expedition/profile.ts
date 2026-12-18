@@ -1,4 +1,4 @@
-import { bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
+import { TRACK_LENGTH, bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
 import { sanitizeCompanions, type CompanionId } from './companions';
 import { buildExpeditionCourse, parseTransitBoard, sameTransitBoard, transitBoardForJourney, transitBoardMatchesJourney, type TransitBoard } from './transit-boards';
 import { beginRiverJourney, restoreRiverJourney, checkpointRiverJourney, settleRiverJourney, normalizeRiverArrival, riverWorldEligible, type RiverJourney, type RiverArrival } from './river-journey';
@@ -183,6 +183,9 @@ export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new
   if(!roadTickIsCurrent(run,profile.checkpoint)||!roadRewardsCanRecover(run)||
     !Number.isFinite(run.distance)||run.distance<0||run.distance>1080||typeof date!=='string'||!Number.isFinite(Date.parse(date)))return profile;
   const journey=profile.world?.journey;
+  // The road simulation clamps a successful finish to TRACK_LENGTH. A
+  // terminal callback before that endpoint must not bank an arrival or days.
+  if(journey&&run.mode==='won'&&run.distance!==TRACK_LENGTH)return profile;
   // Legacy untagged journeys still own their run and deterministic seed.
   if(journey&&(journey.runId!==run.id||(profile.checkpoint&&profile.checkpoint.seed!==run.seed)))return profile;
   if((run.transitBoard!==undefined||journey?.transitBoard!==undefined)&&(!journey||journey.runId!==run.id||!transitBoardMatchesJourney(run.transitBoard,journey)||!sameTransitBoard(journey.transitBoard,run.transitBoard)))return profile;

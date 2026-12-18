@@ -99,7 +99,11 @@ test('both tagged layouts recover exact used items and finish through real steer
   let events=advanceGold(s,course,640);G.pause(s);await store.checkpoint(s);
   const reloaded=P.createExpeditionStore(storage);await reloaded.init();const resumed=reloaded.getSnapshot().profile.checkpoint;
   assert.deepEqual(B.buildExpeditionCourse(resumed),course);assert.deepEqual(resumed.used,s.used);assert.equal(resumed.distance,s.distance);assert.equal(resumed.time,s.time);
-  assert.deepEqual(reloaded.getSnapshot().profile.world,beforeOrigin);G.resume(resumed);events.push(...advanceGold(resumed,course));
+  assert.deepEqual(reloaded.getSnapshot().profile.world,beforeOrigin);
+  const checkpointSnapshot=reloaded.getSnapshot(),checkpointBytes=storage.text,checkpointWrites=storage.calls.length;
+  await reloaded.finish({...resumed,mode:'won',finished:true});await reloaded.flush();
+  assert.equal(reloaded.getSnapshot(),checkpointSnapshot);assert.equal(storage.text,checkpointBytes);assert.equal(storage.calls.length,checkpointWrites);
+  G.resume(resumed);events.push(...advanceGold(resumed,course));
   assert.equal(resumed.mode,'won');assert.equal(resumed.hp,3);assert.equal(resumed.hits,0);assert.equal(resumed.route,'main');assert.equal(resumed.forkStage,0);assert(!events.some(e=>e.kind==='fork'));
   await reloaded.finish(resumed);const result=reloaded.getSnapshot().profile;assert.equal(result.world.at,'millmere');assert.equal(result.world.gameDays,5);assert.equal(result.coins,11+resumed.coins);
  }
@@ -183,5 +187,43 @@ test('WAY04 visible row guidance mirrors actual authored obstacles without revea
  const course=C.buildCanalRoadCourse(0,board()),state={...run(0),distance:58,x:0};
  for(const tag of [undefined,{...board(),revision:2}]){
   assert(!/(LEFT|CENTRE|RIGHT) OPEN/.test(G.nearbyHint({...state,transitBoard:tag},course)),'guidance belongs to revision 1 only');
+ }
+});
+
+test('all playable road journeys reject premature victory without losing the exact recovery pair',async()=>{
+ for(const route of P.WORLD_ROUTES.filter(r=>r.playable))for(const reverse of [false,true]){
+  const from=reverse?route.to:route.from,to=reverse?route.from:route.to;
+  const selected=B.transitBoardForJourney(route.id,from,to);
+  // Historical untagged outward records must stay recoverable alongside the
+  // newer versioned routes; reverse prototype travel is still untagged.
+  for(const transitBoard of selected?[selected,undefined]:[undefined]){
+   const s=Object.assign(G.freshOvergrownExpedition(17,'terminal-'+route.id+'-'+from+(transitBoard?'-tagged':'-legacy')),{mode:'paused',transitBoard});
+   const world=P.beginJourney({...P.freshWorld(),at:from,visited:['burrow',from],gameDays:2},route.id,s.id,transitBoard);
+   assert(world);
+   const storage=memory({...P.emptyExpeditionProfile(),coins:11,checkpoint:s,world}),store=P.createExpeditionStore(storage);
+   await store.init();const previous=store.getSnapshot(),previousBytes=storage.text,previousWrites=storage.calls.length;
+   const recovered=previous.profile.checkpoint;assert(recovered);assert.equal(previous.profile.world.journey.runId,s.id);
+   for(const distance of [0,1,500,1079,1079.99,1079.999999]){
+    const invalid={...recovered,tick:recovered.tick+1,mode:'won',finished:true,distance,coins:3,gems:2};
+    assert.equal(P.bankExpedition(previous.profile,invalid),previous.profile);
+    await store.finish(invalid);await store.flush();
+    assert.equal(store.getSnapshot(),previous);assert.equal(storage.text,previousBytes);assert.equal(storage.calls.length,previousWrites);
+   }
+   // A loss at any position is not an arrival; preserve its existing banking
+   // semantics, including a collision on the final simulation step.
+   for(const distance of [0,500,G.TRACK_LENGTH]){
+    const lost=P.bankExpedition(previous.profile,{...recovered,tick:recovered.tick+1,mode:'lost',finished:true,distance});
+    assert.equal(lost.world.at,from);assert.equal(lost.world.gameDays,2);assert.equal(lost.world.journey,null);assert.equal(lost.checkpoint,null);
+   }
+   // Terminal transaction fixture only. The steering test above runs the
+   // actual WAY04 course through the real endpoint before banking.
+   const winner={...recovered,tick:recovered.tick+1,mode:'won',finished:true,distance:G.TRACK_LENGTH,coins:3,gems:2};
+   await store.finish(winner);await store.finish(winner);await store.flush();
+   assert.equal(storage.calls.length,previousWrites+1);
+   const cold=P.createExpeditionStore(storage);await cold.init();const arrived=cold.getSnapshot().profile;
+   assert.equal(arrived.world.at,to);assert.equal(arrived.world.gameDays,2+route.days);assert(arrived.world.completed.includes(route.id));
+   assert.equal(arrived.world.journey,null);assert.equal(arrived.checkpoint,null);assert.equal(arrived.coins,14);assert.equal(arrived.gems,2);assert.equal(arrived.runs,1);
+   store.dispose();cold.dispose();
+  }
  }
 });

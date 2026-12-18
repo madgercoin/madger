@@ -137,7 +137,14 @@ test('world travel and checkpoint persist atomically; a finished run banks arriv
  assert.equal(store.depart(s,'WAY-01'),true);await store.flush();
  const saved=JSON.parse(raw);assert.equal(saved.world.journey.runId,saved.checkpoint.id);
  const restored=P.normalizeProfile(saved);assert.equal(restored.world.journey.runId,s.id);
- s.mode='won';s.finished=true;await store.finish(s);await store.flush();
+ const before=store.getSnapshot(),beforeRaw=raw;
+ for(const distance of [0,1,1079.99]){
+  await store.finish({...s,mode:'won',finished:true,distance});await store.flush();
+  assert.equal(store.getSnapshot(),before);assert.equal(raw,beforeRaw);
+ }
+ // This transaction fixture supplies a terminal receipt; the physics suite
+ // separately exercises actual arrival at the clamped track endpoint.
+ s.mode='won';s.finished=true;s.distance=G.TRACK_LENGTH;await store.finish(s);await store.flush();
  assert.equal(JSON.parse(raw).world.at,'latchford');
  await store.finish(s);assert.equal(JSON.parse(raw).world.gameDays,2);
  store.dispose();
