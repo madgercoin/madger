@@ -3,6 +3,7 @@
  * Stations are provisional gameplay positions, not source furnishings. */
 import {accordWalls,stepLatchford} from './latchford-layout.mjs';
 import {reedbankOverlaps} from './reedbank-layout.mjs';
+import {settlementCameraInput} from './hub-layout.mjs';
 export const MILLMERE_BLUEPRINT_SHA='fba915b1c13a56caee9b065779ce8446797eb5b8648a18248e6895c08b4c6df8';
 export const MILLMERE_FLOOR=1.2;
 export const MILLMERE_RADIUS=.37;
@@ -193,4 +194,20 @@ export function millmereObjectiveRoute(layout,position,stage){
 export function createMillmereObjectiveGuide(layout){
  const cache=[null,null];
  return (position,stage)=>solveMillmereObjectiveRoute(layout,position,stage,cache);
+}
+
+/** Visible, camera-relative advice for the next measured walking waypoint.
+ * Use the very same camera basis as locomotion, including during orbit
+ * damping. A cue never moves the player or authorizes a station interaction. */
+export function millmereGuideCue(route,position,station,eye,look,orbit){
+ if(!route||!finite3(position))return null;
+ if(station?.id===route.station)return 'Interact now';
+ const next=route.points?.[1];
+ if(!finite3(next)||!eye||!look||!Number.isFinite(orbit))return null;
+ const dx=next[0]-position[0],dn=next[1]-position[1];
+ if(Math.hypot(dx,dn)<1e-6)return null;
+ const right=settlementCameraInput(1,0,false,eye,look,orbit);
+ const angle=Math.atan2(dx*right.x+dn*right.n,-dx*right.n+dn*right.x);
+ const index=(Math.round(angle/(Math.PI/4))+8)%8;
+ return 'Stick: '+['forward','forward-right','right','back-right','back','back-left','left','forward-left'][index];
 }

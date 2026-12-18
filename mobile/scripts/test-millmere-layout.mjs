@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide} from '../public/blackroot/millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue} from '../public/blackroot/millmere-layout.mjs';
+import {settlementCameraInput} from '../public/blackroot/hub-layout.mjs';
 import {reedbankOverlaps} from '../public/blackroot/reedbank-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper,createMillmereVisibility} from '../public/blackroot/millmere-scene.mjs';
 const bytes=fs.readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url)),source=JSON.parse(bytes);
@@ -468,4 +469,33 @@ test('Millmere same-room sightline fast path retains the original sampled admiss
   for(const [x,n,h] of poses)layout.nearestStation({x,n,h});
  }finally{Math.floor=floor;}
  assert(poses.length>=1900&&lookups<7000,'station sensing still samples clear same-room rays: '+lookups);
+});
+
+test('Millmere waypoint cues use the displayed camera bearing and clear on completed objectives',()=>{
+ const directions=['forward','forward-right','right','back-right','back','back-left','left','forward-left'];
+ let cues=0,ready=0;
+ for(let x=-11;x<=1;x+=.5)for(let n=-8;n<=8;n+=.5){
+  const p=[x,n,MILLMERE_FLOOR];if(layout.groundAt(...p)===null)continue;
+  const station=layout.nearestStation(layout.spawnAt(p));
+  for(const stage of [0,1]){
+   const route=millmereObjectiveRoute(layout,p,stage);assert(route);
+   for(let i=0;i<24;i++){
+    const bearing=i*Math.PI/12,eye={x:Math.sin(bearing)*7,y:7,z:Math.cos(bearing)*7},look={x:0,y:2,z:0};
+    // Requested orbit deliberately differs from the actual camera.
+    const cue=millmereGuideCue(route,p,station,eye,look,bearing+Math.PI);
+    if(station?.id===route.station){assert.equal(cue,'Interact now');ready++;continue;}
+    const index=directions.indexOf(cue?.slice(7));assert(index>=0);
+    const angle=index*Math.PI/4,move=settlementCameraInput(Math.sin(angle),Math.cos(angle),false,eye,look,bearing+Math.PI);
+    const [dx,dn]=[route.points[1][0]-p[0],route.points[1][1]-p[1]],length=Math.hypot(dx,dn);
+    assert((move.x*dx+move.n*dn)/length>=Math.cos(Math.PI/8)-1e-10,'Cue must point within one half-sector of the next safe waypoint');
+    cues++;
+   }
+  }
+  assert.equal(millmereGuideCue(millmereObjectiveRoute(layout,p,2),p,station,{x:0,z:7},{x:0,z:0},0),null);
+ }
+ assert(cues>10000&&ready>1000);
+ const p=[0,-7,MILLMERE_FLOOR],route=millmereObjectiveRoute(layout,p,0);
+ assert.equal(millmereGuideCue(route,p,null,{x:0,z:0},{x:0,z:0},0),'Stick: forward-left');
+ assert.equal(millmereGuideCue(route,p,null,{x:0,z:0},{x:0,z:0},NaN),null);
+ console.log(JSON.stringify({cues,ready}));
 });

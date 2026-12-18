@@ -57,12 +57,12 @@ const server=http.createServer((req,res)=>{try{
     const data=map.getContext('2d').getImageData(0,0,map.width,map.height).data;
     let gold=0;for(let i=0;i<data.length;i+=4)if(data[i]===255&&data[i+1]===211&&data[i+2]===127&&data[i+3]===255)gold++;
     const text=task.nextElementSibling.textContent,match=text.match(/(\d+) m walking route/);
-    return {stage:Number(task.dataset.stage),text,metres:match?Number(match[1]):null,gold,walkAtDoorway:text.includes('Walk at doorway')};
+    return {stage:Number(task.dataset.stage),text,metres:match?Number(match[1]):null,gold,cue:text.match(/Stick: (?:forward-right|back-right|back-left|forward-left|forward|right|back|left)|Interact now/)?.[0]??null,walkAtDoorway:text.includes('Walk at doorway')};
    });
    await page.waitForFunction(stage=>Number(document.querySelector('[aria-label="Millmere records objective"]')?.dataset.stage)===stage,stage,{timeout:5000});
    const g=await readGuide();assert.equal(g.stage,stage);
-   if(stage<2){assert(Number.isInteger(g.metres)&&g.metres>=0,'Missing visible walking distance');assert(g.gold>0,'Missing painted gold route/target');}
-   else{assert(g.text.includes('Free exploration'));assert.equal(g.metres,null);assert.equal(g.gold,0,'Completed minimap retained objective gold');}
+   if(stage<2){assert(Number.isInteger(g.metres)&&g.metres>=0,'Missing visible walking distance');assert(g.gold>0,'Missing painted gold route/target');assert(g.cue,'Missing visible camera-relative waypoint cue');}
+   else{assert(g.text.includes('Free exploration'));assert.equal(g.metres,null);assert.equal(g.gold,0,'Completed minimap retained objective gold');assert.equal(g.cue,null,'Completed visit retained objective cue');}
    (report.guidance??=[]).push({label,...g});record();return g;
   };
   let commands=0;
@@ -96,6 +96,25 @@ const server=http.createServer((req,res)=>{try{
    const d=await diag();report.waypoints.push({target:[x,n],actual:d.position,room:d.room,distance:d.distance,drawCalls:d.drawCalls,triangles:d.triangles,renderedFrames:d.renderedFrames});record();
   };
   const initialGuide=await guidance('entrance',0);assert(initialGuide.walkAtDoorway,'Missing visible walking cue near the measured public doorway');
+  // Rotate the rendered camera by trusted touch and return it to the initial
+  // orbit before the existing world-space joystick playthrough.
+  const cameraPose=await diag();
+  const canvas=await page.getByLabel('3D Millmere Records House',{exact:true}).boundingBox();assert(canvas);
+  const y=canvas.y+canvas.height*.47,left=canvas.x+canvas.width*.25,right=canvas.x+canvas.width*.75;
+  const drag=async(from,to)=>{
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:from,y,id:8}]});
+   try{await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:to,y,id:8}]});}
+   finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+  };
+  const waitCue=async(equal)=>page.waitForFunction(({cue,equal})=>{
+   const text=document.querySelector('[aria-label="Millmere records objective"]')?.nextElementSibling?.textContent;
+   const current=text?.match(/Stick: (?:forward-right|back-right|back-left|forward-left|forward|right|back|left)/)?.[0];
+   return Boolean(current)&&(current===cue)===equal;
+  },{cue:initialGuide.cue,equal},{timeout:5000});
+  await drag(right,left);await waitCue(false);const turned=await guidance('camera turned',0);
+  assert.notEqual(turned.cue,initialGuide.cue);assert.deepEqual((await diag()).position,cameraPose.position);
+  await drag(left,right);await waitCue(true);assert.deepEqual((await diag()).position,cameraPose.position);
+  report.inputs.push('Trusted camera orbit and inverse orbit at fixed entrance pose');record();
   await go(0,-5);await go(-4,-5);await go(-8,-6);
   const noticesGuide=await guidance('notices',0);assert.equal(noticesGuide.walkAtDoorway,false,'Doorway cue remained after walking away');assert(noticesGuide.metres<initialGuide.metres,'Walking distance did not decrease during actual travel');
   assert.equal((await diag()).room,'Public reading');await screenshot('02-public-notices');await button('Interact with Public canal notices').click();report.inputs.push('Read public canal notices click');
