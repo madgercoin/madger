@@ -350,3 +350,49 @@ test('Millmere cutaway shares horizontal ray clipping across body heights withou
  assert.equal(hidden,false);
  assert.equal(calls,2,'horizontal miss should be classified once, not once per body height');
 });
+
+test('Millmere doorway guidance remains physically followable from all public approaches, including live replanning',()=>{
+ const starts=new Map(),add=(x,n)=>{const p=[x,n,MILLMERE_FLOOR];if(layout.groundAt(...p)!==null)starts.set(p.join(','),p);};
+ for(let x=-12;x<=2;x+=.5)for(let n=-9;n<=9;n+=.5)add(x,n);
+ for(let x=-2.69;x<=-1.3;x+=.07)for(let n=-5.23;n<=-4.77;n+=.115)add(x,n);
+ // Sample the exact doorway and steering-band edges as well as the lattice.
+ for(const x of [-3,-2.7001,-2.7,-2.6999,-2.5501,-2.55,-2.5499,-2,-1.4501,-1.45,-1.4499,-1.3001,-1.3,-1.2999,-1])
+  for(const n of [-5.229999,-5.115001,-5.115,-5,-4.885,-4.884999,-4.770001])add(x,n);
+ assert(starts.size>=700);
+ const guide=createMillmereObjectiveGuide(layout);
+ const advance=(s,x,n)=>{
+  const dx=x-s.x,dn=n-s.n,d=Math.hypot(dx,dn),gain=Math.min(1,d/1.2);
+  stepMillmere(s,d>0?{x:dx/d*gain,n:dn/d*gain}:{x:0,n:0},1/120,layout);
+  assert.equal(layout.groundAt(s.x,s.n,s.h),MILLMERE_FLOOR);
+ };
+ for(const p of starts.values())for(const stage of [0,1]){
+  // A player may follow a displayed segment without consulting each HUD
+  // refresh. Also model the current 150 ms map refresh and changing waypoints.
+  for(const live of [false,true]){
+   const s=layout.spawnAt(p);let route=guide(p,stage);assert(route);
+   if(live){
+    let arrived=false;
+    for(let i=0;i<3600;i++){
+     if(i%18===0)route=guide([s.x,s.n,s.h],stage);
+     assert(route);const [x,n]=route.points[1]??route.points[0];
+     if(Math.hypot(x-s.x,n-s.n)<.025&&layout.nearestStation(s)?.id===MILLMERE_STATIONS[stage].id){arrived=true;break;}
+     advance(s,x,n);
+    }
+    assert(arrived,'live route stalled from '+p+' stage '+stage);
+   }else{
+    for(const [x,n] of route.points.slice(1)){
+     let arrived=false;
+     for(let i=0;i<1500;i++){
+      if(Math.hypot(x-s.x,n-s.n)<.025){
+       for(let j=0;j<60;j++){stepMillmere(s,{x:0,n:0},1/120,layout);assert.equal(layout.groundAt(s.x,s.n,s.h),MILLMERE_FLOOR);}
+       arrived=true;break;
+      }
+      advance(s,x,n);
+     }
+     assert(arrived,'displayed segment stalled from '+p+' stage '+stage+' toward '+x+','+n);
+    }
+   }
+   assert.equal(layout.nearestStation(s)?.id,MILLMERE_STATIONS[stage].id);
+  }
+ }
+});

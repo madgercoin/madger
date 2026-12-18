@@ -128,6 +128,18 @@ function solveMillmereObjectiveRoute(layout,position,stage,cache){
  const fixed=cache?.[stage]??{points:[[...goal],[x+.7,n,MILLMERE_FLOOR],[x-.7,n,MILLMERE_FLOOR],[0,0,MILLMERE_FLOOR],[-7,-5,MILLMERE_FLOOR]],links:new Map()};
  if(cache)cache[stage]=fixed;
  const nodes=[[...position],...fixed.points];
+ // Align with the measured public opening before crossing. A mathematically
+ // clear diagonal can still steer a moving body into the narrow door jamb.
+ // Keep a small steering margin outside the collision hull, not a new wall.
+ const eastApproach=2,westApproach=3,destination=goal[0]<x?westApproach:eastApproach;
+ const dx=Math.abs(position[0]-x),dn=Math.abs(position[1]-n);
+ const clearance=door.width_m/2-MILLMERE_RADIUS;
+ const inThroat=dx<layout.plan.wall_m/2+MILLMERE_RADIUS+.055&&dn<=clearance+1e-8;
+ const oppositeSide=(position[0]<x)!==(goal[0]<x);
+ // Replanning while approaching or crossing must not demand an exact visit
+ // to the near waypoint, nor point back at it halfway through the doorway.
+ const aligned=oppositeSide&&dx<=1&&dn<=clearance/2;
+ const exitThroat=(inThroat||aligned)&&millmereWalkSegment(layout,position,nodes[destination]);
  const distance=Array(nodes.length).fill(Infinity),previous=Array(nodes.length).fill(-1),done=new Set();
  distance[0]=0;
  while(done.size<nodes.length){
@@ -143,7 +155,10 @@ function solveMillmereObjectiveRoute(layout,position,stage,cache){
    const key=next*nodes.length+i;
    let edge=cache&&next!==0?fixed.links.get(key):undefined;
    if(edge===undefined){
-    edge=millmereWalkSegment(layout,nodes[next],nodes[i])?Math.hypot(nodes[next][0]-nodes[i][0],nodes[next][1]-nodes[i][1]):Infinity;
+    const a=nodes[next],b=nodes[i],crosses=(a[0]<x)!==(b[0]<x);
+    const portal=(next===eastApproach&&i===westApproach)||(next===westApproach&&i===eastApproach);
+    const allowed=next===0&&exitThroat?i===destination:!crosses||portal;
+    edge=allowed&&millmereWalkSegment(layout,a,b)?Math.hypot(a[0]-b[0],a[1]-b[1]):Infinity;
     if(cache&&next!==0)fixed.links.set(key,edge);
    }
    const cost=distance[next]+edge;
