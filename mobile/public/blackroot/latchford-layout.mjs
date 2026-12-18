@@ -266,10 +266,15 @@ export function createLatchfordObjectiveGuide(layout){
    paths={distance,next};routes.set(key,paths);
   }
   let best=-1,total=Infinity;
+  // Cheapest complete walking distance first. Preserve graph-index tie order
+  // while avoiding expensive clearance checks on routes we cannot select.
+  const candidates=[];
   for(let i=0;i<nodes.length;i++){
    const cost=paths.distance[i]+length(position,nodes[i]);
-   if(cost<total&&clear(position,nodes[i])){total=cost;best=i;}
+   if(Number.isFinite(cost))candidates.push({i,cost});
   }
+  candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i);
+  for(const {i,cost} of candidates)if(clear(position,nodes[i])){best=i;total=cost;break;}
   if(best<0)return null;
   const points=[[...position]];
   // A live replan can begin exactly on a graph node. Do not advertise a

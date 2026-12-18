@@ -183,3 +183,22 @@ test('live Accord guidance advances from exact stations and doorway graph nodes'
   }
  }
 });
+
+test('warm Latchford route guidance avoids redundant measured clearance queries',()=>{
+ const measured=L.createLatchfordLayout(source),groundAt=measured.groundAt;
+ let queries=0;measured.groundAt=(...args)=>{queries++;return groundAt(...args);};
+ const guide=L.createLatchfordObjectiveGuide(measured),cases=[];
+ for(let x=-145;x<=-95;x+=5)for(let n=-25;n<=25;n+=5)if(groundAt(x,n,0)!==null)cases.push([x,n,0]);
+ for(let x=-750;x<=750;x+=300)for(let n=-600;n<=600;n+=300)if(groundAt(x,n,0)!==null)cases.push([x,n,0]);
+ // Warm the measured graphs for every objective, including distant routes.
+ for(let stage=0;stage<4;stage++)for(const p of cases)assert(guide(p,stage));
+ queries=0;
+ for(let stage=0;stage<4;stage++)for(const p of cases){
+  const route=guide(p,stage),goal=L.LATCHFORD_STATIONS.find(s=>s.id===L.latchfordObjective(stage).station);
+  assert(route);assert.deepEqual(route.points[0],p);assert.deepEqual(route.points.at(-1),goal.at);assert.equal(route.station,goal.id);
+ }
+ assert(cases.length>=100,'measured guidance coverage shrank');
+ // Predecessor: 44,878 queries; ordered candidate selection: 27,872.
+ // Allow headroom while preventing a return to repeated candidate scans.
+ assert(queries<=32000,'warm guidance made '+queries+' clearance queries');
+});
