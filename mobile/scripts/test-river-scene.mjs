@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {RiverScene} from '../public/blackroot/river-scene.mjs';
-import {riverStickInput,riverHelmReadout,riverBerthHint,riverNavigationHint} from '../public/blackroot/river-voyage.mjs';
+import {riverStickInput,riverHelmReadout,riverBerthHint,riverNavigationHint,RIVER_BERTH_CREEP} from '../public/blackroot/river-voyage.mjs';
 import {createSettlementFrameLoop,hubRenderDensity} from '../public/blackroot/hub-layout.mjs';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-scene-'));
 test.after(()=>rmSync(dir,{recursive:true,force:true}));
@@ -492,6 +492,32 @@ function exerciseRiverFrameFailure(source,stage,assert){
   }
   surface.dispose();return;
  }
+ if(stage==='berth-creep'){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),creep=elements.find(e=>e.textContent==='BERTH CREEP (C)'),power=elements.find(e=>e.textContent==='THROTTLE'),brake=elements.find(e=>e.textContent==='BRAKE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  assert(creep&&toggle&&power&&brake&&helm,'a dedicated hold-to-creep control must be present');
+  const event=(id,extra={})=>({isTrusted:true,pointerId:id,pointerType:'touch',button:0,buttons:1,clientX:100,clientY:50,preventDefault(){},...extra});
+  const send=(node,type,id,extra)=>node.listeners.get(type)(event(id,extra));
+  const key=(type,code,extra={})=>win.listeners.get(type)({isTrusted:true,code,preventDefault(){},...extra});
+  const axes=(steer,throttle)=>{assert.equal(helm.dataset.steer,String(steer));assert.equal(helm.dataset.throttle,String(throttle));};
+  assert(creep.disabled);send(creep,'pointerdown',1);axes(0,0);
+  toggle.listeners.get('click')({isTrusted:true});assert(!creep.disabled);
+  send(creep,'pointerdown',2,{isTrusted:false});axes(0,0);
+  captureFault='silent';send(creep,'pointerdown',3);axes(0,0);captureFault=false;
+  send(creep,'pointerdown',4);axes(0,RIVER_BERTH_CREEP);assert(creep.hasPointerCapture(4));assert.equal(creep.getAttribute('aria-pressed'),'true');
+  send(helm,'pointerdown',5,{clientX:200,clientY:0});axes(1,RIVER_BERTH_CREEP);
+  send(helm,'pointermove',5,{clientX:100,clientY:100});axes(0,-1);
+  send(helm,'pointerup',5);axes(0,RIVER_BERTH_CREEP);
+  send(brake,'pointerdown',6);axes(0,-1);send(brake,'pointerup',6);axes(0,RIVER_BERTH_CREEP);
+  send(power,'pointerdown',7);axes(0,1);send(power,'pointerup',7);axes(0,RIVER_BERTH_CREEP);
+  send(creep,'pointercancel',4);axes(0,0);assert(!creep.hasPointerCapture(4));
+  key('keydown','KeyC');axes(0,RIVER_BERTH_CREEP);key('keydown','ArrowRight');axes(1,RIVER_BERTH_CREEP);key('keyup','ArrowRight');axes(0,RIVER_BERTH_CREEP);
+  key('keyup','KeyC');axes(0,0);
+  send(creep,'pointerdown',8);axes(0,RIVER_BERTH_CREEP);saveBlocked=true;deliver();axes(0,0);assert(creep.disabled);assert(!creep.hasPointerCapture(8));assert.equal(state.mode,'paused');
+  saveBlocked=false;toggle.listeners.get('click')({isTrusted:true});axes(0,0);
+  key('keydown','KeyC');axes(0,RIVER_BERTH_CREEP);win.listeners.get('blur')();axes(0,0);assert(creep.disabled);
+  win.listeners.get('focus')();toggle.listeners.get('click')({isTrusted:true});key('keydown','KeyC',{repeat:true});axes(0,0);
+  send(creep,'pointerdown',9);axes(0,RIVER_BERTH_CREEP);surface.dispose();axes(0,0);assert(!creep.hasPointerCapture(9));assert.equal(frames.size,0);return;
+ }
  if(stage==='quiet-hud'){
   const before=mutations,first=receipts;
   for(let i=0;i<120;i++)deliver();
@@ -528,7 +554,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary','berth-creep'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
@@ -805,4 +831,23 @@ test('berth approach warns before the actual braking distance and preserves phys
   assert.equal(s.mode,'docked',JSON.stringify(s));assert.equal(s.berthTicks,W.dwellTicks);assert.equal(s.hull,3);docked++;
  }
  console.log(JSON.stringify({bounds,docked,minMargin,minCue,maxCue,lateDistance:late.distance}));
+});
+
+test('fixed berth creep permits precise powered approach without granting docking dwell',()=>{
+ let completed=0;
+ for(const distance of [702,704,706,708,709.9])for(const offset of [-.15,0,.15])for(const initialSpeed of [0,.25,.65]){
+  const s={...P.freshRiver(29),distance,x:W.berthX+offset,speed:initialSpeed};
+  // Hold ordinary low power, keeping alignment through normal player input.
+  for(let i=0;i<6000&&s.distance<W.berthStart+.05;i++){
+   P.stepRiver(s,{steer:Math.max(-.1,Math.min(.1,(W.berthX-s.x)*.9-s.vx*.4)),throttle:RIVER_BERTH_CREEP},[]);
+   assert(s.speed<=.65+1e-9);assert.equal(s.berthTicks,0);
+  }
+  assert(s.distance>=W.berthStart&&s.distance<W.berthEnd);assert.equal(s.hull,3);assert.equal(s.mode,'running');
+  // Even perfect alignment while still holding creep cannot earn dwell.
+  for(let i=0;i<W.dwellTicks;i++)P.stepRiver(s,{steer:0,throttle:RIVER_BERTH_CREEP},[]);
+  assert.equal(s.mode,'running');assert.equal(s.berthTicks,0);
+  for(let i=0;i<W.dwellTicks+120&&s.mode==='running';i++)P.stepRiver(s,{steer:0,throttle:0},[]);
+  assert.equal(s.mode,'docked',JSON.stringify(s));assert.equal(s.berthTicks,W.dwellTicks);assert.equal(s.hull,3);completed++;
+ }
+ assert.equal(completed,45);
 });

@@ -11,6 +11,9 @@ const setAttr=(node,name,value)=>{if(node.getAttribute(name)!==value)node.setAtt
 const setData=(node,name,value)=>{if(node.dataset[name]!==value)node.dataset[name]=value;};
 const setDisabled=(node,value)=>{if(node.disabled!==value)node.disabled=value;};
 const controlCSS='min-height:48px;min-width:0;touch-action:none;user-select:none;border:1px solid #b8c9af;border-bottom:3px solid #162e37;border-radius:10px;background:linear-gradient(#37616a,#213e4c);color:#fff3d7;font:800 13px system-ui;padding:9px 4px;';
+// Hold-to-creep gives touch players a repeatable sub-berth-speed command.
+// It is still ordinary positive throttle, never automatic docking or steering.
+export const RIVER_BERTH_CREEP=.055;
 // A spring-return two-axis helm: independent proportional steering and power.
 export function riverStickInput(clientX,clientY,rect){
  if(![clientX,clientY,rect?.left,rect?.top,rect?.width,rect?.height].every(Number.isFinite)||rect.width<=0||rect.height<=0)return {steer:0,throttle:0};
@@ -30,9 +33,9 @@ export function riverBerthHint(physics,s){
   case 'approach':{
    const middle=(W.berthStart+W.berthEnd)/2;
    if(s.speed>.65&&s.distance+physics.riverBerthBrakingLead(s.speed)>=middle)
-    return 'Gold berth ahead · Brake now. Use gentle power if you stop short.';
+    return 'Gold berth ahead · Brake now. Use BERTH CREEP (C) if you stop short.';
    if(s.speed<=.65&&W.berthStart-s.distance<=8)
-    return 'Gold berth ahead · Use gentle power to enter while aligned.';
+    return 'Gold berth ahead · Use gentle power to enter while aligned: hold BERTH CREEP (C), then release.';
    return 'Gold berth ahead. Align with the berth and prepare to brake before entering.';
   }
   case 'overshot':return 'Berth missed. Reach the channel end to retry the voyage.';
@@ -72,7 +75,7 @@ export function riverNavigationHint(physics,s,course=[]){
  if(cargo)return 'Cargo '+Math.ceil(cargo.ahead)+' m ahead · '+bearing(cargo.p)+'. Optional pickup.';
  return riverBerthHint(physics,s);
 }
-const keys={ArrowUp:'throttle',KeyW:'throttle',ArrowDown:'brake',KeyS:'brake',ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right'};
+const keys={ArrowUp:'throttle',KeyW:'throttle',ArrowDown:'brake',KeyS:'brake',ArrowLeft:'left',KeyA:'left',ArrowRight:'right',KeyD:'right',KeyC:'creep'};
 
 /** Shared browser/offline WebView surface. The caller owns actual profile saves,
  * route intent and earned arrival. This surface does not write world progress. */
@@ -122,7 +125,7 @@ export function mountRiverVoyage(host,options,signal){
   for(const [name,button] of buttons)setAttr(button,'aria-pressed',String(commands.has(name)));
   const input={
    steer:commands.has('right')||commands.has('left')?Number(commands.has('right'))-Number(commands.has('left')):stick.steer,
-   throttle:commands.has('throttle')||commands.has('brake')?Number(commands.has('throttle'))-Number(commands.has('brake')):stick.throttle,
+   throttle:commands.has('throttle')||commands.has('brake')?Number(commands.has('throttle'))-Number(commands.has('brake')):commands.has('creep')&&stick.throttle>=0?RIVER_BERTH_CREEP:stick.throttle,
   };
   if(helm){setData(helm,'steer',String(input.steer));setData(helm,'throttle',String(input.throttle));}
   return input;
@@ -163,8 +166,8 @@ export function mountRiverVoyage(host,options,signal){
   hud.append(el('div','font-size:12px;font-weight:900;letter-spacing:.14em;color:#f3cc82','WAY03 / REEDBANK TO MILLMERE'));
   const status=el('div','font-size:14px;font-weight:700;line-height:1.45;'),alignment=el('div','font-size:12px;font-variant-numeric:tabular-nums;color:#f3cc82;line-height:1.35;'),hint=el('div','font-size:12px;color:#c6dfd7;margin-top:4px;');alignment.setAttribute('data-river-alignment','');hud.append(status,alignment,hint);root.append(hud);
   const panel=el('div','position:absolute;left:8px;right:8px;bottom:12px;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;');
-  for(const [name,label] of [['left','RUDDER LEFT'],['throttle','THROTTLE'],['brake','BRAKE'],['right','RUDDER RIGHT']]){
-   const b=el('button',controlCSS,label);b.type='button';b.setAttribute('aria-pressed','false');buttons.set(name,b);panel.append(b);
+  for(const [name,label] of [['left','RUDDER LEFT'],['throttle','THROTTLE'],['brake','BRAKE'],['right','RUDDER RIGHT'],['creep','BERTH CREEP (C)']]){
+   const b=el('button',controlCSS,label);b.type='button';b.setAttribute('aria-pressed','false');buttons.set(name,b);if(name!=='creep')panel.append(b);else b.style.gridColumn='span 2';
    listen(b,'pointerdown',e=>{if(e.isTrusted!==true||e.defaultPrevented||!primaryDown(e)||!canDrive()||held.has(e.pointerId)||stickId===e.pointerId)return;e.preventDefault();if(!capture(b,e.pointerId))return;held.set(e.pointerId,name);controls();});
    const release=e=>{if(e.isTrusted!==true||held.get(e.pointerId)!==name)return;held.delete(e.pointerId);releaseCapture(b,e.pointerId);controls();};
    listen(b,'pointermove',e=>{if(e.isTrusted===true&&!primaryHeld(e))release(e);});for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(b,event,release);
@@ -182,7 +185,7 @@ export function mountRiverVoyage(host,options,signal){
   listen(helm,'pointermove',e=>{if(e.isTrusted!==true||e.pointerId!==stickId)return;if(!primaryHeld(e)){releaseStick(e);return;}if(canDrive())moveStick(e);});
   const releaseStick=e=>{if(e.isTrusted===true&&e.pointerId===stickId){resetStick();controls();}};
   for(const event of ['pointerup','pointercancel','lostpointercapture'])listen(helm,event,releaseStick);
-  const toggle=el('button',controlCSS+'grid-column:span 4;background:linear-gradient(#d7ac60,#a87c36);color:#172a31;','Begin voyage');toggle.type='button';panel.append(toggle);root.append(panel);
+  const toggle=el('button',controlCSS+'grid-column:span 2;background:linear-gradient(#d7ac60,#a87c36);color:#172a31;','Begin voyage');toggle.type='button';panel.append(buttons.get('creep'),toggle);root.append(panel);
   // Completed-render telemetry is observational only. It never drives physics,
   // authorizes an arrival, or replaces the durable profile checkpoint.
   const observeDraw=(s,renderedAt,input)=>{
