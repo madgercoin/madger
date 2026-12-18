@@ -30,6 +30,17 @@ export function beginRiverJourney(profile: ExpeditionProfile, runId: string, see
   const state=freshRiver(seed);state.mode='paused';
   return {version:1,routeId:W.routeId,courseId:W.id,from:W.from,to:W.to,runId,state};
 }
+/** A cold-loaded journey must satisfy the same necessary bounds as a live
+ * checkpoint from departure. The structural physics parser also serves
+ * isolated scenes, so keep the journey-specific origin constraint here. */
+function restoreJourneyState(raw: unknown): RiverState | null {
+  const state=restoreRiver(raw);
+  if (!state) return null;
+  const origin=freshRiver(state.seed);origin.mode='paused';
+  if (!riverCheckpointReachable(origin,state)) return null;
+  if (state.tick===0 && JSON.stringify(state)!==JSON.stringify(origin)) return null;
+  return state;
+}
 /** Structural local-save validation, not a cryptographic anti-cheat claim.
  * Running saves always restore paused; route and course cannot be substituted. */
 export function restoreRiverJourney(profile: ExpeditionProfile, raw: unknown): RiverJourney | null {
@@ -38,7 +49,7 @@ export function restoreRiverJourney(profile: ExpeditionProfile, raw: unknown): R
   if (j.version!==1 || j.routeId!==W.routeId || j.courseId!==W.id ||
       j.from!==W.from || j.to!==W.to || !validId(j.runId) ||
       profile.completedIds.includes(j.runId)) return null;
-  const state=restoreRiver(j.state);
+  const state=restoreJourneyState(j.state);
   if (!state) return null;
   return {version:1,routeId:W.routeId,courseId:W.id,from:W.from,to:W.to,runId:j.runId,state};
 }
@@ -46,7 +57,7 @@ export function restoreRiverJourney(profile: ExpeditionProfile, raw: unknown): R
  * downstream drift is legal. Damage and collected objects cannot disappear.
  * Persist this whole record atomically with the profile, never as a receipt. */
 export function checkpointRiverJourney(profile: ExpeditionProfile, current: RiverJourney, runId: string, raw: unknown): RiverJourney | null {
-  const prior=restoreRiverJourney(profile,current), next=restoreRiver(raw);
+  const prior=restoreRiverJourney(profile,current), next=restoreJourneyState(raw);
   if (!prior || !next || prior.runId!==runId || next.seed!==prior.state.seed ||
       next.tick<prior.state.tick || next.hull>prior.state.hull ||
       prior.state.used.some(id=>!next.used.includes(id))) return null;

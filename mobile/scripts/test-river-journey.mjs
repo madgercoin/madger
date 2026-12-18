@@ -563,3 +563,43 @@ test('terminal river checkpoints retire running input without granting another v
   assert.equal(B.riverInputBlocked({...view,saving:true},id,live),true);
  }
 });
+
+test('cold journey rejects structurally valid but impossible origin progress and cannot settle it',()=>{
+ const W=R.WAY03_RIVER;
+ const p=fresh(),j=J.beginRiverJourney(p,'cold-origin',29),s=j.state;
+ assert.deepEqual(J.restoreRiverJourney(p,round(j)),j);
+ for(const state of [
+  {...s,x:.1}, {...s,speed:.1}, {...s,hull:2}, {...s,used:[30001],cargo:1},
+  {...s,tick:1,distance:1}, {...s,tick:1,used:[30000]},
+  {...s,tick:240,distance:W.berthStart,x:W.berthX,mode:'docked',berthTicks:W.dwellTicks},
+ ]){
+  assert(R.restoreRiver(state),'exercise journey-level rejection, not structural rejection');
+  const raw=round({...j,state});
+  assert.equal(J.restoreRiverJourney(p,raw),null);
+  assert.equal(J.settleRiverJourney(p,raw,j.runId),null);
+  assert.equal(J.checkpointRiverJourney(p,j,j.runId,state),null);
+ }
+});
+test('actual earned voyage states remain recoverable and settle once after serialized recovery',()=>{
+ const W=R.WAY03_RIVER;
+ let sampleCount=0;
+ for(const seed of [0,1,2,17,29,42,123,0xffffffff])for(const shouldDock of [true,false]){
+  const p=fresh(),runId=`earned-${seed}-${shouldDock}`,j=J.beginRiverJourney(p,runId,seed),s=R.freshRiver(seed),course=R.riverObstacles(seed);let current=j;
+  for(let i=0;i<24000&&s.mode==='running';i++){
+   const c=R.riverChannel(s.distance),target=s.distance>670?W.berthX:c.centre;
+   const steer=Math.max(-1,Math.min(1,(target-s.x)*.7-s.vx*.35-c.crossCurrent*.22));
+   const throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+   const stable=s.distance>=W.berthStart&&Math.abs(s.x-W.berthX)<.35&&Math.abs(s.vx)<.2;
+   R.stepRiver(s,shouldDock?{steer:stable?0:steer,throttle}:{steer:1,throttle:1},course);
+   if(i%97===0||s.mode!=='running'){
+    current=J.checkpointRiverJourney(p,current,runId,s);assert(current);assert.deepEqual(J.restoreRiverJourney(p,round(current)),current);sampleCount++;
+   }
+  }
+  assert.equal(s.mode,shouldDock?'docked':'lost');
+  const settled=J.settleRiverJourney(p,round(current),runId);assert(settled);
+  assert.equal(settled.profile.world.at,shouldDock?'millmere':'reedbank');
+  assert.equal(settled.profile.world.gameDays,shouldDock?7:5);
+  assert.equal(J.settleRiverJourney(settled.profile,current,runId),null);
+ }
+ assert(sampleCount>500);
+});
