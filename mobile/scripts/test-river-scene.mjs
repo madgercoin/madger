@@ -775,3 +775,34 @@ test('river static scenery skips local matrix recomposition without freezing wor
   assert.equal(staticCalls,0,'static local matrices must not be recomposed each frame');
  }finally{scene.dispose();}
 });
+
+test('berth approach warns before the actual braking distance and preserves physical docking',()=>{
+ const late={...P.freshRiver(29),distance:W.berthStart,x:W.berthX,speed:10.5};
+ for(let i=0;i<300&&late.speed>0&&late.mode==='running';i++)P.stepRiver(late,{steer:0,throttle:-1},[]);
+ assert(late.distance>W.berthEnd,'waiting until the berth at full power is too late');
+ assert.match(riverBerthHint(P,{...P.freshRiver(29),distance:700,x:W.berthX,speed:10.5}),/Brake now/);
+ assert.match(riverBerthHint(P,{...P.freshRiver(29),distance:707,x:W.berthX,speed:0}),/gentle power to enter/);
+ let bounds=0,docked=0,minMargin=Infinity,minCue=Infinity,maxCue=-Infinity;
+ for(const distance of [666,680,690,700,705,709])for(const speed of [0,.5,1,2,4,6,8,10.5])for(const heading of [-.1,0,.1]){
+  const s={...P.freshRiver(29),distance,x:W.berthX,speed,heading},lead=P.riverBerthBrakingLead(speed);
+  for(let i=0;i<90;i++)P.stepRiver(s,{steer:0,throttle:1},[]);
+  for(let i=0;i<300&&s.speed>0&&s.mode==='running';i++)P.stepRiver(s,{steer:0,throttle:-1},[]);
+  const margin=lead-(s.distance-distance);
+  assert(margin>=-1e-6,'braking lead must bound the simulated forward distance');minMargin=Math.min(minMargin,margin);bounds++;
+ }
+ for(const speed of [1,3,6,8,10.5])for(const delay of [0,30,60,90]){
+  const s={...P.freshRiver(29),distance:690,x:W.berthX,speed};
+  // Test input models a player keeping alignment; the game has no auto helm.
+  const input=throttle=>P.stepRiver(s,{steer:Math.max(-.1,Math.min(.1,(W.berthX-s.x)*.9-s.vx*.4)),throttle},[]);
+  for(let i=0;i<10000&&s.distance<W.berthStart&&!riverBerthHint(P,s).includes('Brake now');i++)input(1);
+  assert(s.distance<W.berthStart);assert.match(riverBerthHint(P,s),/Brake now/);
+  minCue=Math.min(minCue,s.distance);maxCue=Math.max(maxCue,s.distance);
+  for(let i=0;i<delay;i++)input(1);
+  for(let i=0;i<300&&s.speed>0&&s.mode==='running';i++)input(-1);
+  assert(s.distance<=W.berthEnd&&s.mode!=='lost');
+  for(let i=0;i<5000&&s.distance<W.berthStart+.05;i++)input(.055);
+  for(let i=0;i<400&&s.mode==='running';i++)P.stepRiver(s,{steer:0,throttle:0},[]);
+  assert.equal(s.mode,'docked',JSON.stringify(s));assert.equal(s.berthTicks,W.dwellTicks);assert.equal(s.hull,3);docked++;
+ }
+ console.log(JSON.stringify({bounds,docked,minMargin,minCue,maxCue,lateDistance:late.distance}));
+});

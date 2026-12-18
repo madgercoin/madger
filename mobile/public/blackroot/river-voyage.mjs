@@ -27,7 +27,14 @@ export function riverBerthHint(physics,s){
  const W=physics.WAY03_RIVER;
  if(W.berthStart-s.distance>=45)return 'Use the helm for fine steering and power, or hold throttle. Avoid driftwood and follow marked banks.';
  switch(physics.riverBerthReadiness(s)){
-  case 'approach':return 'Gold berth ahead. Align with the berth and reduce speed as you enter.';
+  case 'approach':{
+   const middle=(W.berthStart+W.berthEnd)/2;
+   if(s.speed>.65&&s.distance+physics.riverBerthBrakingLead(s.speed)>=middle)
+    return 'Gold berth ahead · Brake now. Use gentle power if you stop short.';
+   if(s.speed<=.65&&W.berthStart-s.distance<=8)
+    return 'Gold berth ahead · Use gentle power to enter while aligned.';
+   return 'Gold berth ahead. Align with the berth and prepare to brake before entering.';
+  }
   case 'overshot':return 'Berth missed. Reach the channel end to retry the voyage.';
   case 'speed':return 'Inside berth: brake to 0.65 m/s or less.';
   case 'lateral':return 'Inside berth: gently steer '+(s.x<W.berthX?'starboard':'port')+' toward the marker.';

@@ -17,7 +17,7 @@ export type RiverObstacle = Readonly<{ id: number; d: number; x: number; radius:
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const W = WAY03_RIVER;
 const MAX_SPEED = 10.5, CURRENT_BASE = 1.15, CURRENT_AMPLITUDE = .4;
-const FORWARD_ACCELERATION = 2.4, BERTH_SPEED = .65, CONTACT_COOLDOWN = 120;
+const FORWARD_ACCELERATION = 2.4, BRAKE_ACCELERATION = 5.8, BERTH_SPEED = .65, CONTACT_COOLDOWN = 120;
 const OBSTACLE_CONTACT_RANGE = 2;
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 export function riverChannel(d: number) {
@@ -76,6 +76,15 @@ export function riverBerthReadiness(s: RiverState) {
   if (!(Math.abs(s.heading) <= .18)) return 'heading';
   return 'ready';
 }
+/** Conservative flat-water braking lead for a player with up to 0.75 s
+ * to react. Includes possible continued full power during that interval;
+ * current, steering and bank contacts can only reduce forward travel.
+ * Advisory only: never advances or steers the boat. */
+export function riverBerthBrakingLead(speed: number): number {
+  const reaction = .75;
+  const reactionSpeed = Math.min(MAX_SPEED, clamp(speed, 0, MAX_SPEED) + FORWARD_ACCELERATION * reaction);
+  return reactionSpeed * reaction + reactionSpeed * reactionSpeed / (2 * BRAKE_ACCELERATION);
+}
 function atBerth(s: RiverState) {
   return riverBerthReadiness(s) === 'ready';
 }
@@ -89,7 +98,7 @@ export function stepRiver(s: RiverState, input: RiverInput, course: readonly Riv
   s.contactCooldown = Math.max(0, s.contactCooldown - 1);
   // Low throttle is a positive braking command, rather than road-runner autopilot.
   const target = throttle > 0 ? throttle * MAX_SPEED : 0;
-  const accel = throttle < 0 ? 5.8 : FORWARD_ACCELERATION;
+  const accel = throttle < 0 ? BRAKE_ACCELERATION : FORWARD_ACCELERATION;
   s.speed += clamp(target - s.speed, -accel * dt, accel * dt);
   s.heading += (steer * .48 - s.heading) * Math.min(1, dt * 3.5);
   const lateral = Math.sin(s.heading) * (s.speed + .8) + c.crossCurrent;
