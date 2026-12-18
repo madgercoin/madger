@@ -396,3 +396,42 @@ test('Millmere doorway guidance remains physically followable from all public ap
   }
  }
 });
+
+test('Millmere walking cue is local to the measured public doorway and supports held sprint inputs at ordinary response intervals',()=>{
+ const cue=layout.doorwayWalkRecommended;
+ assert.equal(cue([0,-7,MILLMERE_FLOOR]),true);
+ assert.equal(cue([-2,-5,MILLMERE_FLOOR]),true);
+ assert.equal(cue([-5,-5,MILLMERE_FLOOR]),true);
+ assert.equal(cue([-5.00001,-5,MILLMERE_FLOOR]),false);
+ for(const p of [MILLMERE_STATIONS[0].at,[8,-5,MILLMERE_FLOOR],[-8,4,MILLMERE_FLOOR],[0,-9,MILLMERE_FLOOR],[-2,-5,4.4],[NaN,-5,MILLMERE_FLOOR],null])
+  assert.equal(cue(p),false);
+ const starts=new Map(),add=(x,n)=>{const p=[x,n,MILLMERE_FLOOR];if(layout.groundAt(...p)!==null)starts.set(p.join(','),p);};
+ for(let x=-12;x<=2;x+=.5)for(let n=-9;n<=9;n+=.5)add(x,n);
+ for(let x=-2.69;x<=-1.3;x+=.07)for(let n=-5.23;n<=-4.77;n+=.115)add(x,n);
+ for(const x of [-3,-2.7001,-2.7,-2.6999,-2.5501,-2.55,-2.5499,-2,-1.4501,-1.45,-1.4499,-1.3001,-1.3,-1.2999,-1])
+  for(const n of [-5.229999,-5.115001,-5.115,-5,-4.885,-4.884999,-4.770001])add(x,n);
+ assert(starts.size>=700);
+ const guide=createMillmereObjectiveGuide(layout);
+ let scenarios=0,steps=0,walkCommands=0,sprintCommands=0;
+ // Model a player who follows the displayed guide and voluntarily switches
+ // to walking when prompted. Hold the actual input between updates; do not
+ // give the controller a continuously corrected direction or auto-sprint.
+ for(const interval of [18,24,30,36])for(const p of starts.values())for(const stage of [0,1]){
+  const s=layout.spawnAt(p);let input,arrived=false;
+  for(let i=0;i<2400;i++){
+   if(layout.nearestStation(s)?.id===MILLMERE_STATIONS[stage].id){arrived=true;break;}
+   if(i%interval===0){
+    const position=[s.x,s.n,s.h],route=guide(position,stage);assert(route);
+    const [x,n]=route.points[1]??route.points[0],dx=x-s.x,dn=n-s.n,d=Math.hypot(dx,dn),gain=Math.min(1,d/1.2);
+    const walk=cue(position);if(walk)walkCommands++;else sprintCommands++;
+    input=d>0?{x:dx/d*gain,n:dn/d*gain,sprint:!walk}:{x:0,n:0};
+   }
+   stepMillmere(s,input,1/120,layout);steps++;
+   assert.equal(layout.groundAt(s.x,s.n,s.h),MILLMERE_FLOOR);
+  }
+  assert(arrived,'held input failed from '+p+' stage '+stage+' interval '+interval);
+  scenarios++;
+ }
+ assert(scenarios>=5600&&walkCommands>0&&sprintCommands>0);
+ console.log(JSON.stringify({scenarios,steps,walkCommands,sprintCommands}));
+});

@@ -89,7 +89,7 @@ export async function mountMillmere(host,options,signal){
    const station=senseStation(s,stage),sample=guide(position(s),stage),route=sample.route,title=objective(stage);
    if(task.textContent!==title)task.textContent=title;
    if(task.dataset.stage!==String(stage))task.dataset.stage=String(stage);
-   const where=layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable');
+   const where=layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable')+(layout.doorwayWalkRecommended(position(s))?' · Walk at doorway':'');
    if(location.textContent!==where)location.textContent=where;
    const disabled=!station||exiting,label=station?'Interact with '+station.name:'Interact with a nearby station',action=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';
    if(interact.disabled!==disabled)interact.disabled=disabled;

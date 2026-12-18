@@ -74,7 +74,14 @@ export function createMillmereLayout(source){
   return best;
  };
  if(groundAt(...MILLMERE_SPAWN)===null||MILLMERE_STATIONS.some(s=>groundAt(...s.at)===null))throw Error('Unsafe Millmere staging');
- return {source,plan,rooms,roomAt,wallSegments,closedDoors,groundAt,traceClear,spawnAt,nearestStation};
+ // The single measured public opening is only 1.2 m wide. A sprinting
+ // body can overshoot its approach between ordinary input updates. Offer a
+ // local walking cue, including in free exploration; never change input,
+ // collision, routes, stage or permissions.
+ const publicDoor=plan.floors[0].internal_doors.find(d=>d.rooms.every(r=>MILLMERE_ROOMS.includes(r)));
+ const doorX=publicDoor.center_m[0]-12,doorN=publicDoor.center_m[1]-9;
+ const doorwayWalkRecommended=p=>finite3(p)&&groundAt(...p)!==null&&Math.hypot(p[0]-doorX,p[1]-doorN)<=3;
+ return {source,plan,rooms,roomAt,wallSegments,closedDoors,groundAt,traceClear,spawnAt,nearestStation,doorwayWalkRecommended};
 }
 
 /** Advisory route only. Uses the walker's radius, not the much thinner
