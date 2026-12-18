@@ -1,7 +1,7 @@
 # MADGER social performance
 
-Generated: 2026-12-17T15:16:12.641Z
-Previous snapshot: 2026-12-16T19:03:00.245Z
+Generated: 2026-12-18T15:11:53.099Z
+Previous snapshot: 2026-12-17T15:16:12.641Z
 
 ## 30-day channel rollup
 
@@ -10,7 +10,7 @@ Previous snapshot: 2026-12-16T19:03:00.245Z
 | twitter: MadgerDaBadger | Locked | — | — | — | — | — | — | — | None flagged |
 | facebook: Madger Coin | Connected | 5 | 0 | 0 | — | 0.00% | 0 | — | None flagged |
 | instagram: madgercoin | Connected | 5 | — | 24 | 52 | 37.50% | — | 0 | Check Buffer Community |
-| tiktok: themadgercoin | Connected | 5 | — | 713 | 728 | 0.00% | — | — | None flagged |
+| tiktok: themadgercoin | Connected | 5 | — | 714 | 728 | 0.00% | — | — | None flagged |
 
 ## Scheduled campaign
 
