@@ -166,6 +166,7 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
 }
 // An active checkpoint owns the run, deterministic course and timeline.
 // Equal ticks remain valid for pause, resume and other actions between steps.
+// Road physics never moves backwards, even across modal and lifecycle boundaries.
 // Older overgrown saves without a revision use the established revision 1.
 function roadTickIsCurrent(run:Expedition,checkpoint:Expedition|null){
   // Live samples must retain the exact identity produced by freshExpedition.
@@ -176,7 +177,7 @@ function roadTickIsCurrent(run:Expedition,checkpoint:Expedition|null){
     Number.isSafeInteger(run.tick)&&run.tick>=0&&
     (!checkpoint||(checkpoint.id===run.id&&checkpoint.seed===run.seed&&
       checkpoint.board===run.board&&(checkpoint.courseRevision??1)===(run.courseRevision??1)&&
-      run.tick>=checkpoint.tick));
+      run.tick>=checkpoint.tick&&run.distance>=checkpoint.distance));
 }
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
   if(profile.riverJourney||!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;

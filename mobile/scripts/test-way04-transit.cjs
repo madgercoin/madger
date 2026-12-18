@@ -227,3 +227,31 @@ test('all playable road journeys reject premature victory without losing the exa
   }
  }
 });
+
+test('later road ticks cannot rewind a durable distance or bank an obsolete loss',async()=>{
+ const {storage,store,s}=await started(17),course=B.buildExpeditionCourse(s);
+ advanceGold(s,course,240);
+ const earlier=clone(s);
+ advanceGold(s,course,320);
+ G.pause(s);assert.equal(await store.checkpoint(s),true);
+ const previous=store.getSnapshot(),previousBytes=storage.text,previousWrites=storage.calls.length;
+ for(const tick of [s.tick,s.tick+1,s.tick+1000]){
+  const stale={...earlier,tick,mode:'paused'};
+  assert.equal(await store.checkpoint(stale),false);
+  const loss={...stale,mode:'lost',finished:true};
+  assert.equal(P.bankExpedition(previous.profile,loss),previous.profile);
+  await store.finish(loss);await store.flush();
+  assert.equal(store.getSnapshot(),previous);
+  assert.equal(storage.text,previousBytes);
+  assert.equal(storage.calls.length,previousWrites);
+ }
+ assert.equal(await store.checkpoint(s),true);
+ assert.equal(storage.calls.length,previousWrites);
+ G.resume(s);advanceGold(s,course,350);G.pause(s);
+ assert.equal(await store.checkpoint(s),true);
+ const cold=P.createExpeditionStore(storage);await cold.init();
+ assert.equal(cold.getSnapshot().profile.checkpoint.distance,s.distance);
+ assert.equal(cold.getSnapshot().profile.checkpoint.tick,s.tick);
+ assert.deepEqual(cold.getSnapshot().profile.world,previous.profile.world);
+ store.dispose();cold.dispose();
+});
