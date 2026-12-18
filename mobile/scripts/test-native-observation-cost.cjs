@@ -45,3 +45,23 @@ test('browser host and missing completed draw never construct native telemetry',
   execute.runInNewContext({nativeGameHost:()=>native,renderedSnapshot:{current:rendered},renderSnapshot:fail,renderObservationKey:fail,nearbyHint:fail});
  }
 });
+
+test('standing and burrowing on the solid raised terrace do not report a jump',()=>{
+ for(const [slide,action] of [[0,'running'],[.2,'burrowing']]){
+  const s={...state(),transitBoard:undefined,route:'ridge',y:.9,groundHeight:.9,slide};
+  assert.equal(renderSnapshot(s).action,action);
+  assert.equal(renderObservationKey(s),'run-1:running:0:'+action);
+ }
+});
+test('real airborne pose above the terrace reports jumping, then landing changes the heartbeat identity',()=>{
+ const s={...state(),transitBoard:undefined,route:'ridge',y:1.2,groundHeight:.9,slide:0};
+ assert.equal(renderSnapshot(s).action,'jumping');
+ const airborne=renderObservationKey(s);s.y=.9;
+ assert.equal(renderSnapshot(s).action,'running');assert.notEqual(renderObservationKey(s),airborne);
+});
+test('flat roads and legacy checkpoints preserve the original action labels',()=>{
+ for(const groundHeight of [undefined,0])for(const y of [0,.1,.1001,2])for(const slide of [0,.2]){
+  const s={...state(),groundHeight,y,slide};const expected=y>.1?'jumping':slide>0?'burrowing':'running';
+  assert.equal(renderSnapshot(s).action,expected);assert.equal(renderObservationKey(s),'run-1:running:0:'+expected);
+ }
+});

@@ -1,7 +1,8 @@
 import type { Expedition } from './core';
-const renderAction=(s:Pick<Expedition,'y'|'slide'>)=>s.y>.1?'jumping':s.slide>0?'burrowing':'running';
+// Grounded terrace elevation is not a jump. Share this physical pose label with the HUD.
+export const renderAction=(s:Pick<Expedition,'y'|'slide'|'groundHeight'>)=>s.y-(s.groundHeight??0)>.1?'jumping':s.slide>0?'burrowing':'running';
 /** Compute the existing heartbeat identity without copying progress or scanning course hints. */
-export function renderObservationKey(s:Pick<Expedition,'id'|'mode'|'lane'|'y'|'slide'>) {
+export function renderObservationKey(s:Pick<Expedition,'id'|'mode'|'lane'|'y'|'slide'|'groundHeight'>) {
   return s.id+':'+s.mode+':'+s.lane+':'+renderAction(s);
 }
 /** Read-only render diagnostics: no setters, commands, checkpoint imports or test hooks. */
