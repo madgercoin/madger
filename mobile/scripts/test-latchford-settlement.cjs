@@ -160,3 +160,26 @@ test('arrival guidance uses walkable measured paths, clears completed tasks and 
  for(const stage of [-1,4,5,NaN,1.5])assert.equal(guide(position,stage),null);
  for(const p of [[-122,0,0],[-120,-5,2],[999,0,0],[NaN,0,0],null])assert.equal(guide(p,2),null);
 });
+
+test('live Accord guidance advances from exact stations and doorway graph nodes',()=>{
+ const guide=L.createLatchfordObjectiveGuide(layout);
+ for(const p of [[-126,-3,0],[-114,5,0],[-122,-3,0],[-118,-3,0],[-122,5,0],[-118,5,0],[-120,-8,0],[-120,8,0]]){
+  for(let stage=0;stage<4;stage++){
+   const goal=L.LATCHFORD_STATIONS.find(t=>t.id===L.latchfordObjective(stage).station),s=layout.spawnAt(p);
+   let target,arrived=false;
+   for(let k=0;k<600;k++){
+    if(Math.hypot(s.x-goal.at[0],s.n-goal.at[1])<.12){arrived=true;break;}
+    if(k%5===0){
+     const route=guide([s.x,s.n,0],stage);assert(route);
+     for(let i=1;i<route.points.length;i++)assert(Math.hypot(route.points[i][0]-route.points[i-1][0],route.points[i][1]-route.points[i-1][1])>0,'Repeated graph node '+JSON.stringify({p,stage}));
+     target=route.points[1];assert(target);
+    }
+    const dx=target[0]-s.x,dn=target[1]-s.n,d=Math.hypot(dx,dn),strength=Math.min(1,d/1.1);
+    L.stepLatchford(s,{x:d?dx/d*strength:0,n:d?dn/d*strength:0},1/30,layout);
+    assert.equal(layout.groundAt(s.x,s.n,s.h),0);
+   }
+   assert(arrived,'Live guidance stalled '+JSON.stringify({p,stage}));
+   assert.equal(layout.nearestStation(s)?.id,goal.id);
+  }
+ }
+});

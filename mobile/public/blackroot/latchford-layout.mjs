@@ -271,7 +271,12 @@ export function createLatchfordObjectiveGuide(layout){
    if(cost<total&&clear(position,nodes[i])){total=cost;best=i;}
   }
   if(best<0)return null;
-  const points=[[...position]];for(let i=best;i!==-1;i=paths.next[i])points.push([...nodes[i]]);
+  const points=[[...position]];
+  // A live replan can begin exactly on a graph node. Do not advertise a
+  // zero-length next waypoint: the walking direction would stay at rest.
+  for(let i=best;i!==-1;i=paths.next[i]){
+   if(nodes[i].some((value,axis)=>value!==points[points.length-1][axis]))points.push([...nodes[i]]);
+  }
   return {points,distance:total};
  };
  return (position,stage)=>{
