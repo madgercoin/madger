@@ -56,6 +56,14 @@ export function createMillmereLayout(source){
  };
  const traceClear=(a,b)=>{
   if(!finite3(a)||!finite3(b)||a[2]!==MILLMERE_FLOOR||b[2]!==MILLMERE_FLOOR||groundAt(...a,.05)===null||groundAt(...b,.05)===null)return false;
+  // A same-room segment stays inside its convex measured room and the
+  // inset exterior bounds. If its entire rectangle also clears every
+  // solid by more than the sight radius, every original sample is safe.
+  // Near walls, corners and cross-room rays retain the exact sampled test.
+  if(roomAt(a[0],a[1])===roomAt(b[0],b[1])){
+   const minX=Math.min(a[0],b[0]),maxX=Math.max(a[0],b[0]),minN=Math.min(a[1],b[1]),maxN=Math.max(a[1],b[1]),margin=.05+1e-8;
+   if(solids.every(({box:[x,n,w,d]})=>minX-(x+w/2)>margin||(x-w/2)-maxX>margin||minN-(n+d/2)>margin||(n-d/2)-maxN>margin))return true;
+  }
   const steps=Math.max(1,Math.ceil(Math.hypot(a[0]-b[0],a[1]-b[1])/.05));
   for(let i=1;i<steps;i++)if(groundAt(a[0]+(b[0]-a[0])*i/steps,a[1]+(b[1]-a[1])*i/steps,MILLMERE_FLOOR,.05)===null)return false;
   return true;

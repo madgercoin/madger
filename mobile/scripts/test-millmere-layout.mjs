@@ -435,3 +435,37 @@ test('Millmere walking cue is local to the measured public doorway and supports 
  assert(scenarios>=5600&&walkCommands>0&&sprintCommands>0);
  console.log(JSON.stringify({scenarios,steps,walkCommands,sprintCommands}));
 });
+
+test('Millmere same-room sightline fast path retains the original sampled admission and reduces station sensing work',()=>{
+ const original=(a,b)=>{
+  if(![a,b].every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)&&p[2]===MILLMERE_FLOOR&&layout.groundAt(...p,.05)!==null))return false;
+  const steps=Math.max(1,Math.ceil(Math.hypot(a[0]-b[0],a[1]-b[1])/.05));
+  for(let i=1;i<steps;i++)if(layout.groundAt(a[0]+(b[0]-a[0])*i/steps,a[1]+(b[1]-a[1])*i/steps,MILLMERE_FLOOR,.05)===null)return false;
+  return true;
+ };
+ const points=[];
+ for(let x=-12;x<=2;x+=.25)for(let n=-9;n<=9;n+=.25)if(layout.groundAt(x,n,MILLMERE_FLOOR,.05)!==null)points.push([x,n,MILLMERE_FLOOR]);
+ const targets=[...MILLMERE_STATIONS.map(s=>s.at),[0,7,1.2],[-7,-5,1.2],[-2,-5,1.2],[-2,-5.5,1.2],[-2,-4.5,1.2],[-8,-1.05,1.2],[0,8.95,1.2]];
+ for(const p of points)for(const q of targets){
+  assert.equal(layout.traceClear(p,q),original(p,q));assert.equal(layout.traceClear(q,p),original(q,p));
+ }
+ for(const p of [null,[NaN,0,1.2],[0,-7,4.4],[8,-5,1.2],[0,-9,1.2]])assert.equal(layout.traceClear(p,MILLMERE_SPAWN),false);
+ const poses=points.filter(p=>layout.groundAt(...p)!==null);
+ const oracle=([x,n,h])=>{
+  let best=null,distance=2.2;
+  for(const station of MILLMERE_STATIONS){
+   const d=Math.hypot(x-station.at[0],n-station.at[1]);
+   if(station.room===layout.roomAt(x,n)&&d<=distance&&original([x,n,h],station.at)){best=station;distance=d;}
+  }
+  return best;
+ };
+ for(const p of poses)assert.equal(layout.nearestStation({x:p[0],n:p[1],h:p[2]})?.id,oracle(p)?.id);
+ // Count spatial-index cell lookups, not elapsed wall-clock time. The
+ // exhaustive predecessor performs 29,144 floor operations on this survey.
+ let lookups=0;const floor=Math.floor;
+ try{
+  Math.floor=x=>{lookups++;return floor(x);};
+  for(const [x,n,h] of poses)layout.nearestStation({x,n,h});
+ }finally{Math.floor=floor;}
+ assert(poses.length>=1900&&lookups<7000,'station sensing still samples clear same-room rays: '+lookups);
+});
