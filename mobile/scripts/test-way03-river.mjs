@@ -122,3 +122,55 @@ test('repeated cold river recovery preserves earned movement and both terminal o
  }
  assert.equal(docked,8);assert.equal(losses,8);assert(samples>500);assert(damage>0);assert(cargo>0);assert(downstream>0);assert(partialBerth>0);
 });
+
+{
+const {riverCheckpointReachable}=require(out);
+test('river reachability budgets propulsion, berth dwell, damage cooldown and pickup contact',()=>{
+ const start=restoreRiver(freshRiver(29)),firstCargo=riverObstacles(29).find(item=>item.kind==='cargo');
+ const cases=[
+  {...start,tick:1,speed:1},
+  {...start,tick:10,distance:.5},
+  {...start,tick:Math.ceil(W.berthStart/(W.step*10.5)),distance:W.berthStart,x:W.berthX,mode:'docked',berthTicks:W.dwellTicks},
+  {...start,tick:1,hull:1,contactCooldown:120},
+  {...start,tick:10,used:[firstCargo.id],cargo:1},
+ ];
+ for(const sample of cases){assert(restoreRiver(sample));assert.equal(riverCheckpointReachable(start,sample),false,JSON.stringify(sample));}
+ const hit={...start,tick:200,hull:2,contactCooldown:120};
+ const tooSoon={...hit,tick:319,hull:1,contactCooldown:120};
+ assert(restoreRiver(hit));assert(restoreRiver(tooSoon));assert.equal(riverCheckpointReachable(hit,tooSoon),false);
+});
+test('river reachability admits actual earned states across short and long save intervals',()=>{
+ const clamp=n=>Math.max(-1,Math.min(1,n));
+ let samples=0,steps=0,docked=0,lost=0,pickups=0,drift=0,partial=0;
+ for(const seed of [0,1,2,17,29,42,123,0xffffffff])for(const mode of ['dock','loss','wandering']){
+  const s=freshRiver(seed),origin=restoreRiver(s),course=riverObstacles(seed);let prior=origin,previous=origin;
+  let random=seed>>>0;
+  for(let i=0;i<26000&&s.mode==='running';i++){
+   const c=riverChannel(s.distance),target=s.distance>670?W.berthX:s.distance>45&&s.distance<77?course.find(o=>o.kind==='cargo').x:c.centre;
+   let steer=clamp((target-s.x)*.7-s.vx*.35-c.crossCurrent*.22),throttle=s.distance<680?1:s.distance<707?.35:s.distance<712?.18:-1;
+   if(s.tick>=900&&s.tick<1600){steer=clamp((c.centre-s.x)*.7-s.vx*.35);throttle=-1;}
+   if(mode==='loss'&&s.distance>230)steer=1;
+   if(mode==='wandering'){
+    if(i%71===0)random=(Math.imul(random,1664525)+1013904223)>>>0;
+    steer=(random%2001-1000)/1000;throttle=((random>>>12)%2001-1000)/1000;
+   }
+   if(mode==='dock'&&s.distance>=W.berthStart&&Math.abs(s.x-W.berthX)<.35&&Math.abs(s.vx)<.2)steer=0;
+   stepRiver(s,{steer,throttle},course);steps++;
+   if(s.distance<previous.distance)drift++;
+   const current={...s,used:[...s.used],mode:s.mode==='running'?'paused':s.mode};
+   assert(riverCheckpointReachable(previous,current),`single tick ${seed}/${mode}/${s.tick}`);previous=current;
+   if(i%137===0||s.mode!=='running'||(s.berthTicks>0&&s.berthTicks%31===0)){
+    const saved=restoreRiver(JSON.parse(JSON.stringify(s)));assert(saved);
+    assert(riverCheckpointReachable(prior,saved),`interval ${seed}/${mode}/${s.tick}`);
+    assert(riverCheckpointReachable(origin,saved),`origin ${seed}/${mode}/${s.tick}`);
+    prior=saved;samples++;if(s.berthTicks>0&&s.berthTicks<W.dwellTicks)partial++;
+   }
+  }
+  if(mode==='dock'){assert.equal(s.mode,'docked');docked++;}
+  if(mode==='loss'){assert.equal(s.mode,'lost');lost++;}
+  pickups+=s.cargo;
+ }
+ assert.equal(docked,8);assert.equal(lost,8);assert(samples>500);assert(pickups>0);assert(drift>0);assert(partial>0);
+ console.log(JSON.stringify({steps,samples,docked,lost,pickups,drift,partial}));
+});
+}

@@ -17,6 +17,8 @@ export type RiverObstacle = Readonly<{ id: number; d: number; x: number; radius:
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const W = WAY03_RIVER;
 const MAX_SPEED = 10.5, CURRENT_BASE = 1.15, CURRENT_AMPLITUDE = .4;
+const FORWARD_ACCELERATION = 2.4, BERTH_SPEED = .65, CONTACT_COOLDOWN = 120;
+const OBSTACLE_CONTACT_RANGE = 2;
 const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 export function riverChannel(d: number) {
   // Coordinates are an arcade course, not local shoreline or surveyed berth data.
@@ -68,7 +70,7 @@ export function riverObstaclePose(item: RiverObstacle, tick: number) {
 export function riverBerthReadiness(s: RiverState) {
   if (!(s.distance >= W.berthStart)) return 'approach';
   if (!(s.distance <= W.berthEnd)) return 'overshot';
-  if (!(s.speed <= .65)) return 'speed';
+  if (!(s.speed <= BERTH_SPEED)) return 'speed';
   if (!(Math.abs(s.x - W.berthX) <= .55)) return 'lateral';
   if (!(Math.abs(s.vx) <= .35)) return 'drift';
   if (!(Math.abs(s.heading) <= .18)) return 'heading';
@@ -87,7 +89,7 @@ export function stepRiver(s: RiverState, input: RiverInput, course: readonly Riv
   s.contactCooldown = Math.max(0, s.contactCooldown - 1);
   // Low throttle is a positive braking command, rather than road-runner autopilot.
   const target = throttle > 0 ? throttle * MAX_SPEED : 0;
-  const accel = throttle < 0 ? 5.8 : 2.4;
+  const accel = throttle < 0 ? 5.8 : FORWARD_ACCELERATION;
   s.speed += clamp(target - s.speed, -accel * dt, accel * dt);
   s.heading += (steer * .48 - s.heading) * Math.min(1, dt * 3.5);
   const lateral = Math.sin(s.heading) * (s.speed + .8) + c.crossCurrent;
@@ -101,11 +103,11 @@ export function stepRiver(s: RiverState, input: RiverInput, course: readonly Riv
   if (Math.abs(s.x - next.centre) > bank) {
     s.x = next.centre + clamp(s.x - next.centre, -bank, bank);
     s.vx = 0; s.speed *= .75;
-    if (!s.contactCooldown) { s.hull--; s.contactCooldown = 120; }
+    if (!s.contactCooldown) { s.hull--; s.contactCooldown = CONTACT_COOLDOWN; }
   }
   // Swept segment contact, not a frame-rate-dependent point sample.
   for (const item of course) {
-    if (Math.abs(item.d - s.distance) > 2 || s.used.includes(item.id)) continue;
+    if (Math.abs(item.d - s.distance) > OBSTACLE_CONTACT_RANGE || s.used.includes(item.id)) continue;
     const oldPose = riverObstaclePose(item, s.tick - 1), pose = riverObstaclePose(item, s.tick);
     const rx = prevX - oldPose.x, rd = prevD - oldPose.d;
     const dx = (s.x - pose.x) - rx, dd = (s.distance - pose.d) - rd;
@@ -113,7 +115,7 @@ export function stepRiver(s: RiverState, input: RiverInput, course: readonly Riv
     const t = len2 ? clamp(-(rx * dx + rd * dd) / len2, 0, 1) : 0;
     if (Math.hypot(rx + t * dx, rd + t * dd) > item.radius + .45) continue;
     if (item.kind === 'cargo') { s.used.push(item.id); s.cargo++; }
-    else if (!s.contactCooldown) { s.used.push(item.id); s.hull--; s.speed *= .55; s.contactCooldown = 120; }
+    else if (!s.contactCooldown) { s.used.push(item.id); s.hull--; s.speed *= .55; s.contactCooldown = CONTACT_COOLDOWN; }
   }
   if (s.hull <= 0) { s.hull = 0; s.mode = 'lost'; s.berthTicks = 0; return; }
   // Reaching the end alone does not earn arrival. Missing the berth ends the attempt.
@@ -135,7 +137,7 @@ export function restoreRiver(raw: unknown): RiverState | null {
     || !['running', 'paused', 'docked', 'lost'].includes(s.mode)
     || !Number.isSafeInteger(s.tick) || s.tick < 0
     || !Number.isSafeInteger(s.hull) || s.hull < 0 || s.hull > 3
-    || !Number.isSafeInteger(s.contactCooldown) || s.contactCooldown < 0 || s.contactCooldown > 120
+    || !Number.isSafeInteger(s.contactCooldown) || s.contactCooldown < 0 || s.contactCooldown > CONTACT_COOLDOWN
     || !Number.isSafeInteger(s.berthTicks) || s.berthTicks < 0 || s.berthTicks > W.dwellTicks || s.berthTicks > s.tick
     || ![s.distance, s.x, s.vx, s.speed, s.heading].every(finite)
     || s.distance < 0 || s.distance > W.length || s.speed < 0 || s.speed > MAX_SPEED
@@ -165,11 +167,36 @@ export function riverCheckpointReachable(before: RiverState, next: RiverState): 
   const distance = next.distance - before.distance;
   // Per-step rounding tolerance for accumulated floating-point positions.
   const epsilon = elapsed * 1e-9;
-  if (distance > elapsed * W.step * MAX_SPEED + epsilon ||
-      distance < -elapsed * W.step * (CURRENT_BASE + CURRENT_AMPLITUDE) - epsilon ||
+  // The first dwell tick can enter the berth from outside. Every subsequent
+  // tick starts at berth speed, so it cannot also earn full-speed distance.
+  // Use an upper bound even if the step subsequently collides or docks.
+  const slowTicks = Math.max(0, Math.min(elapsed, next.berthTicks) - 1);
+  const movingTicks = elapsed - slowTicks;
+  const acceleration = FORWARD_ACCELERATION * W.step;
+  const forward = W.step * (Math.min(movingTicks * MAX_SPEED,
+    movingTicks * before.speed + acceleration * movingTicks * (movingTicks + 1) / 2) +
+    slowTicks * (BERTH_SPEED + acceleration));
+  const backward = elapsed * W.step * (CURRENT_BASE + CURRENT_AMPLITUDE);
+  if (distance > forward + epsilon || distance < -backward - epsilon ||
+      next.speed > before.speed + acceleration * elapsed + epsilon ||
       next.berthTicks - before.berthTicks > elapsed) return false;
-  // Every newly consumed non-cargo obstacle costs one hull point. Banks can
-  // cause extra damage, so equality would reject legitimate voyages.
+  // Contacts share one cooldown, including bank strikes. No recovery can
+  // consume several hull points in the same step or before that timer expires.
+  const firstContact = Math.max(1, before.contactCooldown);
+  const maxDamage = elapsed < firstContact ? 0 : 1 + Math.floor((elapsed - firstContact) / CONTACT_COOLDOWN);
+  const damage = before.hull - next.hull;
   const newDriftwood = next.used.length - before.used.length - (next.cargo - before.cargo);
-  return newDriftwood <= before.hull - next.hull;
+  if (damage > maxDamage || newDriftwood > damage) return false;
+  // Every newly recorded obstacle must have been within the actual contact
+  // broad phase at some step. Include travel in both directions from both
+  // endpoints: a genuine pickup remains valid after downstream drift.
+  if (next.used.length > before.used.length) {
+    const prior = new Set(before.used);
+    const lo = Math.max(before.distance - backward, next.distance - forward) - OBSTACLE_CONTACT_RANGE - epsilon;
+    const hi = Math.min(before.distance + forward, next.distance + backward) + OBSTACLE_CONTACT_RANGE + epsilon;
+    for (const item of riverObstacles(next.seed)) {
+      if (!prior.has(item.id) && next.used.includes(item.id) && (item.d < lo || item.d > hi)) return false;
+    }
+  }
+  return true;
 }
