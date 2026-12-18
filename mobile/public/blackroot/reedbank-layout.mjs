@@ -127,6 +127,18 @@ function walkSegment(layout,a,b,radius,solids){
  }
  return true;
 }
+// Guidance only: align both body sizes to the measured opening before
+// crossing. The collision hull and safe task approach remain unchanged.
+function reedbankGuideEdge(layout,a,b,radius,solids,doors,movingStart=false){
+ for(const {x,n,width} of doors){
+  const crosses=(a[0]<x)!==(b[0]<x),approach=p=>Math.abs(Math.abs(p[0]-x)-.8)<1e-8&&Math.abs(p[1]-n)<1e-8;
+  const clearance=width/2-radius,dx=Math.abs(a[0]-x),dn=Math.abs(a[1]-n);
+  const throat=movingStart&&dx<layout.plan.wall_m/2+radius+.055&&dn<=clearance+1e-8;
+  if(throat&&!approach(b))return false;
+  if(crosses&&!(approach(a)&&approach(b))&&!(movingStart&&approach(b)&&(throat||dx<=1&&dn<=clearance/2)))return false;
+ }
+ return walkSegment(layout,a,b,radius,solids);
+}
 function safeTaskPose(layout,p,stage){
  if(layout.nearestStation({x:p[0],n:p[1],h:p[2]})?.id!==reedbankObjective(stage).station)return false;
  // The pickup increases the body envelope and removes the original basket;
@@ -145,7 +157,7 @@ export function createReedbankObjectiveGuide(layout){
   if(safeTaskPose(layout,position,stage))return {points:[[...position]],distance:0,station};
   let graph=cache.get(stage);
   if(!graph){
-   const radius=reedbankRadius(stage),solids=layout.solids(stage),nodes=[],keys=new Set();
+   const radius=reedbankRadius(stage),solids=layout.solids(stage),nodes=[],keys=new Set(),doors=[];
    const add=(x,n)=>{
     const key=x+','+n;if(keys.has(key)||layout.groundAt(x,n,REEDBANK_FLOOR,radius)===null)return;
     keys.add(key);nodes.push([x,n,REEDBANK_FLOOR]);
@@ -156,7 +168,8 @@ export function createReedbankObjectiveGuide(layout){
    for(const door of layout.plan.floors[0].internal_doors){
     if(!door.rooms.every(room=>REEDBANK_ROOMS.includes(room)))continue;
     const [x,n]=[layout.plan.center_m[0]-layout.plan.width_m/2+door.center_m[0],layout.plan.center_m[1]-layout.plan.depth_m/2+door.center_m[1]];
-    for(const offset of [-.8,0,.8])add(x+offset,n);
+    doors.push({x,n,width:door.width_m});
+    for(const offset of [-.8,.8])add(x+offset,n);
    }
    for(const room of layout.rooms.filter(room=>REEDBANK_ROOMS.includes(room.name)))add(room.x+room.w/2,room.n+room.d/2);
    for(const {box:[x,n,w,d]} of solids)for(const sx of [-1,1])for(const sn of [-1,1])add(x+sx*(w/2+radius+.02),n+sn*(d/2+radius+.02));
@@ -164,21 +177,26 @@ export function createReedbankObjectiveGuide(layout){
    while(done.size<nodes.length){
     let i=-1;for(let j=0;j<nodes.length;j++)if(!done.has(j)&&(i===-1||distance[j]<distance[i]))i=j;
     if(i===-1||!Number.isFinite(distance[i]))break;done.add(i);
-    for(let j=0;j<nodes.length;j++)if(!done.has(j)&&walkSegment(layout,nodes[i],nodes[j],radius,solids)){
+    for(let j=0;j<nodes.length;j++)if(!done.has(j)&&reedbankGuideEdge(layout,nodes[i],nodes[j],radius,solids,doors)){
      const cost=distance[i]+Math.hypot(nodes[i][0]-nodes[j][0],nodes[i][1]-nodes[j][1]);
      if(cost<distance[j]){distance[j]=cost;next[j]=i;}
     }
    }
-   graph={radius,solids,nodes,distance,next};cache.set(stage,graph);
+   graph={radius,solids,nodes,distance,next,doors};cache.set(stage,graph);
   }
-  const {radius,solids,nodes,distance,next}=graph;
+  const {radius,solids,nodes,distance,next,doors}=graph;
   let best=-1,total=Infinity;
   for(let i=0;i<nodes.length;i++){
    const cost=distance[i]+Math.hypot(position[0]-nodes[i][0],position[1]-nodes[i][1]);
-   if(cost<total&&walkSegment(layout,position,nodes[i],radius,solids)){total=cost;best=i;}
+   if(cost<total&&reedbankGuideEdge(layout,position,nodes[i],radius,solids,doors,true)){total=cost;best=i;}
   }
   if(best<0)return null;
-  const points=[[...position]];for(let i=best;i!==-1;i=next[i])points.push([...nodes[i]]);
+  const points=[[...position]];
+  // At an exact approach the live graph can select the same node as its
+  // start. Do not advertise a zero-length next waypoint.
+  for(let i=best;i!==-1;i=next[i]){
+   if(nodes[i].some((value,axis)=>value!==points[points.length-1][axis]))points.push([...nodes[i]]);
+  }
   return {points,distance:total,station};
  };
 }

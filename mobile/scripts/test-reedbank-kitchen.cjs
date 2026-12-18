@@ -142,3 +142,57 @@ test('Reedbank walking advice stays in measured public clearance and ends at a u
  }
  layout.setStage(5);assert.equal(guide([-120,-8,2.4],5),null);
 });
+
+
+test('Reedbank guidance can be walked through both measured doors in all carry phases and during HUD replanning',()=>{
+ const layout=L.createReedbankLayout(source),guide=L.createReedbankObjectiveGuide(layout);
+ let cases=0;
+ for(let stage=0;stage<5;stage++){
+  layout.setStage(stage);const poses=new Map(),add=(x,n)=>{const p=[x,n,2.4];if(layout.groundAt(...p)!==null)poses.set(p.join(','),p);};
+  for(let x=-131.5;x<=-108.5;x+=1)for(let n=-9.5;n<=9.5;n+=1)add(x,n);
+  // Both measured 1.2 m openings, including the much tighter carry radius,
+  // exact approach points and positions partway across the wall thickness.
+  for(const doorX of [-122,-118])for(const dx of [-1,-.8001,-.8,-.7999,-.7001,-.7,-.6999,-.55,-.3,-.1,0,.1,.3,.55,.6999,.7,.7001,.7999,.8,.8001,1]){
+   const c=.6-L.reedbankRadius(stage);
+   for(const dn of [-c+.000001,-c/2,0,c/2,c-.000001,-c-.04,c+.04])add(doorX+dx,-6+dn);
+  }
+  for(const p of poses.values())for(const live of [false,true]){
+   const s=layout.spawnAt(p);let route=guide(p,stage);assert(route,'missing route from '+p+' stage '+stage);
+   const advance=(x,n)=>{
+    const dx=x-s.x,dn=n-s.n,d=Math.hypot(dx,dn),gain=Math.min(1,d/1.2);
+    L.stepReedbank(s,d?{x:dx/d*gain,n:dn/d*gain}:{x:0,n:0},1/120,layout);
+    assert.equal(layout.groundAt(s.x,s.n,s.h),2.4,'walk left public surface');
+   };
+   if(live){
+    let arrived=false;
+    for(let i=0;i<4800;i++){
+     if(i%18===0)route=guide([s.x,s.n,s.h],stage);
+     assert(route,'live route disappeared');
+     const [x,n]=route.points[1]??route.points[0];
+     if(Math.hypot(x-s.x,n-s.n)<.025&&layout.nearestStation(s)?.id===L.reedbankObjective(stage).station){arrived=true;break;}
+     advance(x,n);
+    }
+    assert(arrived,'live route stalled from '+p+' stage '+stage);
+   }else{
+    for(const [x,n] of route.points.slice(1)){
+     let reached=false;
+     for(let i=0;i<1500;i++){
+      if(Math.hypot(x-s.x,n-s.n)<.025){
+       for(let k=0;k<60;k++){
+        L.stepReedbank(s,{x:0,n:0},1/120,layout);
+        assert.equal(layout.groundAt(s.x,s.n,s.h),2.4);
+       }
+       reached=true;break;
+      }
+      advance(x,n);
+     }
+     assert(reached,'displayed route stalled from '+p+' stage '+stage+' toward '+x+','+n);
+    }
+   }
+   assert.equal(layout.nearestStation(s)?.id,L.reedbankObjective(stage).station);
+   assert.equal(layout.getStage(),stage,'guidance changed carry state');
+   cases++;
+  }
+ }
+ assert(cases>=4400,'doorway coverage unexpectedly shrank');
+});
