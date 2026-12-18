@@ -5,6 +5,11 @@ const ts=require('typescript'),{chromium}=require('playwright');
 const publicRoot=path.resolve(__dirname,'../public'),src=path.resolve(__dirname,'../src/game/expedition');
 const out=process.env.MADGER_RIVER_EVIDENCE_DIR;assert(out,'Set a new MADGER_RIVER_EVIDENCE_DIR');fs.mkdirSync(out,{recursive:false});
 const analog=process.env.MADGER_RIVER_HELM_TEST==='1',journey=process.env.MADGER_RIVER_HELM_TEST==='journey';
+const viewportName=process.env.MADGER_RIVER_VIEWPORT||'430x920';
+const viewports={'320x740':{width:320,height:740},'430x920':{width:430,height:920},'480x960':{width:480,height:960}};
+assert(Object.hasOwn(viewports,viewportName),'Unsupported MADGER_RIVER_VIEWPORT');
+const viewport=viewports[viewportName];
+const inside=b=>Boolean(b&&b.x>=0&&b.y>=0&&b.x+b.width<=viewport.width&&b.y+b.height<=viewport.height);
 const report={status:'FAIL',scope:'WAY03 staged source-only 3D surface; no exported app, profile binding, docking or Android acceptance',attempts:1,checks:[],inputs:[],errors:[],source:{}};
 if(journey)report.scope='Source-level full staged WAY03 journey driven by trusted touch controls and read-only feedback; no exported app, world settlement or Android acceptance';
 if(analog)report.scope='Source-level 3D surface: trusted mobile touch proportional helm, actual motion and release, pause/reload; not full docking, Expo or Android acceptance';
@@ -32,17 +37,24 @@ const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(re
  try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));
   browser=await chromium.launch({headless:true,args:process.env.MADGER_SOFTWARE_GL==='1'?['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']:[],executablePath:process.env.CHROMIUM_PATH||undefined});
-  const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});page=await context.newPage();
+  const context=await browser.newContext({viewport,deviceScaleFactor:1,isMobile:true,hasTouch:true});page=await context.newPage();
   page.on('pageerror',e=>report.errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')report.errors.push(m.text()+' @ '+JSON.stringify(m.location()));});page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.errors.push(r.status()+' '+r.url());});
-  report.browser={version:browser.version(),playwright:require('playwright/package.json').version,software:process.env.MADGER_SOFTWARE_GL==='1',viewport:{width:430,height:920}};
+  report.browser={version:browser.version(),playwright:require('playwright/package.json').version,software:process.env.MADGER_SOFTWARE_GL==='1',viewport};
   await page.goto('http://127.0.0.1:'+server.address().port);const read=()=>page.evaluate(()=>window.riverRead?.());
   await page.waitForFunction(()=>window.riverRead?.().draw.rendered>0,{},{timeout:15000});
   const before=await read();assert.equal(before.state.mode,'paused');assert(before.draw.triangles>0&&before.draw.drawCalls>0);report.before=before;record();
-  for(const label of ['RUDDER LEFT','RUDDER RIGHT','THROTTLE','BRAKE','Begin voyage']){const b=await page.getByRole('button',{name:label,exact:true}).boundingBox();assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920,label+' outside viewport');}
+  const controlBoxes=[];
+  for(const label of ['RUDDER LEFT','RUDDER RIGHT','THROTTLE','BRAKE','BERTH CREEP (C)','Begin voyage']){
+   const locator=page.getByRole('button',{name:label,exact:true}),b=await locator.boundingBox();
+   assert(inside(b)&&b.width>=44&&b.height>=44,label+' outside viewport or below 44px touch target');
+   assert(await locator.evaluate(e=>{const r=e.getBoundingClientRect();return e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));}),label+' covered at centre');
+   controlBoxes.push({label,...b});
+  }
+  report.controlBoxes=controlBoxes;
   await page.screenshot({path:path.join(out,'01-before.png')});
   await page.getByRole('button',{name:'Begin voyage',exact:true}).click();
   if(journey){
-   const helm=page.getByRole('group',{name:'Proportional river helm'}),b=await helm.boundingBox();assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920);
+   const helm=page.getByRole('group',{name:'Proportional river helm'}),b=await helm.boundingBox();assert(inside(b)&&b.width>=44&&b.height>=44);
    const cdp=await context.newCDPSession(page);
    const raw=v=>v===0?0:Math.sign(v)*(.08+.92*Math.min(1,Math.abs(v)));
    // Feedback is strictly read-only. Every movement goes through the actual
@@ -72,7 +84,7 @@ const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(re
   }
   if(analog){
    const helm=page.getByRole('group',{name:'Proportional river helm'}),b=await helm.boundingBox();
-   assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=430&&b.y+b.height<=920);
+   assert(inside(b)&&b.width>=44&&b.height>=44);
    const cdp=await context.newCDPSession(page);
    const touch=(type,x,y)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:type==='touchEnd'||type==='touchCancel'?[]:[{x,y,id:1}]});
    const input=()=>helm.evaluate(e=>({steer:Number(e.dataset.steer),throttle:Number(e.dataset.throttle)}));
@@ -94,13 +106,45 @@ const record=()=>fs.writeFileSync(path.join(out,'report.json'),JSON.stringify(re
    // A cancelled touch must neutralize both axes as well.
    await touch('touchStart',b.x+b.width*.39,b.y+b.height*.25);assert((await input()).steer<0);
    await touch('touchCancel');assert.deepEqual(await input(),{steer:0,throttle:0});report.inputs.push('trusted touchCancel, spring return');
+   // The dedicated creep contact must remain independent of a second helm
+   // contact. Verify actual slow propulsion, braking precedence, cancellation
+   // and keyboard release, with no direct state mutation or save injection.
+   const creepButton=page.getByRole('button',{name:'BERTH CREEP (C)',exact:true}),cb=await creepButton.boundingBox();
+   assert(inside(cb)&&cb.width>=44&&cb.height>=44);
+   const point=(box,x,y,id)=>({x:box.x+box.width*x,y:box.y+box.height*y,id});
+   const creep=point(cb,.5,.5,1),turnPoint=point(b,.8,.5,2),brakePoint=point(b,.5,.9,2);
+   const multi=(type,...touchPoints)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints});
+   const waitAxes=(steer,throttle)=>page.waitForFunction(([s,t])=>{const h=document.querySelector('[aria-label="Proportional river helm"]');return h&&Math.abs(Number(h.dataset.steer)-s)<.015&&Math.abs(Number(h.dataset.throttle)-t)<.015;},[steer,throttle],{timeout:2000});
+   const beforeCreep=await read();
+   await multi('touchStart',creep);
+   try{
+    await waitAxes(0,.055);
+    await page.waitForFunction(t=>{const s=window.riverRead().state;return s.mode==='running'&&s.tick>t&&Math.abs(s.speed-.5775)<.04;},beforeCreep.state.tick,{timeout:10000});
+    report.creep=await read();
+    await multi('touchStart',creep,turnPoint);await waitAxes((.6-.08)/.92,.055);
+    report.creepSteering=await input();
+    await multi('touchMove',creep,brakePoint);await waitAxes(0,-(.8-.08)/.92);
+    report.creepBrake=await input();
+   }finally{await multi('touchCancel');}
+   await waitAxes(0,0);
+   await page.keyboard.down('c');
+   try{
+    await waitAxes(0,.055);await page.keyboard.down('ArrowRight');
+    try{await waitAxes(1,.055);}finally{await page.keyboard.up('ArrowRight');}
+    await waitAxes(0,.055);
+   }finally{await page.keyboard.up('c');}
+   await waitAxes(0,0);
+   await multi('touchStart',creep);try{await waitAxes(0,.055);}finally{await multi('touchEnd');}
+   await waitAxes(0,0);
+   report.inputs.push('trusted two-contact berth creep, independent rudder, brake override, cancellation, keyboard chord and fresh release');
    await page.getByRole('button',{name:'Pause voyage',exact:true}).click();
    const paused=await read();assert.equal(paused.state.mode,'paused');assert.deepEqual(paused.saved,paused.state);report.paused=paused;
    await page.reload();await page.waitForFunction(()=>window.riverRead?.().draw.rendered>0,null,{timeout:15000});
    const recovered=await read();assert.deepEqual(recovered.state,paused.state);assert(recovered.documentAt>paused.documentAt);report.recovered=recovered;
    assert.deepEqual(await input(),{steer:0,throttle:0});
+   assert.equal(await creepButton.getAttribute('aria-pressed'),'false');
    await page.screenshot({path:path.join(out,'03-recovered.png')});
-   assert.deepEqual(report.errors,[]);report.checks=['Trusted mobile touch proportional power and rudder drive actual continuous physics','Trusted touch brake, release and cancellation return both axes to neutral','Exact pause checkpoint survives reload with neutral helm'];report.status='PASS';return;
+   assert.deepEqual(report.errors,[]);report.checks=['Trusted mobile touch proportional power and rudder drive actual continuous physics','Trusted touch brake, release and cancellation return both axes to neutral; dedicated berth creep drives slow physics with independent second-contact rudder, brake override and keyboard release','Exact pause checkpoint survives reload with neutral helm'];report.status='PASS';return;
   }
   const throttle=await page.getByRole('button',{name:'THROTTLE',exact:true}).boundingBox();await page.mouse.move(throttle.x+throttle.width/2,throttle.y+throttle.height/2);await page.mouse.down();
   try{
