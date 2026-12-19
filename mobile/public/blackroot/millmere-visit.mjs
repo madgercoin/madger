@@ -3,7 +3,7 @@
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
 import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from './hub-layout.mjs';
-import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide,millmereGuideCue} from './millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
@@ -80,7 +80,11 @@ export async function mountMillmere(host,options,signal){
   const map=el('canvas','width:122px;height:110px;border:1px solid #829b9c;border-radius:9px;');map.width=244;map.height=220;map.setAttribute('aria-label','Millmere Records House ground floor minimap');
   const status=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;',stage>=2?'Canal notices reviewed. Explore the public rooms or return to the atlas.':stage===1?'Notices read. Return to the entrance to finish your visit.':'Read the canal notices, then return to the entrance.');status.setAttribute('role','status');header.append(title,map);top.append(header,status);root.append(top);
   const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#102a369e;touch-action:none;');joystick.setAttribute('role','group');joystick.setAttribute('aria-label','360 degree movement joystick');
-  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;pointer-events:none;');joystick.append(knob);root.append(joystick);
+  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;pointer-events:none;');joystick.append(knob);
+  // The gold rim marker gives an exact analogue direction, independently
+  // of the moving knob. It is purely visual and never intercepts input.
+  const bearingMarker=el('span','position:absolute;left:50%;top:50%;width:12px;height:12px;border-radius:50%;background:#ffd37f;border:2px solid #142e39;box-sizing:border-box;box-shadow:0 0 5px #ffd37f;pointer-events:none;z-index:1;');
+  bearingMarker.setAttribute('aria-hidden','true');bearingMarker.dataset.millmereBearing='';bearingMarker.hidden=true;joystick.append(bearingMarker);root.append(joystick);
   const controls=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;gap:8px;width:145px;'),interact=button('INTERACT'),run=button('SPRINT'),exit=button('LEAVE RECORDS HOUSE');interact.style.background='linear-gradient(#ffe3a0,#c7953e)';interact.style.color='#16291d';run.setAttribute('aria-pressed','false');controls.append(interact,run,exit);root.append(controls);
   root.append(el('div','position:absolute;bottom:5px;left:10px;right:10px;text-align:center;font-size:10px;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint'));
   const clearInput=()=>{keys.clear();clearJoy();endDrag();s.vx=0;s.vn=0;};
@@ -90,7 +94,13 @@ export async function mountMillmere(host,options,signal){
    if(task.textContent!==title)task.textContent=title;
    if(task.dataset.stage!==String(stage))task.dataset.stage=String(stage);
    const cue=millmereGuideCue(route,position(s),station,camera.position,look,orbit);
-   const where=layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable')+(cue?' · '+cue:'')+(layout.doorwayWalkRecommended(position(s))?' · Walk at doorway':'');
+   const bearing=millmereGuideBearing(route,position(s),station,camera.position,look,orbit);
+   bearingMarker.hidden=!bearing;
+   if(bearing){
+    const transform='translate(-50%,-50%) translate('+(bearing.x*55).toFixed(2)+'px,'+(-bearing.n*55).toFixed(2)+'px)';
+    if(bearingMarker.style.transform!==transform)bearingMarker.style.transform=transform;
+   }
+   const where=layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable')+(cue?' · '+cue+(bearing?' · Gold stick marker':''):'')+(layout.doorwayWalkRecommended(position(s))?' · Walk at doorway':'');
    if(location.textContent!==where)location.textContent=where;
    const disabled=!station||exiting,label=station?'Interact with '+station.name:'Interact with a nearby station',action=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';
    if(interact.disabled!==disabled)interact.disabled=disabled;

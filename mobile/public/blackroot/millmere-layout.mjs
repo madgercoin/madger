@@ -211,3 +211,16 @@ export function millmereGuideCue(route,position,station,eye,look,orbit){
  const index=(Math.round(angle/(Math.PI/4))+8)%8;
  return 'Stick: '+['forward','forward-right','right','back-right','back','back-left','left','forward-left'][index];
 }
+
+/** Exact advisory stick bearing for the next measured walking waypoint.
+ * Unlike the eight-way text, this preserves the full analogue direction at
+ * narrow doors. It uses the displayed camera and never generates input. */
+export function millmereGuideBearing(route,position,station,eye,look,orbit){
+ if(!route||!finite3(position)||station?.id===route.station)return null;
+ const next=route.points?.[1];
+ if(!finite3(next)||!eye||!look||!Number.isFinite(orbit))return null;
+ const dx=next[0]-position[0],dn=next[1]-position[1],length=Math.hypot(dx,dn);
+ if(length<1e-6||!Number.isFinite(length))return null;
+ const right=settlementCameraInput(1,0,false,eye,look,orbit);
+ return {x:(dx*right.x+dn*right.n)/length,n:(-dx*right.n+dn*right.x)/length};
+}

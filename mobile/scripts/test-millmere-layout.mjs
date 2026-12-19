@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue} from '../public/blackroot/millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing} from '../public/blackroot/millmere-layout.mjs';
 import {settlementCameraInput} from '../public/blackroot/hub-layout.mjs';
 import {reedbankOverlaps} from '../public/blackroot/reedbank-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper,createMillmereVisibility} from '../public/blackroot/millmere-scene.mjs';
@@ -498,4 +498,32 @@ test('Millmere waypoint cues use the displayed camera bearing and clear on compl
  assert.equal(millmereGuideCue(route,p,null,{x:0,z:0},{x:0,z:0},0),'Stick: forward-left');
  assert.equal(millmereGuideCue(route,p,null,{x:0,z:0},{x:0,z:0},NaN),null);
  console.log(JSON.stringify({cues,ready}));
+});
+
+test('Millmere exact analogue bearing resolves the narrow public opening without automating movement',()=>{
+ const positions=[];
+ for(let x=-3.5;x<=-.5;x+=.25)for(let n=-7;n<=-3;n+=.25)
+  if(layout.groundAt(x,n,MILLMERE_FLOOR)!==null)positions.push([x,n,MILLMERE_FLOOR]);
+ let reached=0,steps=0;
+ for(const p of positions)for(const stage of [0,1])for(const orbit of [0,.21,.39,.61,1.2]){
+  const s=layout.spawnAt(p),guide=createMillmereObjectiveGuide(layout);
+  const eye={x:Math.sin(orbit),z:Math.cos(orbit)},look={x:0,z:0};
+  let hit=false;
+  for(let i=0;i<120;i++){
+   const pos=[s.x,s.n,s.h],station=layout.nearestStation(s),route=guide(pos,stage);assert(route);
+   const bearing=millmereGuideBearing(route,pos,station,eye,look,orbit+Math.PI);
+   if(station?.id===route.station){assert.equal(bearing,null);hit=true;break;}
+   assert(bearing);
+   const [x,n]=route.points[1],dx=x-s.x,dn=n-s.n,length=Math.hypot(dx,dn);
+   assert(Math.abs(Math.hypot(bearing.x,bearing.n)-1)<1e-10);
+   const strength=Math.min(1,length*.9),move=settlementCameraInput(bearing.x*strength,bearing.n*strength,false,eye,look,orbit+Math.PI);
+   assert(Math.abs(move.x-strength*dx/length)<1e-10&&Math.abs(move.n-strength*dn/length)<1e-10);
+   stepMillmere(s,move,.15,layout);steps++;
+   assert.notEqual(layout.groundAt(s.x,s.n,s.h),null);
+  }
+  assert(hit,'Exact bearing did not reach the objective from '+p+' at orbit '+orbit);reached++;
+ }
+ assert.equal(reached,1770);assert(steps>10000);
+ assert.equal(millmereGuideBearing(null,[0,-7,MILLMERE_FLOOR],null,{x:0,z:1},{x:0,z:0},0),null);
+ console.log(JSON.stringify({reached,steps}));
 });

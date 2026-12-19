@@ -57,12 +57,14 @@ const server=http.createServer((req,res)=>{try{
     const data=map.getContext('2d').getImageData(0,0,map.width,map.height).data;
     let gold=0;for(let i=0;i<data.length;i+=4)if(data[i]===255&&data[i+1]===211&&data[i+2]===127&&data[i+3]===255)gold++;
     const text=task.nextElementSibling.textContent,match=text.match(/(\d+) m walking route/);
-    return {stage:Number(task.dataset.stage),text,metres:match?Number(match[1]):null,gold,cue:text.match(/Stick: (?:forward-right|back-right|back-left|forward-left|forward|right|back|left)|Interact now/)?.[0]??null,walkAtDoorway:text.includes('Walk at doorway')};
+    const marker=document.querySelector('[data-millmere-bearing]'),stick=marker?.parentElement;
+    const bearing=marker&&!marker.hidden&&stick?(()=>{const m=marker.getBoundingClientRect(),s=stick.getBoundingClientRect();return {x:m.x+m.width/2-s.x-s.width/2,y:m.y+m.height/2-s.y-s.height/2};})():null;
+    return {stage:Number(task.dataset.stage),text,bearing,metres:match?Number(match[1]):null,gold,cue:text.match(/Stick: (?:forward-right|back-right|back-left|forward-left|forward|right|back|left)|Interact now/)?.[0]??null,walkAtDoorway:text.includes('Walk at doorway')};
    });
    await page.waitForFunction(stage=>Number(document.querySelector('[aria-label="Millmere records objective"]')?.dataset.stage)===stage,stage,{timeout:5000});
    const g=await readGuide();assert.equal(g.stage,stage);
-   if(stage<2){assert(Number.isInteger(g.metres)&&g.metres>=0,'Missing visible walking distance');assert(g.gold>0,'Missing painted gold route/target');assert(g.cue,'Missing visible camera-relative waypoint cue');}
-   else{assert(g.text.includes('Free exploration'));assert.equal(g.metres,null);assert.equal(g.gold,0,'Completed minimap retained objective gold');assert.equal(g.cue,null,'Completed visit retained objective cue');}
+   if(stage<2){assert(Number.isInteger(g.metres)&&g.metres>=0,'Missing visible walking distance');assert(g.gold>0,'Missing painted gold route/target');assert(g.cue,'Missing visible camera-relative waypoint cue');if(g.cue==='Interact now')assert.equal(g.bearing,null,'Marker remained at valid interaction station');else{assert(g.bearing,'Missing exact gold stick marker');assert(Math.abs(Math.hypot(g.bearing.x,g.bearing.y)-55)<1,'Marker not on the joystick rim');}}
+   else{assert(g.text.includes('Free exploration'));assert.equal(g.metres,null);assert.equal(g.gold,0,'Completed minimap retained objective gold');assert.equal(g.cue,null,'Completed visit retained objective cue');assert.equal(g.bearing,null,'Completed visit retained stick marker');}
    (report.guidance??=[]).push({label,...g});record();return g;
   };
   let commands=0;
@@ -112,7 +114,7 @@ const server=http.createServer((req,res)=>{try{
    return Boolean(current)&&(current===cue)===equal;
   },{cue:initialGuide.cue,equal},{timeout:5000});
   await drag(right,left);await waitCue(false);const turned=await guidance('camera turned',0);
-  assert.notEqual(turned.cue,initialGuide.cue);assert.deepEqual((await diag()).position,cameraPose.position);
+  assert.notEqual(turned.cue,initialGuide.cue);assert(Math.hypot(turned.bearing.x-initialGuide.bearing.x,turned.bearing.y-initialGuide.bearing.y)>10,'Exact stick marker did not rotate with the visible camera');assert.deepEqual((await diag()).position,cameraPose.position);
   await drag(left,right);await waitCue(true);assert.deepEqual((await diag()).position,cameraPose.position);
   report.inputs.push('Trusted camera orbit and inverse orbit at fixed entrance pose');record();
   await go(0,-5);await go(-4,-5);await go(-8,-6);
