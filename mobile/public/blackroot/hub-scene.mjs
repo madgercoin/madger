@@ -9,7 +9,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,settlementCameraInput,createSettlementKeyboardState } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -279,11 +279,13 @@ export async function mountBurrowHub(host,options,signal){
  const title=el('div','flex:1;min-width:0;padding:9px 11px;border:1px solid #748b72;border-radius:11px;background:#0c261deb;box-shadow:0 3px 14px #0005;');
  const quest=el('div','font-size:14px;line-height:1.35;font-weight:800;margin-top:3px;',objectives[stage]),location=el('div','font-size:11px;color:'+MINT+';margin-top:4px;','Public surface');location.setAttribute('aria-label','Burrow objective guidance');
  const errand=el('div','font-size:11px;line-height:1.35;font-weight:650;color:'+BLUE+';margin-top:5px;',terraceObjectiveFor(terraceErrand).text);errand.setAttribute('aria-label','Optional quest');errand.dataset.stage=String(terraceErrand);
- title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,errand,location);
+ const guideStatus=el('div','font-size:11px;color:'+GOLD+';margin-top:3px;');guideStatus.setAttribute('aria-label','Burrow walking guidance');
+ title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,errand,location,guideStatus);
  const minimap=el('canvas','flex:none;width:130px;height:100px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');header.append(title,minimap);top.append(header);root.append(top);
- const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Drag the control to walk. Drag the scene to orbit the camera. Follow solid gold to your main objective; dashed blue guides optional work. Approach a resident to interact.');msg.setAttribute('role','status');top.append(msg);
+ const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Drag the control to walk. Drag the scene to orbit the camera. Follow solid gold and the gold stick marker to your main objective; dashed blue guides optional work. Approach a resident to interact.');msg.setAttribute('role','status');top.append(msg);
  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#0c221f9e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');
  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#b9cb9d,#607a57);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
+ const projectGuide=createSettlementGuideMarker(joystick,guideStatus);
  const actions=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:132px;pointer-events:none;');
  const interact=button('INTERACT','min-height:57px;background:linear-gradient(#ffe3a0,#c7953e);color:#16291d;');interact.disabled=true;interact.setAttribute('aria-label','Interact with nearby resident');
  const run=button('SPRINT'),exit=button('LEAVE HUB');run.setAttribute('aria-pressed','false');actions.append(interact,run,exit);root.append(actions);
@@ -341,8 +343,12 @@ export async function mountBurrowHub(host,options,signal){
   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
   renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   if(now-uiAt>150){uiAt=now;lastMap=refreshHubHud(hud,state,stage,lastMap,terraceErrand);}
+  const station=nearestStation(state)?.id??null;
+  // Reproject the retained measured route after each completed camera draw.
+  // No extra route search, movement input or interaction is generated here.
+  projectGuide(burrowGuideSample(lastMap,stage,station),camera.position,look,orbit,sprint||keys.has('shift'));
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
-  const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station:nearestStation(state)?.id??null,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
+  const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
   window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
   // Emit only completed, active draws; diagnostic sink failure must not end gameplay.
   if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);

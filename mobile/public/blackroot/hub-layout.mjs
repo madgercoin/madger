@@ -1020,6 +1020,14 @@ export function nearestStation(s,radius=7){
  return chosen;
 }
 export const objectiveFor=stage=>['market','workshop','records'][stage]??'gate';
+/** Reuse the last measured minimap route, not a second pathfinder or an
+ * unvalidated shortcut. A changed main objective invalidates old guidance
+ * immediately, and only the live interaction station can indicate readiness. */
+export function burrowGuideSample(map,stage,station){
+ const current=map?.stage===stage?map:null;
+ const route=current?.route??null,ready=station===objectiveFor(stage);
+ return {route,pose:current?[current.x,current.n,current.height]:null,ready,base:route||ready?'Main objective':''};
+}
 
 // Optional local gameplay uses the established public approaches; it neither
 // changes the measured settlement nor adds a prerequisite to world travel.

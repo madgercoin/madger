@@ -1075,7 +1075,7 @@ test('all four settlement movement call sites use the previous displayed bearing
  }
 });
 
-import {settlementGuideStick,createSettlementGuideMarker} from '../public/blackroot/hub-layout.mjs';
+import {settlementGuideStick,createSettlementGuideMarker,burrowGuideSample} from '../public/blackroot/hub-layout.mjs';
 import {createLatchfordObjectiveGuide,latchfordPosition} from '../public/blackroot/latchford-layout.mjs';
 import {createReedbankObjectiveGuide,reedbankPosition} from '../public/blackroot/reedbank-layout.mjs';
 
@@ -1129,4 +1129,66 @@ test('shared settlement marker follows displayed camera, does not intercept inpu
  assert.equal(marker.style.transform,'translate(-50%,-50%) translate(24.69px,0.00px)');assert(location.textContent.includes('Stick: right'));
  project({...sample,ready:true},{x:1,z:0},look,0);assert.equal(marker.hidden,true);assert.equal(location.textContent,'Public room · Interact now');
  project({route:null,pose,ready:false,base:'Free exploration'},{x:1,z:0},look,0);assert.equal(marker.hidden,true);assert.equal(location.textContent,'Free exploration');
+});
+
+test('Burrow joystick guidance follows the existing measured minimap route without additional path searches',()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('function refreshHubHud('),end=source.indexOf('const objectives=',start);
+ assert(start>=0&&end>start);
+ let routeCalls=0,approaches=0,physicsCalls=0;
+ const refresh=new Function('nearestStation','objectiveFor','terraceObjectiveFor','hubObjectiveRoutes','settlementHeadingChanged','drawMap',source.slice(start,end)+'return refreshHubHud;')(
+  nearestStation,objectiveFor,terraceObjectiveFor,(state,ids)=>{routeCalls++;return hubObjectiveRoutes(state,ids);},settlementHeadingChanged,()=>{});
+ const view={interact:{disabled:true,style:{},textContent:'',getAttribute(){return this.aria;},setAttribute(_,value){this.aria=value;}},location:{textContent:'',dataset:{}},errand:{textContent:''},minimap:{width:260,height:200}};
+ const walk=(from,stage,hold,sprint,angle)=>{
+  const state=spawnAt(from),goal=objectiveFor(stage),eye={x:Math.sin(angle)*10,z:Math.cos(angle)*10},look={x:0,z:0};
+  let map=null,arrived=false;
+  for(let i=0;i<=Math.ceil(180/hold);i++){
+   const station=nearestStation(state)?.id??null;
+   if(station===goal){arrived=true;assert.equal(burrowGuideSample(map,stage,station).ready,true);break;}
+   map=refresh(view,state,stage,map,3);
+   const calls=routeCalls,sample=burrowGuideSample(map,stage,station);
+   assert.equal(sample.route,map.route);
+   assert.equal(sample.ready,false);
+   const target=settlementGuideStick(sample.route,sample.pose,sample.ready,eye,look,angle,sprint);
+   assert(target,'measured route must provide a stick bearing');
+   assert.equal(routeCalls,calls,'projection cannot search the graph');
+   let remaining=hold;
+   while(remaining>1e-8){
+    const dt=Math.min(.05,remaining);remaining-=dt;
+    stepHub(state,settlementCameraInput(target.x,target.n,sprint,eye,look,angle),dt);physicsCalls++;
+    assert.notEqual(groundAt(...pos(state)),null,'movement must remain on the measured public surface');
+   }
+  }
+  assert(arrived,JSON.stringify({from,stage,hold,sprint,angle,position:pos(state)}));
+  approaches++;
+ };
+ for(let stage=0;stage<4;stage++){
+  const from=stage?STATIONS.find(s=>s.id===objectiveFor(stage-1)).at:SPAWN;
+  for(const hold of [.15,.25,.5])for(const sprint of [false,true])for(const angle of [0,1.3,-2.1])walk(from,stage,hold,sprint,angle);
+  for(const station of STATIONS)for(const hold of [.15,.5])walk(station.at,stage,hold,false,0);
+ }
+ assert.equal(approaches,160);
+ assert(physicsCalls>0&&routeCalls>0);
+ console.log('Burrow guide verification:',JSON.stringify({approaches,physicsCalls,routeCalls}));
+});
+test('Burrow joystick marker clears on changed objectives, unavailable routes and real interaction readiness',()=>{
+ const state=spawnAt(SPAWN),route=hubObjectiveRoute(state,'market'),map={stage:0,x:state.x,n:state.n,height:state.h,route};
+ const marker={style:{},dataset:{},setAttribute(key,value){this[key]=value;}};
+ const joystick={ownerDocument:{createElement(){return marker;}},append(node){assert.equal(node,marker);}};
+ const location={textContent:''},project=createSettlementGuideMarker(joystick,location),eye={x:0,z:10},look={x:0,z:0};
+ project(burrowGuideSample(map,0,null),eye,look,0);
+ assert.equal(marker.hidden,false);assert.equal(marker.style.cssText.includes('pointer-events:none'),true);
+ assert(location.textContent.includes('Stick:'));
+ const before=marker.style.transform;
+ project(burrowGuideSample(map,0,null),{x:10,z:0},look,Math.PI/2);
+ assert.notEqual(marker.style.transform,before);
+ project(burrowGuideSample(map,1,'market'),eye,look,0);
+ assert.equal(marker.hidden,true);assert.equal(location.textContent,'');
+ project(burrowGuideSample({...map,route:null},0,null),eye,look,0);
+ assert.equal(marker.hidden,true);assert.equal(location.textContent,'');
+ project(burrowGuideSample(map,0,'market'),eye,look,0);
+ assert.equal(marker.hidden,true);assert.equal(location.textContent,'Main objective · Interact now');
+ assert.equal(burrowGuideSample(map,0,'care').ready,false);
+ assert.equal(burrowGuideSample(null,1,null).route,null);
+ assert.equal(burrowGuideSample(null,1,'workshop').ready,true);
 });
