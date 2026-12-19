@@ -63,7 +63,7 @@ const server=http.createServer((req,res)=>{try{
    });
    await page.waitForFunction(stage=>Number(document.querySelector('[aria-label="Millmere records objective"]')?.dataset.stage)===stage,stage,{timeout:5000});
    const g=await readGuide();assert.equal(g.stage,stage);
-   if(stage<2){assert(Number.isInteger(g.metres)&&g.metres>=0,'Missing visible walking distance');assert(g.gold>0,'Missing painted gold route/target');assert(g.cue,'Missing visible camera-relative waypoint cue');if(g.cue==='Interact now')assert.equal(g.bearing,null,'Marker remained at valid interaction station');else{assert(g.bearing,'Missing exact gold stick marker');assert(Math.abs(Math.hypot(g.bearing.x,g.bearing.y)-55)<1,'Marker not on the joystick rim');}}
+   if(stage<2){assert(Number.isInteger(g.metres)&&g.metres>=0,'Missing visible walking distance');assert(g.gold>0,'Missing painted gold route/target');assert(g.cue,'Missing visible camera-relative waypoint cue');if(g.cue==='Interact now')assert.equal(g.bearing,null,'Marker remained at valid interaction station');else{assert(g.bearing,'Missing exact gold stick marker');assert(Math.hypot(g.bearing.x,g.bearing.y)<=48.2,'Marker outside the actual joystick input radius');}}
    else{assert(g.text.includes('Free exploration'));assert.equal(g.metres,null);assert.equal(g.gold,0,'Completed minimap retained objective gold');assert.equal(g.cue,null,'Completed visit retained objective cue');assert.equal(g.bearing,null,'Completed visit retained stick marker');}
    (report.guidance??=[]).push({label,...g});record();return g;
   };
@@ -117,6 +117,20 @@ const server=http.createServer((req,res)=>{try{
   assert.notEqual(turned.cue,initialGuide.cue);assert(Math.hypot(turned.bearing.x-initialGuide.bearing.x,turned.bearing.y-initialGuide.bearing.y)>10,'Exact stick marker did not rotate with the visible camera');assert.deepEqual((await diag()).position,cameraPose.position);
   await drag(left,right);await waitCue(true);assert.deepEqual((await diag()).position,cameraPose.position);
   report.inputs.push('Trusted camera orbit and inverse orbit at fixed entrance pose');record();
+  // Deliberately approach the east doorway waypoint from the side, where
+  // the previously full-strength marker gave misleading touch advice.
+  await go(-.9,-5.6);
+  const partialGuide=await guidance('proportional doorway target',0);
+  assert(partialGuide.bearing&&partialGuide.text.includes('Ease stick to gold marker'));
+  const strength=Math.hypot(partialGuide.bearing.x,partialGuide.bearing.y)/48;
+  assert(strength>.3&&strength<.9,'Expected a partial touch target near the doorway');
+  const box=await joy.boundingBox();assert(box);
+  const vector=[partialGuide.bearing.x/48,-partialGuide.bearing.y/48];
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2+partialGuide.bearing.x,y:box.y+box.height/2+partialGuide.bearing.y,id:9}]});
+  try{await page.waitForFunction(v=>{const i=window.madgerSettlementDiagnostics?.input;return i&&Math.hypot(i[0]-v[0],i[1]-v[1])<.04;},vector,{timeout:5000});}
+  finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+  await page.waitForFunction(()=>window.madgerSettlementDiagnostics?.input?.every(v=>v===0),null,{timeout:5000});
+  report.inputs.push('Trusted touch directly on proportional gold marker, observed partial input and release');record();
   await go(0,-5);await go(-4,-5);await go(-8,-6);
   const noticesGuide=await guidance('notices',0);assert.equal(noticesGuide.walkAtDoorway,false,'Doorway cue remained after walking away');assert(noticesGuide.metres<initialGuide.metres,'Walking distance did not decrease during actual travel');
   assert.equal((await diag()).room,'Public reading');await screenshot('02-public-notices');await button('Interact with Public canal notices').click();report.inputs.push('Read public canal notices click');

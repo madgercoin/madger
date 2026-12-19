@@ -3,7 +3,7 @@
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
 import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from './hub-layout.mjs';
-import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing,createMillmereHudCadence} from './millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideStick,MILLMERE_STICK_RADIUS,createMillmereHudCadence} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
@@ -81,7 +81,7 @@ export async function mountMillmere(host,options,signal){
   const status=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;',stage>=2?'Canal notices reviewed. Explore the public rooms or return to the atlas.':stage===1?'Notices read. Return to the entrance to finish your visit.':'Read the canal notices, then return to the entrance.');status.setAttribute('role','status');header.append(title,map);top.append(header,status);root.append(top);
   const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#102a369e;touch-action:none;');joystick.setAttribute('role','group');joystick.setAttribute('aria-label','360 degree movement joystick');
   const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;pointer-events:none;');joystick.append(knob);
-  // The gold rim marker gives an exact analogue direction, independently
+  // The gold target indicates both direction and input strength, independently
   // of the moving knob. It is purely visual and never intercepts input.
   const bearingMarker=el('span','position:absolute;left:50%;top:50%;width:12px;height:12px;border-radius:50%;background:#ffd37f;border:2px solid #142e39;box-sizing:border-box;box-shadow:0 0 5px #ffd37f;pointer-events:none;z-index:1;');
   bearingMarker.setAttribute('aria-hidden','true');bearingMarker.dataset.millmereBearing='';bearingMarker.hidden=true;joystick.append(bearingMarker);root.append(joystick);
@@ -92,13 +92,13 @@ export async function mountMillmere(host,options,signal){
   const updateProjection=()=>{
    const {route,pose,station,base,doorway}=guidance;
    const cue=millmereGuideCue(route,pose,station,camera.position,look,orbit);
-   const bearing=millmereGuideBearing(route,pose,station,camera.position,look,orbit);
+   const bearing=millmereGuideStick(route,pose,station,camera.position,look,orbit);
    if(bearingMarker.hidden===Boolean(bearing))bearingMarker.hidden=!bearing;
    if(bearing){
-    const transform='translate(-50%,-50%) translate('+(bearing.x*55).toFixed(2)+'px,'+(-bearing.n*55).toFixed(2)+'px)';
+    const transform='translate(-50%,-50%) translate('+(bearing.x*MILLMERE_STICK_RADIUS).toFixed(2)+'px,'+(-bearing.n*MILLMERE_STICK_RADIUS).toFixed(2)+'px)';
     if(bearingMarker.style.transform!==transform)bearingMarker.style.transform=transform;
    }
-   const where=base+(cue?' · '+cue+(bearing?' · Gold stick marker':''):'')+(doorway?' · Walk at doorway':'');
+   const where=base+(cue?' · '+cue+(bearing?(bearing.strength<.99?' · Ease stick to gold marker':' · Gold stick marker'):''):'')+(doorway?' · Walk at doorway':'');
    if(location.textContent!==where)location.textContent=where;
   };
   const refreshHud=()=>{
@@ -122,7 +122,7 @@ export async function mountMillmere(host,options,signal){
   const blocked=()=>exiting||!active||options.isSaveBlocked();
   const leave=async mode=>{if(exiting||options.isSaveBlocked())return;exiting=true;clearInput();try{if(!await options.onExit(mode,position(s))&&!dead){exiting=false;status.textContent='Save not confirmed. Retry before leaving.';}}catch{if(!dead){exiting=false;status.textContent='Save interrupted. Retry before leaving.';}}};
   const doInteract=()=>{if(blocked()||s.clock-lastInteract<.25)return;const station=layout.nearestStation(s);if(!station)return;lastInteract=s.clock;const reply=options.onInteract(station.id,position(s));if(!reply)return;stage=reply.stage;status.textContent=reply.message;updateHud(performance.now(),true);if(reply.open)void leave(reply.open);};
-  const updateJoy=e=>{const b=joystick.getBoundingClientRect(),dx=(e.clientX-b.left-b.width/2)/48,dy=(e.clientY-b.top-b.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
+  const updateJoy=e=>{const b=joystick.getBoundingClientRect(),dx=(e.clientX-b.left-b.width/2)/MILLMERE_STICK_RADIUS,dy=(e.clientY-b.top-b.height/2)/MILLMERE_STICK_RADIUS,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
   const clearJoy=bindSettlementPointer(listen,joystick,{blocked:blocked,start:e=>{updateJoy(e);},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
   const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:blocked,start:e=>{dragX=e.clientX;dragY=e.clientY;},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,4.6,8);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,5.2,9);};})()});
   listen(renderer.domElement,'wheel',e=>{e.preventDefault();if(!blocked()){zoom=clamp(zoom+e.deltaY*.015,5.2,9);}},{passive:false});

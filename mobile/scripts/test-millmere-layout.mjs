@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing,createMillmereHudCadence} from '../public/blackroot/millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing,millmereGuideStick,MILLMERE_STICK_RADIUS,createMillmereHudCadence} from '../public/blackroot/millmere-layout.mjs';
 import {settlementCameraInput} from '../public/blackroot/hub-layout.mjs';
 import {reedbankOverlaps} from '../public/blackroot/reedbank-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper,createMillmereVisibility} from '../public/blackroot/millmere-scene.mjs';
@@ -558,4 +558,36 @@ test('Millmere projects waypoint advice on every displayed camera frame without 
  stage=2;update(now,true);assert.equal(cue,null);assert.equal(bearing,null);
  assert.equal(refreshes,before+2);assert.equal(projections,722);
  console.log(JSON.stringify({checks,refreshes,projections}));
+});
+
+test('Millmere displayed gold touch target supplies proportional input through the measured narrow doorway',()=>{
+ const positions=[];
+ for(let x=-3.5;x<=-.5;x+=.25)for(let n=-7;n<=-3;n+=.25)
+  if(layout.groundAt(x,n,MILLMERE_FLOOR)!==null)positions.push([x,n,MILLMERE_FLOOR]);
+ let reached=0,steps=0,partial=0,full=0;
+ // Hold the input represented by the actually displayed marker, including
+ // its CSS pixel rounding. No hidden distance gain in the test controller.
+ for(const interval of [.15,.2,.25])for(const p of positions)for(const stage of [0,1])for(const orbit of [0,.21,.39,.61,1.2]){
+  const s=layout.spawnAt(p),guide=createMillmereObjectiveGuide(layout);
+  const eye={x:Math.sin(orbit),z:Math.cos(orbit)},look={x:0,z:0};
+  let hit=false;
+  for(let i=0;i<120;i++){
+   const pos=[s.x,s.n,s.h],station=layout.nearestStation(s),route=guide(pos,stage);assert(route);
+   const target=millmereGuideStick(route,pos,station,eye,look,orbit+Math.PI);
+   if(station?.id===route.station){assert.equal(target,null);hit=true;break;}
+   assert(target);
+   const [x,n]=route.points[1],d=Math.hypot(x-s.x,n-s.n),strength=Math.min(1,d*.9);
+   assert(Math.abs(Math.hypot(target.x,target.n)-strength)<1e-10);
+   if(strength<.99)partial++;else full++;
+   const dx=Number((target.x*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS,dn=-Number((-target.n*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
+   const mag=Math.max(1,Math.hypot(dx,dn));
+   const move=settlementCameraInput(dx/mag,dn/mag,false,eye,look,orbit+Math.PI);
+   stepMillmere(s,move,interval,layout);steps++;
+   assert.notEqual(layout.groundAt(s.x,s.n,s.h),null);
+  }
+  assert(hit,'Displayed touch target stalled from '+p+' stage '+stage+' interval '+interval+' orbit '+orbit);reached++;
+ }
+ assert.equal(reached,5310);assert(steps>10000&&partial>0&&full>0);
+ assert.equal(millmereGuideStick(null,MILLMERE_SPAWN,null,{x:0,z:1},{x:0,z:0},0),null);
+ console.log(JSON.stringify({reached,steps,partial,full}));
 });

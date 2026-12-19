@@ -225,6 +225,19 @@ export function millmereGuideBearing(route,position,station,eye,look,orbit){
  return {x:(dx*right.x+dn*right.n)/length,n:(-dx*right.n+dn*right.x)/length};
 }
 
+
+/** Advisory touch target, including analogue strength. A rim-only marker
+ * tells a player to hold full speed even a fraction of a metre from a
+ * narrow-door waypoint. Use the same 48 px input radius for display and
+ * capture; this is advice only, never an input or access grant. */
+export const MILLMERE_STICK_RADIUS=48;
+export function millmereGuideStick(route,position,station,eye,look,orbit){
+ const bearing=millmereGuideBearing(route,position,station,eye,look,orbit);
+ if(!bearing)return null;
+ const next=route.points[1],strength=Math.min(1,Math.hypot(next[0]-position[0],next[1]-position[1])*.9);
+ return {x:bearing.x*strength,n:bearing.n*strength,strength};
+}
+
 /** Route/station sensing stays at the existing HUD cadence; its camera-relative
  * projection must follow every actually drawn frame. Force a fresh sample on
  * mount and accepted station interaction, even within the same interval. */
