@@ -123,7 +123,7 @@ const server=http.createServer((req,res)=>{try{
   const partialGuide=await guidance('proportional doorway target',0);
   assert(partialGuide.bearing&&partialGuide.text.includes('Ease stick to gold marker'));
   const strength=Math.hypot(partialGuide.bearing.x,partialGuide.bearing.y)/48;
-  assert(strength>.3&&strength<.9,'Expected a partial touch target near the doorway');
+  assert(strength>.12&&strength<.6,'Expected the reduced intermediate-waypoint touch target near the doorway');
   const box=await joy.boundingBox();assert(box);
   const vector=[partialGuide.bearing.x/48,-partialGuide.bearing.y/48];
   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:box.x+box.width/2+partialGuide.bearing.x,y:box.y+box.height/2+partialGuide.bearing.y,id:9}]});

@@ -234,7 +234,11 @@ export const MILLMERE_STICK_RADIUS=48;
 export function millmereGuideStick(route,position,station,eye,look,orbit){
  const bearing=millmereGuideBearing(route,position,station,eye,look,orbit);
  if(!bearing)return null;
- const next=route.points[1],strength=Math.min(1,Math.hypot(next[0]-position[0],next[1]-position[1])*.9);
+ // The HUD samples the walking route every 150+ ms. An intermediate
+ // doorway waypoint has to tolerate both that delay and a held human
+ // touch while momentum decays. Keep the stronger direct-objective gain.
+ const next=route.points[1],gain=route.points.length>2?.45:.9;
+ const strength=Math.min(1,Math.hypot(next[0]-position[0],next[1]-position[1])*gain);
  return {x:bearing.x*strength,n:bearing.n*strength,strength};
 }
 

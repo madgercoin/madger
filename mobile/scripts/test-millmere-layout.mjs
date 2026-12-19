@@ -576,7 +576,7 @@ test('Millmere displayed gold touch target supplies proportional input through t
    const target=millmereGuideStick(route,pos,station,eye,look,orbit+Math.PI);
    if(station?.id===route.station){assert.equal(target,null);hit=true;break;}
    assert(target);
-   const [x,n]=route.points[1],d=Math.hypot(x-s.x,n-s.n),strength=Math.min(1,d*.9);
+   const [x,n]=route.points[1],d=Math.hypot(x-s.x,n-s.n),strength=Math.min(1,d*(route.points.length>2?.45:.9));
    assert(Math.abs(Math.hypot(target.x,target.n)-strength)<1e-10);
    if(strength<.99)partial++;else full++;
    const dx=Number((target.x*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS,dn=-Number((-target.n*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
@@ -590,4 +590,40 @@ test('Millmere displayed gold touch target supplies proportional input through t
  assert.equal(reached,5310);assert(steps>10000&&partial>0&&full>0);
  assert.equal(millmereGuideStick(null,MILLMERE_SPAWN,null,{x:0,z:1},{x:0,z:0},0),null);
  console.log(JSON.stringify({reached,steps,partial,full}));
+});
+
+test('Millmere sampled HUD guidance reaches both objectives from the public floor with held touch input',()=>{
+ const positions=[];
+ for(let x=-11.5;x<=1.5;x+=.5)for(let n=-8.5;n<=8.5;n+=.5)
+  if(layout.groundAt(x,n,MILLMERE_FLOOR)!==null)positions.push([x,n,MILLMERE_FLOOR]);
+ assert.equal(positions.length,531);
+ let reached=0,steps=0;
+ // Render cadence and human input cadence are independent. The displayed
+ // target uses the last HUD sample, not an ideal fresh route on each touch.
+ for(const [hz,interval,orbit] of [[60,.25,0],[60,.2,.39],[60,.15,.39],[30,.25,.39],[90,.25,.39]])for(const p of positions)for(const stage of [0,1]){
+  const s=layout.spawnAt(p),guide=createMillmereObjectiveGuide(layout);
+  const eye={x:Math.sin(orbit),z:Math.cos(orbit)},look={x:0,z:0};
+  let route,pose,station,marker,move={x:0,n:0},hit=false;
+  const update=createMillmereHudCadence(()=>{
+   pose=[s.x,s.n,s.h];route=guide(pose,stage);station=layout.nearestStation(s);
+  },()=>{marker=millmereGuideStick(route,pose,station,eye,look,orbit);});
+  const every=Math.round(interval*hz);
+  for(let i=0;i<30*hz;i++){
+   update(i*1000/hz);
+   assert(route);
+   if(station?.id===route.station){assert.equal(marker,null);hit=true;break;}
+   if(i%every===0){
+    assert(marker);
+    const dx=Number((marker.x*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
+    const dn=-Number((-marker.n*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
+    const mag=Math.max(1,Math.hypot(dx,dn));
+    move=settlementCameraInput(dx/mag,dn/mag,false,eye,look,orbit);
+   }
+   stepMillmere(s,move,1/hz,layout);steps++;
+   assert.notEqual(layout.groundAt(s.x,s.n,s.h),null);
+  }
+  assert(hit,'Sampled marker stalled from '+p+' stage '+stage+' Hz '+hz+' interval '+interval);reached++;
+ }
+ assert.equal(reached,5310);
+ console.log(JSON.stringify({reached,steps}));
 });
