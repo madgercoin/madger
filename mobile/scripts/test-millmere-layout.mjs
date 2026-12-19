@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing} from '../public/blackroot/millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing,createMillmereHudCadence} from '../public/blackroot/millmere-layout.mjs';
 import {settlementCameraInput} from '../public/blackroot/hub-layout.mjs';
 import {reedbankOverlaps} from '../public/blackroot/reedbank-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper,createMillmereVisibility} from '../public/blackroot/millmere-scene.mjs';
@@ -526,4 +526,36 @@ test('Millmere exact analogue bearing resolves the narrow public opening without
  assert.equal(reached,1770);assert(steps>10000);
  assert.equal(millmereGuideBearing(null,[0,-7,MILLMERE_FLOOR],null,{x:0,z:1},{x:0,z:0},0),null);
  console.log(JSON.stringify({reached,steps}));
+});
+
+test('Millmere projects waypoint advice on every displayed camera frame without resampling routes at frame rate',()=>{
+ const p=[0,-7,MILLMERE_FLOOR],station=layout.nearestStation(layout.spawnAt(p));
+ let stage=0,route=null,eye={x:0,z:7},look={x:0,z:0},orbit=0,refreshes=0,projections=0,bearing=null,cue=null,checks=0;
+ const update=createMillmereHudCadence(
+  ()=>{refreshes++;route=millmereObjectiveRoute(layout,p,stage);},
+  ()=>{projections++;bearing=millmereGuideBearing(route,p,station,eye,look,orbit);cue=millmereGuideCue(route,p,station,eye,look,orbit);}
+ );
+ // Observe the same stationary pose through camera damping with irregular
+ // frame intervals. The route is sampled at the existing 150 ms cadence.
+ let now=0;
+ for(let i=0;i<720;i++){
+  now+=[8,16,33,47,83][i%5];orbit=i*.19;
+  const displayed=i*.087;
+  eye={x:Math.sin(displayed)*7,z:Math.cos(displayed)*7};
+  update(now);
+  assert(bearing&&cue?.startsWith('Stick: '));
+  const move=settlementCameraInput(bearing.x,bearing.n,false,eye,look,orbit);
+  const dx=route.points[1][0]-p[0],dn=route.points[1][1]-p[1],d=Math.hypot(dx,dn);
+  assert(Math.abs(move.x-dx/d)<1e-10&&Math.abs(move.n-dn/d)<1e-10,'marker must match the actually displayed camera');
+  checks++;
+ }
+ assert.equal(projections,720);
+ assert(refreshes<180&&refreshes>100,'route refresh should remain bounded: '+refreshes);
+ // A stage change is sampled immediately; no obsolete gold marker during
+ // the accepted interaction or after completion, even at the same clock.
+ const before=refreshes;
+ stage=1;update(now,true);assert.equal(cue,'Interact now');assert.equal(bearing,null);
+ stage=2;update(now,true);assert.equal(cue,null);assert.equal(bearing,null);
+ assert.equal(refreshes,before+2);assert.equal(projections,722);
+ console.log(JSON.stringify({checks,refreshes,projections}));
 });

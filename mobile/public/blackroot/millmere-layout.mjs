@@ -224,3 +224,14 @@ export function millmereGuideBearing(route,position,station,eye,look,orbit){
  const right=settlementCameraInput(1,0,false,eye,look,orbit);
  return {x:(dx*right.x+dn*right.n)/length,n:(-dx*right.n+dn*right.x)/length};
 }
+
+/** Route/station sensing stays at the existing HUD cadence; its camera-relative
+ * projection must follow every actually drawn frame. Force a fresh sample on
+ * mount and accepted station interaction, even within the same interval. */
+export function createMillmereHudCadence(refresh,project){
+ let last=-Infinity;
+ return (now,force=false)=>{
+  if(force||now-last>150){refresh();last=now;}
+  project();
+ };
+}
