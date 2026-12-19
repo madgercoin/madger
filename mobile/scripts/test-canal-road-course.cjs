@@ -2,7 +2,7 @@
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os'),ts=require('typescript');
 const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-way04-course-'));
 test.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
-for(const name of ['companions','core','canal-road-course','transit-boards','profile','river','river-journey']){
+for(const name of ['companions','core','canal-road-course','transit-boards','profile','river','river-journey','render-observation']){
  const source=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');
  fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 }
@@ -254,4 +254,57 @@ test('WAY04 optional companion guidance is mirrored, action-specific, bounded an
   assert.equal(G.nearbyHint(s,items),'FRESH CLAW MARKS UNDER THE BANK');
   s.distance=cache.d-19;assert(!G.nearbyHint(s,items).includes('CLAW MARKS'));
  }
+});
+
+test('WAY04 visible warning controller completes both mirrors and cold physics recovery under sampled HUD and delayed input',()=>{
+ const {createRoadPlanner}=require('./visible-road-input.cjs');
+ const {renderAction}=require(path.join(dir,'render-observation.js'));
+ let runs=0,steps=0,actions=0;
+ // Separate deterministic clocks model the published >80ms HUD, observer
+ // polling, and delayed control delivery. Only the synthetic visible HUD
+ // and actual nearbyHint text reach the QA controller. This is a CPU
+ // contract, not trusted browser input, real draws, save-store or device proof.
+ for(const seed of mirrors)for(const initialLane of [-1,1])for(const poll of [5,10,15])for(const latency of [0,6,12,24]){
+  let s=G.freshOvergrownExpedition(seed,'way04-visible-'+seed+'-'+initialLane+'-'+poll+'-'+latency);
+  s.transitBoard=descriptor();s.forkStage=2;G.begin(s);
+  let items=course(seed),planner=createRoadPlanner(),ticks=0,steered=false,recovered=false;
+  let hud=null,hint='',hudAt=0,pending=null,delivered=0;const events=[];
+  while(!s.finished&&ticks++<18000){
+   G.fixedStep(s,items,events);steps++;
+   if(s.mode!=='running')continue;
+   if(!steered){G.steer(s,initialLane);steered=true;}
+   if(!recovered&&s.distance>=650){
+    assert.equal(pending,null);assert.equal(renderAction(s),'running');
+    G.pause(s);const saved=JSON.stringify(s),restored=JSON.parse(saved);
+    const restoredItems=C.buildCanalRoadCourse(restored.seed,C.parseCanalRoadBoard(restored.transitBoard));
+    assert.deepEqual(restoredItems,items);assert.deepEqual(restored.used,s.used);
+    for(let i=0;i<30;i++)G.fixedStep(restored,restoredItems,[]);
+    assert.equal(JSON.stringify(restored),saved,'Paused serialization must not advance or consume rewards');
+    s=restored;items=restoredItems;G.resume(s);
+    planner=createRoadPlanner();recovered=true;hud=null;
+   }
+   if(pending&&ticks>=pending.due){
+    const prior=events.length;G[pending.control==='JUMP'?'jump':'burrow'](s,events);
+    assert(events.slice(prior).some(e=>e.kind===(pending.control==='JUMP'?'jump':'slide')),'Delayed input did not trigger its real action');
+    pending=null;delivered++;
+   }
+   const now=ticks*1000/120;
+   if(!hud||ticks%10===0){
+    hud={distance:Math.floor(s.distance),lane:s.lane,action:renderAction(s),route:s.route};
+    hint=G.nearbyHint(s,items);hudAt=now;
+   }
+   if(ticks%poll!==0||pending||renderAction(s)!=='running')continue;
+   const observation={runId:s.id,focused:true,hidden:false,at:now,hudAt,drawAt:now,receivedAt:now,roundTripMs:0,
+    renderer:'pbr',graphics:{drawCalls:1,triangles:1},mode:'running',hud,hint};
+   const plan=planner.decide(observation,{inputSeconds:latency/120,hostNow:now});
+   if(plan){planner.dispatched(plan);pending={due:ticks+latency,control:plan.control};}
+  }
+  assert(ticks<18000);assert(steered&&recovered&&delivered>=5);
+  assert.equal(s.mode,'won');assert.equal(s.distance,1080);assert.equal(s.hits,0);assert.equal(s.hp,3);assert.equal(s.route,'main');
+  assert(events.some(e=>e.kind==='jump')&&events.some(e=>e.kind==='slide'),'Exercise both required action classes');
+  assert.equal(new Set(s.used).size,s.used.length);assert(s.used.every(id=>items.some(item=>item.id===id)));
+  runs++;actions+=delivered;
+ }
+ assert.equal(runs,48);
+ console.log(JSON.stringify({scope:'simulated visible-warning policy and cold physics serialization',runs,steps,actions}));
 });
