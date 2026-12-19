@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-18T15:11:53.099Z",
-  "previousGeneratedAt": "2026-12-17T15:16:12.641Z",
+  "generatedAt": "2026-12-19T14:27:21.966Z",
+  "previousGeneratedAt": "2026-12-18T15:11:53.099Z",
   "window": {
-    "start": "2026-11-18T15:11:53.099Z",
-    "end": "2026-12-18T15:11:53.099Z"
+    "start": "2026-11-19T14:27:21.966Z",
+    "end": "2026-12-19T14:27:21.966Z"
   },
   "organization": {
     "id": "6a67aceacff325d8d2d231e9",
@@ -34,9 +34,9 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-18T02:14:45.222Z",
+      "metricsUpdatedAt": "2026-12-19T01:14:55.995Z",
       "metrics": {
-        "postCount": 5,
+        "postCount": 4,
         "reactions": 0,
         "comments": 0,
         "engagementRate": 0,
@@ -57,17 +57,17 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-17T19:04:15.131Z",
+      "metricsUpdatedAt": "2026-12-18T19:04:38.631Z",
       "metrics": {
-        "postCount": 5,
-        "reactions": 8,
+        "postCount": 4,
+        "reactions": 7,
         "comments": 1,
-        "engagementRate": 37.5,
-        "views": 52,
+        "engagementRate": 44.44,
+        "views": 41,
         "shares": 0,
         "saves": 0,
         "follows": 0,
-        "reach": 24,
+        "reach": 18,
         "totalTimeWatched": 0,
         "averageTimeWatched": 0
       },
@@ -83,17 +83,17 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-18T06:03:18.555Z",
+      "metricsUpdatedAt": "2026-12-19T11:39:04.113Z",
       "metrics": {
-        "postCount": 5,
+        "postCount": 4,
         "reactions": 0,
         "comments": 0,
         "engagementRate": 0,
-        "views": 728,
+        "views": 638,
         "shares": 0,
-        "reach": 714,
-        "totalTimeWatched": 17.98,
-        "averageTimeWatched": 1.48
+        "reach": 625,
+        "totalTimeWatched": 13.63,
+        "averageTimeWatched": 1.18
       },
       "requiresCommunityReview": false
     }
