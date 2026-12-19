@@ -7,7 +7,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater,createSettlementGuideMarker,SETTLEMENT_GUIDE_RADIUS } from './hub-layout.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater,createSettlementGuideMarker,SETTLEMENT_GUIDE_RADIUS } from './hub-layout.mjs';
 import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford,createLatchfordObjectiveGuide } from './latchford-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -278,7 +278,7 @@ export async function mountLatchford(host,options,signal){
   const pointerBlocked=()=>!active||Boolean(options.isSaveBlocked?.());
   const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
   const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,3.2,10);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,18);};})()});
-  listen(renderer.domElement,'wheel',e=>{e.preventDefault();if(!pointerBlocked()){zoom=clamp(zoom+e.deltaY*.015,7.5,18);}},{passive:false});
+  bindSettlementWheel(listen,renderer.domElement,{blocked:pointerBlocked,adjust:delta=>{zoom=clamp(zoom+delta,7.5,18);}});
   listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e));listen(window,'focusin',e=>keys.focus(e));listen(interact,'click',doInteract);listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(options.isSaveBlocked?.())return;save();options.onExit('close');});
   // Assets can finish after a native suspend/resume or visibility change.
   active=!document.hidden&&window.__madgerNativeActive!==false;

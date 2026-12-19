@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -1191,4 +1191,24 @@ test('Burrow joystick marker clears on changed objectives, unavailable routes an
  assert.equal(burrowGuideSample(map,0,'care').ready,false);
  assert.equal(burrowGuideSample(null,1,null).route,null);
  assert.equal(burrowGuideSample(null,1,'workshop').ready,true);
+});
+
+test('settlement camera wheel normalizes units and owns only cancellable trusted vertical input',()=>{
+ const target={clientHeight:320},deltas=[];let handler,locked=false;
+ bindSettlementWheel((t,n,f,o)=>{assert.equal(t,target);assert.equal(n,'wheel');assert.deepEqual(o,{passive:false});handler=f;},target,{blocked:()=>locked,adjust:d=>deltas.push(d)});
+ const send=(overrides={},expected=null)=>{
+  let prevented=false;const before=deltas.length;
+  handler({isTrusted:true,cancelable:true,defaultPrevented:false,deltaMode:0,deltaX:0,deltaY:50,preventDefault(){prevented=true;},...overrides});
+  assert.equal(prevented,expected!==null);assert.equal(deltas.length,before+(expected!==null?1:0));
+  if(expected!==null)assert(Math.abs(deltas.at(-1)-expected)<1e-10);
+ };
+ send({},.75);send({deltaY:-50},-.75);send({deltaY:2000},1.8);send({deltaY:-2000},-1.8);
+ send({deltaMode:1,deltaY:2},.48);send({deltaMode:2,deltaY:1},1.8);
+ for(const e of [{isTrusted:false},{cancelable:false},{defaultPrevented:true},{ctrlKey:true},{metaKey:true},{shiftKey:true},{altKey:true},{deltaX:80},{deltaY:0},{deltaY:NaN},{deltaX:Infinity},{deltaMode:3}])send(e);
+ locked=true;send();locked=false;send({},.75);
+ for(const name of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name,import.meta.url),'utf8');
+  assert.equal((source.match(/bindSettlementWheel\(listen,renderer\.domElement,/g)||[]).length,1,name);
+  assert(!source.includes("listen(renderer.domElement,'wheel'"),name);
+ }
 });

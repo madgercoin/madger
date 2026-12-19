@@ -1150,6 +1150,20 @@ export function createSettlementKeyboardState(){
  };
 }
 
+/** Own only genuine vertical game-camera wheel input. Normalize browser units
+ * and bound a single impulse without stealing horizontal scroll or OS zoom. */
+export function bindSettlementWheel(listen,target,{blocked,adjust}){
+ listen(target,'wheel',e=>{
+  if(e.isTrusted!==true||e.defaultPrevented||!e.cancelable||blocked()||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+  const mode=e.deltaMode,x=e.deltaX,y=e.deltaY;
+  if(!Number.isFinite(x)||!Number.isFinite(y)||Math.abs(y)<=Math.abs(x))return;
+  const unit=mode===0?1:mode===1?16:mode===2?Math.max(1,target.clientHeight):null;
+  if(!Number.isFinite(unit))return;
+  const pixels=Math.max(-120,Math.min(120,y*unit));
+  e.preventDefault();adjust(pixels*.015);
+ },{passive:false});
+}
+
 /** Independent pointer ownership for walking and camera controls. Capture must
  * succeed before input is accepted; another finger's release is not ours. */
 export function bindSettlementPointer(listen,target,{blocked,start,move,end=()=>{},pinch=null}){
