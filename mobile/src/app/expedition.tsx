@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { AppState, BackHandler, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, BackHandler, PanResponder, type GestureResponderEvent, type PanResponderGestureState, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect, useRouter, type ErrorBoundaryProps } from 'expo-router';
 import { GLView, type ExpoWebGLRenderingContext } from 'expo-gl';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -191,24 +191,32 @@ export default function ExpeditionScreen(){
  const commandRef=useRef(command);useEffect(()=>{commandRef.current=command;},[command]);
  // Horizontal drags steer as the finger moves; the fixed-step simulation still
  // owns lateral acceleration and collision. Release never duplicates a move.
- const [pan]=useState(()=>{let steps=0,steered=false,axis:''|'x'|'y'='';
+ const [pan]=useState(()=>{let steps=0,steered=false,cancelled=false,axis:''|'x'|'y'='';
+  const reset=()=>{steps=0;steered=false;cancelled=false;axis='';};
+  // A second contact can change the gesture centroid even after it is lifted.
+  // Never turn that mixed gesture into lane changes or a release-time jump.
+  const multiple=(e:GestureResponderEvent,g:PanResponderGestureState)=>g.numberActiveTouches>1||(e.nativeEvent.touches?.length??0)>1;
+  const invalid=(g:PanResponderGestureState)=>!Number.isFinite(g.dx)||!Number.isFinite(g.dy);
   return PanResponder.create({
    onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>12||Math.abs(g.dy)>12,
-   onPanResponderGrant:()=>{steps=0;steered=false;axis='';},
-   onPanResponderMove:(_,g)=>{
+   onPanResponderGrant:(e,g)=>{reset();cancelled=multiple(e,g);},
+   onPanResponderStart:(e,g)=>{if(multiple(e,g))cancelled=true;},
+   onPanResponderMove:(e,g)=>{
+    if(multiple(e,g)||invalid(g))cancelled=true;
+    if(cancelled)return;
     if(!axis&&Math.max(Math.abs(g.dx),Math.abs(g.dy))>18)axis=Math.abs(g.dx)>Math.abs(g.dy)?'x':'y';
     if(axis!=='x')return;
     const target=Math.max(-2,Math.min(2,Math.trunc(g.dx/36)));
     while(steps!==target){const dir=target>steps?1:-1;commandRef.current(dir>0?'right':'left');steps+=dir;steered=true;}
    },
-   onPanResponderRelease:(_,g)=>{
-    if(Math.max(Math.abs(g.dx),Math.abs(g.dy))>=24){
+   onPanResponderRelease:(e,g)=>{
+    if(!cancelled&&!multiple(e,g)&&!invalid(g)&&Math.max(Math.abs(g.dx),Math.abs(g.dy))>=24){
      if(axis==='y'||(!axis&&Math.abs(g.dy)>Math.abs(g.dx)))commandRef.current(g.dy<0?'jump':'burrow');
      else if(!steered)commandRef.current(g.dx<0?'left':'right');
     }
-    steps=0;steered=false;axis='';
+    reset();
    },
-   onPanResponderTerminate:()=>{steps=0;steered=false;axis='';},
+   onPanResponderTerminate:reset,
   });
  });
 
