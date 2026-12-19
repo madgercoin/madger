@@ -141,8 +141,10 @@ test('unmounted recovery drains without admitting another retry',async()=>{
  assert.equal(await a.retrySave(),false);store.state.error=null;store.retries[0].resolve();await tick();store.flushes[0]();assert.equal(await first,false);assert.equal(h.listeners.size,0);assert(a.blocked());
 });
 
-// Exercise the actual Records House button wiring and Native Back listener.
-function recordsHarness(){
+// Exercise actual settlement button wiring and Native Back listeners.
+function recordsHarness(place='millmere'){
+ const variants={millmere:['millmere-records.tsx','MillmereRecords','madgerMountMillmere'],burrow:['burrow-hub.tsx','BurrowHub','madgerMountBurrowHub'],latchford:['latchford-settlement.tsx','LatchfordSettlement','madgerMountLatchford'],reedbank:['reedbank-kitchen.tsx','ReedbankKitchen','madgerMountReedbank']};
+ const [componentPath,componentName,mountName]=variants[place];
  const slots=[],effects=[],listeners=new Map(),departures=[],exits=[];let cursor=0;
  const changed=(a,b)=>!a||a.length!==b.length||a.some((v,i)=>!Object.is(v,b[i]));
  const react={
@@ -151,18 +153,18 @@ function recordsHarness(){
   useCallback(fn,deps){const i=cursor++;if(changed(slots[i]?.deps,deps))slots[i]={fn,deps};return slots[i].fn;},
   useEffect(fn,deps){const i=cursor++;if(changed(slots[i]?.deps,deps)){const previous=slots[i],slot={deps,fn,cleanup:null};slots[i]=slot;effects.push({previous,slot});}},
  };
- const window={madgerMountMillmere:()=>Promise.reject(Error('graphics intentionally not mounted')),addEventListener(name,fn){assert(!listeners.has(name));listeners.set(name,fn);},removeEventListener(name,fn){assert.equal(listeners.get(name),fn);listeners.delete(name);}};
+ const window={[mountName]:()=>Promise.reject(Error('graphics intentionally not mounted')),addEventListener(name,fn){assert(!listeners.has(name));listeners.set(name,fn);},removeEventListener(name,fn){assert.equal(listeners.get(name),fn);listeners.delete(name);}};
  const hook={};vm.runInNewContext(code,{exports:hook,window,require:name=>name==='react'?react:name==='./settlement-boundary'?{confirmSettlementExit:(store,place,position)=>new Promise(resolve=>departures.push({store,place,position,resolve}))}:assert.fail(name)});
- const componentCode=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition/millmere-records.tsx'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
+ const componentCode=ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',componentPath),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
  const component={},jsx=(type,props)=>({type,props});
  vm.runInNewContext(componentCode,{exports:component,window,require:name=>{
   if(name==='react')return react;if(name==='react/jsx-runtime')return {jsx,jsxs:jsx};
-  if(name==='react-native')return {View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{create:x=>x,absoluteFill:{}}};
+  if(name==='react-native')return {View:'View',Text:'Text',Pressable:'Pressable',Platform:{OS:'web'},StyleSheet:{create:x=>x,absoluteFill:{}}};
   if(name==='./profile')return {};if(name==='./use-settlement-exit')return hook;
   if(name==='./settlement-mount')return {createSettlementMount:()=>({live:()=>false,dispose(){}})};
   return assert.fail(name);
  }});
- const render=store=>{cursor=0;const node=component.MillmereRecords({store,progress:{},calm:true,onExit:v=>exits.push(v),saveError:store.state.error});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return node;};
+ const render=store=>{cursor=0;const node=component[componentName]({store,progress:{},calm:true,onExit:v=>exits.push(v),saveError:store.state.error,onRetrySave:()=>{void store.retry();}});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return node;};
  function button(node,label){if(Array.isArray(node)){for(const child of node){const match=button(child,label);if(match)return match;}}else if(node&&typeof node==='object'){if(node.type==='Pressable'&&node.props.children?.props?.children===label)return node.props;return button(node.props?.children,label);}return null;}
  return {render,button,departures,exits,back:()=>listeners.get('madger-native-back')(),unmount:()=>{for(const s of slots)s?.cleanup?.();}};
 }
@@ -173,6 +175,24 @@ test('real Millmere retry button cannot release a newer Native Back departure',a
  h.back();assert.equal(h.departures.length,1,'retired retry must not release the newer Native Back lock');h.departures[0].resolve(true);await tick();assert.deepEqual(h.exits,['close']);h.unmount();
 });
 
+
+for(const place of ['burrow','latchford','reedbank'])test('real '+place+' retry button owns departure through the durable flush',async()=>{
+ const h=recordsHarness(place),store=retryStore();
+ const button=h.button(h.render(store),'Retry settlement save');assert(button&&!button.disabled);
+ // Two presses can arrive before React commits the disabled button.
+ button.onPress();button.onPress();assert.equal(store.retries.length,1);
+ store.state.error=null;
+ let pending=h.button(h.render(store),'Retry settlement save');
+ assert(pending&&pending.disabled,'recovery overlay must remain until durable confirmation');
+ h.back();assert.equal(h.departures.length,0);
+ store.retries[0].resolve();await tick();assert.equal(store.flushes.length,1);
+ pending=h.button(h.render(store),'Retry settlement save');assert(pending&&pending.disabled);
+ h.back();assert.equal(h.departures.length,0);
+ store.flushes[0]();await tick();
+ assert.equal(h.button(h.render(store),'Retry settlement save'),null);
+ h.back();assert.equal(h.departures.length,1);assert.equal(h.departures[0].store,store);
+ h.departures[0].resolve(true);await tick();assert.deepEqual(h.exits,['close']);h.unmount();
+});
 
 // Exercise the real boundary and hook together with controlled flush receipts.
 // Geometry and storage are fixtures; the ownership and await ordering are real.
