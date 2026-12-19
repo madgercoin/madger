@@ -42,14 +42,25 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   await page.goto('http://madger-input.test/');
   const observer=await installJourneyObserver(page);
   assert.equal(await observer.evaluate(o=>o.read().mode),'running');
-  for(const caption of ['GO! FOLLOW THE GOLD','FOLLOW THE GOLD']){
+  for(const caption of ['GO! FOLLOW THE GOLD','FOLLOW THE GOLD','SAVING DEPARTURE']){
    await page.locator('#banner').evaluate((e,t)=>e.textContent=t,caption);
    assert.equal(await observer.evaluate(o=>o.read().mode),'countdown');
    await page.locator('#banner').evaluate(e=>e.textContent='');
    assert.equal(await observer.evaluate(o=>o.read().mode),'running');
   }
+  // These are the actual two pause headings and the disabled duplicate HUD
+  // Resume control. A pending checkpoint must never be identified as running.
+  for(const title of ['Expedition paused.','Your run is safe.']){
+   await page.locator('#banner').evaluate((e,t)=>e.textContent=t,title);
+   await page.getByRole('button',{name:'Pause expedition'}).evaluate(e=>{e.setAttribute('aria-label','Resume expedition');e.setAttribute('aria-disabled','true');});
+   const paused=await observer.evaluate(o=>o.read());
+   assert.equal(paused.mode,'paused');assert.equal(paused.buttons.find(b=>b.label==='Resume expedition').enabled,false);
+   await page.getByRole('button',{name:'Resume expedition'}).evaluate(e=>{e.setAttribute('aria-label','Pause expedition');e.removeAttribute('aria-disabled');});
+   await page.locator('#banner').evaluate(e=>e.textContent='');
+   assert.equal(await observer.evaluate(o=>o.read().mode),'running');
+  }
   await observer.evaluate(o=>o.dispose());await observer.dispose();await page.close();
-  console.log('PASS real Chromium DOM fixture: canal guidance and countdown remain distinct');
+  console.log('PASS real Chromium DOM fixture: canal guidance, pending departure and both paused states remain distinct');
   // Count only the HUD selector in a controlled DOM, never instrument the game.
   const cachePage=await browser.newPage();
   await cachePage.route('http://madger-input.test/**',r=>r.fulfill({contentType:'text/html',body:'<html><body><div id="earlier"></div><div id="hud" aria-label="Expedition distance 1 meters"></div><button id="noise">Focus</button><div id="noiseTarget"></div></body></html>'}));

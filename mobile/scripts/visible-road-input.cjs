@@ -196,9 +196,9 @@ async function installJourneyObserver(page){
     .map(e=>({label:e.getAttribute('aria-label')||e.textContent.trim(),enabled:!e.disabled&&e.getAttribute('aria-disabled')!=='true'}));
    const has=label=>buttons.some(button=>button.label===label&&button.enabled);
    const mode=text.includes('Expedition complete.')?'won':text.includes('Every run teaches you.')?'lost':
-    text.includes('Your run is safe.')?'paused':text.includes('SECRET CHAMBER DISCOVERED')?'chamber':
+    (text.includes('Your run is safe.')||text.includes('Expedition paused.'))?'paused':text.includes('SECRET CHAMBER DISCOVERED')?'chamber':
     text.includes('HIDDEN WORKSHOP DISCOVERED')?'upgrade':text.includes('Choose your destiny.')||text.includes('Where will you dig next?')?'fork':
-    /(?:^|\n)(?:GO! )?FOLLOW THE GOLD\s*$/m.test(text)?'countdown':has('Pause expedition')?'running':has('Start expedition')?'ready':'other';
+    /(?:^|\n)(?:(?:GO! )?FOLLOW THE GOLD|SAVING DEPARTURE)\s*$/m.test(text)?'countdown':has('Pause expedition')?'running':has('Start expedition')?'ready':'other';
    const left=document.querySelector('[role="button"][aria-label="LEFT"]');
    const hint=left?.parentElement?.previousElementSibling?.lastElementChild?.textContent?.trim()||'';
    // One current persisted snapshot per observation. Linked-road binding

@@ -548,3 +548,12 @@ test('pending road recovery does not enqueue another write',()=>{
 test('an unconfirmed paused checkpoint without a storage error offers an explicit retry',()=>{
  assert(source.includes('{!recoveryConfirmed&&!saved.saving&&!saved.error?<Button label="Retry recovery save" secondary onPress={retryRoadSave}/>:null}'));
 });
+
+// The HUD must expose the same disabled resume gate as the modal, rather
+// than advertising a second enabled action that the callback cannot honor.
+test('road HUD resume advertises the exact recovery and renderer gate',()=>{
+ const icon=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='IconButton');
+ assert(icon);const iconSource=icon.getText(parsed);
+ assert(iconSource.includes('accessibilityState={{selected,disabled}} disabled={disabled}'));
+ assert(source.includes("label={active?'Pause expedition':phase==='paused'?'Resume expedition':'Classic games'} disabled={phase==='paused'&&(!ready3d||!recoveryConfirmed)}"));
+});
