@@ -627,3 +627,40 @@ test('Millmere sampled HUD guidance reaches both objectives from the public floo
  assert.equal(reached,5310);
  console.log(JSON.stringify({reached,steps}));
 });
+
+test('Millmere sampled sprint guidance preserves walking target velocity across the measured public floor',()=>{
+ const positions=[];
+ for(let x=-11.5;x<=1.5;x+=.5)for(let n=-8.5;n<=8.5;n+=.5)
+  if(layout.groundAt(x,n,MILLMERE_FLOOR)!==null)positions.push([x,n,MILLMERE_FLOOR]);
+ assert.equal(positions.length,531);
+ let reached=0,steps=0;
+ const hz=60,orbit=.39,eye={x:Math.sin(orbit),z:Math.cos(orbit)},look={x:0,z:0};
+ for(const p of positions)for(const stage of [0,1]){
+  const s=layout.spawnAt(p),guide=createMillmereObjectiveGuide(layout);
+  let route,pose,station,marker,move={x:0,n:0,sprint:true},hit=false;
+  const update=createMillmereHudCadence(()=>{
+   pose=[s.x,s.n,s.h];route=guide(pose,stage);station=layout.nearestStation(s);
+  },()=>{marker=millmereGuideStick(route,pose,station,eye,look,orbit,true);});
+  // A real HUD sample is retained between refreshes and the rounded
+  // marker input is held for 250 ms, independently of the render clock.
+  for(let i=0;i<30*hz;i++){
+   update(i*1000/hz);assert(route);
+   if(station?.id===route.station){assert.equal(marker,null);hit=true;break;}
+   if(i%15===0){
+    assert(marker);
+    const walking=millmereGuideStick(route,pose,station,eye,look,orbit);
+    assert(Math.abs(marker.strength*14-walking.strength*7.2)<1e-10);
+    const x=Number((marker.x*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
+    const n=-Number((-marker.n*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
+    const mag=Math.max(1,Math.hypot(x,n));
+    move=settlementCameraInput(x/mag,n/mag,true,eye,look,orbit);
+   }
+   stepMillmere(s,move,1/hz,layout);steps++;
+   assert.notEqual(layout.groundAt(s.x,s.n,s.h),null);
+  }
+  assert(hit,'Sampled sprint marker stalled from '+p+' stage '+stage);reached++;
+ }
+ assert.equal(reached,1062);assert(steps>10000);
+ assert.equal(millmereGuideStick(null,MILLMERE_SPAWN,null,eye,look,orbit,true),null);
+ console.log(JSON.stringify({reached,steps}));
+});

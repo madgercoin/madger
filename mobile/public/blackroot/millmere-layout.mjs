@@ -231,14 +231,16 @@ export function millmereGuideBearing(route,position,station,eye,look,orbit){
  * narrow-door waypoint. Use the same 48 px input radius for display and
  * capture; this is advice only, never an input or access grant. */
 export const MILLMERE_STICK_RADIUS=48;
-export function millmereGuideStick(route,position,station,eye,look,orbit){
+export function millmereGuideStick(route,position,station,eye,look,orbit,sprint=false){
  const bearing=millmereGuideBearing(route,position,station,eye,look,orbit);
  if(!bearing)return null;
  // The HUD samples the walking route every 150+ ms. An intermediate
  // doorway waypoint has to tolerate both that delay and a held human
  // touch while momentum decays. Keep the stronger direct-objective gain.
  const next=route.points[1],gain=route.points.length>2?.45:.9;
- const strength=Math.min(1,Math.hypot(next[0]-position[0],next[1]-position[1])*gain);
+ // Preserve the walking target velocity even with sprint selected. Advice
+ // stays analogue; the player still chooses input and the movement mode.
+ const strength=Math.min(1,Math.hypot(next[0]-position[0],next[1]-position[1])*gain)*(sprint?7.2/14:1);
  return {x:bearing.x*strength,n:bearing.n*strength,strength};
 }
 

@@ -92,7 +92,7 @@ export async function mountMillmere(host,options,signal){
   const updateProjection=()=>{
    const {route,pose,station,base,doorway}=guidance;
    const cue=millmereGuideCue(route,pose,station,camera.position,look,orbit);
-   const bearing=millmereGuideStick(route,pose,station,camera.position,look,orbit);
+   const bearing=millmereGuideStick(route,pose,station,camera.position,look,orbit,sprint||keys.has('shift'));
    if(bearingMarker.hidden===Boolean(bearing))bearingMarker.hidden=!bearing;
    if(bearing){
     const transform='translate(-50%,-50%) translate('+(bearing.x*MILLMERE_STICK_RADIUS).toFixed(2)+'px,'+(-bearing.n*MILLMERE_STICK_RADIUS).toFixed(2)+'px)';
