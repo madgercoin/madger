@@ -1074,3 +1074,59 @@ test('all four settlement movement call sites use the previous displayed bearing
   assert(Math.abs(state.x-SPAWN[0])<1e-9,file);
  }
 });
+
+import {settlementGuideStick,createSettlementGuideMarker} from '../public/blackroot/hub-layout.mjs';
+import {createLatchfordObjectiveGuide,latchfordPosition} from '../public/blackroot/latchford-layout.mjs';
+import {createReedbankObjectiveGuide,reedbankPosition} from '../public/blackroot/reedbank-layout.mjs';
+
+test('Latchford and Reedbank analogue guidance reaches every measured optional objective at realistic held-input intervals',()=>{
+ const ls=JSON.parse(fs.readFileSync(new URL('../public/blackroot/canon/latchford-3.0.json',import.meta.url)));
+ const rs=JSON.parse(fs.readFileSync(new URL('../public/blackroot/canon/reedbank-kitchen-3.1.json',import.meta.url)));
+ let approaches=0;
+ for(const isL of [true,false]){
+  const layout=isL?createLatchfordLayout(ls):createReedbankLayout(rs);
+  const guide=isL?createLatchfordObjectiveGuide(layout):createReedbankObjectiveGuide(layout);
+  const position=isL?latchfordPosition:reedbankPosition,objective=isL?latchfordObjective:reedbankObjective,step=isL?stepLatchford:stepReedbank;
+  for(const interval of [.15,.25,.5])for(const angle of [0,1.4,3.1])for(const sprint of [false,true]){
+   if(!isL)layout.setStage(0);
+   const state=layout.spawnAt(),eye={x:Math.sin(angle),z:Math.cos(angle)},look={x:0,z:0};
+   for(let stage=0;stage<(isL?4:5);stage++){
+    if(!isL)layout.setStage(stage);
+    assert.notEqual(layout.groundAt(...position(state)),null);
+    let done=false;
+    for(let elapsed=0;elapsed<70;elapsed+=interval){
+     const pose=position(state),route=guide(pose,stage),station=layout.nearestStation(state);
+     const ready=Boolean(route&&station?.id===objective(stage).station&&(isL||route.points.length===1));
+     const target=settlementGuideStick(route,pose,ready,eye,look,angle,sprint);
+     if(ready){assert.equal(target,null);done=true;break;}
+     assert(target&&Math.hypot(target.x,target.n)<=1+1e-9,'missing/invalid advice '+[isL,stage,interval,angle,sprint,pose]);
+     const input=settlementCameraInput(target.x,target.n,sprint,eye,look,angle);
+     for(let left=interval;left>1e-8;){const dt=Math.min(.05,left);step(state,input,dt,layout);left-=dt;}
+     assert.notEqual(layout.groundAt(...position(state)),null,'guidance must not cross measured solids');
+    }
+    assert(done,'approach did not complete '+[isL,stage,interval,angle,sprint,position(state)]);
+    approaches++;
+    for(let i=0;i<10;i++)step(state,{x:0,n:0},.05,layout);
+   }
+   const final=position(state);
+   if(!isL)layout.setStage(5);
+   assert.equal(guide(final,isL?4:5),null);
+   assert.equal(settlementGuideStick(null,final,false,eye,look,angle,sprint),null);
+  }
+ }
+ assert.equal(approaches,162);
+});
+
+test('shared settlement marker follows displayed camera, does not intercept input and clears on completion',()=>{
+ const marker={style:{},dataset:{},setAttribute(name,value){this[name]=value;}},joystick={ownerDocument:{createElement:()=>marker},append(value){assert.equal(value,marker);}},location={textContent:''};
+ const project=createSettlementGuideMarker(joystick,location),pose=[0,0,0],route={station:'task',points:[pose,[0,2,0]],distance:2};
+ const sample={route,pose,ready:false,base:'Public room'};
+ const look={x:0,z:0};
+ project(sample,{x:0,z:1},look,Math.PI);
+ assert.equal(marker.hidden,false);assert.equal(marker['aria-hidden'],'true');assert(marker.style.cssText.includes('pointer-events:none'));
+ assert.equal(marker.style.transform,'translate(-50%,-50%) translate(0.00px,-48.00px)');assert(location.textContent.includes('Stick: forward'));
+ project(sample,{x:1,z:0},look,0,true);
+ assert.equal(marker.style.transform,'translate(-50%,-50%) translate(24.69px,0.00px)');assert(location.textContent.includes('Stick: right'));
+ project({...sample,ready:true},{x:1,z:0},look,0);assert.equal(marker.hidden,true);assert.equal(location.textContent,'Public room · Interact now');
+ project({route:null,pose,ready:false,base:'Free exploration'},{x:1,z:0},look,0);assert.equal(marker.hidden,true);assert.equal(location.textContent,'Free exploration');
+});

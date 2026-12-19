@@ -7,7 +7,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater } from './hub-layout.mjs';
+import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater,createSettlementGuideMarker,SETTLEMENT_GUIDE_RADIUS } from './hub-layout.mjs';
 import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford,createLatchfordObjectiveGuide } from './latchford-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -258,20 +258,23 @@ export async function mountLatchford(host,options,signal){
    : 'Welcome to Latchford. Enter the south door of the Accord Convoy House. Gold marks an optional arrival round. Walk, sprint and orbit as in the Burrow.';
   const msg=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;',initialGuidance);msg.setAttribute('role','status');top.append(msg);root.append(top);
   const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#102a369e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
+  let guidance=null;const projectGuide=createSettlementGuideMarker(joystick,location);
+  const updateGuideProjection=()=>projectGuide(guidance,camera.position,look,orbit,sprint||keys.has('shift'));
   const actions=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;gap:8px;width:145px;pointer-events:none;'),interact=button('INTERACT','min-height:55px;background:linear-gradient(#ffe3a0,#c7953e);color:#16291d;'),run=button('SPRINT'),exit=button('LEAVE LATCHFORD');interact.disabled=true;run.setAttribute('aria-pressed','false');actions.append(interact,run,exit);root.append(actions);for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
   root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d5e1dd;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint'));
   // Objective, counter, distance and map must describe the same stage even
   // between the regular movement HUD refreshes after a contextual action.
   const updateHud=()=>{
-   const room=layout.roomAt(state.x,state.n),inside=!!room,objective=latchfordObjective(stage),station=senseStation(state,stage),guide=objectiveGuide(latchfordPosition(state),stage).route;
+   const room=layout.roomAt(state.x,state.n),inside=!!room,objective=latchfordObjective(stage),station=senseStation(state,stage),pose=latchfordPosition(state),guide=objectiveGuide(pose,stage).route;
    if(quest.textContent!==objective.text)quest.textContent=objective.text;if(quest.dataset.stage!==String(stage))quest.dataset.stage=String(stage);
-   const where=(room?'Accord · '+room:'Latchford civic ground')+' · '+(stage===4?'Free exploration · departures available':guide?Math.ceil(guide.distance)+' m walking to task':'Find a clear path to Accord');if(location.textContent!==where)location.textContent=where;
+   const where=(room?'Accord · '+room:'Latchford civic ground')+' · '+(stage===4?'Free exploration · departures available':guide?Math.ceil(guide.distance)+' m walking to task':'Find a clear path to Accord');
+   guidance={route:guide,pose,ready:Boolean(guide&&station?.id===guide.station),base:where};updateGuideProjection();
    const counter=stage===4?'ARRIVAL ROUND COMPLETE':'ARRIVAL ROUND '+stage+' / 4';if(progress.textContent!==counter)progress.textContent=counter;
    if(interact.disabled!==!station)interact.disabled=!station;const label=station?'Interact with '+station.name:'Interact with a nearby notice';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);const opacity=station?'1':'0.45';if(interact.style.opacity!==opacity)interact.style.opacity=opacity;const action=station?'READ / USE':'INTERACT';if(interact.textContent!==action)interact.textContent=action;
    if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||lastMap.w!==minimap.width||lastMap.h!==minimap.height||settlementHeadingChanged(lastMap.heading,state.heading)||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>(inside?.035:.3)){drawMap(minimap,state,stage,layout,town.roads,guide);lastMap={stage,room,x:state.x,n:state.n,heading:state.heading,w:minimap.width,h:minimap.height};}
   };
   const doInteract=()=>{if(pointerBlocked())return;const station=layout.nearestStation(state);if(!station||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(station.id,latchfordPosition(state));if(!reply)return;stage=reply.stage??stage;updateHud();msg.textContent=reply.message;play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
-  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
+  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/SETTLEMENT_GUIDE_RADIUS,dy=(e.clientY-r.top-r.height/2)/SETTLEMENT_GUIDE_RADIUS,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
   const pointerBlocked=()=>!active||Boolean(options.isSaveBlocked?.());
   const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
   const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,3.2,10);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,18);};})()});
@@ -305,7 +308,7 @@ export async function mountLatchford(host,options,signal){
    // sign cover the whole narrow viewport and mask the doorway below it.
    camera.updateMatrixWorld();for(const sign of town.signs){if(!sign.visible)continue;signView.copy(sign.position).applyMatrix4(camera.matrixWorldInverse);const depth=Math.max(0,-signView.z),width=Math.min(sign.userData.labelWidth,2*depth*Math.tan(camera.fov*Math.PI/360)*camera.aspect*.6);sign.scale.set(width,width*96/512,1);}
    if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}staticCulling.update(camera);renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
-   if(now-uiAt>150){uiAt=now;updateHud();}
+   if(now-uiAt>150){uiAt=now;updateHud();}else updateGuideProjection();
    const snapshot={sessionId,mode:'settlement',place:'latchford',space:inside?'accord':'civic',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:latchfordPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,station:senseStation(state,stage)?.id??null,renderedFrames:rendered,frameMs:raw,footprints:layout.buildings.length,measuredDoors:layout.doors.length,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
    window.madgerSettlementDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);

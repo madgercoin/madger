@@ -952,6 +952,47 @@ export function settlementCameraInput(x,n,sprint,eye,look,orbit){
  return {x:x*c-n*s,n:x*s+n*c,sprint};
 }
 
+
+/** Camera-relative, purely advisory analogue guidance for a sampled measured
+ * settlement route. Callers decide when a station is safely actionable.
+ * Do not generate input or use the route to authorize an interaction. */
+export const SETTLEMENT_GUIDE_RADIUS=48;
+export function settlementGuideStick(route,pose,ready,eye,look,orbit,sprint=false){
+ if(!route||ready||!Array.isArray(pose)||pose.length!==3||!pose.every(Number.isFinite))return null;
+ const next=route.points?.[1];
+ if(!Array.isArray(next)||next.length!==3||!next.every(Number.isFinite)||!eye||!look||!Number.isFinite(orbit))return null;
+ const dx=next[0]-pose[0],dn=next[1]-pose[1],length=Math.hypot(dx,dn);
+ if(!Number.isFinite(length)||length<1e-6)return null;
+ const right=settlementCameraInput(1,0,false,eye,look,orbit);
+ // Near a measured doorway, proportional advice reduces overshoot at the
+ // existing HUD cadence. Sprint uses the same walking target velocity.
+ const gain=route.points.length>2?.45:.9;
+ const strength=Math.min(1,length*gain)*(sprint?7.2/14:1);
+ return {x:(dx*right.x+dn*right.n)/length*strength,n:(-dx*right.n+dn*right.x)/length*strength,strength};
+}
+
+/** One non-interactive marker per mounted joystick. Reproject a retained
+ * position/route sample against the camera actually drawn each frame. */
+export function createSettlementGuideMarker(joystick,location){
+ const marker=joystick.ownerDocument.createElement('span');
+ marker.style.cssText='position:absolute;left:50%;top:50%;width:12px;height:12px;border-radius:50%;background:#ffd37f;border:2px solid #142e39;box-sizing:border-box;box-shadow:0 0 5px #ffd37f;pointer-events:none;z-index:1;';
+ marker.setAttribute('aria-hidden','true');marker.dataset.settlementGuide='';marker.hidden=true;joystick.append(marker);
+ return (sample,eye,look,orbit,sprint=false)=>{
+  if(!sample)return;
+  const {route,pose,ready,base}=sample;
+  const bearing=settlementGuideStick(route,pose,ready,eye,look,orbit,sprint);
+  if(marker.hidden===Boolean(bearing))marker.hidden=!bearing;
+  let cue=ready?' · Interact now':'';
+  if(bearing){
+   const direction=(Math.round(Math.atan2(bearing.x,bearing.n)/(Math.PI/4))+8)%8;
+   const transform='translate(-50%,-50%) translate('+(bearing.x*SETTLEMENT_GUIDE_RADIUS).toFixed(2)+'px,'+(-bearing.n*SETTLEMENT_GUIDE_RADIUS).toFixed(2)+'px)';
+   if(marker.style.transform!==transform)marker.style.transform=transform;
+   cue=' · Stick: '+['forward','forward-right','right','back-right','back','back-left','left','forward-left'][direction]+' · '+(bearing.strength<.99?'Ease stick to gold marker':'Gold stick marker');
+  }
+  const where=base+cue;if(location.textContent!==where)location.textContent=where;
+ };
+}
+
 /** North-up minimaps use the same facing angle as settlement locomotion:
  * heading zero faces north; positive yaw turns west. Use the shortest wrapped
  * difference so crossing +/-pi does not cause a spurious map refresh. */
