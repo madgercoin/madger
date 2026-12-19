@@ -32,6 +32,15 @@ export function riverCheckpointConfirmed(saved: ReturnType<Store['getSnapshot']>
     journey?.runId === runId && JSON.stringify(journey.state) === JSON.stringify(expected));
 }
 
+/** A drained, unconfirmed stationary checkpoint needs explicit recovery even
+ * when a retired graphics callback can no longer report its rejected write.
+ * An absent terminal journey may instead belong to the terminal receipt path. */
+export function riverCheckpointRecoveryNeeded(saved: ReturnType<Store['getSnapshot']>, runId: string, state: RiverState): boolean {
+  if (saved.saving || state.mode === 'running') return false;
+  if ((state.mode === 'docked' || state.mode === 'lost') && !saved.profile.riverJourney) return false;
+  return !riverCheckpointConfirmed(saved,runId,state);
+}
+
 /** The mounted voyage owns a boundary for its lifetime. A failed terminal
  * write may remove the in-memory intent before becoming durable; only an
  * exact terminal state previously verified by this boundary can be retried. */

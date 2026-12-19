@@ -20,7 +20,7 @@ function harness(mode='paused'){
  class RiverSession{constructor(_seed,state){this.state={...state};}get mode(){return this.state.mode;}snapshot(){return {...this.state};}pause(){if(this.state.mode==='running')this.state.mode='paused';}}
  const window={addEventListener(name,fn){assert(!listeners.has(name));listeners.set(name,fn);},removeEventListener(name,fn){assert.equal(listeners.get(name),fn);listeners.delete(name);},madgerMountRiverVoyage(_host,options,signal){const record={options,signal,throwOnDispose:false,saveOnDispose:false};surfaces.push(record);return{dispose(){if(record.saveOnDispose)options.onCheckpoint(options.session.snapshot());if(record.throwOnDispose)throw Error('dispose failed');}};}};
  const jsx=(type,props)=>({type,props});
- const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{absoluteFill:{},create:x=>x}},'./river':{},'./river-session':{RiverSession},'./river-boundary':{riverInputBlocked:()=>false,riverCheckpointConfirmed:(...args)=>boundaryExports.riverCheckpointConfirmed(...args),createRiverBoundary:()=> (state,settle,retry,isCurrent)=>new Promise((resolve,reject)=>requests.push({state,settle,retry,isCurrent,resolve,reject}))}};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{absoluteFill:{},create:x=>x}},'./river':{},'./river-session':{RiverSession},'./river-boundary':{riverInputBlocked:(...args)=>boundaryExports.riverInputBlocked(...args),riverCheckpointRecoveryNeeded:(...args)=>boundaryExports.riverCheckpointRecoveryNeeded(...args),riverCheckpointConfirmed:(...args)=>boundaryExports.riverCheckpointConfirmed(...args),createRiverBoundary:()=> (state,settle,retry,isCurrent)=>new Promise((resolve,reject)=>requests.push({state,settle,retry,isCurrent,resolve,reject}))}};
  const exports={};vm.runInNewContext(code,{exports,window,document:{getElementById:()=>({})},AbortController,require:name=>modules[name]??assert.fail(name)});
  const defaults={journey,store,calm:false,saveError:null,onExit:async()=>{exits.push('exit');return true;},onSettled:()=>exits.push('settled')};
  const render=(patch={})=>{cursor=0;const tree=exports.RiverVoyage({...defaults,...patch});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return tree;};
@@ -113,7 +113,36 @@ for(const mode of ['paused','docked','lost'])for(const issue of ['saving','not-r
  h.listeners.get('madger-native-back')();assert.equal(h.requests.length,0);
  h.saved.ready=true;h.saved.saving=false;h.saved.profile={riverJourney:original};
  h.press(h.render(),'Retry voyage save');h.writes[1].resolve(true);await drain();
- h.render();assert.equal(h.surfaces[0].options.isSaveBlocked(),false);
+ h.render();assert.equal(h.surfaces[0].options.isSaveBlocked(),mode!=='paused');
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);
+ h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
+});
+
+// The retiring surface is allowed to submit its final checkpoint; a silent
+// rejection after disposal cannot leave the replacement's resume gate stranded.
+for(const mode of ['paused','docked','lost'])test(mode+' rejected disposal save exposes recovery on replacement graphics',async()=>{
+ const h=harness(mode);h.render();await drain();const retired=h.surfaces[0];
+ retired.options.session.state.tick++;retired.saveOnDispose=true;
+ h.render({calm:true});await drain();assert.equal(h.writes.length,1);
+ assert.equal(retired.signal.aborted,true);h.writes[0].resolve(false);await drain();
+ const tree=h.render({calm:true});
+ assert.equal(h.surfaces[1].options.isSaveBlocked(),true);
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,0);
+ h.press(tree,'Retry voyage save');assert.equal(h.writes.length,2);
+ h.saved.profile.riverJourney={...h.journey,state:{...h.writes[1].state}};
+ h.writes[1].resolve(true);await drain();h.render({calm:true});
+ assert.equal(h.surfaces[1].options.isSaveBlocked(),mode!=='paused');
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);
+ h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
+});
+for(const mode of ['paused','docked','lost'])test(mode+' replacement does not invent recovery during pending or confirmed disposal save',async()=>{
+ const h=harness(mode);h.render();await drain();const retired=h.surfaces[0];
+ retired.options.session.state.tick++;retired.saveOnDispose=true;h.saved.saving=true;
+ h.render({calm:true});await drain();
+ assert.throws(()=>h.press(h.render({calm:true}),'Retry voyage save'),/missing Retry voyage save/);
+ h.saved.profile.riverJourney={...h.journey,state:{...h.writes[0].state}};
+ h.saved.saving=false;h.writes[0].resolve(true);await drain();
+ assert.throws(()=>h.press(h.render({calm:true}),'Retry voyage save'),/missing Retry voyage save/);
  h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);
  h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
 });
