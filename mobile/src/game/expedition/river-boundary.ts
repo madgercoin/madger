@@ -22,6 +22,16 @@ export function riverInputBlocked(saved: ReturnType<Store['getSnapshot']>, runId
     JSON.stringify(journey.state) !== JSON.stringify(state);
 }
 
+/** Recovery is confirmed only by the exact normalized checkpoint, after the
+ * queue has drained. A successful older write is not a receipt for a newer
+ * profile, and a cleared error alone must not release the recovery controls. */
+export function riverCheckpointConfirmed(saved: ReturnType<Store['getSnapshot']>, runId: string, state: RiverState): boolean {
+  const expected = restoreRiver(state), journey = saved.profile.riverJourney;
+  return Boolean(expected && saved.ready && !saved.saving && !saved.error &&
+    !saved.profile.checkpoint && !saved.profile.world?.journey &&
+    journey?.runId === runId && JSON.stringify(journey.state) === JSON.stringify(expected));
+}
+
 /** The mounted voyage owns a boundary for its lifetime. A failed terminal
  * write may remove the in-memory intent before becoming durable; only an
  * exact terminal state previously verified by this boundary can be retried. */

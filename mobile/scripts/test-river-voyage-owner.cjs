@@ -15,12 +15,12 @@ function harness(mode='paused'){
   useSyncExternalStore(_subscribe,getSnapshot){cursor++;return getSnapshot();},
  };
  const journey={runId:'route-run',state:{mode,seed:7,tick:1}};
- const saved={profile:{riverJourney:journey},error:null,saving:false};
+ const saved={profile:{riverJourney:journey},ready:true,error:null,saving:false};
  const store={subscribe:()=>()=>{},getSnapshot:()=>saved,flush:()=>Promise.resolve(),saveRiverCheckpoint:(runId,state)=>new Promise((resolve,reject)=>writes.push({runId,state,resolve,reject}))};
  class RiverSession{constructor(_seed,state){this.state={...state};}get mode(){return this.state.mode;}snapshot(){return {...this.state};}pause(){if(this.state.mode==='running')this.state.mode='paused';}}
  const window={addEventListener(name,fn){assert(!listeners.has(name));listeners.set(name,fn);},removeEventListener(name,fn){assert.equal(listeners.get(name),fn);listeners.delete(name);},madgerMountRiverVoyage(_host,options,signal){const record={options,signal,throwOnDispose:false,saveOnDispose:false};surfaces.push(record);return{dispose(){if(record.saveOnDispose)options.onCheckpoint(options.session.snapshot());if(record.throwOnDispose)throw Error('dispose failed');}};}};
  const jsx=(type,props)=>({type,props});
- const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{absoluteFill:{},create:x=>x}},'./river':{},'./river-session':{RiverSession},'./river-boundary':{riverInputBlocked:()=>false,createRiverBoundary:()=> (state,settle,retry,isCurrent)=>new Promise((resolve,reject)=>requests.push({state,settle,retry,isCurrent,resolve,reject}))}};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{absoluteFill:{},create:x=>x}},'./river':{},'./river-session':{RiverSession},'./river-boundary':{riverInputBlocked:()=>false,riverCheckpointConfirmed:(...args)=>boundaryExports.riverCheckpointConfirmed(...args),createRiverBoundary:()=> (state,settle,retry,isCurrent)=>new Promise((resolve,reject)=>requests.push({state,settle,retry,isCurrent,resolve,reject}))}};
  const exports={};vm.runInNewContext(code,{exports,window,document:{getElementById:()=>({})},AbortController,require:name=>modules[name]??assert.fail(name)});
  const defaults={journey,store,calm:false,saveError:null,onExit:async()=>{exits.push('exit');return true;},onSettled:()=>exits.push('settled')};
  const render=(patch={})=>{cursor=0;const tree=exports.RiverVoyage({...defaults,...patch});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return tree;};
@@ -96,4 +96,24 @@ test('retired terminal recovery cannot initiate a retry after its first flush',a
  const f=receiptFixture();const first=f.boundary(f.state,true);f.flushes[0]();await turn();f.flushes[1]();await turn();f.snap.error='disk';f.flushes[2]();assert.equal(await first,false);
  let active=true;const old=f.boundary(f.state,true,true,()=>active);active=false;f.flushes[3]();await turn();assert.equal(f.retries.length,0);assert.equal(await old,false);
  const next=f.boundary(f.state,true,true);f.flushes[4]();await turn();assert.equal(f.retries.length,1);f.flushes[5]();assert.equal(await next,true);assert.equal(f.finishes.length,1);
+});
+
+for(const mode of ['paused','docked','lost'])for(const issue of ['saving','not-ready','wrong-run','wrong-tick','wrong-seed','other-road'])test(mode+' retry retains recovery without an exact durable receipt: '+issue,async()=>{
+ const h=harness(mode);h.render();await drain();
+ h.press(h.render({saveError:'retry needed'}),'Retry voyage save');
+ const original=h.journey;h.saved.profile.riverJourney={...original,state:{...original.state}};
+ if(issue==='saving')h.saved.saving=true;
+ if(issue==='not-ready')h.saved.ready=false;
+ if(issue==='wrong-run')h.saved.profile.riverJourney.runId='other-run';
+ if(issue==='wrong-tick')h.saved.profile.riverJourney.state.tick++;
+ if(issue==='wrong-seed')h.saved.profile.riverJourney.state.seed++;
+ if(issue==='other-road')h.saved.profile.world={journey:{}};
+ h.writes[0].resolve(true);await drain();
+ h.render();assert.equal(h.surfaces[0].options.isSaveBlocked(),true);
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,0);
+ h.saved.ready=true;h.saved.saving=false;h.saved.profile={riverJourney:original};
+ h.press(h.render(),'Retry voyage save');h.writes[1].resolve(true);await drain();
+ h.render();assert.equal(h.surfaces[0].options.isSaveBlocked(),false);
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);
+ h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
 });

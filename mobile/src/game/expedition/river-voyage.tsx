@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import * as physics from './river';
 import { RiverSession } from './river-session';
-import { createRiverBoundary, riverInputBlocked } from './river-boundary';
+import { createRiverBoundary, riverInputBlocked, riverCheckpointConfirmed } from './river-boundary';
 import type { RiverJourney } from './river-journey';
 import type { createExpeditionStore } from './profile';
 
@@ -69,7 +69,7 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
  },[attempt,journey.runId,session,store,calm]);
  const boundary=async(settle:boolean)=>{
   const active=owner.current;
-  if(!active||locked.current)return;
+  if(!active||locked.current||checkpointRejected.current)return;
   locked.current=true;setBusy(true);setBoundaryError('');session.pause('user');setMode(session.mode);
   let done=false;
   try{
@@ -89,17 +89,19 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
  const retry=async()=>{
   const active=owner.current;
   if(!active||locked.current)return;
-  locked.current=true;setBusy(true);
+  locked.current=true;setBusy(true);session.pause('user');setMode(session.mode);
   try{
    const state=session.snapshot();
    // The terminal transaction may already have removed the journey in memory
    // even though its durable write failed. Only its owning boundary can retry.
    const retryTerminal=(state.mode==='docked'||state.mode==='lost')&&!store.getSnapshot().profile.riverJourney;
    const written=retryTerminal?await persistBoundary(state,true,true,()=>owner.current===active):await store.saveRiverCheckpoint(journey.runId,state);
-   await store.flush();
-   if(owner.current===active&&written&&!store.getSnapshot().error){checkpointRejected.current=false;setBoundaryError('');}
-   else if(owner.current===active)setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
-  }catch{if(owner.current===active)setBoundaryError('Voyage save interrupted. Retry before leaving.');}
+   if(!retryTerminal)await store.flush();
+   const snapshot=store.getSnapshot();
+   if(owner.current===active&&written&&snapshot.ready&&!snapshot.saving&&!snapshot.error&&
+      (retryTerminal||riverCheckpointConfirmed(snapshot,journey.runId,state))){checkpointRejected.current=false;setBoundaryError('');}
+   else if(owner.current===active){checkpointRejected.current=true;setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');}
+  }catch{if(owner.current===active){checkpointRejected.current=true;setBoundaryError('Voyage save interrupted. Retry before leaving.');}}
   finally{if(owner.current===active){locked.current=false;setBusy(false);}}
  };
  return <View style={styles.root}>
@@ -113,8 +115,8 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
    <Text style={styles.body}>{saveError||boundaryError||error||(terminal?(mode==='docked'?'Confirm the saved arrival at Millmere.':'Return to Reedbank without an arrival reward.'):'Loading the bundled waterway and your exact recovery point.')}</Text>
    {saveError||boundaryError?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{void retry();}} style={styles.button}><Text style={styles.buttonText}>Retry voyage save</Text></Pressable>:null}
    {error&&!terminal&&!saveError?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{setError('');setReady(false);setAttempt(a=>a+1);}} style={styles.button}><Text style={styles.buttonText}>Retry river graphics</Text></Pressable>:null}
-   {terminal?<Pressable disabled={busy||Boolean(saveError)} accessibilityRole="button" onPress={()=>{void boundary(true);}} style={styles.button}><Text style={styles.buttonText}>{mode==='docked'?'Confirm Millmere arrival':'Return to Reedbank'}</Text></Pressable>:null}
-   <Pressable disabled={busy||Boolean(saveError)} accessibilityRole="button" onPress={()=>{void boundary(false);}} style={styles.button}><Text style={styles.buttonText}>Save voyage and exit</Text></Pressable>
+   {terminal?<Pressable disabled={busy||Boolean(saveError)||checkpointRejected.current} accessibilityRole="button" onPress={()=>{void boundary(true);}} style={styles.button}><Text style={styles.buttonText}>{mode==='docked'?'Confirm Millmere arrival':'Return to Reedbank'}</Text></Pressable>:null}
+   <Pressable disabled={busy||Boolean(saveError)||checkpointRejected.current} accessibilityRole="button" onPress={()=>{void boundary(false);}} style={styles.button}><Text style={styles.buttonText}>Save voyage and exit</Text></Pressable>
   </View>:<View style={styles.exit}><Pressable accessibilityRole="button" onPress={()=>{void boundary(false);}} style={styles.button}><Text style={styles.buttonText}>Save and exit</Text></Pressable></View>}
  </View>;
 }
