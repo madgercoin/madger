@@ -513,3 +513,38 @@ test('every non-road world surface owns its input until road reentry',()=>{
  const deps=expression.arguments[1].elements.map(node=>node.getText(parsed));
  for(const owner of roadOwners)assert(deps.includes(owner),'missing ownership dependency '+owner);
 });
+
+
+/** A rejected exact checkpoint must not be hidden by persisting an older
+ * profile; an unconfirmed pause without a storage error must offer recovery. */
+const retryRoadDeclaration=screen.body.statements.find(node=>declares(node,'retryRoadSave'));
+const previousRetry=source.match(/label="Retry save"[^\n]*?onPress=\{(\(\)=>\{if\(store\.getSnapshot\(\)\.saving\)return;stopAndSave\(\);void store\.retry\(\);\})\}/);
+const retryRoadCode=ts.transpileModule(retryRoadDeclaration?retryRoadDeclaration.getText(parsed)+'\nexports.retry=retryRoadSave;':'exports.retry='+previousRetry[1]+';',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+function retryRoadFixture(mode,{ready=true,saving=false,finished=false,rejected=false}={}){
+ const calls=[],saved={ready,saving,error:'save needs attention'},runRef={current:{mode,finished}};
+ const store={getSnapshot:()=>saved,retry:()=>{calls.push('profile');saved.saving=true;return Promise.resolve();}};
+ const env={exports:{},runRef,store,useCallback:fn=>fn,stopAndSave:()=>{calls.push('checkpoint');if(!rejected)saved.saving=true;return Promise.resolve(!rejected);}};
+ vm.runInNewContext(retryRoadCode,env);
+ return {calls,saved,retry:env.exports.retry};
+}
+for(const mode of ['running','countdown','paused','fork','upgrade','chamber']){
+ test('road save recovery retries only the exact '+mode+' checkpoint',()=>{
+  const h=retryRoadFixture(mode);h.retry();h.retry();assert.deepEqual(h.calls,['checkpoint']);
+ });
+}
+test('rejected road recovery never acknowledges the older profile via a generic write',()=>{
+ const h=retryRoadFixture('paused',{rejected:true});h.retry();assert.deepEqual(h.calls,['checkpoint']);assert.equal(h.saved.saving,false);assert.equal(h.saved.error,'save needs attention');
+});
+for(const [mode,options] of [['ready',{}],['won',{finished:true}],['lost',{finished:true}],['ready',{ready:false}]]){
+ test('non-live road recovery retries only the '+mode+' profile '+JSON.stringify(options),()=>{
+  const h=retryRoadFixture(mode,options);h.retry();h.retry();assert.deepEqual(h.calls,['profile']);
+ });
+}
+test('pending road recovery does not enqueue another write',()=>{
+ const h=retryRoadFixture('paused',{saving:true});h.retry();assert.deepEqual(h.calls,[]);
+});
+test('an unconfirmed paused checkpoint without a storage error offers an explicit retry',()=>{
+ assert(source.includes('{!recoveryConfirmed&&!saved.saving&&!saved.error?<Button label="Retry recovery save" secondary onPress={retryRoadSave}/>:null}'));
+});
