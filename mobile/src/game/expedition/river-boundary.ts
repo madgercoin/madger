@@ -34,16 +34,20 @@ export function createRiverBoundary(store: Store, runId: string) {
   });
   let terminalAttempt: { state: RiverState; progress: string } | null = null;
   const same = (a: unknown,b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-  return async (state: RiverState, settle: boolean, retryTerminalWrite = false): Promise<boolean> => {
+  return async (state: RiverState, settle: boolean, retryTerminalWrite = false, isCurrent: () => boolean = () => true): Promise<boolean> => {
+    // Retired owners may drain a submitted write, but cannot start another
+    // checkpoint, settlement, or terminal retry after an awaited receipt.
+    if (!isCurrent()) return false;
     const expected = restoreRiver(state);
     if (!expected || state.mode === 'running') return false;
     const terminal = expected.mode === 'docked' || expected.mode === 'lost';
     if (settle && !terminal) return false;
     const matchesSettlement = (current: ReturnType<Store['getSnapshot']>) =>
-      current.ready && !current.saving && terminal && terminalAttempt !== null &&
+      isCurrent() && current.ready && !current.saving && terminal && terminalAttempt !== null &&
       same(terminalAttempt.state, expected) && !current.profile.riverJourney &&
       progress(current.profile) === terminalAttempt.progress;
     await store.flush();
+    if (!isCurrent()) return false;
     let current = store.getSnapshot();
     // An explicit Retry after a terminal write failure must rewrite the
     // already-settled profile, not attempt to checkpoint a removed journey.
@@ -64,7 +68,7 @@ export function createRiverBoundary(store: Store, runId: string) {
       const written = await store.saveRiverCheckpoint(runId, expected);
       await store.flush();
       current = store.getSnapshot();
-      if (!written || !current.ready || current.saving || current.error ||
+      if (!isCurrent() || !written || !current.ready || current.saving || current.error ||
           current.profile.riverJourney?.runId !== runId ||
           !same(current.profile.riverJourney.state, expected)) return false;
       if (!settle) return true;

@@ -20,7 +20,7 @@ function harness(mode='paused'){
  class RiverSession{constructor(_seed,state){this.state={...state};}get mode(){return this.state.mode;}snapshot(){return {...this.state};}pause(){if(this.state.mode==='running')this.state.mode='paused';}}
  const window={addEventListener(name,fn){assert(!listeners.has(name));listeners.set(name,fn);},removeEventListener(name,fn){assert.equal(listeners.get(name),fn);listeners.delete(name);},madgerMountRiverVoyage(_host,options,signal){const record={options,signal,throwOnDispose:false,saveOnDispose:false};surfaces.push(record);return{dispose(){if(record.saveOnDispose)options.onCheckpoint(options.session.snapshot());if(record.throwOnDispose)throw Error('dispose failed');}};}};
  const jsx=(type,props)=>({type,props});
- const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{absoluteFill:{},create:x=>x}},'./river':{},'./river-session':{RiverSession},'./river-boundary':{riverInputBlocked:()=>false,createRiverBoundary:()=> (state,settle,retry)=>new Promise((resolve,reject)=>requests.push({state,settle,retry,resolve,reject}))}};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{absoluteFill:{},create:x=>x}},'./river':{},'./river-session':{RiverSession},'./river-boundary':{riverInputBlocked:()=>false,createRiverBoundary:()=> (state,settle,retry,isCurrent)=>new Promise((resolve,reject)=>requests.push({state,settle,retry,isCurrent,resolve,reject}))}};
  const exports={};vm.runInNewContext(code,{exports,window,document:{getElementById:()=>({})},AbortController,require:name=>modules[name]??assert.fail(name)});
  const defaults={journey,store,calm:false,saveError:null,onExit:async()=>{exits.push('exit');return true;},onSettled:()=>exits.push('settled')};
  const render=(patch={})=>{cursor=0;const tree=exports.RiverVoyage({...defaults,...patch});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return tree;};
@@ -43,6 +43,7 @@ test('a graphics disposer that throws still retires its callback and aborts',asy
 test('an old native Back listener and durable exit completion cannot navigate a replayed owner',async()=>{
  const h=harness();h.render();await drain();const oldBack=h.listeners.get('madger-native-back');oldBack();assert.equal(h.requests.length,1);h.replay();await drain();
  oldBack();assert.equal(h.requests.length,1);h.listeners.get('madger-native-back')();assert.equal(h.requests.length,2);
+ assert.equal(h.requests[0].isCurrent(),false);assert.equal(h.requests[1].isCurrent(),true);
  h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,[]);
  h.listeners.get('madger-native-back')();assert.equal(h.requests.length,2,'new boundary remains locked');
  h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
@@ -50,6 +51,7 @@ test('an old native Back listener and durable exit completion cannot navigate a 
 test('obsolete terminal completion cannot settle a replayed owner; the new receipt can',async()=>{
  const h=harness('docked');h.render();await drain();h.press(h.render(),'Confirm Millmere arrival');assert.equal(h.requests.length,1);h.replay();await drain();
  h.press(h.render(),'Confirm Millmere arrival');assert.equal(h.requests.length,2);assert.equal(h.requests[1].settle,true);
+ assert.equal(h.requests[0].isCurrent(),false);assert.equal(h.requests[1].isCurrent(),true);
  h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,[]);h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['settled']);h.unmount();
 });
 test('obsolete save retry cannot unlock a newer departure or report its failure',async()=>{
@@ -60,4 +62,38 @@ test('obsolete save retry cannot unlock a newer departure or report its failure'
 test('current owner can recover a failed exit and use the latest handler',async()=>{
  const h=harness();h.render();await drain();h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.requests[0].resolve(false);await drain();
  const tree=h.render({onExit:async()=>{h.exits.push('latest');return true;}});h.press(tree,'Save voyage and exit');assert.equal(h.requests.length,2);h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['latest']);h.unmount();
+});
+
+// Controlled storage receipts and physics fixtures; real boundary await ordering.
+const boundarySource=fs.readFileSync(path.join(__dirname,'../src/game/expedition/river-boundary.ts'),'utf8');
+const boundaryCode=ts.transpileModule(boundarySource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const boundaryExports={};
+const settleFixture=(p,j,id)=>({profile:{world:{at:'millmere',gameDays:7},completedIds:[id]},report:{routeId:'WAY-03'}});
+vm.runInNewContext(boundaryCode,{exports:boundaryExports,require:name=>name==='./river'?{restoreRiver:s=>({...s})}:name==='./river-journey'?{settleRiverJourney:settleFixture}:assert.fail(name)});
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+function receiptFixture(mode='docked'){
+ const state={mode,seed:29,tick:123},id='route-run',snap={ready:true,saving:false,error:null,profile:{world:{at:'reedbank',gameDays:5},completedIds:[],riverJourney:{runId:id,state:{...state,tick:0}}}},flushes=[],writes=[],finishes=[],retries=[];
+ const store={getSnapshot:()=>snap,flush:()=>new Promise(resolve=>flushes.push(resolve)),saveRiverCheckpoint:async(runId,pose)=>{assert.equal(runId,id);writes.push(pose);snap.profile.riverJourney.state=pose;return true;},finishRiver:async runId=>{assert.equal(runId,id);finishes.push(runId);const r=settleFixture(snap.profile,snap.profile.riverJourney,id);snap.profile={...r.profile,riverArrival:{runId:id,report:r.report}};return true;},retry:async()=>{retries.push(id);snap.error=null;}};
+ return {state,id,snap,flushes,writes,finishes,retries,store,boundary:boundaryExports.createRiverBoundary(store,id)};
+}
+for(const mode of ['paused','docked','lost'])test('retired '+mode+' boundary cannot submit checkpoint after initial flush',async()=>{
+ const f=receiptFixture(mode);let active=true;const old=f.boundary(f.state,mode!=='paused',false,()=>active);
+ active=false;f.flushes[0]();await turn();assert.equal(f.writes.length,0);assert.equal(await old,false);assert.equal(f.finishes.length,0);
+ const next=f.boundary(f.state,mode!=='paused');f.flushes[1]();await turn();assert.equal(f.writes.length,1);f.flushes[2]();await turn();
+ if(mode!=='paused'){assert.equal(f.finishes.length,1);f.flushes[3]();}assert.equal(await next,true);
+});
+for(const mode of ['docked','lost'])test('retired '+mode+' boundary drains checkpoint without submitting settlement',async()=>{
+ const f=receiptFixture(mode);let active=true;const old=f.boundary(f.state,true,false,()=>active);f.flushes[0]();await turn();assert.equal(f.writes.length,1);
+ active=false;f.flushes[1]();await turn();assert.equal(f.finishes.length,0);assert.equal(await old,false);
+ const next=f.boundary(f.state,true);f.flushes[2]();await turn();f.flushes[3]();await turn();assert.equal(f.finishes.length,1);f.flushes[4]();assert.equal(await next,true);
+});
+test('submitted terminal write drains, exact next owner can confirm without rebanking',async()=>{
+ const f=receiptFixture();let active=true;const old=f.boundary(f.state,true,false,()=>active);f.flushes[0]();await turn();f.flushes[1]();await turn();assert.equal(f.finishes.length,1);
+ active=false;f.flushes[2]();assert.equal(await old,false);
+ const next=f.boundary(f.state,true);f.flushes[3]();assert.equal(await next,true);assert.equal(f.finishes.length,1);assert.equal(f.writes.length,1);
+});
+test('retired terminal recovery cannot initiate a retry after its first flush',async()=>{
+ const f=receiptFixture();const first=f.boundary(f.state,true);f.flushes[0]();await turn();f.flushes[1]();await turn();f.snap.error='disk';f.flushes[2]();assert.equal(await first,false);
+ let active=true;const old=f.boundary(f.state,true,true,()=>active);active=false;f.flushes[3]();await turn();assert.equal(f.retries.length,0);assert.equal(await old,false);
+ const next=f.boundary(f.state,true,true);f.flushes[4]();await turn();assert.equal(f.retries.length,1);f.flushes[5]();assert.equal(await next,true);assert.equal(f.finishes.length,1);
 });
