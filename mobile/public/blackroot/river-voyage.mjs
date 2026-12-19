@@ -213,7 +213,7 @@ export function mountRiverVoyage(host,options,signal){
   const clearKeyboard=()=>{if(pressed.size){pressed.clear();controls();}};
   listen(window,'keydown',e=>{
    if(e.isTrusted!==true)return;
-   if(e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.key==='AltGraph'||/^(?:Control|Alt|Meta)(?:Left|Right)$/.test(e.code)||editable(e.target)||e.defaultPrevented||!canDrive()){
+   if(e.code==='Tab'||e.ctrlKey||e.altKey||e.metaKey||e.isComposing||e.key==='AltGraph'||/^(?:Control|Alt|Meta)(?:Left|Right)$/.test(e.code)||editable(e.target)||e.defaultPrevented||!canDrive()){
     clearKeyboard();return;
    }
    if(!Object.hasOwn(keys,e.code))return;
