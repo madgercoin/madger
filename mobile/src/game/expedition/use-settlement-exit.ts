@@ -21,7 +21,7 @@ export function useSettlementExit<M extends 'close'|'map'|'shop'>(store:Store,pl
   let done=false;
   try{
    const position=surface.current?.snapshot();
-   if(await confirmSettlementExit(store,place,position)&&owner.current===active){
+   if(await confirmSettlementExit(store,place,position,()=>owner.current===active)&&owner.current===active){
     handler.current(mode);done=true;
    }
    return done;

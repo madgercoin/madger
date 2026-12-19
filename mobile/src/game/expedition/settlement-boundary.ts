@@ -6,8 +6,10 @@ type Store=Pick<ReturnType<typeof createExpeditionStore>,'getSnapshot'|'flush'|'
 /** Freeze the surface before calling this boundary. A successful return means
  * the last exact pose and all preceding quest writes are durable. A missing
  * pose is only used when the viewport never completed mounting. */
-export async function confirmSettlementExit(store:Store,place:SettlementPlace,position?:HubPosition):Promise<boolean>{
- const allowed=()=>{const s=store.getSnapshot(),p=s.profile;return s.ready&&!s.error&&!s.saving&&!p.checkpoint&&!p.riverJourney&&!p.world?.journey&&(p.world?.at??'burrow')===place&&(place!=='millmere'||millmereEligible(p));};
+export async function confirmSettlementExit(store:Store,place:SettlementPlace,position?:HubPosition,isCurrent:()=>boolean=()=>true):Promise<boolean>{
+ // A retired viewport may drain a submitted write, but must never start
+ // another pose write after waiting for the preceding queue.
+ const allowed=()=>{if(!isCurrent())return false;const s=store.getSnapshot(),p=s.profile;return s.ready&&!s.error&&!s.saving&&!p.checkpoint&&!p.riverJourney&&!p.world?.journey&&(p.world?.at??'burrow')===place&&(place!=='millmere'||millmereEligible(p));};
  const expected:HubPosition|undefined=position===undefined?undefined:[...position];
  if(expected&&(expected.length!==3||!expected.every(Number.isFinite)||
    (place==='burrow'&&!normalizeHub({position:expected}).position.every((n,i)=>n===expected[i]))||

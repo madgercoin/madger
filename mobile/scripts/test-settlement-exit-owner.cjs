@@ -4,7 +4,7 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
 const file=path.join(__dirname,'../src/game/expedition/use-settlement-exit.ts');
 const code=ts.transpileModule(fs.readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-function harness(){
+function harness(boundary){
  const slots=[],effects=[],listeners=new Map(),requests=[],exits=[];let cursor=0;
  const changed=(a,b)=>!a||a.length!==b.length||a.some((v,i)=>!Object.is(v,b[i]));
  const react={
@@ -14,7 +14,7 @@ function harness(){
   useEffect(fn,deps){const i=cursor++;if(changed(slots[i]?.deps,deps)){const previous=slots[i];const slot={fn,deps,cleanup:null};slots[i]=slot;effects.push({previous,slot});}},
  };
  const window={addEventListener(name,fn){assert(!listeners.has(name));listeners.set(name,fn);},removeEventListener(name,fn){assert.equal(listeners.get(name),fn);listeners.delete(name);}};
- const confirmSettlementExit=(store,place,position)=>new Promise((resolve,reject)=>requests.push({store,place,position,resolve,reject}));
+ const confirmSettlementExit=boundary??((store,place,position)=>new Promise((resolve,reject)=>requests.push({store,place,position,resolve,reject})));
  const exports={};vm.runInNewContext(code,{exports,window,require:name=>name==='react'?react:name==='./settlement-boundary'?{confirmSettlementExit}:assert.fail(name)});
  const store=()=>({getSnapshot:()=>({error:null})});
  const render=(owner,place,callback)=>{cursor=0;const value=exports.useSettlementExit(owner,place,callback);const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return value;};
@@ -172,3 +172,31 @@ test('real Millmere retry button cannot release a newer Native Back departure',a
  old.state.error=null;old.retries[0].resolve();await tick();old.flushes[0]();await tick();
  h.back();assert.equal(h.departures.length,1,'retired retry must not release the newer Native Back lock');h.departures[0].resolve(true);await tick();assert.deepEqual(h.exits,['close']);h.unmount();
 });
+
+
+// Exercise the real boundary and hook together with controlled flush receipts.
+// Geometry and storage are fixtures; the ownership and await ordering are real.
+const boundaryFile=path.join(__dirname,'../src/game/expedition/settlement-boundary.ts');
+const boundaryCode=ts.transpileModule(fs.readFileSync(boundaryFile,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+const boundaryExports={};vm.runInNewContext(boundaryCode,{exports:boundaryExports,require:name=>{
+ assert.equal(name,'./profile');return {normalizeHub:x=>x,millmereEligible:()=>true,millmerePositionAllowed:()=>true};
+}});
+function boundaryStore(place){
+ const local={position:[1,2,3]},state={ready:true,saving:false,error:null,profile:{world:{at:place,hub:local,settlements:{[place]:local}}}},flushes=[],writes=[];
+ const save=position=>{writes.push(Array.from(position));local.position=Array.from(position);return Promise.resolve(true);};
+ return {state,local,writes,flushes,getSnapshot:()=>state,flush:()=>new Promise(resolve=>flushes.push(resolve)),saveHubPosition:save,saveLatchfordPosition:save,saveReedbankPosition:save,saveMillmerePosition:save};
+}
+for(const place of ['burrow','latchford','reedbank','millmere']){
+ test(place+' retired exit cannot submit a new pose write after its initial flush',async()=>{
+  const h=harness(boundaryExports.confirmSettlementExit),store=boundaryStore(place),a=h.render(store,place,v=>h.exits.push(v));
+  a.surface.current={snapshot:()=>[1,2,3]};const old=a.requestExit('map');assert.equal(store.flushes.length,1);
+  h.replay();a.surface.current={snapshot:()=>[4,5,6]};store.local.position=[4,5,6];
+  store.flushes[0]();await tick();assert.deepEqual(store.writes,[],'retired boundary submitted a stale pose');assert.equal(await old,false);assert.deepEqual(store.local.position,[4,5,6]);assert.deepEqual(h.exits,[]);
+  const next=a.requestExit('close');store.flushes[1]();await tick();assert.deepEqual(store.writes,[[4,5,6]]);store.flushes[2]();assert.equal(await next,true);assert.deepEqual(h.exits,['close']);h.unmount();
+ });
+ test(place+' already submitted pose drains after retirement without navigating',async()=>{
+  const h=harness(boundaryExports.confirmSettlementExit),store=boundaryStore(place),a=h.render(store,place,v=>h.exits.push(v));
+  a.surface.current={snapshot:()=>[1,2,3]};const old=a.requestExit('map');store.flushes[0]();await tick();assert.deepEqual(store.writes,[[1,2,3]]);assert.equal(store.flushes.length,2);
+  h.replay();store.flushes[1]();assert.equal(await old,false);assert.deepEqual(store.writes,[[1,2,3]]);assert.deepEqual(h.exits,[]);assert.equal(a.locked.current,false);h.unmount();
+ });
+}
