@@ -59,8 +59,8 @@ test('obsolete save retry cannot unlock a newer departure or report its failure'
  h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.writes[0].resolve(false);await drain();
  h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
 });
-test('current owner can recover a failed exit and use the latest handler',async()=>{
- const h=harness();h.render();await drain();h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.requests[0].resolve(false);await drain();
+test('current owner can recover a failed navigation after a confirmed save and use the latest handler',async()=>{
+ const h=harness();h.render({onExit:async()=>false});await drain();h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.requests[0].resolve(true);await drain();
  const tree=h.render({onExit:async()=>{h.exits.push('latest');return true;}});h.press(tree,'Save voyage and exit');assert.equal(h.requests.length,2);h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['latest']);h.unmount();
 });
 
@@ -145,4 +145,21 @@ for(const mode of ['paused','docked','lost'])test(mode+' replacement does not in
  assert.throws(()=>h.press(h.render({calm:true}),'Retry voyage save'),/missing Retry voyage save/);
  h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);
  h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
+});
+
+for(const mode of ['paused','docked','lost'])for(const failure of ['rejected','exception'])test(mode+' explicit boundary '+failure+' requires a fresh durable retry even when an older exact snapshot remains',async()=>{
+ const h=harness(mode);h.render();await drain();
+ const terminal=mode!=='paused',label=mode==='docked'?'Confirm Millmere arrival':'Return to Reedbank';
+ if(terminal)h.press(h.render(),label);else h.listeners.get('madger-native-back')();
+ assert.equal(h.requests.length,1);
+ if(failure==='rejected')h.requests[0].resolve(false);else h.requests[0].reject(Error('write failed'));
+ await drain();const recovery=h.render();
+ assert.throws(()=>h.press(recovery,'Save voyage and exit'),/disabled Save voyage and exit/);
+ if(terminal)assert.throws(()=>h.press(recovery,label),/disabled/);
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);
+ h.press(recovery,'Retry voyage save');assert.equal(h.writes.length,1);
+ h.writes[0].resolve(true);await drain();
+ if(terminal)h.press(h.render(),label);else h.listeners.get('madger-native-back')();
+ assert.equal(h.requests.length,2);
+ h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,[terminal?'settled':'exit']);h.unmount();
 });

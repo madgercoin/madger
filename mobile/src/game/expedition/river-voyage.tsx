@@ -72,12 +72,22 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
   if(!active||locked.current||checkpointRejected.current||
      (initialBoundary.current&&riverCheckpointRecoveryNeeded(store.getSnapshot(),journey.runId,session.snapshot())))return;
   locked.current=true;setBusy(true);setBoundaryError('');session.pause('user');setMode(session.mode);
-  let done=false;
+  let done=false,confirmed=false;
   try{
-   done=await persistBoundary(session.snapshot(),settle,false,()=>owner.current===active);
+   confirmed=await persistBoundary(session.snapshot(),settle,false,()=>owner.current===active);
+   done=confirmed;
    if(done&&owner.current===active){if(settle)handlers.current.onSettled();else done=await handlers.current.onExit();}
-   if(!done&&owner.current===active)setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
-  }catch{done=false;if(owner.current===active)setBoundaryError('Voyage save interrupted. Retry before leaving.');}
+   if(!done&&owner.current===active){
+    // A rejected boundary can leave an older, structurally identical save in
+    // memory. It is not a receipt for this attempt. Explicit recovery owns
+    // the next write; neither Native Back nor a second arrival can bypass it.
+    if(!confirmed)checkpointRejected.current=true;
+    setBoundaryError(confirmed?'Voyage saved. Leaving was interrupted. Try leaving again.':'The exact voyage save is not confirmed. Retry before leaving.');
+   }
+  }catch{done=false;if(owner.current===active){
+   if(!confirmed)checkpointRejected.current=true;
+   setBoundaryError(confirmed?'Voyage saved. Leaving was interrupted. Try leaving again.':'Voyage save interrupted. Retry before leaving.');
+  }}
   finally{if(!done&&owner.current===active){locked.current=false;setBusy(false);}}
  };
  const backRef=useRef(boundary);useEffect(()=>{backRef.current=boundary;});
