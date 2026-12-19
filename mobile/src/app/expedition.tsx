@@ -296,7 +296,11 @@ export default function ExpeditionScreen(){
   try{
    retireFrame();
    raf.current=null;setReady3d(false);
-   const previous=sceneRef.current;sceneRef.current=null;previous?.dispose();
+   const previous=sceneRef.current;sceneRef.current=null;
+   // A replacement canvas can arrive without a context-lost event. Retire
+   // active simulation at its exact checkpoint before loading another scene.
+   // A context-lost event may already have paused it; do not save twice.
+   if(previous){try{if(runRef.current.mode==='running'||runRef.current.mode==='countdown')stopAndSave();}finally{previous.dispose();}}
    scene=Platform.OS==='web'?await createWebExpeditionScene(gl as unknown as GL):new ExpeditionScene(gl as unknown as GL);
    if(!current())return;
    if(Platform.OS!=='web'){
@@ -325,7 +329,7 @@ export default function ExpeditionScreen(){
    // Failed or superseded loads never retain a second WebGL scene.
    scene?.dispose();
   }
- },[frame,retireFrame,scheduleFrame]);
+ },[frame,retireFrame,scheduleFrame,stopAndSave]);
  useEffect(()=>{if(riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,riverActive]);
  // Only one heavy 3D scene is alive. Android uses this bundled web
  // screen inside its offline native host, not a remote page.

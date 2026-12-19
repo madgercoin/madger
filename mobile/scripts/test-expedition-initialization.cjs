@@ -62,6 +62,7 @@ function contextHarness(){
   courseRef:ref([]),runRef:ref({}),visualTime:ref(0),preferences:ref({calm:false}),renderedSnapshot:ref({old:true}),
   rendererEvidence:ref('old'),lastObservedAction:ref('old'),lastObservation:ref(123),needsDraw:ref(false),lastFrame:ref(50),
   Platform:{OS:'web'},window:{madgerActiveRenderer:'pbr'},nativeGameHost:()=>({}),frame:()=>{},
+  stopAndSave:()=>{throw Error('unexpected checkpoint in canvas fixture');},
   useCallback:fn=>fn,requestAnimationFrame:fn=>{frames.push(fn);return frames.length;},cancelAnimationFrame:id=>cancelled.push(id),
   setRenderError:e=>errors.push(e),setReady3d:v=>ready.push(v),console:{error(){}},Error,
   createWebExpeditionScene:()=>new Promise((resolve,reject)=>loads.push({resolve,reject})),
@@ -109,6 +110,71 @@ test('replacement cancels the previous frame and retires the previous installed 
  h.loads[1].resolve(fresh);await second;assert.equal(h.env.sceneRef.current,fresh);assert.equal(fresh.disposals,0);
  assert.equal(h.frames.length,2);assert.equal(h.env.raf.current,2);
 });
+
+
+// A replacement may arrive without a context-lost notification. Exercise
+// the actual stopAndSave callback before disposal, with controlled storage.
+const replacementStopCode=ts.transpileModule(screen.body.statements.find(node=>declares(node,'stopAndSave')).getText(parsed)+'\nexports.stopAndSave=stopAndSave;',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+for(const mode of ['running','countdown']){
+ for(const outcome of ['success','failure','superseded']){
+  test('active '+mode+' is checkpointed on canvas replacement: '+outcome,async()=>{
+   const h=contextHarness(),old=h.scene(),first=h.context({});
+   h.loads[0].resolve(old);await first;
+   const run={id:'active',mode,distance:126.25},events=[],receipts=[];
+   const ref=current=>({current});
+   Object.assign(h.env,{decisionReceipt:ref({expected:'old',acknowledged:null}),clockRef:ref({accumulator:.5}),
+    audioRef:ref({active:value=>events.push('audio:'+value)}),pause:s=>{if(s.mode==='running'||s.mode==='countdown'){s.resumeMode=s.mode;s.mode='paused';}},
+    checkpoint:()=>{events.push('checkpoint');receipts.push(JSON.parse(JSON.stringify(run)));return Promise.resolve(true);},
+    publish:()=>events.push('publish')});
+   h.env.runRef.current=run;
+   vm.runInNewContext(replacementStopCode,h.env);
+   h.env.stopAndSave=h.env.exports.stopAndSave;
+   const dispose=old.dispose.bind(old);
+   old.dispose=()=>{events.push('dispose');dispose();};
+   const replacement=h.context({});
+   assert.equal(run.mode,'paused');
+   assert.equal(run.resumeMode,mode);
+   assert.equal(run.distance,126.25);
+   assert.equal(h.env.decisionReceipt.current,null);
+   assert.equal(h.env.clockRef.current.accumulator,0);
+   assert.equal(h.env.lastFrame.current,null);
+   assert.deepEqual(events,['audio:false','checkpoint','publish','dispose']);
+   assert.deepEqual(receipts,[{id:'active',mode:'paused',distance:126.25,resumeMode:mode}]);
+   assert.equal(h.env.sceneRef.current,null);
+   assert.equal(h.env.raf.current,null);
+   if(outcome==='failure'){
+    h.loads[1].reject(Error('replacement failed'));await replacement;
+    assert.equal(h.env.sceneRef.current,null);
+    assert.equal(h.env.raf.current,null);
+   }else if(outcome==='superseded'){
+    const latest=h.context({}),fresh=h.scene(),stale=h.scene();
+    h.loads[2].resolve(fresh);await latest;
+    h.loads[1].resolve(stale);await replacement;
+    assert.equal(stale.disposals,1);
+    assert.equal(h.env.sceneRef.current,fresh);
+   }else{
+    const fresh=h.scene();h.loads[1].resolve(fresh);await replacement;
+    assert.equal(h.env.sceneRef.current,fresh);
+   }
+   assert.equal(run.mode,'paused');
+   assert.deepEqual(events,['audio:false','checkpoint','publish','dispose']);
+  });
+ }
+}
+for(const mode of ['ready','paused','fork','upgrade','chamber','won','lost']){
+ test('canvas replacement does not duplicate a '+mode+' checkpoint',async()=>{
+  const h=contextHarness(),old=h.scene(),first=h.context({});
+  h.loads[0].resolve(old);await first;
+  h.env.runRef.current={mode};
+  const replacement=h.context({}),fresh=h.scene();
+  h.loads[1].resolve(fresh);await replacement;
+  assert.equal(h.env.sceneRef.current,fresh);
+  assert.equal(old.disposals,1);
+  assert.equal(h.env.runRef.current.mode,mode);
+ });
+}
 
 /** Execute the real frame callback with a controlled clock and fake draw
  * backend. This is a logic contract, not WebGL or device evidence. */
