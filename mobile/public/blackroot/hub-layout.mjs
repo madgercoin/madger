@@ -1232,6 +1232,8 @@ function bindSettlementCameraGesture(listen,target,{blocked,start,move,end,pinch
   try{start(contacts.values().next().value);}catch(error){clear();throw error;}
  });
  for(const name of ['pointercancel','lostpointercapture'])listen(target,name,e=>{if(e.isTrusted===true&&contacts.has(e.pointerId))clear();});
+ // A two-contact pinch owns the zoom baseline until either contact retires.
+ clear.isPinching=()=>contacts.size===2;
  return clear;
 }
 

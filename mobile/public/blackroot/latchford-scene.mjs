@@ -278,7 +278,7 @@ export async function mountLatchford(host,options,signal){
   const pointerBlocked=()=>!active||Boolean(options.isSaveBlocked?.());
   const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
   const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,3.2,10);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,18);};})()});
-  bindSettlementWheel(listen,renderer.domElement,{blocked:pointerBlocked,adjust:delta=>{zoom=clamp(zoom+delta,7.5,18);}});
+  bindSettlementWheel(listen,renderer.domElement,{blocked:()=>pointerBlocked()||endDrag.isPinching(),adjust:delta=>{zoom=clamp(zoom+delta,7.5,18);}});
   listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e));listen(window,'focusin',e=>keys.focus(e));listen(interact,'click',doInteract);listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(options.isSaveBlocked?.())return;save();options.onExit('close');});
   // Assets can finish after a native suspend/resume or visibility change.
   active=!document.hidden&&window.__madgerNativeActive!==false;

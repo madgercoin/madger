@@ -940,25 +940,26 @@ test('settlement camera pinch owns two touch contacts with absolute scale and sa
   const target={setPointerCapture:id=>{if(fail)throw Error('failed');captures.add(id);},hasPointerCapture:id=>captures.has(id),releasePointerCapture:id=>captures.delete(id)};
   const clear=bindSettlementPointer((t,n,f)=>handlers.set(n,f),target,{blocked:()=>blocked,start:e=>starts.push(e.clientX),move:e=>moves.push(e.clientX),end:()=>ends.push(1),pinch:(f,b)=>scales.push([f,b])});
   const fire=(n,id,x,opts={})=>handlers.get(n)({pointerId:id,pointerType:mode,button:0,buttons:1,isTrusted:true,clientX:x,clientY:0,...opts});
+  assert.equal(clear.isPinching(),false);
   fire('pointerdown',1,0,{isTrusted:false});assert.equal(captures.size,0);
-  fire('pointerdown',1,0);assert.equal(captures.size,1);
-  fail=true;fire('pointerdown',2,100);assert.equal(captures.size,1);fail=false;
+  fire('pointerdown',1,0);assert.equal(captures.size,1);assert.equal(clear.isPinching(),false);
+  fail=true;fire('pointerdown',2,100);assert.equal(captures.size,1);assert.equal(clear.isPinching(),false);fail=false;
   fire('pointermove',1,10);assert.equal(moves.at(-1),10);
   fire('pointerdown',2,110);
   if(mode==='touch'){
-   assert.equal(captures.size,2);assert.deepEqual(scales.at(-1),[1,true]);
+   assert.equal(captures.size,2);assert.deepEqual(scales.at(-1),[1,true]);assert.equal(clear.isPinching(),true);
    fire('pointerdown',3,200);assert.equal(captures.size,2);
    fire('pointermove',2,210);assert.deepEqual(scales.at(-1),[.5,false]);
    fire('pointermove',1,110);assert.deepEqual(scales.at(-1),[1,false]);
-   const count=scales.length;fire('pointermove',1,205);assert.equal(scales.length,count);
+   const count=scales.length;fire('pointermove',1,205);assert.equal(scales.length,count);assert.equal(clear.isPinching(),true);
    fire('pointermove',1,190);assert.equal(scales.length,count+1);assert.deepEqual(scales.at(-1),[1,true]);
    fire('pointercancel',1,190,{isTrusted:false});assert.equal(captures.size,2);
-   fire('pointerup',2,210);assert.equal(captures.size,1);assert.equal(starts.at(-1),190);
+   fire('pointerup',2,210);assert.equal(captures.size,1);assert.equal(starts.at(-1),190);assert.equal(clear.isPinching(),false);
    fire('pointermove',1,180);assert.equal(moves.at(-1),180);
   }else{
-   assert.equal(captures.size,1);assert.equal(scales.length,0);fire('pointermove',1,20,{buttons:2});assert.equal(captures.size,0);fire('pointerdown',1,20);
+   assert.equal(captures.size,1);assert.equal(scales.length,0);assert.equal(clear.isPinching(),false);fire('pointermove',1,20,{buttons:2});assert.equal(captures.size,0);fire('pointerdown',1,20);
   }
-  blocked=true;fire('pointermove',1,30);assert.equal(captures.size,0);const ended=ends.length;clear();assert.equal(ends.length,ended);
+  blocked=true;fire('pointermove',1,30);assert.equal(captures.size,0);const ended=ends.length;clear();assert.equal(ends.length,ended);assert.equal(clear.isPinching(),false);
  }
 });
 
