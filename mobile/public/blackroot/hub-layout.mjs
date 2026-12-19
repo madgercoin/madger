@@ -1128,7 +1128,7 @@ export function createSettlementKeyboardState(){
    if(e.isTrusted!==true)return;
    const key=e.key.toLowerCase();
    // Browser/OS shortcuts and text composition must never walk, sprint or interact.
-   if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||['control','meta','alt','altgraph'].includes(key)||editable(e.target)){clear();return;}
+   if(e.ctrlKey||e.metaKey||e.altKey||e.isComposing||['control','meta','alt','altgraph','tab'].includes(key)||editable(e.target)){clear();return;}
    if(e.defaultPrevented||blocked()){clear();return;}
    if(!allowed.has(key))return;
    e.preventDefault();

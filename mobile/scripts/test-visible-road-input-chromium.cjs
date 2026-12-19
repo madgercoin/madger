@@ -184,6 +184,32 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   await keyboardPage.evaluate(()=>window.keyboardConsume(true));await keyboard.press('e');
   assert.deepEqual((await proofKeys()).keys,[]);assert.equal((await proofKeys()).actions,1);
   await keyboardPage.evaluate(()=>window.keyboardConsume(false));await keyboard.up('w');await keyboard.press('e');assert.equal((await proofKeys()).actions,2);
+  // Tabbing between ordinary buttons must retire held walking input, not just
+  // focus in an editable control. Native focus traversal must remain unconsumed.
+  await keyboardPage.locator('#world').evaluate(e=>{
+   e.insertAdjacentHTML('beforebegin','<button id="prev">Previous</button>');
+   e.insertAdjacentHTML('afterend','<button id="next">Next</button>');
+  });
+  for(const viewport of [{width:320,height:740},{width:480,height:960}]){
+   await keyboardPage.setViewportSize(viewport);
+   for(const direction of ['Tab','Shift+Tab']){
+    for(const movement of ['w','ArrowUp','a']){
+     const heldKey=movement.toLowerCase();
+     await keyboardPage.locator('#world').focus();await keyboard.down(movement);
+     assert.deepEqual((await proofKeys()).keys,[heldKey]);
+     await keyboard.press(direction);
+     assert.equal(await keyboardPage.evaluate(()=>document.activeElement.id),direction==='Tab'?'next':'prev');
+     let tabProof=await proofKeys();assert.deepEqual(tabProof.keys,[]);
+     assert.equal(tabProof.events.at(-1).trusted,true);assert.equal(tabProof.events.at(-1).prevented,false);
+     assert.equal(tabProof.actions,2);
+     await keyboard.down(movement);assert.deepEqual((await proofKeys()).keys,[]);
+     await keyboard.up(movement);await keyboard.down(movement);
+     assert.deepEqual((await proofKeys()).keys,[heldKey]);await keyboard.up(movement);
+     assert.deepEqual((await proofKeys()).keys,[]);
+    }
+   }
+  }
+  console.log('PASS physical Tab and Shift+Tab focus traversal, held movement retirement and fresh reentry');
   await keyboardPage.close();
   console.log('PASS physical settlement keyboard: independent Shift contacts, shortcut/text isolation, fresh press recovery');
 
