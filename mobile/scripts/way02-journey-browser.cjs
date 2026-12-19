@@ -92,9 +92,17 @@ function validateWay02Arrival(saved,runId,baseline,earned,spec=WAY02){
  assert.equal(saved.resultCopies,1);assert.equal(saved.checkpoint,null);assert.equal(saved.journey,null);assert.equal(saved.world?.at,spec.destination);assert.equal(saved.world.gameDays,5);
  exactSet(saved.world.visited,['burrow','latchford',spec.destination],'Wrong visited locations after '+spec.id);exactSet(saved.world.completed,['WAY-01',spec.id],'Wrong completed roads after '+spec.id);
  assert.deepEqual(saved.priorResult,baseline.priorResult);assert.equal(saved.priorCopies,1);assert.deepEqual(saved.local,baseline.local);
+ // The history row and the banked totals are independent persisted evidence.
+ assert.equal(saved.result.coins,earned.coins,'Saved result coin count differs from the winning draw');
+ assert.equal(saved.result.gems,earned.gems,'Saved result gem count differs from the winning draw');
  assert.equal(saved.coins,baseline.coins+earned.coins);assert.equal(saved.gems,baseline.gems+earned.gems);assert.equal(saved.runs,baseline.runs+1);
  exactSet(saved.completedIds,[...baseline.completedIds,runId],'The result was not banked exactly once');
- for(const id of ['snow','gorilla','bot']){assert.equal(saved.heroShards[id],baseline.heroShards[id]+earned.heroShards[id]);if(baseline.heroUnlocks[id])assert.equal(saved.heroUnlocks[id],true);}
+ // Both versioned outward courses use revision 2 (eight fragments), while
+ // already earned legacy unlocks must survive even below that threshold.
+ for(const id of ['snow','gorilla','bot']){
+  assert.equal(saved.heroShards[id],baseline.heroShards[id]+earned.heroShards[id]);
+  assert.equal(saved.heroUnlocks[id],baseline.heroUnlocks[id]===true||saved.heroShards[id]>=8,'Saved companion unlock differs from earned fragments: '+id);
+ }
  return saved;
 }
 function validatePerformanceSessions(sessions,runId,beforeDocument,afterDocument){

@@ -19,7 +19,7 @@ const observation=(phase='running')=>({runId:'fresh-way02',mode:phase,focused:tr
  renderInfo:{transitBoard:board(),biome:'river',route:'main',terrainMaterial:'causeway-stone',madgerRig:'authored-3d',causeway:{pavementTriangles:700,riverTriangles:2128,surfaceRects:350,stagedReedbankHouses:0}},
  binding:{checkpoint:checkpoint(),journey:journey(),world:baseline().world}});
 const arrival=()=>{const b=baseline(),p=progress();return {...b,world:{at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5},
- result:{id:'fresh-way02',won:true,distance:1080,score:6000},resultCopies:1,coins:b.coins+p.coins,gems:b.gems+p.gems,runs:2,heroShards:{snow:2,gorilla:0,bot:0},completedIds:['earned-way01','fresh-way02']};};
+ result:{id:'fresh-way02',won:true,distance:1080,score:6000,coins:p.coins,gems:p.gems},resultCopies:1,coins:b.coins+p.coins,gems:b.gems+p.gems,runs:2,heroShards:{snow:2,gorilla:0,bot:0},completedIds:['earned-way01','fresh-way02']};};
 
 test('actual departure draw cannot outrun the still-visible GO countdown readiness gate',()=>{
  const names=['window','document'],prior=new Map(names.map(n=>[n,Object.getOwnPropertyDescriptor(globalThis,n)]));
@@ -330,6 +330,28 @@ test('WAY04 arrival banks exactly once with only its own route and three outward
  W.validateWay02Arrival(a,'fresh-way02',b,{...progress(),distance:1080},W.WAY04);
  for(const mutate of [x=>x.world.completed.push('WAY-03'),x=>x.world.at='reedbank',x=>x.world.gameDays=6,x=>x.coins++,x=>x.resultCopies=2]){
   const bad=clone(a);mutate(bad);assert.throws(()=>W.validateWay02Arrival(bad,'fresh-way02',b,{...progress(),distance:1080},W.WAY04));
+ }
+});
+test('both linked roads reject inconsistent result rewards and unearned or missing companion unlocks',()=>{
+ // Revision 2 uses the production eight-fragment target; preserve earlier
+ // earned unlocks without retroactively requiring another four fragments.
+ const source=fs.readFileSync(path.join(__dirname,'../src/game/expedition/core.ts'),'utf8');
+ assert.match(source,/export const HERO_SHARD_TARGET=8;/);
+ for(const spec of [W.WAY02,W.WAY04]){
+  const make=()=>{const b=baseline(),a=arrival(),earned={...progress(),distance:1080};
+   a.world={at:spec.destination,gameDays:5,visited:['burrow','latchford',spec.destination],completed:['WAY-01',spec.id]};
+   return {b,a,earned};};
+  for(const field of ['coins','gems'])for(const bad of [undefined,-1,0,999]){
+   const {b,a,earned}=make();a.result[field]=bad;
+   assert.throws(()=>W.validateWay02Arrival(a,'fresh-way02',b,earned,spec),/Saved result/);
+  }
+  for(const id of ['snow','gorilla','bot'])for(const [base,earnedCount,legacy] of [[0,0,false],[6,1,false],[7,1,false],[8,0,true],[4,0,true]]){
+   const {b,a,earned}=make();b.heroShards[id]=base;b.heroUnlocks[id]=legacy;earned.heroShards[id]=earnedCount;
+   a.heroShards[id]=base+earnedCount;a.heroUnlocks[id]=legacy||base+earnedCount>=8;
+   W.validateWay02Arrival(a,'fresh-way02',b,earned,spec);
+   a.heroUnlocks[id]=!a.heroUnlocks[id];
+   assert.throws(()=>W.validateWay02Arrival(a,'fresh-way02',b,earned,spec),/Saved companion unlock/);
+  }
  }
 });
 test('WAY04 recovery requires exact actual draw, descriptor and checkpoint digest',()=>{
