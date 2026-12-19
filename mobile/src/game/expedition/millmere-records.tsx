@@ -21,7 +21,7 @@ function loadRecords(){
 }
 export function MillmereRecords({store,progress,calm,onExit,saveError}:{store:Store;progress:MillmereProgress;calm:boolean;onExit:(mode:ExitMode)=>void;saveError:string|null}){
  const [initial]=useState(()=>({progress,calm})),[ready,setReady]=useState(false),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
- const {surface,locked,blocked,dismiss,requestExit,pending,boundaryError,retrySave,retrying}=useSettlementExit(store,'millmere',onExit);
+ const {surface,locked,blocked,dismiss,requestExit,pending,boundaryError,retrySave,retrying,recoveryRequired}=useSettlementExit(store,'millmere',onExit);
  const busy=pending||retrying;
  useEffect(()=>{
   const mount=createSettlementMount(surface);
@@ -38,13 +38,13 @@ export function MillmereRecords({store,progress,calm,onExit,saveError}:{store:St
   return mount.dispose;
  },[attempt,initial,store,requestExit,blocked,locked,surface]);
  return <View style={styles.root}><View nativeID="madger-millmere-host" style={StyleSheet.absoluteFill}/>
-  {!ready||error||saveError||boundaryError||busy?<View style={styles.overlay}>
-   <Text style={styles.title}>{saveError||boundaryError?'Records House save needs attention':error?'Millmere graphics unavailable':pending?'Saving your departure':'Entering Millmere Records House'}</Text>
-   <Text style={styles.body}>{saveError||(boundaryError?'The exact Records House save is not confirmed. Retry before leaving.':error)|| (pending?'Waiting for the exact position and quest progress to be saved.':'Preparing the measured public ground floor. This visit begins inside the Records House.')}</Text>
-   {saveError?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{void retrySave();}} style={styles.button}><Text style={styles.buttonText}>Retry settlement save</Text></Pressable>:null}
-   {error&&!saveError?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{setError('');setReady(false);setAttempt(v=>v+1);}} style={styles.button}><Text style={styles.buttonText}>Retry Millmere graphics</Text></Pressable>:null}
-   {boundaryError&&!saveError&&!error?<Pressable disabled={busy} accessibilityRole="button" onPress={dismiss} style={styles.button}><Text style={styles.buttonText}>Continue exploring</Text></Pressable>:null}
-   <Pressable disabled={busy||Boolean(saveError)} accessibilityRole="button" onPress={()=>{void requestExit('close');}} style={styles.button}><Text style={styles.buttonText}>Save and return to Expedition</Text></Pressable>
+  {!ready||error||saveError||boundaryError||recoveryRequired||busy?<View style={styles.overlay}>
+   <Text style={styles.title}>{retrying?'Confirming settlement save':saveError||boundaryError||recoveryRequired?'Records House save needs attention':error?'Millmere graphics unavailable':pending?'Saving your departure':'Entering Millmere Records House'}</Text>
+   <Text style={styles.body}>{saveError||(recoveryRequired?(retrying?'Waiting for the durable save queue.':'The durable save is not confirmed. Retry before leaving.'):null)||(boundaryError?'The exact Records House save is not confirmed. Retry before leaving.':error)|| (pending?'Waiting for the exact position and quest progress to be saved.':'Preparing the measured public ground floor. This visit begins inside the Records House.')}</Text>
+   {saveError||recoveryRequired?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{void retrySave();}} style={styles.button}><Text style={styles.buttonText}>Retry settlement save</Text></Pressable>:null}
+   {error&&!saveError&&!recoveryRequired?<Pressable disabled={busy} accessibilityRole="button" onPress={()=>{setError('');setReady(false);setAttempt(v=>v+1);}} style={styles.button}><Text style={styles.buttonText}>Retry Millmere graphics</Text></Pressable>:null}
+   {boundaryError&&!saveError&&!error&&!recoveryRequired?<Pressable disabled={busy} accessibilityRole="button" onPress={dismiss} style={styles.button}><Text style={styles.buttonText}>Continue exploring</Text></Pressable>:null}
+   <Pressable disabled={busy||Boolean(saveError)||recoveryRequired} accessibilityRole="button" onPress={()=>{void requestExit('close');}} style={styles.button}><Text style={styles.buttonText}>Save and return to Expedition</Text></Pressable>
   </View>:null}
  </View>;
 }

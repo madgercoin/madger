@@ -22,7 +22,7 @@ type Props=Omit<HubOptions,'onError'>&{store:ReturnType<typeof createExpeditionS
 export function BurrowHub(props:Props){
  const [initial]=useState(()=>({progress:props.progress,sound:props.sound,calm:props.calm}));
  const [ready,setReady]=useState(false),[error,setError]=useState('');
- const {surface,locked,blocked,dismiss,requestExit,pending,boundaryError,retrySave,retrying}=useSettlementExit(props.store,'burrow',props.onExit);
+ const {surface,locked,blocked,dismiss,requestExit,pending,boundaryError,retrySave,retrying,recoveryRequired}=useSettlementExit(props.store,'burrow',props.onExit);
  const busy=pending||retrying;
  const handlers=useRef(props);
  useEffect(()=>{handlers.current=props;},[props]);
@@ -44,10 +44,10 @@ export function BurrowHub(props:Props){
   {!ready||error?<View style={styles.loading}>
    <Text style={styles.title}>{error?'Burrow graphics unavailable':'Entering the Burrow'}</Text>
    <Text style={styles.body}>{error||'Preparing the measured settlement, textures and character rig.'}</Text>
-   <Pressable accessibilityRole="button" disabled={busy||Boolean(props.saveError)} onPress={()=>{void requestExit('close');}} style={styles.button}><Text style={styles.buttonText}>Return to Expedition</Text></Pressable>
+   <Pressable accessibilityRole="button" disabled={busy||Boolean(props.saveError)||recoveryRequired} onPress={()=>{void requestExit('close');}} style={styles.button}><Text style={styles.buttonText}>Return to Expedition</Text></Pressable>
   </View>:null}
-  {props.saveError||retrying?<View style={styles.loading}><Text style={styles.title}>{retrying?'Confirming settlement save':'Settlement save interrupted'}</Text><Text style={styles.body}>{props.saveError||'Waiting for the durable save queue.'}</Text><Text style={styles.body}>Your latest progress is held here. Retry the save to continue exploring.</Text><Pressable accessibilityRole="button" disabled={busy} onPress={()=>{void retrySave();}} style={styles.button}><Text style={styles.buttonText}>Retry settlement save</Text></Pressable></View>:null}
-  {pending?<View style={styles.loading}><Text style={styles.title}>Saving your departure</Text><Text style={styles.body}>Waiting for the exact position and quest progress to be saved.</Text></View>:null}{boundaryError&&!props.saveError&&!retrying?<View style={styles.loading}><Text style={styles.title}>Departure save not confirmed</Text><Text style={styles.body}>Your settlement remains open. Continue exploring, then try leaving again.</Text><Pressable accessibilityRole="button" onPress={dismiss} style={styles.button}><Text style={styles.buttonText}>Continue exploring</Text></Pressable></View>:null}
+  {props.saveError||retrying||recoveryRequired?<View style={styles.loading}><Text style={styles.title}>{retrying?'Confirming settlement save':'Settlement save interrupted'}</Text><Text style={styles.body}>{props.saveError||(retrying?'Waiting for the durable save queue.':'The durable save is not confirmed. Retry before leaving.')}</Text><Text style={styles.body}>Your latest progress is held here. Retry the save to continue exploring.</Text><Pressable accessibilityRole="button" disabled={busy} onPress={()=>{void retrySave();}} style={styles.button}><Text style={styles.buttonText}>Retry settlement save</Text></Pressable></View>:null}
+  {pending?<View style={styles.loading}><Text style={styles.title}>Saving your departure</Text><Text style={styles.body}>Waiting for the exact position and quest progress to be saved.</Text></View>:null}{boundaryError&&!props.saveError&&!retrying&&!recoveryRequired?<View style={styles.loading}><Text style={styles.title}>Departure save not confirmed</Text><Text style={styles.body}>Your settlement remains open. Continue exploring, then try leaving again.</Text><Pressable accessibilityRole="button" onPress={dismiss} style={styles.button}><Text style={styles.buttonText}>Continue exploring</Text></Pressable></View>:null}
  </View>;
 }
 const styles=StyleSheet.create({

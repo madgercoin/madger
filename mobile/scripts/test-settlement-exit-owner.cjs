@@ -220,3 +220,35 @@ for(const place of ['burrow','latchford','reedbank','millmere']){
   h.replay();store.flushes[1]();assert.equal(await old,false);assert.deepEqual(store.writes,[[1,2,3]]);assert.deepEqual(h.exits,[]);assert.equal(a.locked.current,false);h.unmount();
  });
 }
+
+ // A cleared error string is not a durable receipt: a newer queued write or
+ // interrupted flush can leave recovery incomplete. Native Back and stale
+ // dismissal callbacks must not bypass the recovery owner.
+ for(const place of ['burrow','latchford','reedbank','millmere'])for(const issue of ['saving','not-ready','rejected'])test(place+' retains recovery after '+issue+' with a cleared store error',async()=>{
+  const h=harness(),store=retryStore(),cb=v=>h.exits.push(v);
+  let a=h.render(store,place,cb);const first=a.retrySave();store.state.error=null;store.retries[0].resolve();await tick();
+  store.state.saving=issue==='saving';store.state.ready=issue!=='not-ready';
+  if(issue==='rejected'){// The adapter rejects its flush after clearing the displayed error.
+   // retryStore's ordinary flush only resolves; use the pending callback below.
+   store.flushes[0](Promise.reject(Error('flush interrupted')));
+  }else store.flushes[0]();
+  assert.equal(await first,false);a=h.render(store,place,cb);assert(a.boundaryError&&a.blocked());
+  a.dismiss();h.listeners.get('madger-native-back')();assert.equal(h.requests.length,0);
+  a=h.render(store,place,cb);assert(a.recoveryRequired&&a.blocked());
+  store.state.saving=false;store.state.ready=true;
+  const second=a.retrySave();store.retries[1].resolve();await tick();store.flushes[1]();assert.equal(await second,true);
+  a=h.render(store,place,cb);assert(!a.recoveryRequired&&!a.blocked());h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);
+  h.requests[0].resolve(true);await tick();assert.deepEqual(h.exits,['close']);h.unmount();
+ });
+ for(const place of ['burrow','latchford','reedbank','millmere'])test('real '+place+' recovery controls remain available after an unconfirmed retry',async()=>{
+  const h=recordsHarness(place),store=retryStore();
+  h.button(h.render(store),'Retry settlement save').onPress();
+  store.state.error=null;store.retries[0].resolve();await tick();store.state.saving=true;store.flushes[0]();await tick();
+  const node=h.render(store),retry=h.button(node,'Retry settlement save');
+  assert(retry&&!retry.disabled,'unconfirmed recovery needs an enabled retry button');
+  assert.equal(h.button(node,'Continue exploring'),null);h.back();assert.equal(h.departures.length,0);
+  const exit=h.button(node,place==='millmere'?'Save and return to Expedition':'Return to Expedition');if(exit)assert(exit.disabled);
+  store.state.saving=false;retry.onPress();store.retries[1].resolve();await tick();store.flushes[1]();await tick();
+  assert.equal(h.button(h.render(store),'Retry settlement save'),null);h.back();assert.equal(h.departures.length,1);h.departures[0].resolve(true);await tick();assert.deepEqual(h.exits,['close']);h.unmount();
+ });
+ 
