@@ -364,16 +364,27 @@ export class MadgerHero {
   }
 
   dispose() {
+    if(this.disposed)return;
+    this.disposed=true;
     const geometries=new Set(),materials=new Set(),textures=new Set();
     for(const m of Object.values(this.mats)){
+      materials.add(m);
       if(m.map)textures.add(m.map);
+      if(m.bumpMap)textures.add(m.bumpMap);
       if(m.alphaMap)textures.add(m.alphaMap);
     }
     this.root.traverse(o=>{if(o.isMesh){geometries.add(o.geometry);materials.add(o.material);}});
     geometries.add(this.shadow.geometry);materials.add(this.shadow.material);
-    for(const g of geometries)g.dispose();
-    for(const m of materials)m.dispose();
-    for(const t of textures)t.dispose();
-    this.scene.remove(this.root,this.shadow);
+    // Shared fur resources and rigid-part batches belong to this hero.
+    // Detach each node independently and attempt every owned disposal even
+    // if a listener throws. Preserve the first failure for surface recovery.
+    let failed=false,failure;
+    const attempt=operation=>{try{operation();}catch(error){if(!failed){failed=true;failure=error;}}};
+    attempt(()=>this.scene.remove(this.root));
+    attempt(()=>this.scene.remove(this.shadow));
+    for(const g of geometries)attempt(()=>g.dispose());
+    for(const m of materials)attempt(()=>m.dispose());
+    for(const t of textures)attempt(()=>t.dispose());
+    if(failed)throw failure;
   }
 }
