@@ -120,7 +120,9 @@ export function mountRiverVoyage(host,options,signal){
    }
   });
  };
- const canDrive=()=>!dead&&active&&session.mode==='running'&&!options.isSaveBlocked?.();
+ // Visibility may change before its event reaches this surface. Never admit
+ // a command in that interval; the frame gate below freezes any held input.
+ const canDrive=()=>!dead&&active&&!document.hidden&&session.mode==='running'&&!options.isSaveBlocked?.();
  // Do not retain a command unless the pointer is actually captured. A stale
  // or cancelled pointer can throw here, particularly during WebView focus loss.
  const capture=(node,id)=>{try{node.setPointerCapture(id);return node.hasPointerCapture(id);}catch{return false;}};
@@ -214,7 +216,7 @@ export function mountRiverVoyage(host,options,signal){
    setDisabled(toggle,!active||['docked','lost'].includes(s.mode)||saveBlocked);
    for(const b of buttons.values())setDisabled(b,s.mode!=='running'||!active||saveBlocked);
   };
-  listen(toggle,'click',e=>{if(!e.isTrusted||!active||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());});
+  listen(toggle,'click',e=>{if(!e.isTrusted||!active||document.hidden||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());});
   // A browser shortcut or text-entry focus must not operate the vessel.
   // Cancel only keyboard ownership: a separate, captured touch still owns
   // its control until released or a save/lifecycle boundary clears all input.
@@ -270,6 +272,10 @@ export function mountRiverVoyage(host,options,signal){
   const tick=now=>{
    if(dead||!active)return;
    try{
+    // Do not integrate even one step after visibility is lost but before
+    // visibilitychange is delivered. The same lifecycle boundary clears
+    // captures, pauses and checkpoints exactly once.
+    if(document.hidden){syncActivity();return;}
     const elapsed=last?now-last:0;last=now;
     const p=hubRenderPressure(pressure,elapsed);if(p!==null){const next=hubRenderDensity(density,p,sizedRatio);if(next!==density){density=next;size();}}
     if(options.isSaveBlocked?.()&&session.mode==='running')stop('save');

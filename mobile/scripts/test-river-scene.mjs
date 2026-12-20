@@ -388,6 +388,35 @@ function exerciseRiverFrameFailure(source,stage,assert){
   }
   surface.dispose();assert.equal(frames.size,0);assert.equal(win.listeners.size,0);return;
  }
+ if(['hidden-before-start','hidden-before-frame','hidden-before-frame-only'].includes(stage)){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  const click=()=>toggle.listeners.get('click')({isTrusted:true});
+  const key=()=>win.listeners.get('keydown')({isTrusted:true,code:'ArrowUp',preventDefault(){}});
+  const pointer=id=>({isTrusted:true,pointerType:'touch',pointerId:id,button:0,buttons:1,clientX:100,clientY:0,preventDefault(){}});
+  const visibility=()=>doc.listeners.get('visibilitychange')();
+  if(stage!=='hidden-before-start'){
+   click();key();power.listeners.get('pointerdown')(pointer(7));deliver();
+   assert.equal(state.tick,1);assert(power.hasPointerCapture(7));assert.equal(helm.dataset.throttle,'1');
+  }
+  const before=state.tick,count=saves.length,drawCount=draws;
+  // The platform's visibility property changes before the queued event.
+  doc.hidden=true;
+  if(stage==='hidden-before-start'){
+   click();assert.equal(state.mode,'paused','hidden document cannot begin a voyage');
+  }else if(stage==='hidden-before-frame'){
+   power.listeners.get('pointerdown')(pointer(8));
+   assert(!power.hasPointerCapture(8),'hidden document cannot capture a new control');
+  }
+  deliver();
+  assert.equal(state.tick,before,'no earned movement while hidden');
+  assert.equal(state.mode,'paused');assert.equal(draws,drawCount);assert.equal(frames.size,0);
+  assert.equal(saves.length,count+1);assert.equal(saves.at(-1).tick,before);
+  assert.equal(helm.dataset.throttle,'0');assert(!power.hasPointerCapture(7));assert(toggle.disabled);
+  visibility();assert.equal(saves.length,count+1,'delayed visibility event must not double-save');
+  doc.hidden=false;visibility();deliver();assert.equal(state.tick,before);assert.equal(state.mode,'paused');
+  click();deliver();assert.equal(state.tick,before+1);assert.equal(helm.dataset.throttle,'0');
+  surface.dispose();return;
+ }
  if(['initial-inactive','native-suspend','page-cache'].includes(stage)){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   const click=()=>toggle.listeners.get('click')({isTrusted:true});
@@ -581,7 +610,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','owner-pause','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary','berth-creep'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','owner-pause','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','hidden-before-start','hidden-before-frame','hidden-before-frame-only','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary','berth-creep'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
