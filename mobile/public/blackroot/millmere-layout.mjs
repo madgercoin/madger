@@ -256,3 +256,12 @@ export function createMillmereHudCadence(refresh,project){
   project();
  };
 }
+
+/** Control availability follows the live save/lifecycle gate, independently
+ * of sampled walking guidance. Avoid repeated DOM mutations on stable frames. */
+export function syncMillmereControls(interact,run,exit,station,blocked){
+ const disabled=Boolean(blocked);
+ for(const [control,value] of [[interact,disabled||!station],[run,disabled],[exit,disabled]]){
+  if(control.disabled!==value)control.disabled=value;
+ }
+}
