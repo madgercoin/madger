@@ -276,7 +276,7 @@ export async function mountLatchford(host,options,signal){
   const updateHud=createSettlementHudCadence(refreshHud,updateGuideProjection);
   const doInteract=()=>{if(pointerBlocked())return;const station=layout.nearestStation(state);if(!station||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(station.id,latchfordPosition(state));if(!reply)return;stage=reply.stage??stage;updateHud(performance.now(),senseStation(state,stage),true);msg.textContent=reply.message;play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
   const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/SETTLEMENT_GUIDE_RADIUS,dy=(e.clientY-r.top-r.height/2)/SETTLEMENT_GUIDE_RADIUS,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
-  const pointerBlocked=()=>dead||!active||Boolean(options.isSaveBlocked?.());
+  const pointerBlocked=()=>dead||!active||document.hidden||Boolean(options.isSaveBlocked?.());
   const syncControls=createSettlementControlSync(interact,run,exit,pointerBlocked);
   const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
   const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,3.2,10);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,18);};})()});
@@ -296,7 +296,7 @@ export async function mountLatchford(host,options,signal){
  const look=new T.Vector3(state.x,1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3(),signView=new T.Vector3();camera.position.set(state.x,pitch,-state.n+zoom);updateHud(performance.now(),senseStation(state,stage),true);
   const updateObjectiveMarkers=createSettlementStageUpdater(stage=>{const selected=latchfordObjective(stage).station;for(const marker of town.markers){const chosen=marker.id===selected;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);}});
   const tick=frameGuard.wrap(now=>{
-   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;syncControls();return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
+   if(dead||!active)return;if(document.hidden){syncActivity();return;}const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;syncControls();return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
    const pressure=hubRenderPressure(timing,raw);if(pressure!==null){const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());if(next!==density){density=next;size();}}
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
    if(dt>0)stepLatchford(state,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt,layout);

@@ -1324,3 +1324,42 @@ test('Burrow shares drawn station with live HUD, forcing quest changes without p
  for(let i=1;i<=120;i++)receipt=run(80+i*16,null);
  assert.equal(receipt.reads,126);assert(receipt.refreshes<25);
 });
+
+ // Exercise the actual production lifecycle, live action gate and frame
+ // prelude together. No physics/rendering is mocked as an acceptance pass:
+ // reaching the end of the prelude means the frame would proceed to them.
+function settlementVisibilityRaceFixture(source){
+ const gate=source.match(/const (pointerBlocked|blocked)=\(\)=>[^;]+;/);
+ const lifecycleStart=source.indexOf('const setActive=value=>');
+ const lifecycleEnd=source.indexOf("listen(window,'blur',",lifecycleStart);
+ const frameStart=source.indexOf('const tick=frameGuard.wrap(now=>{');
+ const frameEnd=source.indexOf('const pressure=',frameStart);
+ assert(gate&&lifecycleStart>=0&&lifecycleEnd>lifecycleStart&&frameStart>=0&&frameEnd>frameStart);
+ const definition=gate[0],name=gate[1];
+ return new Function(
+  'const document={hidden:false},window={__madgerNativeActive:true},lifetime={closed:false};'+
+  'let active=true,dead=false,exiting=false,pageHidden=false,last=100,timing=[],pressureHistory=[],saves=0,clears=0,frames=[],syncs=0;'+
+  'const state={vx:2,vn:3},s=state,options={isSaveBlocked:()=>false},keys={clear(){clears++;}},clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();s.vx=s.vn=0;},audio={ambience:{pause(){}}},save=()=>saves++,frameLoop={setActive:v=>frames.push(v)},syncControls=()=>syncs++,hubFrameSeconds=ms=>ms/1000;'+
+  definition+source.slice(lifecycleStart,lifecycleEnd)+
+  'const tick=now=>{'+source.slice(frameStart+'const tick=frameGuard.wrap(now=>{'.length,frameEnd)+'return true;};'+
+  'return {blocked:'+name+',tick,visibility:v=>{document.hidden=v;},event:syncActivity,read:()=>({active,last,saves,clears,frames:[...frames],syncs,vx:state.vx,vn:state.vn}),native:v=>{nativeActive=v;syncActivity();}};'
+ )();
+}
+function exerciseSettlementVisibilityRace(source,checkActions){
+ const f=settlementVisibilityRaceFixture(source);
+ assert.equal(f.blocked(),false);assert.equal(f.tick(116),true);
+ f.visibility(true);
+ if(checkActions)assert.equal(f.blocked(),true,'No new input or quest/exit action before visibility event');
+ assert.equal(f.tick(132),undefined,'Hidden frame must not reach physics or rendering');
+ let r=f.read();assert.equal(r.active,false);assert.equal(r.last,0);assert.equal(r.saves,1);assert.equal(r.clears,1);assert.equal(r.vx,0);assert.equal(r.vn,0);assert.deepEqual(r.frames,[false]);
+ f.event();assert.equal(f.read().saves,1,'Delayed event must not save twice');assert.equal(f.read().clears,1);
+ f.native(false);f.visibility(false);f.event();assert.equal(f.blocked(),true,'Visibility must not override native suspension');
+ f.native(true);assert.equal(f.blocked(),false);assert.equal(f.tick(148),true);r=f.read();
+ assert.equal(r.saves,1);assert.deepEqual(r.frames,[false,true]);assert.equal(r.vx,0);assert.equal(r.vn,0);
+}
+for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+ for(const checkActions of [true,false])test(name+' visibility race '+(checkActions?'new action':'queued frame'),()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+  exerciseSettlementVisibilityRace(source,checkActions);
+ });
+}

@@ -90,7 +90,7 @@ export async function mountMillmere(host,options,signal){
   root.append(el('div','position:absolute;bottom:5px;left:10px;right:10px;text-align:center;font-size:10px;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint'));
   const clearInput=()=>{keys.clear();clearJoy();endDrag();s.vx=0;s.vn=0;};
   let lastMap=null,guidance=null;
-  const blocked=()=>dead||exiting||!active||options.isSaveBlocked();
+  const blocked=()=>dead||exiting||!active||document.hidden||options.isSaveBlocked();
   const syncControls=(station=guidance?.station)=>syncMillmereControls(interact,run,exit,station,blocked());
   const updateProjection=()=>{
    const {route,pose,station,base,doorway}=guidance;
@@ -146,7 +146,7 @@ export async function mountMillmere(host,options,signal){
   resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();camera.position.set(s.x,F+pitch,-s.n+zoom);updateHud(performance.now(),true,senseStation(s,stage)?.id??null);
   const updateObjectiveMarkers=createSettlementStageUpdater(stage=>{records.markers.forEach((marker,i)=>{marker.material.color.set(stage<2&&i===stage?GOLD:'#7ba5aa');});signs.forEach((sign,i)=>{sign.visible=stage<2&&i===(stage===0?0:1);});});
   const tick=frameGuard.wrap(now=>{
-   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;const inputBlocked=blocked();if(inputBlocked||raw>1500){clearInput();last=0;if(inputBlocked){syncControls();return;}}
+   if(dead||!active)return;if(document.hidden){syncActivity();return;}const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;const inputBlocked=blocked();if(inputBlocked||raw>1500){clearInput();last=0;if(inputBlocked){syncControls();return;}}
    const pressure=hubRenderPressure(pressureHistory,raw);if(pressure!==null){const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());if(next!==density){density=next;size();}}
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=s.distance;
    if(dt>0)stepMillmere(s,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt,layout);
