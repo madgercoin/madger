@@ -248,9 +248,11 @@ export function millmereGuideStick(route,position,station,eye,look,orbit,sprint=
  * projection must follow every actually drawn frame. Force a fresh sample on
  * mount and accepted station interaction, even within the same interval. */
 export function createMillmereHudCadence(refresh,project){
- let last=-Infinity;
- return (now,force=false)=>{
-  if(force||now-last>150){refresh();last=now;}
+ let last=-Infinity,lastStation=undefined;
+ return (now,force=false,stationId=undefined)=>{
+  // The actual station boundary changes the available interaction. Publish
+  // that boundary on the next drawn frame, without solving paths every frame.
+  if(force||stationId!==lastStation||now-last>150){refresh();last=now;lastStation=stationId;}
   project();
  };
 }
