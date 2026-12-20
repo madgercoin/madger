@@ -61,7 +61,9 @@ test('obsolete save retry cannot unlock a newer departure or report its failure'
 });
 test('current owner can recover a failed navigation after a confirmed save and use the latest handler',async()=>{
  const h=harness();h.render({onExit:async()=>false});await drain();h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);h.requests[0].resolve(true);await drain();
- const tree=h.render({onExit:async()=>{h.exits.push('latest');return true;}});h.press(tree,'Save voyage and exit');assert.equal(h.requests.length,2);h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['latest']);h.unmount();
+ const tree=h.render({onExit:async()=>{h.exits.push('latest');return true;}});
+ assert.throws(()=>h.press(tree,'Retry voyage save'),/missing Retry voyage save/);assert.equal(h.writes.length,0);
+ h.press(tree,'Save voyage and exit');assert.equal(h.requests.length,2);h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['latest']);h.unmount();
 });
 
 // Controlled storage receipts and physics fixtures; real boundary await ordering.
@@ -162,4 +164,27 @@ for(const mode of ['paused','docked','lost'])for(const failure of ['rejected','e
  if(terminal)h.press(h.render(),label);else h.listeners.get('madger-native-back')();
  assert.equal(h.requests.length,2);
  h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,[terminal?'settled':'exit']);h.unmount();
+});
+
+// The store subscription is authoritative even before a parent re-renders its error prop.
+for(const mode of ['paused','docked','lost'])test(mode+' live save error blocks departure with a stale parent error prop',async()=>{
+ const h=harness(mode);h.render();await drain();h.saved.error='disk interrupted';
+ const tree=h.render({saveError:null});
+ assert.throws(()=>h.press(tree,'Save voyage and exit'),/disabled Save voyage and exit/);
+ if(mode!=='paused')assert.throws(()=>h.press(tree,mode==='docked'?'Confirm Millmere arrival':'Return to Reedbank'),/disabled/);
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,0);
+ h.press(tree,'Retry voyage save');assert.equal(h.writes.length,1);
+ h.saved.error=null;h.writes[0].resolve(true);await drain();
+ assert.throws(()=>h.press(h.render(),'Retry voyage save'),/missing Retry voyage save/);
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);
+ h.requests[0].resolve(true);await drain();assert.deepEqual(h.exits,['exit']);h.unmount();
+});
+for(const mode of ['docked','lost'])test(mode+' confirmed settlement callback failure is not a checkpoint failure',async()=>{
+ const h=harness(mode),label=mode==='docked'?'Confirm Millmere arrival':'Return to Reedbank';
+ h.render({onSettled:()=>{throw Error('navigation interrupted');}});await drain();
+ h.press(h.render({onSettled:()=>{throw Error('navigation interrupted');}}),label);
+ h.requests[0].resolve(true);await drain();
+ const tree=h.render();assert.throws(()=>h.press(tree,'Retry voyage save'),/missing Retry voyage save/);
+ assert.equal(h.writes.length,0);h.press(tree,label);assert.equal(h.requests.length,2);
+ h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['settled']);h.unmount();
 });
