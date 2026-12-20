@@ -7,7 +7,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 const {PNG}=createRequire(import.meta.url)('pngjs');
 import * as THREE from '../public/blackroot/vendor/build/three.module.js';
-import {MadgerHero,sampleFootGait,creamCoatAt} from '../public/blackroot/madger-hero.mjs';
+import {MadgerHero,sampleFootGait,creamCoatAt,batchRigidParts} from '../public/blackroot/madger-hero.mjs';
 
 const mobile=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=readFileSync(path.join(mobile,'assets/images/madger-mascot.webp'));
@@ -228,5 +228,52 @@ test('hero retirement continues after a failing disposal or detach listener, onc
   assert(resources.every(r=>counts.get(r)===1),'owned resource was skipped or duplicated');
   assert.doesNotThrow(()=>hero.dispose());
   assert(resources.every(r=>counts.get(r)===1),'repeat retirement disposed a resource twice');
+ }
+});
+
+test('rigid batching commits only after staging resources retire and rolls back failed batches',()=>{
+ for(const fault of ['none','transform','conversion','second-attach','staging-dispose','attach-and-detach']){
+  const group=new THREE.Group(),materials=[new THREE.MeshStandardMaterial(),new THREE.MeshStandardMaterial()];
+  const originals=materials.map(m=>new THREE.Mesh(new THREE.BoxGeometry(1,1,1),m));
+  group.add(...originals);
+  const owned=new Set(originals.map(o=>o.geometry)),disposed=new Map(),marker=new Error('injected '+fault);
+  const originalDispose=THREE.BufferGeometry.prototype.dispose;
+  THREE.BufferGeometry.prototype.dispose=function(){disposed.set(this,(disposed.get(this)||0)+1);return originalDispose.call(this);};
+  const originalClone=originals[0].geometry.clone.bind(originals[0].geometry);
+  if(['transform','conversion','staging-dispose'].includes(fault))originals[0].geometry.clone=()=>{
+   const g=originalClone();
+   if(fault==='transform')g.applyMatrix4=()=>{throw marker;};
+   if(fault==='conversion')g.toNonIndexed=()=>{throw marker;};
+   if(fault==='staging-dispose')g.addEventListener('dispose',()=>{throw marker;});
+   return g;
+  };
+  const add=group.add.bind(group);let attachCount=0;
+  if(fault==='second-attach'||fault==='attach-and-detach')group.add=object=>{
+   add(object);
+   if(++attachCount===2){
+    if(fault==='attach-and-detach')object.addEventListener('removed',()=>{throw new Error('secondary cleanup failure');});
+    throw marker;
+   }
+   return group;
+  };
+  try{
+   if(fault==='none'){
+    batchRigidParts(group);
+    assert.equal(group.children.length,4);
+    assert(originals.every(o=>!o.visible&&o.userData.batchedSource));
+    assert(group.children.slice(2).every(o=>o.visible&&o.userData.rigidBatch&&o.castShadow&&o.receiveShadow));
+    assert.equal(disposed.size,4);
+   }else{
+    assert.throws(()=>batchRigidParts(group),error=>error===marker);
+    assert.equal(group.children.length,2);
+    assert(originals.every(o=>o.visible&&!o.userData.batchedSource&&o.parent===group));
+    assert.equal(disposed.size,fault==='transform'||fault==='conversion'?1:6);
+   }
+   assert([...disposed].every(([g,count])=>!owned.has(g)&&count===1));
+  }finally{
+   THREE.BufferGeometry.prototype.dispose=originalDispose;
+   for(const object of group.children)object.geometry.dispose();
+   for(const material of materials)material.dispose();
+  }
  }
 });
