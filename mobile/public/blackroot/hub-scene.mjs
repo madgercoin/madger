@@ -9,7 +9,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -186,9 +186,8 @@ function drawMap(canvas,state,stage,terraceErrand,route,optionalRoute){
  if(optional){g.strokeStyle=BLUE;g.lineWidth=2;g.beginPath();g.arc(...p(optional.at[0],optional.at[1]),6,0,Math.PI*2);g.stroke();}
  g.fillStyle='#fff3c3';g.strokeStyle='#14291d';g.beginPath();g.arc(...p(state.x,state.n),5,0,Math.PI*2);g.fill();g.stroke();drawSettlementHeading(g,p(state.x,state.n),state.heading);g.fillStyle=CREAM;g.font='bold 15px system-ui';g.fillText('N ↑',5,17);
 }
-function refreshHubHud(view,state,stage,lastMap,terraceErrand=0){
+function refreshHubHud(view,state,stage,lastMap,terraceErrand=0,st=nearestStation(state)){
  const {interact,location,minimap,errand}=view;
- const st=nearestStation(state);
  const disabled=!st,opacity=st?'1':'0.45',label=st?'TALK / USE':'INTERACT';
  const aria=st?'Interact with '+st.name:'Interact with nearby resident';
  if(interact.disabled!==disabled)interact.disabled=disabled;
@@ -226,7 +225,7 @@ export async function mountBurrowHub(host,options,signal){
  const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,frameLoop=null,pageHidden=false,resize=null;
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
  const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_HUB_FRAME',(marker,body)=>console.info(marker,body));
- let stage=options.progress?.stage??0,terraceErrand=options.progress?.terraceErrand??0,active=false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=pos(state),uiAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
+ let stage=options.progress?.stage??0,terraceErrand=options.progress?.terraceErrand??0,active=false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=pos(state),timing=[],density=1.5,lastStep=0,lastInteract=-100;
  const audio={step:null,pickup:null,ambience:null};
  const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
  const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
@@ -295,15 +294,16 @@ export async function mountBurrowHub(host,options,signal){
  root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint'));
  const doInteract=()=>{if(pointerBlocked())return;const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
- const pointerBlocked=()=>!active||Boolean(options.isSaveBlocked?.());
+ const pointerBlocked=()=>lifetime.closed||!active||Boolean(options.isSaveBlocked?.());
+ const syncControls=createSettlementControlSync(interact,run,exit,pointerBlocked);
  const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
  const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,17);};})()});
  bindSettlementWheel(listen,renderer.domElement,{blocked:()=>pointerBlocked()||endDrag.isPinching(),adjust:delta=>{zoom=clamp(zoom+delta,7.5,17);}});
  listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e));listen(window,'focusin',e=>keys.focus(e));listen(interact,'click',doInteract);
- listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(options.isSaveBlocked?.())return;save();options.onExit('close');});
+ listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(pointerBlocked())return;save();options.onExit('close');});
  // Assets can finish after a native suspend/resume or visibility change.
- active=!document.hidden&&window.__madgerNativeActive!==false;
- const setActive=value=>{if(lifetime.closed||active===value)return;active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};
+ active=!document.hidden&&window.__madgerNativeActive!==false;syncControls();
+ const setActive=value=>{if(lifetime.closed||active===value)return;active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();syncControls();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};
  let nativeActive=window.__madgerNativeActive!==false,focused=true;
   // Independent lifecycle gates: duplicate foreground hints must neither
   // restart suspended movement nor discard held input in a live frame.
@@ -324,9 +324,10 @@ export async function mountBurrowHub(host,options,signal){
  const look=new T.Vector3(state.x,state.h+1.45,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,state.h+pitch,-state.n+zoom);
  let lastHeading=state.heading,rendered=0,lastMap=null;
  const hud={interact,location,minimap,errand};
+ const updateHud=createSettlementHudCadence(st=>{lastMap=refreshHubHud(hud,state,stage,lastMap,terraceErrand,st);},()=>{});
  const tick=frameGuard.wrap(now=>{
   if(lifetime.closed||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;
-  if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}
+  if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;syncControls();return;}
   if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
   const pressure=hubRenderPressure(timing,raw);
   if(pressure!==null){
@@ -343,8 +344,9 @@ export async function mountBurrowHub(host,options,signal){
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);camera.lookAt(look);
   renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
-  if(now-uiAt>150){uiAt=now;lastMap=refreshHubHud(hud,state,stage,lastMap,terraceErrand);}
-  const station=nearestStation(state)?.id??null;
+  const sensed=nearestStation(state)??null;
+  updateHud(now,sensed,lastMap?.stage!==stage||lastMap?.terraceErrand!==terraceErrand);syncControls(sensed);
+  const station=sensed?.id??null;
   // Reproject the retained measured route after each completed camera draw.
   // No extra route search, movement input or interaction is generated here.
   projectGuide(burrowGuideSample(lastMap,stage,station),camera.position,look,orbit,sprint||keys.has('shift'));
