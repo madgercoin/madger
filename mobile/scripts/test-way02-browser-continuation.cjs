@@ -99,14 +99,14 @@ function withPerformancePage(run){
  const replacements={window,document,performance:{now:()=>now,timeOrigin:1700000000000},requestAnimationFrame:fn=>{callbacks.set(++id,fn);return id;},cancelAnimationFrame:key=>callbacks.delete(key)};
  try{for(const name of names)Object.defineProperty(globalThis,name,{configurable:true,writable:true,value:replacements[name]});
   const observer=W.installWay02PerformanceObserver('fresh-way02');
-  const frame=(number,at,drawPatch={},graphicsPatch={})=>{now=at;window.madgerRenderedExpedition=Object.freeze({...observation().draw,frameAt:at,renderedFrames:number,...drawPatch});window.madgerForestDiagnostics=Object.freeze({transitBoard:board(),biome:'river',drawCalls:42,triangles:80000,resolutionScale:.8,scanCpuMs:1,webglSubmitMs:2,...graphicsPatch});const [key,fn]=callbacks.entries().next().value;callbacks.delete(key);fn();};
+  const frame=(number,at,drawPatch={},graphicsPatch={})=>{now=at;window.madgerRenderedExpedition=Object.freeze({...observation().draw,frameAt:at,renderedFrames:number,...drawPatch});window.madgerForestDiagnostics=Object.freeze({runId:'fresh-way02',submittedAt:at-1,transitBoard:board(),biome:'river',drawCalls:42,triangles:80000,resolutionScale:.8,scanCpuMs:1,webglSubmitMs:2,...graphicsPatch});const [key,fn]=callbacks.entries().next().value;callbacks.delete(key);fn();};
   run({observer,frame,window,document,focus:v=>{focused=v;},callbacks});observer.dispose();
  }finally{for(const name of names){const d=original.get(name);if(d)Object.defineProperty(globalThis,name,d);else delete globalThis[name];}}
 }
 test('per-document foreground timing observes real draw markers with bounded raw retention',()=>withPerformancePage(({observer,frame})=>{
  for(let i=0;i<605;i++)frame(i+1,1000+i*16);
  const p=observer.read();assert.equal(p.observedSamples,605);assert.equal(p.rawSampleLimit,600);assert.equal(p.rawSamples.length,600);assert.equal(p.rawSamplesDiscarded,5);assert.equal(p.first.renderedFrames,1);assert.equal(p.last.renderedFrames,605);
- assert.equal(p.observedSpanMs,604*16);assert.deepEqual(p.observedDrawIntervals,{count:604,min:16,max:16,mean:16});assert.equal(p.metrics.drawCalls.mean,42);assert.match(p.scope,/not presented GPU frames/);assert.match(p.spanMeaning,/not active rendering time/);
+ assert.equal(p.first.submittedAt,p.first.frameAt-1);assert.equal(p.last.submittedAt,p.last.frameAt-1);assert.equal(p.observedSpanMs,604*16);assert.deepEqual(p.observedDrawIntervals,{count:604,min:16,max:16,mean:16});assert.equal(p.metrics.drawCalls.mean,42);assert.match(p.scope,/not presented GPU frames/);assert.match(p.spanMeaning,/not active rendering time/);
 }));
 test('timing excludes pause, another run/context, hidden windows and malformed graphics without inventing FPS',()=>withPerformancePage(({observer,frame,document,focus})=>{
  frame(1,1000);frame(2,1016,{runId:'other'});frame(3,1032,{mode:'paused'});document.hidden=true;frame(4,1048);document.hidden=false;
@@ -148,7 +148,7 @@ test('the opt-in driver retains original scopes and proof order before it can re
  * the recorded draw/sampling/RPC times are CI evidence. DOM/dialog scheduling
  * here is a synthetic startup model, not a reconstruction of unlogged timings.
  */
-async function exercisePausedReload({lateReadyMs=0}={}){
+async function exercisePausedReload({lateReadyMs=0,readyDelayMs=0}={}){
  const vm=require('node:vm'),ts=require('typescript');
  const source=fs.readFileSync(path.join(__dirname,'way02-journey-browser.cjs'),'utf8'),parsed=ts.createSourceFile('helper.cjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
  let statements;
@@ -169,17 +169,21 @@ async function exercisePausedReload({lateReadyMs=0}={}){
    draw=Object.freeze({...observation('paused').draw,frameAt:drawAt,renderedFrames:1,contextGeneration:1});env.window.madgerRenderedExpedition=draw;env.window.madgerActiveRenderer='pbr';assert.equal(predicate(id),true);
   },
  },async install(){events.push('install');installedAt=now;},
- async phase(expected){assert.equal(expected,'paused');events.push('phase');assert.notEqual(installedAt,null);
-  const o={...observation('paused'),at:now,hudAt:now,drawAt:now,receivedAt:trace.receivedAt,roundTripMs:trace.roundTripMs,documentAt:trace.documentAt,draw};
-  // The same production validator must reject stale one-shot evidence.
-  W.validateWay02Observation(o,'fresh-way02',{phase:'paused'});return o;
+ async confirmedPause(){events.push('confirmed-pause');assert.notEqual(installedAt,null);
+  // The browser and host clocks remain independent; the synthetic gate may
+  // become enabled later, but the one actual completed draw never changes.
+  const clock={now:()=>trace.receivedAt+now};
+  return W.waitForLinkedRoadPause({runId:'fresh-way02',clock,
+   sample:async()=>{events.push('sample');return {...observation('paused'),at:now,hudAt:now,drawAt:now,receivedAt:clock.now(),roundTripMs:trace.roundTripMs,documentAt:trace.documentAt,draw,
+    buttons:[{label:'Resume expedition',enabled:now>=drawAt+readyDelayMs}]};},
+   wait:async ms=>{assert(ms>0&&ms<=20);now+=ms;}});
  },async save(){events.push('save');return pausedSave();}};
  const outcome=await vm.runInNewContext('(async()=>{'+statements+';return {restored,restoredSave};})()',env);
  return {events,installedAt,drawAt,...outcome};
 }
 test('cold reload observes the one-shot paused draw before an unrelated network tail can age it out',async()=>{
  const result=await exercisePausedReload();assert(result.installedAt<result.drawAt,'Read-only observers must be ready before the sole draw');
- assert.deepEqual(result.events,['reload:domcontentloaded','install','dialog','draw-ready','phase','save']);
+ assert.deepEqual(result.events,['reload:domcontentloaded','install','dialog','draw-ready','confirmed-pause','sample','save']);
  assert.equal(result.restored.draw.frameAt,pausedReloadRace.restoredLastObservation.draw.frameAt,'Observation must not refresh the production timestamp');
  assert.equal(result.restored.draw.renderedFrames,1,'A forced replacement draw cannot substitute for prompt observation');
  assert.equal(pausedReloadRace.restoredDrawAgePlusTransportMs,pausedReloadRace.restoredLastObservation.at-pausedReloadRace.restoredLastObservation.draw.frameAt+pausedReloadRace.restoredLastObservation.roundTripMs);
@@ -187,6 +191,11 @@ test('cold reload observes the one-shot paused draw before an unrelated network 
 });
 test('prompt observer setup still rejects a completed paused draw that actually becomes stale',async()=>{
  await assert.rejects(exercisePausedReload({lateReadyMs:2001}),/Actual completed draw is stale/);
+});
+test('cold reload waits for a delayed enabled recovery control without refreshing the only draw',async()=>{
+ const result=await exercisePausedReload({readyDelayMs:60});assert.equal(result.events.filter(e=>e==='sample').length,4);
+ assert.equal(result.restored.draw.frameAt,pausedReloadRace.restoredLastObservation.draw.frameAt);assert.equal(result.restored.draw.renderedFrames,1);
+ await assert.rejects(exercisePausedReload({readyDelayMs:2000}),/within 2000 ms/);
 });
 
 
@@ -197,7 +206,6 @@ async function exerciseResumeHandshake({neverAdvance=false,extraReceipt=false,la
  const vm=require('node:vm'),ts=require('typescript'),trace=require('./fixtures/ci247-way02-resume-hud.json');
  const source=fs.readFileSync(path.join(__dirname,'way02-journey-browser.cjs'),'utf8'),parsed=ts.createSourceFile('helper.cjs',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.JS);
  const fn=parsed.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='verifyWay02Journey');
- const phaseDeclaration=fn.body.statements.filter(ts.isVariableStatement).flatMap(n=>[...n.declarationList.declarations]).find(d=>d.name.getText(parsed)==='phase');
  let statements;const visit=node=>{if(ts.isBlock(node)){const rows=[...node.statements],start=rows.findIndex(s=>s.getText(parsed).startsWith('result.reload.resumeInput='));
   if(start>=0){const end=rows.findIndex((s,i)=>i>=start&&ts.isVariableStatement(s)&&s.declarationList.declarations.some(d=>d.name.getText(parsed)==='resumed'));assert(end>=start);statements=rows.slice(start,end+1).map(s=>s.getText(parsed)).join('\n');}}
   ts.forEachChild(node,visit);};visit(fn);assert(statements,'Missing production one-click resume flow');
@@ -227,7 +235,6 @@ async function exerciseResumeHandshake({neverAdvance=false,extraReceipt=false,la
  };
  const env={performance:clock,spec:W.WAY02,sample,assert,validateWay02Observation:W.validateWay02Observation,page,runId,restored:paused,
   result:{reload:{}},record(){},resumeWay02Journey:options=>W.resumeWay02Journey({...options,clock})};
- env.phase=vm.runInNewContext(phaseDeclaration.initializer.getText(parsed),env);
  let resumed;try{resumed=await vm.runInNewContext('(async()=>{'+statements+';return resumed;})()',env);}
  catch(error){error.resumeExercise={clicks,reads,disposed,step,events,entry:env.result.reload.resumeInput};throw error;}
  assert.equal(JSON.stringify(paused),initial,'The previously validated paused baseline must stay immutable');
@@ -442,8 +449,10 @@ test('linked-road snapshot success with in-page disposal failure cannot bank tim
 });
 
 test('linked-road pause waits for the visible durable recovery gate inside the existing deadline',async()=>{
- const ready=(enabled=true)=>({...observation('paused'),buttons:[{label:'Resume expedition',enabled}]});
- const pending=ready(false),confirmed=ready(),running={...observation('running'),buttons:[]};
+ for(const spec of [W.WAY02,W.WAY04]){
+ const observe=spec===W.WAY04?canalObservation:observation;
+ const ready=(enabled=true)=>({...observe('paused'),buttons:[{label:'Resume expedition',enabled}]});
+ const pending=ready(false),confirmed=ready(),running={...observe('running'),buttons:[]};
  const scenarios=[
   {rows:[pending,confirmed],count:2,success:true},
   {rows:[confirmed],count:1,success:true},
@@ -460,11 +469,12 @@ test('linked-road pause waits for the visible durable recovery gate inside the e
  ];
  for(const scenario of scenarios){
   let now=5000,calls=0;const clock={now:()=>now};
-  const promise=W.waitForLinkedRoadPause({runId:confirmed.runId,clock,
+  const promise=W.waitForLinkedRoadPause({runId:confirmed.runId,clock,spec,
    sample:async()=>{now+=scenario.advance??0;return scenario.rows[Math.min(calls++,scenario.rows.length-1)];},
    wait:async ms=>{assert(ms>0&&ms<=20);now+=ms;}});
   if(scenario.success)assert.equal(await promise,confirmed);
   else await assert.rejects(promise,scenario.match);
   assert.equal(calls,scenario.count,'A pause observation must not retry physical input or accept late success');
+ }
  }
 });
