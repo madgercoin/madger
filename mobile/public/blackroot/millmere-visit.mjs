@@ -106,8 +106,8 @@ export async function mountMillmere(host,options,signal){
    if(task.textContent!==title)task.textContent=title;
    if(task.dataset.stage!==String(stage))task.dataset.stage=String(stage);
    // The sampled route and station share one measured pose. Only reproject
-   // that advisory direction between refreshes; do not solve a new path or
-   // imply a newly reached station from unsampled movement.
+   // that advisory direction between refreshes; actual station changes force
+   // a fresh sample, so the visible interaction never uses an old station.
    const pose=position(s);
    guidance={route,pose,station,base:layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable'),doorway:layout.doorwayWalkRecommended(pose)};
    const disabled=!station||exiting,label=station?'Interact with '+station.name:'Interact with a nearby station',action=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';
@@ -121,7 +121,7 @@ export async function mountMillmere(host,options,signal){
   const updateHud=createMillmereHudCadence(refreshHud,updateProjection);
   const blocked=()=>exiting||!active||options.isSaveBlocked();
   const leave=async mode=>{if(exiting||options.isSaveBlocked())return;exiting=true;clearInput();try{if(!await options.onExit(mode,position(s))&&!dead){exiting=false;status.textContent='Save not confirmed. Retry before leaving.';}}catch{if(!dead){exiting=false;status.textContent='Save interrupted. Retry before leaving.';}}};
-  const doInteract=()=>{if(blocked()||s.clock-lastInteract<.25)return;const station=layout.nearestStation(s);if(!station)return;lastInteract=s.clock;const reply=options.onInteract(station.id,position(s));if(!reply)return;stage=reply.stage;status.textContent=reply.message;updateHud(performance.now(),true);if(reply.open)void leave(reply.open);};
+  const doInteract=()=>{if(blocked()||s.clock-lastInteract<.25)return;const station=layout.nearestStation(s);if(!station)return;lastInteract=s.clock;const reply=options.onInteract(station.id,position(s));if(!reply)return;stage=reply.stage;status.textContent=reply.message;updateHud(performance.now(),true,senseStation(s,stage)?.id??null);if(reply.open)void leave(reply.open);};
   const updateJoy=e=>{const b=joystick.getBoundingClientRect(),dx=(e.clientX-b.left-b.width/2)/MILLMERE_STICK_RADIUS,dy=(e.clientY-b.top-b.height/2)/MILLMERE_STICK_RADIUS,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
   const clearJoy=bindSettlementPointer(listen,joystick,{blocked:blocked,start:e=>{updateJoy(e);},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
   const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:blocked,start:e=>{dragX=e.clientX;dragY=e.clientY;},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,4.6,8);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,5.2,9);};})()});
@@ -136,7 +136,7 @@ export async function mountMillmere(host,options,signal){
   const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Millmere graphics interrupted. '+message),dispose});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
   const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};
-  resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();camera.position.set(s.x,F+pitch,-s.n+zoom);updateHud(performance.now(),true);
+  resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();camera.position.set(s.x,F+pitch,-s.n+zoom);updateHud(performance.now(),true,senseStation(s,stage)?.id??null);
   const updateObjectiveMarkers=createSettlementStageUpdater(stage=>{records.markers.forEach((marker,i)=>{marker.material.color.set(stage<2&&i===stage?GOLD:'#7ba5aa');});signs.forEach((sign,i)=>{sign.visible=stage<2&&i===(stage===0?0:1);});});
   const tick=frameGuard.wrap(now=>{
    if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(blocked()||raw>1500){clearInput();last=0;if(blocked())return;}
@@ -147,8 +147,9 @@ export async function mountMillmere(host,options,signal){
    hero.root.position.set(s.x,F-.125,-s.n);hero.root.rotation.y=s.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(s.x,F+.025,-s.n);
    updateObjectiveMarkers(stage);
    const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(s.x+Math.sin(orbit)*zoom,F+pitch,-s.n+Math.cos(orbit)*zoom);target.set(s.x+s.vx*.12,F+1.25,-s.n-s.vn*.12);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);const cutaway=records.upper.update(camera,s);const doorCutaway=records.upperDoors.update(camera,s);renderer.render(scene,camera);frames++;const renderedAt=Date.now();
-   updateHud(now);
-   const room=layout.roomAt(s.x,s.n),snapshot={sessionId,mode:'settlement',place:'millmere',space:'records',room,floor:0,active,position:position(s),velocity:[s.vx,s.vn],input:[ix,yn],distance:s.distance,stage,station:senseStation(s,stage)?.id??null,renderedFrames:frames,frameMs:raw,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,upperWallsHidden:cutaway.hidden,upperWallsTotal:cutaway.total,upperDoorsHidden:doorCutaway.hidden,upperDoorsTotal:doorCutaway.total};
+   // Reuse this frame's station receipt for the visible interaction and diagnostics.
+   const station=senseStation(s,stage);updateHud(now,false,station?.id??null);
+   const room=layout.roomAt(s.x,s.n),snapshot={sessionId,mode:'settlement',place:'millmere',space:'records',room,floor:0,active,position:position(s),velocity:[s.vx,s.vn],input:[ix,yn],distance:s.distance,stage,station:station?.id??null,renderedFrames:frames,frameMs:raw,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,upperWallsHidden:cutaway.hidden,upperWallsTotal:cutaway.total,upperDoorsHidden:doorCutaway.hidden,upperDoorsTotal:doorCutaway.total};
    window.madgerSettlementDiagnostics={...snapshot,heading:s.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),{...snapshot,active:active&&!document.hidden&&window.__madgerNativeActive!==false},Math.hypot(s.vx,s.vn)>.01||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
