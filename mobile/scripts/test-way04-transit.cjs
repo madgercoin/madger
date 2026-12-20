@@ -255,3 +255,48 @@ test('later road ticks cannot rewind a durable distance or bank an obsolete loss
  assert.deepEqual(cold.getSnapshot().profile.world,previous.profile.world);
  store.dispose();cold.dispose();
 });
+
+
+test('both authored roads preserve the open lane when an optional fragment lies beyond a blocking row',()=>{
+ const names=['LEFT','CENTRE','RIGHT'],kinds=['snow-sigil','guardian-totem','tech-cell'];
+ let checked=0;
+ for(const [tag,build] of [[causeway(),B.buildTransitCourse],[board(),C.buildCanalRoadCourse]]){
+  let optional=0;
+  for(let seed=0;seed<128;seed++){
+   const course=build(seed,tag);
+   for(const fragment of course.filter(i=>kinds.includes(i.kind))){
+    for(let offset=1;offset<=24;offset++)for(const lane of [-1,0,1]){
+     const state={board:'overgrown',transitBoard:tag,route:'main',distance:fragment.d-offset,x:lane*G.LANE_WIDTH,lane,time:0,used:[],metaFortune:0};
+     const row=course.find(i=>G.HAZARDS.has(i.kind)&&i.d>state.distance&&i.d-state.distance<32);
+     const blocked=row?course.filter(i=>G.HAZARDS.has(i.kind)&&i.d===row.d).map(i=>i.lane):[];
+     const hint=G.nearbyHint(state,course);
+     if(row&&row.d<=fragment.d&&blocked.includes(fragment.lane)){
+      const open=names.filter((_,index)=>!blocked.includes(index-1)).join('/')+' OPEN';
+      assert(!hint.includes('OPTIONAL'),hint);
+      assert(hint.includes(open),hint);
+     }
+     if(hint.includes('OPTIONAL'))optional++;
+     checked++;
+    }
+   }
+  }
+  assert(optional>0,'Safe fragment advice must remain available on each road');
+ }
+ assert.equal(checked,55296);
+});
+
+test('fragment advice distinguishes a consumed physical gap, a cleared crate and a pickup before the row',()=>{
+ for(const tag of [causeway(),board()]){
+  const state={board:'overgrown',transitBoard:tag,route:'main',distance:90,x:0,lane:0,time:0,used:[],metaFortune:0};
+  const gap={id:1,kind:'gap',d:100,lane:1,route:'main',phase:0};
+  const fragment={id:2,kind:'snow-sigil',d:108,lane:1,route:'main',phase:0,requiredAction:'jump',elevation:1.15};
+  const course=[gap,fragment];
+  const before=JSON.stringify(course);
+  assert.match(G.nearbyHint(state,course),/LEFT\/CENTRE OPEN/);
+  assert.match(G.nearbyHint({...state,used:[1]},course),/LEFT\/CENTRE OPEN/);
+  assert.match(G.nearbyHint({...state,used:[1]},[{...gap,kind:'crate'},fragment]),/OPTIONAL SNOW WHITE FRAGMENT/);
+  assert.match(G.nearbyHint(state,[{...fragment,d:98},gap]),/OPTIONAL SNOW WHITE FRAGMENT/);
+  assert.match(G.nearbyHint({...state,distance:101},course),/OPTIONAL SNOW WHITE FRAGMENT/);
+  assert.equal(JSON.stringify(course),before);
+ }
+});

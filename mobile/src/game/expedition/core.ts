@@ -501,7 +501,7 @@ function transitRoadLaneHint(s: Expedition, course: CourseItem[]) {
   }
   if(!blocked||blocked===7)return null;
   const open=['LEFT','CENTRE','RIGHT'].filter((_,index)=>!(blocked&(1<<index)));
-  return {distance,label:open.join('/')+' OPEN'};
+  return {distance,blocked,label:open.join('/')+' OPEN'};
 }
 export function nearbyHint(s: Expedition, course: CourseItem[]) {
   if(s.board==='overgrown'){
@@ -519,6 +519,9 @@ export function nearbyHint(s: Expedition, course: CourseItem[]) {
     if(s.transitBoard?.revision===1&&(s.transitBoard.id==='way04-canal-service-road'||s.transitBoard.id==='way02-raised-causeway')){
       const fragment=course.find(i=>i.route===s.route&&!i.secret&&!s.used.includes(i.id)&&
         i.d>s.distance&&i.d-s.distance<=24&&
+        // Do not steer toward optional loot through an earlier blocked row.
+        // A visible gap remains a physical hole even after being consumed.
+        (!roadLane||i.d-s.distance<roadLane.distance||!(roadLane.blocked&(1<<(i.lane+1))))&&
         (['snow-sigil','guardian-totem','tech-cell'].includes(i.kind)&&
           (i.requiredAction==='jump'||i.requiredAction==='burrow')));
       if(fragment){
