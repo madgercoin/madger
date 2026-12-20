@@ -173,12 +173,13 @@ test('context loss is idempotent and disposed scenes cannot restart movement',()
 for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
  test(file+' mounts the shared fail-closed frame and context-loss boundary',()=>{
   const source=fs.readFileSync(new URL('../public/blackroot/'+file,import.meta.url),'utf8');
-  assert.match(source,/const frameGuard=createSettlementFrameGuard\(\{isDead:\(\)=>dead,pause:\(\)=>\{active=false;\},checkpoint:\(\)=>save\(true\),onError:message=>options\.onError\(/);
+  assert.match(source,/const frameGuard=createSettlementFrameGuard\(\{isDead:\(\)=>(?:dead|lifetime\.closed),pause:\(\)=>\{active=false;\},checkpoint:\(\)=>save\(true\),onError:message=>options\.onError\(/);
   assert.match(source,/const tick=frameGuard\.wrap\(now=>\{/);
   assert.match(source,/webglcontextlost',e=>\{e\.preventDefault\(\);frameGuard\.fail\('WebGL context lost\.'\);\}/);
-  assert.match(source,/dispose:\(\)=>\{if\(dead\)return;try\{save\((?:true)?\);\}finally\{dispose\(\);\}\}/);
+  assert.match(source,/return \{dispose:\(\)=>dispose\(true\),snapshot:/);
+  assert.match(source,/const lifetime=createSettlementSurfaceLifetime\(\{\s*retire:\(\)=>\{(?:dead=true;)?active=false;\},checkpoint:\(\)=>save\(true\)/);
   assert.match(source,/frameLoop=createSettlementFrameLoop\(tick,requestAnimationFrame\.bind\(window\),cancelAnimationFrame\.bind\(window\)\);frameLoop\.setActive\(active\)/);
-  assert.match(source,/dead=true;frameLoop\?\.dispose\(\)/);
+  assert.match(source,/beforeListeners:\[\(\)=>frameLoop\?\.dispose\(\),\(\)=>resize\?\.disconnect\(\)\]/);
   assert.doesNotMatch(source,/raf=requestAnimationFrame\(tick\)/);
  });
 }
@@ -217,7 +218,7 @@ function settlementSaveFixture(source){
  const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{'),tickEnd=source.indexOf('const pressure=',tickStart);
  assert(start>=0&&end>start&&tickStart>=0&&tickEnd>tickStart,'Expected actual control/frame boundaries');
  const body=source.slice(start,end),prelude=source.slice(tickStart+'const tick=frameGuard.wrap(now=>{'.length,tickEnd);
- return new Function('bindSettlementPointer','createSettlementKeyboardState', 'const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({isTrusted:true,preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState);
+ return new Function('bindSettlementPointer','createSettlementKeyboardState','bindSettlementWheel','SETTLEMENT_GUIDE_RADIUS', 'const lifetime={closed:false};const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({isTrusted:true,preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS);
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene']){
  test(name+' stops held movement and actions on a failed save, then resumes on fresh input',()=>{
@@ -237,10 +238,10 @@ test('settlement hosts read live storage error, show retry, and block known fail
  const screen=fs.readFileSync(new URL('../src/app/expedition.tsx',import.meta.url),'utf8');
  for(const [component,file,leave] of [['BurrowHub','burrow-hub','Hub'],['LatchfordSettlement','latchford-settlement','Latchford'],['ReedbankKitchen','reedbank-kitchen','Reedbank']]){
   const host=fs.readFileSync(new URL('../src/game/expedition/'+file+'.tsx',import.meta.url),'utf8');
-  assert(host.includes('isSaveBlocked:()=>blocked()||handlers.current.isSaveBlocked()'));
-  assert(host.includes('props.saveError?'));assert(host.includes('Retry settlement save'));assert(host.includes('surface.current=next;'));assert(host.includes('void requestExit(mode)'));assert(host.includes('if(!locked.current)handlers.current.onPosition(p)'));
+  assert(host.includes('isSaveBlocked:()=>!mount.live()||blocked()||handlers.current.isSaveBlocked()'));
+  assert(host.includes('props.saveError||retrying||recoveryRequired?'));assert(host.includes('Retry settlement save'));assert(host.includes('if(mount.attach(next))setReady(true)'));assert(host.includes('if(mount.live())void requestExit(mode)'));assert(host.includes('if(mount.canSavePosition()&&!locked.current)handlers.current.onPosition(p)'));assert(host.includes('void retrySave()'));
   const row=screen.split('\n').find(line=>line.includes('<'+component+' '));assert(row?.includes('isSaveBlocked={()=>Boolean(store.getSnapshot().error)}'));
-  assert(row?.includes('store={store}'));assert(row?.includes('saveError={saved.error}'));assert(row?.includes('onRetrySave={()=>{void store.retry();}}'));
+  assert(row?.includes('store={store}'));assert(row?.includes('saveError={saved.error}'));assert(host.includes("useSettlementExit(props.store,"));assert(host.includes('createSettlementMount(surface)'));
   const callback=screen.slice(screen.indexOf('const leave'+leave+'=useCallback'),screen.indexOf('},[closeWorldMap,store]);',screen.indexOf('const leave'+leave+'=useCallback')));
   assert(callback.includes('if(store.getSnapshot().error)return;'));
  }
@@ -260,10 +261,11 @@ test('Millmere Back ownership lives in its durable host even during loading or g
  const host=fs.readFileSync(new URL('../src/game/expedition/millmere-records.tsx',import.meta.url),'utf8');
  const scene=fs.readFileSync(new URL('../public/blackroot/millmere-visit.mjs',import.meta.url),'utf8');
  assert(host.includes("useSettlementExit(store,'millmere',onExit)"));
- assert(host.includes('onExit:mode=>requestExit(mode)'));
- assert(host.includes('surface.current=next;'));
- assert(host.includes('isSaveBlocked:blocked'));
- assert(host.includes('if(!locked.current)void store.saveMillmerePosition(p)'));
+ assert(host.includes('onExit:mode=>mount.live()?requestExit(mode):Promise.resolve(false)'));
+ assert(host.includes('if(mount.attach(next))setReady(true)'));
+ assert(host.includes('isSaveBlocked:()=>!mount.live()||blocked()'));
+ assert(host.includes('if(mount.canSavePosition()&&!locked.current)void store.saveMillmerePosition(p)'));
+ assert(host.includes('createSettlementMount(surface)'));assert(host.includes('void retrySave()'));
  assert(host.includes("void requestExit('close')"));
  assert(!scene.includes('madger-native-back'),'no competing viewport Back listener');
 });
