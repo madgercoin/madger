@@ -253,3 +253,62 @@ test('both WAY04 render paths reject malformed cached descriptors before touchin
  assert.deepEqual(Object.values(env.roadGeometry.attributes).map(a=>a.version),versions);
  env.dispose();
 });
+
+test('WAY04 construction and retirement are transactional even when scene or GPU listeners fail',()=>{
+ const cases=['normal','batch-before','batch-after','road-before','bed-after','root-before','root-after','root-after-cleanup','dispose-detach','dispose-batch','dispose-geometry','dispose-material','dispose-multiple'];
+ let completeCount;
+ for(const fault of cases){
+  const scene=new T.Scene(),other=new T.Group(),texture=new T.Texture();scene.add(other);
+  const counts=new Map(),marker=new Error(fault),secondary=new Error('cleanup');
+  const prototypes=[T.InstancedMesh.prototype,T.BufferGeometry.prototype,T.Material.prototype];
+  const originals=prototypes.map(p=>p.dispose),groupAdd=T.Group.prototype.add,sceneAdd=scene.add.bind(scene);
+  let textureDisposals=0,failedBatch;
+  texture.addEventListener('dispose',()=>textureDisposals++);
+  prototypes.forEach((p,i)=>p.dispose=function(){
+   counts.set(this,(counts.get(this)||0)+1);return originals[i].call(this);
+  });
+  T.Group.prototype.add=function(...objects){
+   const o=objects[0],batch=o?.name==='CANAL_ROAD_OFF_TRACK_VERGES',road=o?.name==='CANAL_ROAD_WITH_PHYSICAL_GAPS',bed=o?.name==='CANAL_ROAD_GAP_BED_BELOW_TRAIL';
+   if(batch&&(fault==='batch-before'||fault==='batch-after'))failedBatch=o;
+   if(batch&&fault==='batch-before'||road&&fault==='road-before')throw marker;
+   const result=groupAdd.apply(this,objects);
+   if(batch&&fault==='batch-after'||bed&&fault==='bed-after')throw marker;
+   return result;
+  };
+  scene.add=o=>{
+   if(fault==='root-before')throw marker;
+   sceneAdd(o);
+   if(fault==='root-after-cleanup'){
+    o.children[0].addEventListener('dispose',()=>{throw secondary;});
+    throw marker;
+   }
+   if(fault==='root-after')throw marker;
+   return scene;
+  };
+  try{
+   if(fault==='normal'||fault.startsWith('dispose-')){
+    const env=new CanalRoadEnvironment(scene,{map:texture},{map:texture},V.planCanalRoadVisuals,V.CANAL_ROAD_PALETTE);
+    if(fault==='normal'){env.dispose();completeCount=counts.size;assert.equal(completeCount,12);}
+    else{
+     const fail=()=>{throw marker;};
+     if(fault==='dispose-detach'||fault==='dispose-multiple')env.root.addEventListener('removed',fail);
+     if(fault==='dispose-batch'||fault==='dispose-multiple')env.batches[0].mesh.addEventListener('dispose',fail);
+     if(fault==='dispose-geometry')env.roadGeometry.addEventListener('dispose',fail);
+     if(fault==='dispose-material')env.materials.values().next().value.addEventListener('dispose',fail);
+     assert.throws(()=>env.dispose(),e=>e===marker);
+     assert.equal(counts.size,completeCount);
+    }
+    env.dispose();assert.equal(env.plan,null);assert.equal(env.palette,null);
+   }else{
+    assert.throws(()=>new CanalRoadEnvironment(scene,{map:texture},{map:texture},V.planCanalRoadVisuals,V.CANAL_ROAD_PALETTE),e=>e===marker);
+    if(failedBatch)assert.equal(counts.get(failedBatch),1);
+    const expected=fault.startsWith('batch-')?7:fault==='road-before'?10:completeCount;
+    assert.equal(counts.size,expected,'partial allocations not fully retired');
+   }
+   assert.equal(scene.children.length,1);assert.equal(scene.children[0],other);
+   assert.equal(textureDisposals,0);assert([...counts.values()].every(n=>n===1));
+  }finally{
+   T.Group.prototype.add=groupAdd;prototypes.forEach((p,i)=>p.dispose=originals[i]);texture.dispose();
+  }
+ }
+});
