@@ -949,3 +949,50 @@ test('a throwing Three.js disposal listener cannot strand the rest of the actual
  scene.dispose();
  for(const count of observed.values())assert.equal(count,1);
 });
+
+test('a failed river constructor removes its partial root and retires resources before returning ownership',()=>{
+ const fail=Error('river initialization failure');
+ const originalAdd=T.Scene.prototype.add;
+ const attach=new T.Scene();
+ attach.add=function(...nodes){originalAdd.apply(this,nodes);throw fail;};
+ assert.throws(()=>new RiverScene(attach,P,29),e=>e===fail);
+ assert.equal(attach.children.length,0);
+ const geo=T.BufferGeometry.prototype,mat=T.Material.prototype,inst=T.InstancedMesh.prototype;
+ const owners=[geo,mat,inst],original=owners.map(o=>o.dispose);
+ const seen=new Map();
+ try{
+  owners.forEach((o,i)=>{o.dispose=function(...args){
+   seen.set(this,(seen.get(this)||0)+1);
+   return original[i].apply(this,args);
+  };});
+  const early=new T.Scene();
+  assert.throws(()=>new RiverScene(early,{...P,riverChannel(){throw fail;}},29),e=>e===fail);
+  assert.equal(early.children.length,0);
+  assert.equal(seen.size,8,'two staging geometries and six materials must already be owned');
+  assert([...seen.values()].every(n=>n===1));
+  seen.clear();
+  const normalParent=new T.Scene(),normal=new RiverScene(normalParent,P,29);
+  normal.dispose();
+  const normalCount=seen.size;
+  assert(normalCount>8);
+  assert([...seen.values()].every(n=>n===1));
+  seen.clear();
+  const late=new T.Scene();
+  assert.throws(()=>new RiverScene(late,{...P,freshRiver(){throw fail;}},29),e=>e===fail);
+  assert.equal(late.children.length,0);
+  assert.equal(seen.size,normalCount);
+  assert([...seen.values()].every(n=>n===1));
+  // A cleanup failure may not replace the original initialization exception.
+  seen.clear();
+  geo.dispose=function(...args){
+   seen.set(this,(seen.get(this)||0)+1);
+   original[0].apply(this,args);
+   throw Error('injected disposal failure');
+  };
+  const failedCleanup=new T.Scene();
+  assert.throws(()=>new RiverScene(failedCleanup,{...P,riverChannel(){throw fail;}},29),e=>e===fail);
+  assert.equal(failedCleanup.children.length,0);
+  assert.equal(seen.size,8);
+  assert([...seen.values()].every(n=>n===1));
+ }finally{owners.forEach((o,i)=>{o.dispose=original[i];});}
+});
