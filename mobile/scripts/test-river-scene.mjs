@@ -910,3 +910,42 @@ test('fixed berth creep permits precise powered approach without granting dockin
  }
  assert.equal(completed,45);
 });
+
+test('river scene cleanup attempts every owned resource and preserves the first failure',()=>{
+ const names=['hero','scene','bank0','bank1','marker0','marker1','geo0','geo1','mat0','mat1'];
+ for(const failures of [[],...names.map(n=>[n]),['hero','geo0','mat1'],['scene','bank1','marker0'],['mat0','mat1']]){
+  const seen=[],faults=new Map(failures.map(n=>[n,Error(n)]));
+  const operation=n=>()=>{seen.push(n);if(faults.has(n))throw faults.get(n);};
+  const resource=n=>({dispose:operation(n)});
+  const owner={dead:false,hero:resource('hero'),scene:{remove:operation('scene')},root:{},
+   bankBatches:[resource('bank0'),resource('bank1')],markerBatches:[resource('marker0'),resource('marker1')],
+   geometries:new Set([resource('geo0'),resource('geo1')]),materials:new Set([resource('mat0'),resource('mat1')]),
+   hazards:new Map([[1,{}]]),strips:[{}]};
+  const dispose=()=>RiverScene.prototype.dispose.call(owner);
+  if(failures.length)assert.throws(dispose,e=>e===faults.get(names.find(n=>faults.has(n))));
+  else dispose();
+  assert.deepEqual(seen,names);
+  assert.equal(owner.dead,true);
+  for(const collection of [owner.bankBatches,owner.markerBatches,owner.strips])assert.equal(collection.length,0);
+  for(const collection of [owner.geometries,owner.materials,owner.hazards])assert.equal(collection.size,0);
+  dispose();assert.deepEqual(seen,names,'retired resources must not be disposed a second time');
+ }
+});
+
+test('a throwing Three.js disposal listener cannot strand the rest of the actual river scene',()=>{
+ const parent=new T.Scene(),scene=new RiverScene(parent,P,29),root=scene.root;
+ const resources=[...scene.bankBatches,...scene.markerBatches,...scene.geometries,...scene.materials];
+ const observed=new Map(resources.map(r=>[r,0]));
+ const failure=Error('river geometry disposal listener');
+ const target=[...scene.geometries][0];
+ for(const r of resources)r.addEventListener('dispose',()=>{observed.set(r,observed.get(r)+1);});
+ target.addEventListener('dispose',()=>{throw failure;});
+ assert.throws(()=>scene.dispose(),e=>e===failure);
+ assert.equal(root.parent,null);
+ assert.equal(scene.dead,true);
+ assert.equal(scene.geometries.size+scene.materials.size+scene.hazards.size,0);
+ assert.equal(scene.bankBatches.length+scene.markerBatches.length+scene.strips.length,0);
+ for(const count of observed.values())assert.equal(count,1);
+ scene.dispose();
+ for(const count of observed.values())assert.equal(count,1);
+});
