@@ -277,3 +277,61 @@ test('rigid batching commits only after staging resources retire and rolls back 
   }
  }
 });
+
+test('hero constructor rolls back incomplete rig publication and orphan mesh attachment',()=>{
+ const faults=['none','root-before','root-after','shadow-before','shadow-after-cleanup','mesh-before','mesh-after'];
+ let fullResourceCount;
+ for(const fault of faults){
+  const scene=new THREE.Scene(),unrelated=new THREE.Group();scene.add(unrelated);
+  const marker=new Error('initialization '+fault),counts=new Map();
+  const prototypes=[THREE.BufferGeometry.prototype,THREE.Material.prototype,THREE.Texture.prototype];
+  const disposers=prototypes.map(p=>p.dispose),add=scene.add.bind(scene),groupAdd=THREE.Group.prototype.add;
+  let failedGeometry;
+  for(let i=0;i<prototypes.length;i++)prototypes[i].dispose=function(){
+   counts.set(this,(counts.get(this)||0)+1);return disposers[i].call(this);
+  };
+  scene.add=object=>{
+   const root=object.name==='MADGER_AUTHORED_3D_RIG',shadow=object.name==='ground-contact-shadow';
+   if(root&&fault==='root-before'||shadow&&fault==='shadow-before')throw marker;
+   add(object);
+   if(root&&fault==='root-after')throw marker;
+   if(shadow&&fault==='shadow-after-cleanup'){
+    object.geometry.addEventListener('dispose',()=>{throw new Error('secondary cleanup fault');});
+    throw marker;
+   }
+   return scene;
+  };
+  THREE.Group.prototype.add=function(...objects){
+   const object=objects[0],target=object?.name==='continuous-spine-and-chest-coat';
+   if(target&&(fault==='mesh-before'||fault==='mesh-after')){
+    failedGeometry=object.geometry;
+    if(fault==='mesh-after')groupAdd.apply(this,objects);
+    throw marker;
+   }
+   return groupAdd.apply(this,objects);
+  };
+  try{
+   if(fault==='none'){
+    const hero=new MadgerHero(scene,()=>0);
+    assert.equal(scene.children.length,3);
+    hero.dispose();fullResourceCount=counts.size;
+    assert(fullResourceCount>100);
+   }else{
+    assert.throws(()=>new MadgerHero(scene,()=>0),error=>error===marker);
+    if(fault.startsWith('mesh')){
+     assert.equal(counts.get(failedGeometry),1,'failed mesh geometry was not retired');
+     assert.equal([...counts.keys()].filter(r=>r.isMaterial).length,10);
+     assert.equal([...counts.keys()].filter(r=>r.isTexture).length,1);
+    }else{
+     assert.equal(counts.size,fullResourceCount,'complete rig resources were not retired');
+    }
+   }
+   assert.equal(scene.children.length,1,'partial rig remained in the scene');
+   assert.equal(scene.children[0],unrelated);
+   assert([...counts.values()].every(n=>n===1),'owned resource retired more than once');
+  }finally{
+   THREE.Group.prototype.add=groupAdd;
+   prototypes.forEach((p,i)=>p.dispose=disposers[i]);
+  }
+ }
+});
