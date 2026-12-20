@@ -3,7 +3,7 @@
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
 import {hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from './hub-layout.mjs';
-import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideStick,MILLMERE_STICK_RADIUS,createMillmereHudCadence} from './millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideStick,MILLMERE_STICK_RADIUS,createMillmereHudCadence,syncMillmereControls} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
@@ -89,6 +89,8 @@ export async function mountMillmere(host,options,signal){
   root.append(el('div','position:absolute;bottom:5px;left:10px;right:10px;text-align:center;font-size:10px;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint'));
   const clearInput=()=>{keys.clear();clearJoy();endDrag();s.vx=0;s.vn=0;};
   let lastMap=null,guidance=null;
+  const blocked=()=>dead||exiting||!active||options.isSaveBlocked();
+  const syncControls=(station=guidance?.station)=>syncMillmereControls(interact,run,exit,station,blocked());
   const updateProjection=()=>{
    const {route,pose,station,base,doorway}=guidance;
    const cue=millmereGuideCue(route,pose,station,camera.position,look,orbit);
@@ -110,8 +112,8 @@ export async function mountMillmere(host,options,signal){
    // a fresh sample, so the visible interaction never uses an old station.
    const pose=position(s);
    guidance={route,pose,station,base:layout.roomAt(s.x,s.n)+' · '+(stage===2?'Free exploration':route?Math.ceil(route.distance)+' m walking route':'Route guide unavailable'),doorway:layout.doorwayWalkRecommended(pose)};
-   const disabled=!station||exiting,label=station?'Interact with '+station.name:'Interact with a nearby station',action=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';
-   if(interact.disabled!==disabled)interact.disabled=disabled;
+   const label=station?'Interact with '+station.name:'Interact with a nearby station',action=station?.id==='departure'?'RETURN TO ATLAS':station?'READ NOTICES':'INTERACT';
+   syncControls(station);
    if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);
    if(interact.textContent!==action)interact.textContent=action;
    if(!lastMap||lastMap.sample!==sample||lastMap.w!==map.width||lastMap.h!==map.height||settlementHeadingChanged(lastMap.heading,s.heading)){
@@ -119,15 +121,19 @@ export async function mountMillmere(host,options,signal){
    }
   };
   const updateHud=createMillmereHudCadence(refreshHud,updateProjection);
-  const blocked=()=>exiting||!active||options.isSaveBlocked();
-  const leave=async mode=>{if(exiting||options.isSaveBlocked())return;exiting=true;clearInput();try{if(!await options.onExit(mode,position(s))&&!dead){exiting=false;status.textContent='Save not confirmed. Retry before leaving.';}}catch{if(!dead){exiting=false;status.textContent='Save interrupted. Retry before leaving.';}}};
+  const leave=async mode=>{
+   if(blocked())return;
+   exiting=true;clearInput();syncControls();
+   try{if(!await options.onExit(mode,position(s))&&!dead){exiting=false;syncControls();status.textContent='Save not confirmed. Retry before leaving.';}}
+   catch{if(!dead){exiting=false;syncControls();status.textContent='Save interrupted. Retry before leaving.';}}
+  };
   const doInteract=()=>{if(blocked()||s.clock-lastInteract<.25)return;const station=layout.nearestStation(s);if(!station)return;lastInteract=s.clock;const reply=options.onInteract(station.id,position(s));if(!reply)return;stage=reply.stage;status.textContent=reply.message;updateHud(performance.now(),true,senseStation(s,stage)?.id??null);if(reply.open)void leave(reply.open);};
   const updateJoy=e=>{const b=joystick.getBoundingClientRect(),dx=(e.clientX-b.left-b.width/2)/MILLMERE_STICK_RADIUS,dy=(e.clientY-b.top-b.height/2)/MILLMERE_STICK_RADIUS,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
   const clearJoy=bindSettlementPointer(listen,joystick,{blocked:blocked,start:e=>{updateJoy(e);},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
   const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:blocked,start:e=>{dragX=e.clientX;dragY=e.clientY;},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,4.6,8);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,5.2,9);};})()});
   bindSettlementWheel(listen,renderer.domElement,{blocked:()=>blocked()||endDrag.isPinching(),adjust:delta=>{zoom=clamp(zoom+delta,5.2,9);}});
   listen(window,'keydown',e=>keys.press(e,blocked,doInteract));listen(window,'keyup',e=>keys.release(e));listen(window,'focusin',e=>keys.focus(e));listen(interact,'click',doInteract);listen(run,'click',()=>{if(blocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';});listen(exit,'click',()=>void leave('close'));
-  const setActive=value=>{if(dead||active===value)return;active=value;last=0;pressureHistory=[];clearInput();frameLoop?.setActive(active);if(!active)save(true);};
+  const setActive=value=>{if(dead||active===value)return;active=value;last=0;pressureHistory=[];clearInput();syncControls();frameLoop?.setActive(active);if(!active)save(true);};
   let nativeActive=window.__madgerNativeActive!==false,focused=true;
   // Independent lifecycle gates: duplicate foreground hints must neither
   // restart suspended movement nor discard held input in a live frame.
@@ -139,7 +145,7 @@ export async function mountMillmere(host,options,signal){
   resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();camera.position.set(s.x,F+pitch,-s.n+zoom);updateHud(performance.now(),true,senseStation(s,stage)?.id??null);
   const updateObjectiveMarkers=createSettlementStageUpdater(stage=>{records.markers.forEach((marker,i)=>{marker.material.color.set(stage<2&&i===stage?GOLD:'#7ba5aa');});signs.forEach((sign,i)=>{sign.visible=stage<2&&i===(stage===0?0:1);});});
   const tick=frameGuard.wrap(now=>{
-   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(blocked()||raw>1500){clearInput();last=0;if(blocked())return;}
+   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;const inputBlocked=blocked();if(inputBlocked||raw>1500){clearInput();last=0;if(inputBlocked){syncControls();return;}}
    const pressure=hubRenderPressure(pressureHistory,raw);if(pressure!==null){const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());if(next!==density){density=next;size();}}
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=s.distance;
    if(dt>0)stepMillmere(s,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt,layout);
@@ -148,7 +154,7 @@ export async function mountMillmere(host,options,signal){
    updateObjectiveMarkers(stage);
    const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(s.x+Math.sin(orbit)*zoom,F+pitch,-s.n+Math.cos(orbit)*zoom);target.set(s.x+s.vx*.12,F+1.25,-s.n-s.vn*.12);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);const cutaway=records.upper.update(camera,s);const doorCutaway=records.upperDoors.update(camera,s);renderer.render(scene,camera);frames++;const renderedAt=Date.now();
    // Reuse this frame's station receipt for the visible interaction and diagnostics.
-   const station=senseStation(s,stage);updateHud(now,false,station?.id??null);
+   const station=senseStation(s,stage);updateHud(now,false,station?.id??null);syncControls(station);
    const room=layout.roomAt(s.x,s.n),snapshot={sessionId,mode:'settlement',place:'millmere',space:'records',room,floor:0,active,position:position(s),velocity:[s.vx,s.vn],input:[ix,yn],distance:s.distance,stage,station:station?.id??null,renderedFrames:frames,frameMs:raw,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,upperWallsHidden:cutaway.hidden,upperWallsTotal:cutaway.total,upperDoorsHidden:doorCutaway.hidden,upperDoorsTotal:doorCutaway.total};
    window.madgerSettlementDiagnostics={...snapshot,heading:s.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),{...snapshot,active:active&&!document.hidden&&window.__madgerNativeActive!==false},Math.hypot(s.vx,s.vn)>.01||Math.hypot(ix,yn)>.01);
