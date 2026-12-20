@@ -664,3 +664,37 @@ test('Millmere sampled sprint guidance preserves walking target velocity across 
  assert.equal(millmereGuideStick(null,MILLMERE_SPAWN,null,eye,look,orbit,true),null);
  console.log(JSON.stringify({reached,steps}));
 });
+
+test('Millmere publishes station entry and departure on the drawn frame without frame-rate path solving',()=>{
+ let frames=0,boundaries=0,refreshes=0;
+ for(const stage of [0,1,2])for(const hz of [30,60,90])for(const dir of [-1,1]){
+  const target=MILLMERE_STATIONS[stage===0?0:1],s=layout.spawnAt(target.at),guide=createMillmereObjectiveGuide(layout);
+  const eye={x:0,z:7},look={x:0,z:0};
+  let sampled=null,route=null,pose,cue,marker,prior,localRefreshes=0,localBoundaries=0;
+  const update=createMillmereHudCadence(()=>{
+   sampled=layout.nearestStation(s);pose=[s.x,s.n,s.h];route=guide(pose,stage);localRefreshes++;
+  },()=>{
+   cue=millmereGuideCue(route,pose,sampled,eye,look,0);
+   marker=millmereGuideStick(route,pose,sampled,eye,look,0);
+  });
+  for(let i=0;i<3*hz;i++){
+   // Leave the actual station radius and reenter it through the public
+   // room, using real acceleration, collision and movement integration.
+   const sign=i<hz*.65?1:i<hz*1.5?-1:0;
+   const input=stage===0?{x:dir*sign,n:0}:{x:0,n:sign};
+   stepMillmere(s,input,1/hz,layout);
+   assert.equal(layout.groundAt(s.x,s.n,s.h),MILLMERE_FLOOR);
+   const station=layout.nearestStation(s),id=station?.id??null;
+   update(i*1000/hz,false,id);frames++;
+   if(prior!==undefined&&id!==prior){localBoundaries++;assert.equal(sampled?.id??null,id,'stale interact affordance on actual station transition');}
+   assert.equal(sampled?.id??null,id,'station presentation must describe the current draw');
+   if(stage===2){assert.equal(cue,null);assert.equal(marker,null);}
+   else if(id===target.id){assert.equal(cue,'Interact now');assert.equal(marker,null);}
+   else assert.notEqual(cue,'Interact now');
+   prior=id;
+  }
+  assert.equal(localBoundaries,2);assert(localRefreshes<=23,'stable station must not force per-frame route solves');
+  boundaries+=localBoundaries;refreshes+=localRefreshes;
+ }
+ assert.equal(frames,3240);assert.equal(boundaries,36);assert(refreshes<420);
+});
