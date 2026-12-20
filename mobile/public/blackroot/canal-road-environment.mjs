@@ -1,6 +1,7 @@
 /** WAY04 arcade staging. No surveyed canal crossing, building or overnight
  * destination is introduced; the versioned planner owns all playable cuts. */
 import * as T from './vendor/build/three.module.js';
+import {releaseAll} from './settlement-texture-lifetime.mjs';
 
 export const CANAL_ROAD_VERTEX_LIMIT=4096;
 export const CANAL_ROAD_VIEW_LENGTH=120;
@@ -42,9 +43,12 @@ export function weldCanalRoadSurface(surface){
 
 export class CanalRoadEnvironment {
  constructor(scene,stonePbr,woodPbr,plan,palette){
-  this.root=new T.Group();this.root.name='WAY04_CANAL_SERVICE_ROAD';this.root.visible=false;scene.add(this.root);
+  this.root=new T.Group();this.root.name='WAY04_CANAL_SERVICE_ROAD';this.root.visible=false;
   this.plan=plan;this.palette=palette;this.dead=false;this.anchor=null;this.stats={};
   this.materials=new Set();this.geometries=new Set();this.batches=[];this.optionalStones=[];
+  // Do not publish a partial road owner to the renderer. Every allocated
+  // resource is registered before any subsequent operation can fail.
+  try{
   this.matrix=new T.Matrix4();this.position=new T.Vector3();this.scale=new T.Vector3();this.rotation=new T.Quaternion();this.tint=new T.Color();
   const material=values=>{const m=new T.MeshStandardMaterial(values);this.materials.add(m);return m;};
   const gravel=material({...stonePbr,color:'#ffffff',vertexColors:true,roughness:.96,normalScale:new T.Vector2(.18,.18)});
@@ -55,8 +59,8 @@ export class CanalRoadEnvironment {
   const box=new T.BoxGeometry(1,1,1);this.geometries.add(box);
   const batch=(name,mat,capacity)=>{
    const mesh=new T.InstancedMesh(box,mat,capacity);mesh.name=name;mesh.count=0;mesh.frustumCulled=false;
-   mesh.castShadow=false;mesh.receiveShadow=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);this.root.add(mesh);
-   const b={mesh,count:0,capacity};this.batches.push(b);return b;
+   const b={mesh,count:0,capacity};this.batches.push(b);
+   mesh.castShadow=false;mesh.receiveShadow=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);this.root.add(mesh);return b;
   };
   this.banks=batch('CANAL_ROAD_OFF_TRACK_VERGES',bank,44);
   this.posts=batch('CANAL_ROAD_AND_STAGING_MARKERS',wood,24);
@@ -72,6 +76,11 @@ export class CanalRoadEnvironment {
    this.bedGeometry.setAttribute(name,new T.BufferAttribute(new Float32Array(BED_VERTEX_LIMIT*3),3).setUsage(T.DynamicDrawUsage));
   this.bedGeometry.setDrawRange(0,0);
   this.bed=new T.Mesh(this.bedGeometry,bedMaterial);this.bed.name='CANAL_ROAD_GAP_BED_BELOW_TRAIL';this.bed.frustumCulled=false;this.root.add(this.bed);
+  scene.add(this.root);
+  }catch(error){
+   try{this.dispose();}catch{/* preserve the initiating construction failure */}
+   throw error;
+  }
  }
  add(batch,x,y,z,width,height,length,tint){
   if(batch.count>=batch.capacity)throw Error('Canal road instance budget exceeded: '+batch.mesh.name);
@@ -185,8 +194,11 @@ export class CanalRoadEnvironment {
   this.root.position.set(-curve(distance),0,distance-anchor);
  }
  dispose(){
-  if(this.dead)return;this.dead=true;this.root.removeFromParent();
-  for(const b of this.batches)b.mesh.dispose();for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
-  this.batches=[];this.optionalStones=[];this.plan=null;this.palette=null;
+  if(this.dead)return;this.dead=true;
+  const resources=[...this.batches.map(b=>b.mesh),...this.geometries,...this.materials];
+  this.batches=[];this.geometries.clear();this.materials.clear();this.optionalStones=[];this.plan=null;this.palette=null;
+  // Borrowed PBR maps are not owned here. A detach or disposal listener
+  // failure must not interrupt retirement of the remaining road resources.
+  releaseAll([()=>this.root.removeFromParent(),...resources.map(resource=>()=>resource.dispose())],fn=>fn());
  }
 }
