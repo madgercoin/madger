@@ -264,6 +264,10 @@ export function mountRiverVoyage(host,options,signal){
     const elapsed=last?now-last:0;last=now;
     const p=hubRenderPressure(pressure,elapsed);if(p!==null){const next=hubRenderDensity(density,p,sizedRatio);if(next!==density){density=next;size();}}
     if(options.isSaveBlocked?.()&&session.mode==='running')stop('save');
+    // The profile owner can pause the session outside this frame (Native Back,
+    // departure or a rejected asynchronous checkpoint). Retire its captured
+    // input before sampling the paused draw; the owner owns the save boundary.
+    if(session.mode!=='running'&&(held.size||pressed.size||stickId!==null))clear();
     const before=session.mode;
     const appliedInput=controls();session.advance(now,appliedInput);
     const s=session.snapshot();
