@@ -202,6 +202,33 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint'||stage==='cleanup-primary'&&cleanupFault)throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ if(stage==='owner-pause'){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  const click=()=>toggle.listeners.get('click')({isTrusted:true});
+  const pointer=(id,x=200,y=0)=>({isTrusted:true,pointerId:id,clientX:x,clientY:y,preventDefault(){}});
+  const key=(repeat=false)=>({isTrusted:true,code:'ArrowLeft',repeat,preventDefault(){}});
+  for(const blocked of [false,true]){
+   click();power.listeners.get('pointerdown')(pointer(7));helm.listeners.get('pointerdown')(pointer(8));
+   win.listeners.get('keydown')(key());deliver();
+   assert.equal(power.hasPointerCapture(7),true);assert.equal(helm.hasPointerCapture(8),true);
+   assert.equal(helm.dataset.throttle,'1');assert.equal(helm.dataset.steer,'-1');
+   const frozen=state.tick,count=saves.length,drawCount=draws;
+   // Parent boundary or rejected checkpoint has already paused the session.
+   session.pause('user');saveBlocked=blocked;deliver();
+   assert.equal(state.mode,'paused');assert.equal(state.tick,frozen);
+   assert.equal(power.hasPointerCapture(7),false);assert.equal(helm.hasPointerCapture(8),false);
+   assert.equal(power.getAttribute('aria-pressed'),'false');
+   assert.equal(helm.dataset.throttle,'0');assert.equal(helm.dataset.steer,'0');
+   assert.equal(saves.length,count,'surface must not duplicate the owner checkpoint');
+   assert.equal(draws,drawCount+1);assert.equal(receipts,draws);
+   deliver();assert.equal(state.tick,frozen);assert.equal(saves.length,count);
+   saveBlocked=false;deliver();click();win.listeners.get('keydown')(key(true));
+   assert.equal(helm.dataset.throttle,'0');assert.equal(helm.dataset.steer,'0');
+   deliver();assert.equal(state.tick,frozen+1);
+   click();assert.equal(state.mode,'paused');
+  }
+  assert.equal(errors.length,0);surface.dispose();return;
+ }
  if(stage.startsWith('cleanup-')){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   toggle.listeners.get('click')({isTrusted:true});
@@ -554,7 +581,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(logs.length,stage==='context'?0:1);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary','berth-creep'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','owner-pause','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary','berth-creep'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
