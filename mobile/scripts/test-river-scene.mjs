@@ -586,6 +586,38 @@ test('river camera projection is stable across unchanged viewport frames and upd
  }finally{scene.dispose();}
 });
 
+test('river camera and strip frustum are reused only for identical effective view inputs',()=>{
+ const scene=new RiverScene(new T.Scene(),P,29),s=P.freshRiver(29),reference=new T.PerspectiveCamera(54,1,.1,160);
+ let calls=0;const ranges=scene.updateStripRanges.bind(scene);
+ scene.updateStripRanges=()=>{calls++;return ranges();};
+ const hazard=scene.course[0],mesh=scene.hazards.get(hazard.id);
+ const views=[
+  [0,0,1,0,[],0],[0,0,1,0,[],0],
+  [0,0,1,1,[hazard.id],0],[0,0,1,2,[],0],
+  [0,0,.48,2,[],1],[0,0,.48,3,[],1],
+  [0,0,9,3,[],2],[0,0,8,3,[],2],
+  [1,0,8,4,[],3],[1,5,8,5,[],4],[1,3,8,6,[],5],
+  [0,0,1,0,[],6],[0,0,1,0,[hazard.id],6],
+ ];
+ try{
+  for(const [x,distance,aspect,tick,used,expected] of views){
+   Object.assign(s,{x,distance,tick,used});const before=JSON.stringify(s);
+   scene.update(s,aspect);
+   assert.equal(calls,expected);
+   assert.equal(JSON.stringify(s),before);
+   assert.equal(mesh.visible,!used.includes(hazard.id));
+   reference.aspect=Math.max(.2,Math.min(4,aspect));reference.updateProjectionMatrix();
+   reference.position.set(x*.55,6.8,-distance+9.8);
+   reference.lookAt(x*.35,.15,-distance-9);
+   assert.deepEqual(scene.camera.position.toArray(),reference.position.toArray());
+   assert.deepEqual(scene.camera.quaternion.toArray(),reference.quaternion.toArray());
+   assert.deepEqual(scene.camera.projectionMatrix.toArray(),reference.projectionMatrix.toArray());
+   const draw=()=>scene.strips.map(({geometry})=>[geometry.drawRange.start,geometry.drawRange.count]);
+   const cached=draw();ranges();assert.deepEqual(draw(),cached,'cached strip rows must equal a fresh frustum calculation');
+  }
+ }finally{scene.dispose();}
+});
+
 test('river strip submissions retain every potentially visible row across camera aspect, travel and cold recovery',()=>{
  const scene=new RiverScene(new T.Scene(),P,29),s=P.freshRiver(29);
  const stripNames=/^(WATER_ACTUAL_CHANNEL|WATER_BEHIND_SPAWN|RIVER_BANK_|SPAWN_BANK_)/;
