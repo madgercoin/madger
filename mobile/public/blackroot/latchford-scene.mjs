@@ -7,7 +7,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
-import { hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater,createSettlementGuideMarker,SETTLEMENT_GUIDE_RADIUS } from './hub-layout.mjs';
+import { hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater,createSettlementGuideMarker,SETTLEMENT_GUIDE_RADIUS } from './hub-layout.mjs';
 import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford,createLatchfordObjectiveGuide } from './latchford-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -270,20 +270,21 @@ export async function mountLatchford(host,options,signal){
    const where=(room?'Accord · '+room:'Latchford civic ground')+' · '+(stage===4?'Free exploration · departures available':guide?Math.ceil(guide.distance)+' m walking to task':'Find a clear path to Accord');
    guidance={route:guide,pose,ready:Boolean(guide&&station?.id===guide.station),base:where};updateGuideProjection();
    const counter=stage===4?'ARRIVAL ROUND COMPLETE':'ARRIVAL ROUND '+stage+' / 4';if(progress.textContent!==counter)progress.textContent=counter;
-   if(interact.disabled!==!station)interact.disabled=!station;const label=station?'Interact with '+station.name:'Interact with a nearby notice';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);const opacity=station?'1':'0.45';if(interact.style.opacity!==opacity)interact.style.opacity=opacity;const action=station?'READ / USE':'INTERACT';if(interact.textContent!==action)interact.textContent=action;
+   syncControls(station);const label=station?'Interact with '+station.name:'Interact with a nearby notice';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);const opacity=station?'1':'0.45';if(interact.style.opacity!==opacity)interact.style.opacity=opacity;const action=station?'READ / USE':'INTERACT';if(interact.textContent!==action)interact.textContent=action;
    if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||lastMap.w!==minimap.width||lastMap.h!==minimap.height||settlementHeadingChanged(lastMap.heading,state.heading)||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>(inside?.035:.3)){drawMap(minimap,state,stage,layout,town.roads,guide);lastMap={stage,room,x:state.x,n:state.n,heading:state.heading,w:minimap.width,h:minimap.height};}
   };
   const updateHud=createSettlementHudCadence(refreshHud,updateGuideProjection);
   const doInteract=()=>{if(pointerBlocked())return;const station=layout.nearestStation(state);if(!station||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(station.id,latchfordPosition(state));if(!reply)return;stage=reply.stage??stage;updateHud(performance.now(),senseStation(state,stage),true);msg.textContent=reply.message;play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}};
   const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/SETTLEMENT_GUIDE_RADIUS,dy=(e.clientY-r.top-r.height/2)/SETTLEMENT_GUIDE_RADIUS,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
-  const pointerBlocked=()=>!active||Boolean(options.isSaveBlocked?.());
+  const pointerBlocked=()=>dead||!active||Boolean(options.isSaveBlocked?.());
+  const syncControls=createSettlementControlSync(interact,run,exit,pointerBlocked);
   const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
   const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,3.2,10);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,18);};})()});
   bindSettlementWheel(listen,renderer.domElement,{blocked:()=>pointerBlocked()||endDrag.isPinching(),adjust:delta=>{zoom=clamp(zoom+delta,7.5,18);}});
-  listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e));listen(window,'focusin',e=>keys.focus(e));listen(interact,'click',doInteract);listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(options.isSaveBlocked?.())return;save();options.onExit('close');});
+  listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e));listen(window,'focusin',e=>keys.focus(e));listen(interact,'click',doInteract);listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(pointerBlocked())return;save();options.onExit('close');});
   // Assets can finish after a native suspend/resume or visibility change.
   active=!document.hidden&&window.__madgerNativeActive!==false;
-  const setActive=value=>{if(dead||active===value)return;active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};let nativeActive=window.__madgerNativeActive!==false,focused=true;
+  const setActive=value=>{if(dead||active===value)return;active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();syncControls();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};let nativeActive=window.__madgerNativeActive!==false,focused=true;
   // Independent lifecycle gates: duplicate foreground hints must neither
   // restart suspended movement nor discard held input in a live frame.
   const syncActivity=()=>setActive(nativeActive&&focused&&!pageHidden&&!document.hidden);
@@ -295,7 +296,7 @@ export async function mountLatchford(host,options,signal){
  const look=new T.Vector3(state.x,1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3(),signView=new T.Vector3();camera.position.set(state.x,pitch,-state.n+zoom);updateHud(performance.now(),senseStation(state,stage),true);
   const updateObjectiveMarkers=createSettlementStageUpdater(stage=>{const selected=latchfordObjective(stage).station;for(const marker of town.markers){const chosen=marker.id===selected;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);}});
   const tick=frameGuard.wrap(now=>{
-   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
+   if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;syncControls();return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
    const pressure=hubRenderPressure(timing,raw);if(pressure!==null){const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());if(next!==density){density=next;size();}}
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
    if(dt>0)stepLatchford(state,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt,layout);
@@ -310,7 +311,7 @@ export async function mountLatchford(host,options,signal){
    // sign cover the whole narrow viewport and mask the doorway below it.
    camera.updateMatrixWorld();for(const sign of town.signs){if(!sign.visible)continue;signView.copy(sign.position).applyMatrix4(camera.matrixWorldInverse);const depth=Math.max(0,-signView.z),width=Math.min(sign.userData.labelWidth,2*depth*Math.tan(camera.fov*Math.PI/360)*camera.aspect*.6);sign.scale.set(width,width*96/512,1);}
    if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}staticCulling.update(camera);renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
-   const station=senseStation(state,stage);updateHud(now,station);
+   const station=senseStation(state,stage);updateHud(now,station);syncControls(station);
    const snapshot={sessionId,mode:'settlement',place:'latchford',space:inside?'accord':'civic',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:latchfordPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,station:station?.id??null,renderedFrames:rendered,frameMs:raw,footprints:layout.buildings.length,measuredDoors:layout.doors.length,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
    window.madgerSettlementDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
