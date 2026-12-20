@@ -72,6 +72,11 @@ export function riverBerthReadiness(s: RiverState) {
   if (!(s.distance >= W.berthStart)) return 'approach';
   if (!(s.distance <= W.berthEnd)) return 'overshot';
   if (!(s.speed <= BERTH_SPEED)) return 'speed';
+  return riverBerthAlignment(s);
+}
+/** The approach and the physical berth share the same alignment gates.
+ * This does not grant dwell, propulsion or arrival before entry. */
+export function riverBerthAlignment(s: Pick<RiverState,'x'|'vx'|'heading'>) {
   if (!(Math.abs(s.x - W.berthX) <= .55)) return 'lateral';
   if (!(Math.abs(s.vx) <= .35)) return 'drift';
   if (!(Math.abs(s.heading) <= .18)) return 'heading';

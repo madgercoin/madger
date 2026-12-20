@@ -22,7 +22,10 @@ export function riverStickInput(clientX,clientY,rect){
 }
 export function riverHelmReadout(physics,s){
  const W=physics.WAY03_RIVER,c=physics.riverChannel(s.distance),approaching=W.berthStart-s.distance<45;
- return {approaching,offset:s.x-(approaching?W.berthX:c.centre),remaining:Math.max(0,W.berthStart-s.distance),current:c.current,drift:s.vx};
+ const remaining=Math.max(0,W.berthStart-s.distance);
+ const berthDistanceLabel=!approaching?null:s.distance>W.berthEnd?'missed by '+(s.distance-W.berthEnd).toFixed(1)+' m':
+  s.distance>=W.berthStart?'inside marked area':remaining.toFixed(1)+' m ahead';
+ return {approaching,offset:s.x-(approaching?W.berthX:c.centre),remaining,berthDistanceLabel,current:c.current,drift:s.vx};
 }
 /** Explain the actual docking gate without changing controls, physics or
  * settlement. Dwell is earned simulation time, never a wall-clock countdown. */
@@ -34,6 +37,12 @@ export function riverBerthHint(physics,s){
    const middle=(W.berthStart+W.berthEnd)/2;
    if(s.speed>.65&&s.distance+physics.riverBerthBrakingLead(s.speed)>=middle)
     return 'Gold berth ahead · Brake now. Use BERTH CREEP (C) if you stop short.';
+   // Brake first if the stopping window is closing. Otherwise align before
+   // suggesting positive power; creeping while misaligned risks overshooting.
+   const alignment=physics.riverBerthAlignment(s);
+   if(alignment==='lateral')return 'Gold berth ahead · Gently steer '+(s.x<W.berthX?'starboard':'port')+' toward the marker before entering.';
+   if(alignment==='drift')return 'Gold berth ahead · Release rudder to settle sideways drift before entering.';
+   if(alignment==='heading')return 'Gold berth ahead · Release rudder to straighten the boat before entering.';
    if(s.speed<=.65&&W.berthStart-s.distance<=8)
     return 'Gold berth ahead · Use gentle power to enter while aligned: hold BERTH CREEP (C), then release.';
    return 'Gold berth ahead. Align with the berth and prepare to brake before entering.';
@@ -197,7 +206,7 @@ export function mountRiverVoyage(host,options,signal){
    setText(status,'Channel '+Math.floor(s.distance)+' / '+physics.WAY03_RIVER.length+' m  |  Hull '+s.hull+'/3  |  Cargo '+s.cargo+'  |  Speed '+s.speed.toFixed(1)+' m/s');
    const h=riverHelmReadout(physics,s);
    const side=Math.abs(h.offset)<.05?'centred':Math.abs(h.offset).toFixed(1)+' m '+(h.offset<0?'port':'starboard');
-   setText(alignment,h.approaching?'Berth: '+h.remaining.toFixed(1)+' m ahead | '+side+' of berth | Drift '+Math.abs(h.drift).toFixed(1)+' m/s':'Channel: '+side+' | Upstream current '+h.current.toFixed(1)+' m/s');
+   setText(alignment,h.approaching?'Berth: '+h.berthDistanceLabel+' | '+side+' of berth | Drift '+Math.abs(h.drift).toFixed(1)+' m/s':'Channel: '+side+' | Upstream current '+h.current.toFixed(1)+' m/s');
    const saveBlocked=Boolean(options.isSaveBlocked?.());
    setAttr(helm,'aria-disabled',String(!active||s.mode!=='running'||saveBlocked));
    setText(hint,s.mode==='docked'?'Berth secured. Awaiting voyage settlement.':s.mode==='lost'?'Voyage interrupted. No arrival recorded.':s.mode==='paused'?(session.pauseReason==='stall'?'Graphics interrupted; voyage paused. Resume when ready.':'Voyage paused. Resume to continue.') :riverNavigationHint(physics,s,river.course));

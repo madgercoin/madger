@@ -996,3 +996,55 @@ test('a failed river constructor removes its partial root and retires resources 
   assert([...seen.values()].every(n=>n===1));
  }finally{owners.forEach((o,i)=>{o.dispose=original[i];});}
 });
+
+test('berth approach aligns before suggesting power and retains the urgent braking cue',()=>{
+ let checks=0;
+ for(const distance of [666,680,690,702,707,709.99])for(const dx of [-1.25,-.55001,-.2,0,.2,.55001,1.25])
+  for(const vx of [-.351,0,.351])for(const heading of [-.181,0,.181])for(const speed of [0,.5,.65,1,6,10.5]){
+   const s={...P.freshRiver(29),distance,x:W.berthX+dx,vx,heading,speed};
+   const before=JSON.stringify(s),hint=riverBerthHint(P,s);
+   const brake=speed>.65&&distance+P.riverBerthBrakingLead(speed)>=(W.berthStart+W.berthEnd)/2;
+   if(brake)assert.match(hint,/Brake now/);
+   else if(Math.abs(s.x-W.berthX)>.55)assert.match(hint,dx<0?/steer starboard/:/steer port/);
+   else if(Math.abs(vx)>.35)assert.match(hint,/settle sideways drift/);
+   else if(Math.abs(heading)>.18)assert.match(hint,/straighten the boat/);
+   else if(speed<=.65&&W.berthStart-distance<=8)assert.match(hint,/gentle power to enter/);
+   else assert.match(hint,/prepare to brake/);
+   if(!brake&&(Math.abs(s.x-W.berthX)>.55||Math.abs(vx)>.35||Math.abs(heading)>.18))assert(!hint.includes('gentle power to enter'));
+   assert.equal(P.riverBerthReadiness(s),'approach');assert.equal(JSON.stringify(s),before);checks++;
+ }
+ assert.equal(checks,2268);
+});
+
+test('berth HUD distinguishes approach, marked water and overshoot at the physical boundaries',()=>{
+ for(const [distance,label] of [[0,null],[W.berthStart-45,null],[W.berthStart-1,'1.0 m ahead'],[W.berthStart,'inside marked area'],[(W.berthStart+W.berthEnd)/2,'inside marked area'],[W.berthEnd,'inside marked area'],[W.berthEnd+.5,'missed by 0.5 m'],[W.length,'missed by 2.0 m']]){
+  const s={...P.freshRiver(29),distance,x:W.berthX},before=JSON.stringify(s),h=riverHelmReadout(P,s);
+  assert.equal(h.berthDistanceLabel,label);assert.equal(h.remaining,Math.max(0,W.berthStart-distance));assert.equal(JSON.stringify(s),before);
+ }
+});
+
+test('misaligned berth approaches can correct with ordinary rudder and creep before earning physical dwell',()=>{
+ let docked=0;
+ for(const distance of [707,708.5,709.5])for(const offset of [-1.1,-.7,.7,1.1])for(const initialSpeed of [0,.5]){
+  let s={...P.freshRiver(29),distance,x:W.berthX+offset,speed:initialSpeed},aligned=false,recovered=false;
+  assert(P.restoreRiver(s),'The isolated approach fixture must start inside the physical banks');
+  // A controlled physics fixture follows the visible instructions; it is
+  // not a saved journey, browser input, native acceptance or a game feature.
+  for(let i=0;i<6000&&s.mode==='running';i++){
+   const hint=riverBerthHint(P,s);
+   let steer=0,throttle=0;
+   if(hint.includes('steer starboard')){steer=.65;throttle=-1;}
+   else if(hint.includes('steer port')){steer=-.65;throttle=-1;}
+   else if(hint.includes('Release rudder')||hint.includes('Brake now'))throttle=-1;
+   else if(hint.includes('gentle power to enter')){
+    assert(Math.abs(s.x-W.berthX)<=.55);assert(Math.abs(s.vx)<=.35);assert(Math.abs(s.heading)<=.18);
+    aligned=true;throttle=RIVER_BERTH_CREEP;
+    if(!recovered){const restored=P.restoreRiver(s);assert(restored);P.resumeRiver(restored);assert.deepEqual(restored,s);s=restored;recovered=true;}
+   }
+   P.stepRiver(s,{steer,throttle},[]);
+  }
+  assert(aligned&&recovered,'Approach must align and restore before entry');
+  assert.equal(s.mode,'docked',JSON.stringify(s));assert.equal(s.berthTicks,W.dwellTicks);assert.equal(s.hull,3,JSON.stringify({distance,offset,initialSpeed,state:s}));docked++;
+ }
+ assert.equal(docked,24);
+});
