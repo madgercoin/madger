@@ -7,12 +7,17 @@ export class RiverScene {
  constructor(scene, physics, seed, {calm=false}={}) {
   this.scene=scene; this.physics=physics; this.W=physics.WAY03_RIVER;
   this.course=physics.riverObstacles(seed); this.seed=seed; this.calm=calm===true;
-  this.root=new T.Group();this.root.name='WAY03_STAGED_RIVER';scene.add(this.root);
   this.geometries=new Set();this.materials=new Set();this.dead=false;
-  this.strips=[];this.depthCorner=new T.Vector3();
+  this.strips=[];this.bankBatches=[];this.markerBatches=[];this.hazards=new Map();
+  this.root=new T.Group();this.root.name='WAY03_STAGED_RIVER';
+  // A constructor that throws never returns an owner to the surface. Register
+  // resources before fallible setup and roll back this partial scene locally.
+  try{
+  scene.add(this.root);this.depthCorner=new T.Vector3();
+  const own=g=>{this.geometries.add(g);return g;};
   const mat=(color,roughness=.85,metalness=0)=>{const m=new T.MeshStandardMaterial({color,roughness,metalness});this.materials.add(m);return m;};
   const mesh=(parent,name,g,m)=>{this.geometries.add(g);const a=new T.Mesh(g,m);a.name=name;parent.add(a);return a;};
-  const box=new T.BoxGeometry(1,1,1),pole=new T.CylinderGeometry(.065,.09,1,8);
+  const box=own(new T.BoxGeometry(1,1,1)),pole=own(new T.CylinderGeometry(.065,.09,1,8));
   const wood=mat('#805738'),deck=mat('#b99160'),edge=mat('#352b20'),earth=mat('#756b48'),grass=mat('#6f8548');
   const water=mat('#397d85',.28,.23);this.waterTime={value:0};
   // World-aligned waves and edge foam remain stationary when the camera moves.
@@ -42,7 +47,7 @@ export class RiverScene {
     for(let j=0;j<e.length;j++){const [x,y]=e[j];p.push(x,y,-d);uv.push(material===water?j:x*.18,d*.18);}
     if(d>start){const a=2*(d-start)-2;idx.push(a,a+1,a+2,a+1,a+3,a+2);}
    }
-   const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
+   const g=own(new T.BufferGeometry());g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();
    this.strips.push({geometry:g,start,end});
    return mesh(this.root,name,g,material);
   };
@@ -61,24 +66,21 @@ export class RiverScene {
   // Staged floodplain vegetation, not mapped geography. Separate spatial
   // batches give Three.js conservative frustum bounds without per-plant draws.
   // Keep every plant outside the navigable channel and marked wharf.
-  this.bankBatches=[];
-  this.markerBatches=[];
-  const reeds=new T.ConeGeometry(.15,1,5),trunk=new T.CylinderGeometry(.10,.16,1,6);
-  const canopy=new T.IcosahedronGeometry(1,1);
-  for(const g of [reeds,trunk,canopy])this.geometries.add(g);
+  const reeds=own(new T.ConeGeometry(.15,1,5)),trunk=own(new T.CylinderGeometry(.10,.16,1,6));
+  const canopy=own(new T.IcosahedronGeometry(1,1));
   const reedMat=mat('#8c9c51'),bark=mat('#594632'),leaf=mat('#536e39');
   let random=(seed^0x5ca1ab1e)>>>0;
   const rand=()=>((random=(Math.imul(random,1664525)+1013904223)>>>0)/4294967296);
   const o=new T.Object3D(),color=new T.Color();
   const makeBatch=(name,g,m,poses)=>{
    if(!poses.length)return;
-   const a=new T.InstancedMesh(g,m,poses.length);a.name=name;
+   const a=new T.InstancedMesh(g,m,poses.length);this.bankBatches.push(a);a.name=name;
    poses.forEach((p,i)=>{
     o.position.set(p.x,p.y,-p.d);o.rotation.set(0,p.r,0);o.scale.set(p.sx,p.sy,p.sz);o.updateMatrix();
     a.setMatrixAt(i,o.matrix);color.setScalar(p.tint);a.setColorAt(i,color);
    });
    a.instanceMatrix.needsUpdate=true;a.instanceColor.needsUpdate=true;a.computeBoundingSphere();
-   this.root.add(a);this.bankBatches.push(a);
+   this.root.add(a);
   };
   for(let start=0;start<this.W.length;start+=48){
    const reedPos=[],trunkPos=[],leafPos=[];
@@ -103,8 +105,8 @@ export class RiverScene {
   const markerMats=[mat('#b76436'),mat('#e5d49b')];
   // Fixed, readable channel markers remain visible even at minimum detail.
   for(const side of [-1,1]){
-   const posts=new T.InstancedMesh(pole,wood,Math.floor(this.W.length/12));this.geometries.add(pole);posts.name='CHANNEL_POSTS_'+side;this.root.add(posts);
-   const caps=new T.InstancedMesh(box,markerMats[side===-1?0:1],posts.count);this.geometries.add(box);caps.name='CHANNEL_MARKS_'+side;this.root.add(caps);
+   const posts=new T.InstancedMesh(pole,wood,Math.floor(this.W.length/12));this.markerBatches.push(posts);posts.name='CHANNEL_POSTS_'+side;this.root.add(posts);
+   const caps=new T.InstancedMesh(box,markerMats[side===-1?0:1],posts.count);this.markerBatches.push(caps);caps.name='CHANNEL_MARKS_'+side;this.root.add(caps);
    const o=new T.Object3D();let i=0;
    for(let d=12;d<this.W.length;d+=12){
     const c=physics.riverChannel(d),x=c.centre+side*c.halfWidth;
@@ -112,7 +114,6 @@ export class RiverScene {
     o.position.y=1.18;o.scale.set(.22,.22,.22);o.updateMatrix();caps.setMatrixAt(i++,o.matrix);
    }
    posts.count=caps.count=i;posts.instanceMatrix.needsUpdate=caps.instanceMatrix.needsUpdate=true;
-   this.markerBatches.push(posts,caps);
   }
   // Mooring target is a water-level marker, not solid geometry in the lane.
   const berthLength=this.W.berthEnd-this.W.berthStart,berthD=(this.W.berthStart+this.W.berthEnd)/2;
@@ -127,7 +128,7 @@ export class RiverScene {
   // unchanged. Use the existing character rig rather than a substitute model.
   this.vessel=new T.Group();this.vessel.name='MADGER_RIVER_VESSEL';this.root.add(this.vessel);
   const outline=new T.Shape();outline.moveTo(0,1.05);outline.lineTo(.46,.45);outline.lineTo(.46,-.68);outline.lineTo(-.46,-.68);outline.lineTo(-.46,.45);outline.closePath();
-  const hullGeometry=new T.ExtrudeGeometry(outline,{depth:.28,bevelEnabled:true,bevelSize:.055,bevelThickness:.045,bevelSegments:1,steps:1});
+  const hullGeometry=own(new T.ExtrudeGeometry(outline,{depth:.28,bevelEnabled:true,bevelSize:.055,bevelThickness:.045,bevelSegments:1,steps:1}));
   hullGeometry.rotateX(-Math.PI/2);
   mesh(this.vessel,'TIMBER_HULL',hullGeometry,wood);
   addBox(this.vessel,'DECK',deck,0,.30,.08,.83,.07,1.34);
@@ -136,8 +137,7 @@ export class RiverScene {
   this.hero=new MadgerHero(this.pilot,()=>0,null,()=>.33);
   this.hero.update({board:'overgrown',mode:'paused',route:'main',distance:0,x:0,y:0},0,true);
   this.hero.shadow.visible=false;
-  this.hazards=new Map();
-  const logGeometry=new T.CylinderGeometry(.32,.38,1.4,10);logGeometry.rotateZ(Math.PI/2);
+  const logGeometry=own(new T.CylinderGeometry(.32,.38,1.4,10));logGeometry.rotateZ(Math.PI/2);
   const cargoMat=mat('#d2aa52');
   for(const item of this.course){
    const a=mesh(this.root,item.kind==='driftwood'?'FLOATING_DRIFTWOOD':'RECOVERABLE_CARGO',item.kind==='driftwood'?logGeometry:box,item.kind==='driftwood'?wood:cargoMat);
@@ -154,6 +154,12 @@ export class RiverScene {
   });
   this.camera=new T.PerspectiveCamera(54,1,.1,160);
   this.update(physics.freshRiver(seed));
+  }catch(error){
+   // Preserve the initiating construction error even if a disposal listener
+   // also throws; dispose still attempts every registered resource.
+   try{this.dispose();}catch{}
+   throw error;
+  }
  }
  update(state,aspect=1){
   if(this.dead)throw Error('River scene disposed');
@@ -222,7 +228,7 @@ export class RiverScene {
   // first cleanup failure for the voyage surface's recovery boundary.
   let failed=false,failure;
   const attempt=operation=>{try{operation();}catch(error){if(!failed){failed=true;failure=error;}}};
-  attempt(()=>this.hero.dispose());
+  if(this.hero)attempt(()=>this.hero.dispose());
   attempt(()=>this.scene.remove(this.root));
   for(const a of this.bankBatches)attempt(()=>a.dispose());
   this.bankBatches.length=0;
