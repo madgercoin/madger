@@ -181,10 +181,19 @@ export class RiverScene {
   // A fixed offset follows continuous physics, including backwards current.
   // It snaps to the same pose on cold restore instead of interpolating from spawn.
   const nextAspect=Math.max(.2,Math.min(4,aspect));
-  if(this.camera.aspect!==nextAspect){this.camera.aspect=nextAspect;this.camera.updateProjectionMatrix();}
-  this.camera.position.set(state.x*.55,6.8,-state.distance+9.8);
-  this.camera.lookAt(state.x*.35,.15,-state.distance-9);
-  this.updateStripRanges();
+  const aspectChanged=this.camera.aspect!==nextAspect;
+  if(aspectChanged){this.camera.aspect=nextAspect;this.camera.updateProjectionMatrix();}
+  // Paused and sub-step frames still render and publish fresh observations.
+  // The camera and its strip frustum depend only on the exact pose and aspect;
+  // avoid repeating matrix transforms and four corner unprojections until
+  // one of those inputs changes. Cold recovery and backwards travel invalidate
+  // this cache just like forward movement.
+  if(aspectChanged||this.lastCameraX!==state.x||this.lastCameraDistance!==state.distance){
+   this.camera.position.set(state.x*.55,6.8,-state.distance+9.8);
+   this.camera.lookAt(state.x*.35,.15,-state.distance-9);
+   this.updateStripRanges();
+   this.lastCameraX=state.x;this.lastCameraDistance=state.distance;
+  }
  }
  /** Every strip is already indexed as two triangles per metre. Submit only
   * rows that can intersect the current camera frustum. Use the actual far
