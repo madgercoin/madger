@@ -285,6 +285,28 @@ async function removeWay02Observers({metrics,observer,telemetry,spec,result,reco
  record();
  if(failure)throw failure;
 }
+async function waitForLinkedRoadPause({sample,wait,runId,spec=WAY02,clock=performance}){
+ const deadline=clock.now()+2000;
+ while(clock.now()<deadline){
+  const remaining=deadline-clock.now();if(remaining<=0)break;
+  const current=await observeWithDeadline(sample,Math.min(2000,remaining));
+  assert.equal(current.runId,runId,'Pause changed linked-road run identity');
+  assert(!current.error,'Visible save/render recovery error during linked-road pause');
+  assert(['running','paused'].includes(current.mode)&&['running','paused'].includes(current.draw?.mode),'Unexpected linked-road pause outcome');
+  assert.equal(current.draw.runId,runId,'Pause draw changed linked-road run identity');
+  if(clock.now()>=deadline)break;
+  // A paused frame alone is not a durable recovery receipt. Both HUD and
+  // modal Resume controls are disabled by the exact checkpoint/renderer gate.
+  // Wait for a player-visible enabled control before checking the saved digest.
+  if(current.mode==='paused'&&current.draw.mode==='paused'&&current.buttons.some(b=>b.label==='Resume expedition'&&b.enabled===true)){
+   validateWay02Observation(current,runId,{phase:'paused',hostNow:clock.now(),spec});
+   if(clock.now()<deadline)return current;
+   break;
+  }
+  const left=deadline-clock.now();if(left>0)await wait(Math.min(20,left));
+ }
+ throw Error(spec.id+' did not reach confirmed observed pause within 2000 ms');
+}
 async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunId,assertHealthy},spec=WAY02){
  assert.equal(report.latchford?.status,'PASS',spec.id+' cannot bypass the original physical Latchford acceptance');
  const result=report[spec.key]={status:'FAIL',scope:'Optional single real-input outward '+spec.id+' after actual WAY-01 and five-room Latchford completion; no physical-device claim',attempts:1,source:report.source,startedAt:new Date().toISOString(),checks:[],inputs:[],observations:[],screenshots:[],performanceSessions:[]};record();
@@ -309,7 +331,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
    await page.waitForTimeout(20);
   }throw Error('One trusted '+spec.id+' input had no fresh same-run visible/rendered response: '+control);
  };
- const phase=async(expected,timeout=2000)=>{const deadline=performance.now()+timeout;while(performance.now()<deadline){const current=await sample();assert(current.mode!=='lost'&&current.draw?.mode!=='lost','The single '+spec.id+' attempt was lost');if(current.mode===expected&&current.draw?.mode===expected){validateWay02Observation(current,runId,{phase:expected,saved:expected!=='won',spec});return current;}await page.waitForTimeout(20);}throw Error(spec.id+' did not reach observed '+expected+' within '+timeout+' ms');};
+ const confirmedPause=()=>waitForLinkedRoadPause({sample,wait:ms=>page.waitForTimeout(ms),runId,spec});
  const capture=async(name,current)=>{validateWay02Observation(current,runId,{spec});await shot(name);const after=await sample();validateWay02Observation(after,runId,{spec});result.screenshots.push({name,before:brief(current),after:brief(after)});record();return after;};
  try{
   const baseline=validateBaseline(await save(),priorRunId);result.baseline=baseline;
@@ -334,7 +356,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
    if(clear&&!riverCaptured&&current.hud.distance>=350&&current.hud.distance<800&&(spec===WAY04?current.renderInfo.canalRoad.roadTriangles>0:current.renderInfo.causeway.surfaceRects>84)){current=await capture(spec===WAY04?'18-way04-live-midcourse':'18-way02-live-river-and-cut-pavement',current);riverCaptured=true;}
    if(!result.reload&&riverCaptured&&current.hud.distance>=350&&current.hud.distance<800&&current.hud.action==='running'&&current.draw.action==='running'&&!parseRoadCue(current.hint)){
     validateWay02Observation(current,runId,{hostNow:performance.now(),spec});result.reload={status:'FAIL',pauseInput:{label:'Pause expedition',attempt:1,before:brief(current)}};record();await click('Pause expedition');
-    const paused=await phase('paused'),saved=validatePausedSave(paused,await save(),baseline,spec);result.reload.before={observation:paused,saved};record();
+    const paused=await confirmedPause(),saved=validatePausedSave(paused,await save(),baseline,spec);result.reload.before={observation:paused,saved};record();
     await shot('19-'+spec.key+'-paused-recovery');await remove();await page.reload({waitUntil:'domcontentloaded',timeout:90000});await install();
     // Paused geometry intentionally draws once. Attach read-only observers
     // before that draw instead of waiting for unrelated network quiescence
@@ -342,7 +364,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
     // and require the actual completed draw to be fresh within two seconds.
     await page.getByText('Your run is safe.',{exact:true}).waitFor({timeout:90000});
     await page.waitForFunction(id=>{const d=window.madgerRenderedExpedition;return d?.runId===id&&d.mode==='paused'&&window.madgerActiveRenderer==='pbr';},runId,{timeout:90000});
-    const restored=await phase('paused'),restoredSave=await save();result.reload.after={observation:restored,saved:restoredSave};validateColdRestore(result.reload.before,result.reload.after,baseline,spec);result.reload.status='PASS';record();await shot('20-'+spec.key+'-cold-restored');
+    const restored=await confirmedPause(),restoredSave=await save();result.reload.after={observation:restored,saved:restoredSave};validateColdRestore(result.reload.before,result.reload.after,baseline,spec);result.reload.status='PASS';record();await shot('20-'+spec.key+'-cold-restored');
     result.reload.resumeInput={label:'Resume expedition',attempt:1};const resumed=await resumeWay02Journey({page,sample,paused:restored,entry:result.reload.resumeInput,record,spec});
     assert(resumed.hud.distance>=restored.hud.distance,'Resume moved backwards');result.reload.resumed=brief(resumed);planner=createRoadPlanner();lastLogged=-Infinity;
     result.checks.push('Direct full-page reload creates a new document and restores the exact same paused descriptor/run/full checkpoint digest and actually rendered position/earned items');record();continue;
@@ -378,4 +400,4 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
  finally{try{if(observer||metrics){try{await remove();}catch(error){result.cleanupError=String(error);if(result.status==='PASS'){result.status='FAIL';record();throw error;}record();}}}finally{telemetry.dispose();}}
 }
 const verifyWay04Journey=args=>verifyWay02Journey(args,WAY04);
-module.exports={removeWay02Observers,BOARD,WAY02,WAY04_BOARD,WAY04,verifyWay04Journey,way02DepartureReady,validateProgress,validateBaseline,validateBinding,validateWay02Observation,validatePausedSave,validateColdRestore,validateWay02Arrival,validatePerformanceSessions,readWay02Page,readWay02SavedProof,installWay02PerformanceObserver,installWay02ResumeReceipt,validateWay02ResumeReceipt,resumeWay02Journey,verifyWay02Journey};
+module.exports={waitForLinkedRoadPause,removeWay02Observers,BOARD,WAY02,WAY04_BOARD,WAY04,verifyWay04Journey,way02DepartureReady,validateProgress,validateBaseline,validateBinding,validateWay02Observation,validatePausedSave,validateColdRestore,validateWay02Arrival,validatePerformanceSessions,readWay02Page,readWay02SavedProof,installWay02PerformanceObserver,installWay02ResumeReceipt,validateWay02ResumeReceipt,resumeWay02Journey,verifyWay02Journey};

@@ -440,3 +440,31 @@ test('linked-road snapshot success with in-page disposal failure cannot bank tim
   assert.deepEqual(result.cleanupErrors,[{label:spec.key+'.performance-observer.read-dispose',error:String(primary)}]);
  }
 });
+
+test('linked-road pause waits for the visible durable recovery gate inside the existing deadline',async()=>{
+ const ready=(enabled=true)=>({...observation('paused'),buttons:[{label:'Resume expedition',enabled}]});
+ const pending=ready(false),confirmed=ready(),running={...observation('running'),buttons:[]};
+ const scenarios=[
+  {rows:[pending,confirmed],count:2,success:true},
+  {rows:[confirmed],count:1,success:true},
+  {rows:[running,confirmed],count:2,success:true},
+  {rows:[{...pending,draw:{...pending.draw,mode:'running'}},confirmed],count:2,success:true},
+  {rows:[{...running,draw:{...running.draw,mode:'paused'}},confirmed],count:2,success:true},
+  {rows:[confirmed],advance:2000,count:1,match:/within 2000 ms/},
+  {rows:[pending],advance:1999,count:1,match:/within 2000 ms/},
+  {rows:[{...confirmed,error:true}],count:1,match:/recovery error/},
+  {rows:[{...confirmed,runId:'different'}],count:1,match:/run identity/},
+  {rows:[{...confirmed,draw:{...confirmed.draw,runId:'different'}}],count:1,match:/draw changed/},
+  {rows:[{...confirmed,mode:'lost'}],count:1,match:/Unexpected/},
+  {rows:[{...confirmed,drawAt:0}],count:1,match:/stale/},
+ ];
+ for(const scenario of scenarios){
+  let now=5000,calls=0;const clock={now:()=>now};
+  const promise=W.waitForLinkedRoadPause({runId:confirmed.runId,clock,
+   sample:async()=>{now+=scenario.advance??0;return scenario.rows[Math.min(calls++,scenario.rows.length-1)];},
+   wait:async ms=>{assert(ms>0&&ms<=20);now+=ms;}});
+  if(scenario.success)assert.equal(await promise,confirmed);
+  else await assert.rejects(promise,scenario.match);
+  assert.equal(calls,scenario.count,'A pause observation must not retry physical input or accept late success');
+ }
+});
