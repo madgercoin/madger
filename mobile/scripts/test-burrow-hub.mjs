@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -1232,4 +1232,36 @@ test('settlement camera snaps only on a new mount, not on a zero-delta recovery 
   assert(source.includes('camera.position.lerp(desired,f);look.lerp(target,f);'),name);
   assert(!source.includes('camera.position.lerp(desired,f||1)'),name);
  }
+});
+
+test('Latchford and Reedbank HUD follows drawn station boundaries without per-frame route refresh',()=>{
+ const read=name=>JSON.parse(fs.readFileSync(new URL('../public/blackroot/canon/'+name,import.meta.url),'utf8'));
+ const cases=[
+  [createLatchfordLayout(read('latchford-3.0.json')),stepLatchford,LATCHFORD_STATIONS],
+  [createReedbankLayout(read('reedbank-kitchen-3.1.json')),stepReedbank,REEDBANK_STATIONS],
+ ];
+ for(const [layout,step,stations] of cases){
+  let frames=0,boundaries=0,refreshes=0,projects=0;
+  for(const hz of [30,60,90])for(const st of stations)for(const [x,n] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   const s=layout.spawnAt(st.at);let visible=null,previous;
+   const sense=createSettlementStationCache(layout.nearestStation);
+   const update=createSettlementHudCadence(station=>{visible=station?.id??null;refreshes++;},()=>{projects++;});
+   for(let i=0;i<2*hz;i++){
+    step(s,i<hz?{x,n}:{x:-x,n:-n},1/hz,layout);
+    const station=sense(s,0),id=station?.id??null;
+    update(i*1000/hz,station,i===0);
+    assert.equal(visible,id,'The drawn station and interaction affordance must agree');
+    if(i&&previous!==id)boundaries++;
+    previous=id;frames++;
+   }
+  }
+  assert(boundaries>0,'Measured walk must exercise actual station changes');
+  assert(refreshes<frames*.2,'Do not solve guidance every frame');
+  assert.equal(refreshes+projects,frames);
+ }
+ let refreshes=0,projects=0;
+ const update=createSettlementHudCadence(()=>refreshes++,()=>projects++);
+ update(0,{id:'desk'},true);update(16,{id:'desk'});update(32,{id:'desk'},true);
+ update(48,null);update(64,null);update(200,null);
+ assert.equal(refreshes,4);assert.equal(projects,2);
 });
