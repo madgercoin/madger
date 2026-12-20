@@ -59,8 +59,15 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
    await page.locator('#banner').evaluate(e=>e.textContent='');
    assert.equal(await observer.evaluate(o=>o.read().mode),'running');
   }
+  // The running engine can be behind a durable choice/support barrier.
+  // The actual global error title uses lower-case "save".
+  for(const [caption,expected,error] of [['Saving your choice…','saving',false],['Saving companion support…','saving',false],['Expedition save needs attention.','running',true],['Save needs attention.','running',true],['Saving your choice… then onward','running',false],['','running',false]]){
+   await page.locator('#banner').evaluate((e,t)=>e.textContent=t,caption);
+   const observed=await observer.evaluate(o=>o.read());
+   assert.equal(observed.mode,expected);assert.equal(observed.error,error);
+  }
   await observer.evaluate(o=>o.dispose());await observer.dispose();await page.close();
-  console.log('PASS real Chromium DOM fixture: canal guidance, pending departure and both paused states remain distinct');
+  console.log('PASS real Chromium DOM fixture: canal guidance, pending departure, choice/support saves, global recovery error and both paused states remain distinct');
   // Count only the HUD selector in a controlled DOM, never instrument the game.
   const cachePage=await browser.newPage();
   await cachePage.route('http://madger-input.test/**',r=>r.fulfill({contentType:'text/html',body:'<html><body><div id="earlier"></div><div id="hud" aria-label="Expedition distance 1 meters"></div><button id="noise">Focus</button><div id="noiseTarget"></div></body></html>'}));

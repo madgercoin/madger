@@ -416,3 +416,19 @@ test('linked-road read projects ordinary identity and binding from exactly one f
   h.observer.dispose();
  }
 });
+
+test('earned road choice waits through the exact save barrier and rejects alternate or late continuation',async()=>{
+ const {waitForChoiceContinuation}=require('./visible-road-input.cjs');
+ const current={mode:'fork',runId:'same-run'};
+ const setup=(rows,readCost=0)=>{
+  let now=0,reads=0;return {clock:{now:()=>now},sample:async()=>{now+=readCost;const row=rows[Math.min(reads++,rows.length-1)];return {runId:'same-run',...(typeof row==='string'?{mode:row}:row)};},wait:async ms=>{now+=ms;},reads:()=>reads};
+ };
+ const success=setup(['fork','saving','saving','running']);
+ assert.equal((await waitForChoiceContinuation(current,success)).mode,'running');assert.equal(success.reads(),4);
+ for(const row of ['lost','paused','upgrade','other',{mode:'running',runId:'different'},{mode:'running',error:true}]){
+  await assert.rejects(waitForChoiceContinuation(current,setup([row])));
+ }
+ const pending=setup(['saving'],100);await assert.rejects(waitForChoiceContinuation(current,pending),/did not resume/);
+ const late=setup(['running'],2000);await assert.rejects(waitForChoiceContinuation(current,late),/did not resume/);
+ const direct=setup(['running']);assert.equal((await waitForChoiceContinuation(current,direct)).mode,'running');assert.equal(direct.reads(),1);
+});

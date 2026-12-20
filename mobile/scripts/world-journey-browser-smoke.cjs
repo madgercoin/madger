@@ -20,7 +20,7 @@ const {performance}=require('node:perf_hooks');
 const {chromium}=require('playwright');
 const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
 const {boundedDiagnostic}=require('./hub-input-observation.cjs');
-const {KEYS,parseHud,validateObservation,createRoadPlanner,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver}=require('./visible-road-input.cjs');
+const {KEYS,parseHud,validateObservation,createRoadPlanner,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver,waitForChoiceContinuation}=require('./visible-road-input.cjs');
 const {createObserverTelemetry,createJourneyObserverOwner}=require('./journey-observer-telemetry.cjs');
 
 const offline=process.env.MADGER_JOURNEY_OFFLINE==='1';
@@ -206,14 +206,8 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
     }
     assert(label&&current.buttons.some(button=>button.label===label&&button.enabled),'No observed earned choice is available');
     const choice={label,before:brief(current)};report.choices.push(choice);await click(label);
-    const choiceDeadline=performance.now()+2000;
-    while(performance.now()<choiceDeadline){
-     const after=await sample();assert.equal(after.runId,runId,'Earned choice changed run identity');
-     assert(!['lost','paused'].includes(after.mode),'Unexpected outcome after an earned choice');
-     if(after.mode!==current.mode){choice.after=brief(after);break;}
-     await page.waitForTimeout(20);
-    }
-    assert(choice.after,'One visible choice input did not resume the current journey');record();
+    const after=await waitForChoiceContinuation(current,{sample,wait:ms=>page.waitForTimeout(ms)});
+    choice.after=brief(after);record();
    }else throw Error('Unexpected journey phase: '+current.mode);
   }
   assert(report.victory,'The single journey did not achieve its actual success result within 180 seconds');

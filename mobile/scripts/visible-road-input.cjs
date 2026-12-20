@@ -127,6 +127,26 @@ function confirmedInputDeliverySeconds(before,after,control,receipts,inputStarte
  return (readToKeyMs-hostHandlingMs)/1000;
 }
 
+// A visible choice is not completed until the save barrier releases into
+// actual running mode. The original two-second response budget is unchanged;
+// neither a pending acknowledgement nor a different dialog is continuation.
+async function waitForChoiceContinuation(current,{sample,wait,clock=performance}){
+ assert(['chamber','upgrade','fork'].includes(current.mode),'Expected an earned choice');
+ const deadline=clock.now()+2000;
+ while(clock.now()<deadline){
+  const remaining=deadline-clock.now();if(remaining<=0)break;
+  const after=await observeWithDeadline(sample,Math.min(2000,remaining));
+  assert.equal(after.runId,current.runId,'Earned choice changed run identity');
+  assert(!['lost','paused'].includes(after.mode),'Unexpected outcome after an earned choice');
+  assert(!after.error,'Visible save/render recovery error after an earned choice');
+  if(clock.now()>=deadline)break;
+  if(after.mode==='running')return after;
+  assert(after.mode===current.mode||after.mode==='saving','Unexpected phase after an earned choice: '+after.mode);
+  const left=deadline-clock.now();if(left>0)await wait(Math.min(20,left));
+ }
+ throw Error('One visible choice input did not resume the current journey');
+}
+
 function validateArrival(identity,runId){
  assert(identity?.result?.id===runId&&identity.result.won===true,'Arrival lacks a saved successful result from this journey');
  assert(identity.checkpointId===null&&identity.journey===null,'Completed journey remains unfinished in the saved profile');
@@ -198,7 +218,8 @@ async function installJourneyObserver(page){
    const mode=text.includes('Expedition complete.')?'won':text.includes('Every run teaches you.')?'lost':
     (text.includes('Your run is safe.')||text.includes('Expedition paused.'))?'paused':text.includes('SECRET CHAMBER DISCOVERED')?'chamber':
     text.includes('HIDDEN WORKSHOP DISCOVERED')?'upgrade':text.includes('Choose your destiny.')||text.includes('Where will you dig next?')?'fork':
-    /(?:^|\n)(?:(?:GO! )?FOLLOW THE GOLD|SAVING DEPARTURE)\s*$/m.test(text)?'countdown':has('Pause expedition')?'running':has('Start expedition')?'ready':'other';
+    /(?:^|\n)(?:(?:GO! )?FOLLOW THE GOLD|SAVING DEPARTURE)\s*$/m.test(text)?'countdown':
+    /(?:^|\n)Saving (?:your choice|companion support)…\s*$/m.test(text)?'saving':has('Pause expedition')?'running':has('Start expedition')?'ready':'other';
    const left=document.querySelector('[role="button"][aria-label="LEFT"]');
    const hint=left?.parentElement?.previousElementSibling?.lastElementChild?.textContent?.trim()||'';
    // One current persisted snapshot per observation. Linked-road binding
@@ -216,7 +237,7 @@ async function installJourneyObserver(page){
     graphics:graphics?{route:graphics.route,biome:graphics.biome,drawCalls:graphics.drawCalls,triangles:graphics.triangles,
      scanCpuMs:graphics.scanCpuMs,webglSubmitMs:graphics.webglSubmitMs,resolutionScale:graphics.resolutionScale}:null,
     inputs:inputs.filter(({event})=>event.eventPhase===0).map(({sequence,event,at})=>({sequence,type:event.type,key:event.key,code:event.code,trusted:event.isTrusted,prevented:event.defaultPrevented,repeat:event.repeat,at})),inputSequence:sequence,
-    error:/The 3D view (did not start|needs a restart)|Progress is in memory only|Saved expedition could not be loaded|Save needs attention\./.test(text)};
+    error:/The 3D view (did not start|needs a restart)|Progress is in memory only|Saved expedition could not be loaded|(?:Expedition save|Save) needs attention\./.test(text)};
   };
   const dispose=()=>{if(stopped)return;stopped=true;if(raf!==null)cancelAnimationFrame(raf);mutations.disconnect();window.removeEventListener('keydown',onKey);window.removeEventListener('keyup',onKey);};
   try{
@@ -231,4 +252,4 @@ async function installJourneyObserver(page){
  });
 }
 
-module.exports={KEYS,parseHud,parseRoadCue,validateObservation,createRoadPlanner,confirmInput,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver,observeWithDeadline};
+module.exports={KEYS,parseHud,parseRoadCue,validateObservation,createRoadPlanner,confirmInput,confirmedInputDeliverySeconds,validateArrival,installJourneyObserver,observeWithDeadline,waitForChoiceContinuation};
