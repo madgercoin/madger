@@ -210,3 +210,23 @@ test('path tangent drives bounded smooth heading without a new lane command',asy
  for(let i=0;i<60;i++)prev=locomotionPose(prev,fixture({id:'turn',distance:141+(i+1)*.1,x:0,vx:0,speed:10}),1.032+i*.016,road);
  assert(Math.abs(prev.yaw)<=.42&&Math.abs(prev.lean)<=.11);
 });
+
+test('hero retirement continues after a failing disposal or detach listener, once per owned resource',()=>{
+ for(const fault of ['geometry','material','texture','root','shadow']){
+  const scene=new THREE.Scene(),hero=new MadgerHero(scene,()=>0);
+  const geometries=new Set([hero.shadow.geometry]),materials=new Set([...Object.values(hero.mats),hero.shadow.material]),textures=new Set();
+  hero.root.traverse(o=>{if(o.isMesh){geometries.add(o.geometry);materials.add(o.material);}});
+  for(const m of Object.values(hero.mats))for(const t of [m.map,m.bumpMap,m.alphaMap])if(t)textures.add(t);
+  const resources=[...geometries,...materials,...textures],counts=new Map();
+  for(const r of resources)r.addEventListener('dispose',()=>counts.set(r,(counts.get(r)||0)+1));
+  const marker=new Error('injected '+fault);
+  const [target,event]=fault==='root'?[hero.root,'removed']:fault==='shadow'?[hero.shadow,'removed']:[(fault==='geometry'?geometries:fault==='material'?materials:textures).values().next().value,'dispose'];
+  target.addEventListener(event,()=>{throw marker;});
+  assert.throws(()=>hero.dispose(),error=>error===marker);
+  assert.equal(hero.root.parent,null);
+  assert.equal(hero.shadow.parent,null);
+  assert(resources.every(r=>counts.get(r)===1),'owned resource was skipped or duplicated');
+  assert.doesNotThrow(()=>hero.dispose());
+  assert(resources.every(r=>counts.get(r)===1),'repeat retirement disposed a resource twice');
+ }
+});
