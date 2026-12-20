@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -1213,5 +1213,23 @@ test('settlement camera wheel normalizes units and owns only cancellable trusted
   const source=fs.readFileSync(new URL('../public/blackroot/'+name,import.meta.url),'utf8');
   assert.equal((source.match(/bindSettlementWheel\(listen,renderer\.domElement,/g)||[]).length,1,name);
   assert(!source.includes("listen(renderer.domElement,'wheel'"),name);
+ }
+});
+
+test('settlement camera snaps only on a new mount, not on a zero-delta recovery frame',()=>{
+ const damping=createSettlementCameraDamping();
+ assert.equal(damping(hubFrameSeconds(0)),1);
+ const normal=1-Math.exp(-.016*6);
+ assert.equal(damping(hubFrameSeconds(16)),normal);
+ for(const raw of [0,1601,NaN,Infinity,-1,0])assert.equal(damping(hubFrameSeconds(raw)),0);
+ assert.equal(damping(hubFrameSeconds(16)),normal);
+ assert.equal(damping(hubFrameSeconds(250)),1-Math.exp(-.1*6));
+ assert.equal(createSettlementCameraDamping()(0),1);
+ for(const name of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name,import.meta.url),'utf8');
+  assert.equal((source.match(/const cameraDamping=createSettlementCameraDamping\(\);/g)||[]).length,1,name);
+  assert(source.includes('const f=cameraDamping(dt);'),name);
+  assert(source.includes('camera.position.lerp(desired,f);look.lerp(target,f);'),name);
+  assert(!source.includes('camera.position.lerp(desired,f||1)'),name);
  }
 });

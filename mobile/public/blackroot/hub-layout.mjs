@@ -931,6 +931,16 @@ export function stepHub(s,input,seconds){
 export function hubFrameSeconds(rawMs){
  return Number.isFinite(rawMs)&&rawMs>0&&rawMs<=1500?Math.min(.25,rawMs/1000):0;
 }
+/** Initial placement is exact for each mount, but a zero-delta recovery
+ * frame must preserve the camera that the player last saw. */
+export function createSettlementCameraDamping(){
+ let ready=false;
+ return seconds=>{
+  if(!ready){ready=true;return 1;}
+  return Number.isFinite(seconds)&&seconds>0?1-Math.exp(-Math.min(seconds,.1)*6):0;
+ };
+}
+
 export function hubRenderDensity(density,p75,renderedDensity=density){
  if(!Number.isFinite(p75)||p75<=0)return density;
  // The display DPR and framebuffer area cap can hide a requested quality

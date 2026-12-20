@@ -7,7 +7,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
-import { hubFrameSeconds,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater,createSettlementGuideMarker,SETTLEMENT_GUIDE_RADIUS } from './hub-layout.mjs';
+import { hubFrameSeconds,createSettlementCameraDamping,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater,createSettlementGuideMarker,SETTLEMENT_GUIDE_RADIUS } from './hub-layout.mjs';
 import { loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
 import {createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio} from './settlement-texture-lifetime.mjs';
 import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide } from './reedbank-layout.mjs';
@@ -186,7 +186,8 @@ export async function mountReedbank(host,options,signal){
   const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Reedbank graphics interrupted. '+message),dispose});
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
   const viewSize=new T.Vector2(),size=()=>{if(dead)return;const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));renderer.getSize(viewSize);if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}};resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();
-  const look=new T.Vector3(state.x,F+1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,F+pitch,-state.n+zoom);updateHud();
+  const cameraDamping=createSettlementCameraDamping();
+ const look=new T.Vector3(state.x,F+1.3,-state.n),desired=new T.Vector3(),target=new T.Vector3();camera.position.set(state.x,F+pitch,-state.n+zoom);updateHud();
   const updateObjectiveMarkers=createSettlementStageUpdater(stage=>{const selected=stage<5?reedbankObjective(stage).station:null;for(const marker of kitchen.markers){const chosen=marker.id===selected;marker.ring.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.material.color.set(chosen?GOLD:'#7ba5aa');marker.notice.scale.setScalar(chosen?1.15:.72);}});
   const tick=frameGuard.wrap(now=>{
    if(dead||!active)return;const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;return;}if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
@@ -197,7 +198,7 @@ export async function mountReedbank(host,options,signal){
    hero.update({id:'reedbank',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);hero.root.position.set(state.x,F-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,F+.025,-state.n);
    updateReedbankBasket(kitchen,state,stage);
    updateObjectiveMarkers(stage);if(!options.calm){const spin=state.clock*.8,bob=.07*Math.sin(state.clock*2);for(const marker of kitchen.markers){marker.notice.rotation.y=spin;marker.notice.position.y=marker.height+bob;}}
-   const f=1-Math.exp(-Math.min(dt,.1)*6);desired.set(state.x+Math.sin(orbit)*zoom,F+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.12,F+1.3,-state.n-state.vn*.12);camera.position.lerp(desired,f||1);look.lerp(target,f||1);camera.lookAt(look);
+   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,F+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.12,F+1.3,-state.n-state.vn*.12);camera.position.lerp(desired,f);look.lerp(target,f);camera.lookAt(look);
    if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
    if(now-uiAt>150){uiAt=now;updateHud();}else updateGuideProjection();
    const snapshot={sessionId,mode:'settlement',place:'reedbank',space:'kitchen',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:reedbankPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,carrying:reedbankCarry(stage),station:senseStation(state,layout.getStage())?.id??null,renderedFrames:rendered,frameMs:raw,footprints:1,measuredDoors:8,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
