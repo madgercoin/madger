@@ -216,8 +216,23 @@ export class RiverScene {
   }
  }
  dispose(){
-  if(this.dead)return;this.dead=true;this.hero.dispose();
-  this.scene.remove(this.root);for(const a of this.bankBatches)a.dispose();this.bankBatches.length=0;for(const a of this.markerBatches)a.dispose();this.markerBatches.length=0;for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
+  if(this.dead)return;this.dead=true;
+  // A failing hero, Three.js dispose listener or scene detach must not strand
+  // the remaining river GPU resources. Retire ownership once and preserve the
+  // first cleanup failure for the voyage surface's recovery boundary.
+  let failed=false,failure;
+  const attempt=operation=>{try{operation();}catch(error){if(!failed){failed=true;failure=error;}}};
+  attempt(()=>this.hero.dispose());
+  attempt(()=>this.scene.remove(this.root));
+  for(const a of this.bankBatches)attempt(()=>a.dispose());
+  this.bankBatches.length=0;
+  for(const a of this.markerBatches)attempt(()=>a.dispose());
+  this.markerBatches.length=0;
+  for(const g of this.geometries)attempt(()=>g.dispose());
+  this.geometries.clear();
+  for(const m of this.materials)attempt(()=>m.dispose());
+  this.materials.clear();
   this.hazards.clear();this.strips.length=0;
+  if(failed)throw failure;
  }
 }
