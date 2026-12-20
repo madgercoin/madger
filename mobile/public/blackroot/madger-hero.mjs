@@ -46,8 +46,16 @@ export function creamCoatAt(x,y,z,zone){
 }
 
 function mesh(parent,name,geometry,material){
- const object=new T.Mesh(geometry,material);object.name=name;
- object.castShadow=true;object.receiveShadow=true;parent.add(object);return object;
+ let object;
+ try{
+  object=new T.Mesh(geometry,material);object.name=name;
+  object.castShadow=true;object.receiveShadow=true;parent.add(object);return object;
+ }catch(error){
+  // If insertion failed before ownership reached the rig, retire the orphan.
+  // An inserted object is instead owned by the constructor's rollback.
+  if(object?.parent!==parent){try{geometry.dispose();}catch{}}
+  throw error;
+ }
 }
 function sphere(parent,name,at,scale,material,seg=28,rings=18){
  const object=mesh(parent,name,new T.SphereGeometry(1,seg,rings),material);
@@ -231,20 +239,20 @@ export function batchRigidParts(group){
 export class MadgerHero {
  constructor(scene,pathX,_unusedApprovedPortrait=null,pathHeight=()=>0){
   this.scene=scene;this.pathX=pathX;this.pathHeight=pathHeight;
-  const fur=furTexture();
-  this.mats={
-   fur:new T.MeshStandardMaterial({color:'#242421',map:fur,bumpMap:fur,bumpScale:.018,roughness:.94}),
-   coat:coatMaterial(fur),
-   cream:new T.MeshStandardMaterial({color:TAN,map:fur,bumpMap:fur,bumpScale:.012,roughness:.95}),
-   pale:new T.MeshStandardMaterial({color:PALE,roughness:.6}),
-   black:new T.MeshStandardMaterial({color:BLACK,roughness:.74}),
-   eyeWhite:new T.MeshPhysicalMaterial({color:'#fff8e9',roughness:.21,clearcoat:.35}),
-   iris:new T.MeshPhysicalMaterial({color:'#c88a25',roughness:.24,clearcoat:.65}),
-   pupil:new T.MeshPhysicalMaterial({color:'#070a08',roughness:.15,clearcoat:1}),
-   nose:new T.MeshPhysicalMaterial({color:'#0b0e0c',roughness:.22,clearcoat:.8}),
-   tail:tailMaterial(fur)
-  };
-  this.root=new T.Group();this.root.name='MADGER_AUTHORED_3D_RIG';scene.add(this.root);
+  this.mats={};
+  try{
+  const fur=this.fur=furTexture();
+  this.mats.fur=new T.MeshStandardMaterial({color:'#242421',map:fur,bumpMap:fur,bumpScale:.018,roughness:.94});
+  this.mats.coat=coatMaterial(fur);
+  this.mats.cream=new T.MeshStandardMaterial({color:TAN,map:fur,bumpMap:fur,bumpScale:.012,roughness:.95});
+  this.mats.pale=new T.MeshStandardMaterial({color:PALE,roughness:.6});
+  this.mats.black=new T.MeshStandardMaterial({color:BLACK,roughness:.74});
+  this.mats.eyeWhite=new T.MeshPhysicalMaterial({color:'#fff8e9',roughness:.21,clearcoat:.35});
+  this.mats.iris=new T.MeshPhysicalMaterial({color:'#c88a25',roughness:.24,clearcoat:.65});
+  this.mats.pupil=new T.MeshPhysicalMaterial({color:'#070a08',roughness:.15,clearcoat:1});
+  this.mats.nose=new T.MeshPhysicalMaterial({color:'#0b0e0c',roughness:.22,clearcoat:.8});
+  this.mats.tail=tailMaterial(fur);
+  this.root=new T.Group();this.root.name='MADGER_AUTHORED_3D_RIG';
   this.root.userData.reference='MADGER_Approved_Likeness.png';this.root.userData.visualApproval='pending';
   this.body=new T.Group();this.body.name='compact-furred-body';this.root.add(this.body);
   coat(this.body,'continuous-spine-and-chest-coat',[0,-.02,.015],[.43,.57,.35],this.mats.coat,'body',1100);
@@ -305,8 +313,16 @@ export class MadgerHero {
   for(const group of [this.head,...this.arms,...this.feet,...this.knees,...this.legs,this.tail,this.body])batchRigidParts(group);
   this.meshCount=0;this.renderMeshCount=0;this.triangles=0;
   this.root.traverse(o=>{if(o.isMesh){this.meshCount++;if(o.visible){this.renderMeshCount++;this.triangles+=(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3;}}});
-  this.shadow=new T.Mesh(new T.CircleGeometry(.72,32),new T.MeshBasicMaterial({color:BLACK,transparent:true,opacity:.25,depthWrite:false,side:T.DoubleSide}));
-  this.shadow.name='ground-contact-shadow';this.shadow.rotation.x=-Math.PI/2;scene.add(this.shadow);
+  this.shadowGeometry=new T.CircleGeometry(.72,32);
+  this.shadowMaterial=new T.MeshBasicMaterial({color:BLACK,transparent:true,opacity:.25,depthWrite:false,side:T.DoubleSide});
+  this.shadow=new T.Mesh(this.shadowGeometry,this.shadowMaterial);
+  this.shadow.name='ground-contact-shadow';this.shadow.rotation.x=-Math.PI/2;
+  // Publish the completed rig and its shadow together, never a partial hero.
+  scene.add(this.root);scene.add(this.shadow);
+  }catch(error){
+   try{this.dispose();}catch{}
+   throw error;
+  }
  }
 
   update(run,time,calm=false) {
@@ -386,22 +402,24 @@ export class MadgerHero {
   dispose() {
     if(this.disposed)return;
     this.disposed=true;
-    const geometries=new Set(),materials=new Set(),textures=new Set();
+    const geometries=new Set(),materials=new Set(),textures=new Set(this.fur?[this.fur]:[]);
     for(const m of Object.values(this.mats)){
       materials.add(m);
       if(m.map)textures.add(m.map);
       if(m.bumpMap)textures.add(m.bumpMap);
       if(m.alphaMap)textures.add(m.alphaMap);
     }
-    this.root.traverse(o=>{if(o.isMesh){geometries.add(o.geometry);materials.add(o.material);}});
-    geometries.add(this.shadow.geometry);materials.add(this.shadow.material);
+    this.root?.traverse(o=>{if(o.isMesh){geometries.add(o.geometry);materials.add(o.material);}});
+    if(this.shadowGeometry)geometries.add(this.shadowGeometry);
+    if(this.shadowMaterial)materials.add(this.shadowMaterial);
+    if(this.shadow){geometries.add(this.shadow.geometry);materials.add(this.shadow.material);}
     // Shared fur resources and rigid-part batches belong to this hero.
     // Detach each node independently and attempt every owned disposal even
     // if a listener throws. Preserve the first failure for surface recovery.
     let failed=false,failure;
     const attempt=operation=>{try{operation();}catch(error){if(!failed){failed=true;failure=error;}}};
-    attempt(()=>this.scene.remove(this.root));
-    attempt(()=>this.scene.remove(this.shadow));
+    if(this.root)attempt(()=>this.scene.remove(this.root));
+    if(this.shadow)attempt(()=>this.scene.remove(this.shadow));
     for(const g of geometries)attempt(()=>g.dispose());
     for(const m of materials)attempt(()=>m.dispose());
     for(const t of textures)attempt(()=>t.dispose());
