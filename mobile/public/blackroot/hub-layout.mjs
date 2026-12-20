@@ -941,6 +941,17 @@ export function createSettlementCameraDamping(){
  };
 }
 
+/** Refresh route and interaction presentation on station entry or exit.
+ * Between boundaries retain the normal cadence and only reproject the guide. */
+export function createSettlementHudCadence(refresh,project){
+ let last=-Infinity,lastStation=undefined;
+ return (now,station,force=false)=>{
+  const id=station?.id??null;
+  if(force||id!==lastStation||now-last>150){refresh(station);last=now;lastStation=id;}
+  else project();
+ };
+}
+
 export function hubRenderDensity(density,p75,renderedDensity=density){
  if(!Number.isFinite(p75)||p75<=0)return density;
  // The display DPR and framebuffer area cap can hide a requested quality
