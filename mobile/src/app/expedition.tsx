@@ -351,13 +351,15 @@ export default function ExpeditionScreen(){
  // Only one heavy 3D scene is alive. Android uses this bundled web
  // screen inside its offline native host, not a remote page.
  const closeWorldMap=useCallback(()=>{store.cancelGateDeparture();setWorldMap(false);},[store]);
+ // A queued lobby press must not replace a suspended or already retired canvas.
+ const settlementEntryReady=useCallback(()=>Boolean(mounted.current&&ready3d&&!riverActive&&focused.current&&sceneRef.current&&raf.current!==null&&roadForegroundNow()),[ready3d,riverActive,roadForegroundNow]);
  const enterHub=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,at=snapshot.profile.world?.at??'burrow';
-  if(Platform.OS!=='web'||!ready3d||!roadActivityReady(snapshot,s)||at!=='burrow')return;
+  if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||at!=='burrow')return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(true);
- },[ready3d,store,closeWorldMap,retireFrame]);
+ },[settlementEntryReady,store,closeWorldMap,retireFrame]);
  const leaveHub=useCallback((mode:'close'|'map'|'shop'='close')=>{
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setHubOpen(false);
@@ -365,11 +367,11 @@ export default function ExpeditionScreen(){
  },[closeWorldMap,store]);
  const enterLatchford=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
-  if(Platform.OS!=='web'||!ready3d||!roadActivityReady(snapshot,s)||world?.at!=='latchford')return;
+  if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||world?.at!=='latchford')return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setLatchfordOpen(true);
- },[ready3d,store,closeWorldMap,retireFrame]);
+ },[settlementEntryReady,store,closeWorldMap,retireFrame]);
  const leaveLatchford=useCallback((mode:'close'|'map'='close')=>{
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setLatchfordOpen(false);
@@ -377,11 +379,11 @@ export default function ExpeditionScreen(){
  },[closeWorldMap,store]);
  const enterReedbank=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
-  if(Platform.OS!=='web'||!ready3d||!roadActivityReady(snapshot,s)||world?.at!=='reedbank')return;
+  if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||world?.at!=='reedbank')return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setReedbankOpen(true);
- },[ready3d,store,closeWorldMap,retireFrame]);
+ },[settlementEntryReady,store,closeWorldMap,retireFrame]);
  const leaveReedbank=useCallback((mode:'close'|'map'='close')=>{
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setReedbankOpen(false);
@@ -389,11 +391,11 @@ export default function ExpeditionScreen(){
  },[closeWorldMap,store]);
  const enterMillmere=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current;
-  if(Platform.OS!=='web'||!ready3d||!roadActivityReady(snapshot,s)||!millmereEligible(snapshot.profile))return;
+  if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||!millmereEligible(snapshot.profile))return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setMillmereOpen(true);
- },[ready3d,store,closeWorldMap,retireFrame]);
+ },[settlementEntryReady,store,closeWorldMap,retireFrame]);
  const leaveMillmere=useCallback((mode:'close'|'map'='close')=>{
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setMillmereOpen(false);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');

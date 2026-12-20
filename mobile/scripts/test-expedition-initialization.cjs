@@ -630,3 +630,39 @@ for(const phase of ['running','countdown']){
   });
  }
 }
+
+
+/** Actual lobby entry callbacks; no scene creation, browser or native acceptance. */
+const entryNames=['enterHub','enterLatchford','enterReedbank','enterMillmere'];
+const entryDeclarations=['settlementEntryReady',...entryNames].map(name=>screen.body.statements.find(node=>declares(node,name))).filter(Boolean);
+const entryCode=ts.transpileModule(entryDeclarations.map(node=>node.getText(parsed)).join('\n')+
+ '\nexports.actions={'+entryNames.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+for(const [index,name] of entryNames.entries()){
+ for(const issue of ['hidden','native','focus','unmounted','retired','no-frame','not-ready','river','save','wrong-place','valid','duplicate']){
+  test(name+' owns exactly one live foreground scene: '+issue,()=>{
+   const place=['burrow','latchford','reedbank','millmere'][index],calls=[],ref=current=>({current});
+   const env={exports:{},useCallback:f=>f,Platform:{OS:'web'},mounted:ref(true),ready3d:true,riverActive:false,
+    focused:ref(true),sceneRef:ref({dispose:()=>calls.push('dispose')}),raf:ref(4),contextGeneration:ref(1),lastFrame:ref(5),
+    audioRef:ref({active:()=>calls.push('audio')}),roadForegroundNow:()=>!['hidden','native'].includes(issue),
+    store:{getSnapshot:()=>({profile:{world:{at:issue==='wrong-place'?'other':place}}})},runRef:ref({mode:'ready'}),
+    roadActivityReady:()=>issue!=='save',millmereEligible:p=>p.world.at==='millmere',
+    retireFrame:()=>{calls.push('retire');env.raf.current=null;},setReady3d:()=>calls.push('ready'),
+    closeWorldMap:()=>calls.push('map'),setJournal:()=>{},setCrew:()=>{},setShop:()=>{},
+    setHubOpen:()=>calls.push('hub'),setLatchfordOpen:()=>calls.push('latchford'),
+    setReedbankOpen:()=>calls.push('reedbank'),setMillmereOpen:()=>calls.push('millmere')};
+   if(issue==='focus')env.focused.current=false;
+   if(issue==='unmounted')env.mounted.current=false;
+   if(issue==='retired')env.sceneRef.current=null;
+   if(issue==='no-frame')env.raf.current=null;
+   if(issue==='not-ready')env.ready3d=false;
+   if(issue==='river')env.riverActive=true;
+   vm.runInNewContext(entryCode,env);
+   env.exports.actions[name]();
+   if(issue==='duplicate')env.exports.actions[name]();
+   const accepted=issue==='valid'||issue==='duplicate';
+   assert.deepEqual(calls,accepted?['retire','dispose','ready','audio','map',place==='burrow'?'hub':place]:[]);
+   assert.equal(env.contextGeneration.current,accepted?2:1);
+   assert.equal(env.lastFrame.current,accepted?null:5);
+  });
+ }
+}
