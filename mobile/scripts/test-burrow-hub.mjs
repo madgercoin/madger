@@ -218,7 +218,7 @@ function settlementSaveFixture(source){
  const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{'),tickEnd=source.indexOf('const pressure=',tickStart);
  assert(start>=0&&end>start&&tickStart>=0&&tickEnd>tickStart,'Expected actual control/frame boundaries');
  const body=source.slice(start,end),prelude=source.slice(tickStart+'const tick=frameGuard.wrap(now=>{'.length,tickEnd);
- return new Function('bindSettlementPointer','createSettlementKeyboardState','bindSettlementWheel','SETTLEMENT_GUIDE_RADIUS','createSettlementControlSync', 'const lifetime={closed:false};const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({disabled:false,capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},setActive:v=>{active=v;},retire:()=>{dead=true;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({isTrusted:true,preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,createSettlementControlSync);
+ return new Function('bindSettlementPointer','createSettlementKeyboardState','bindSettlementWheel','SETTLEMENT_GUIDE_RADIUS','createSettlementControlSync', 'const lifetime={closed:false};const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({disabled:false,capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},setActive:v=>{active=v;},retire:()=>{dead=true;lifetime.closed=true;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({isTrusted:true,preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,createSettlementControlSync);
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene']){
  test(name+' stops held movement and actions on a failed save, then resumes on fresh input',()=>{
@@ -1297,3 +1297,30 @@ for(const name of ['latchford-scene','reedbank-scene']){
   assert(source.includes('endDrag();syncControls();frameLoop?.setActive(active);'));
  });
 }
+
+
+test('Burrow live action gates reject inactive or retired departure and refresh on blocked frames',()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const f=settlementSaveFixture(source);
+ f.setFailed(true);assert.equal(f.tick(26),undefined);
+ assert.deepEqual([f.interact.disabled,f.run.disabled,f.exit.disabled],[true,true,true]);
+ f.setFailed(false);f.setActive(false);f.fire(f.exit,'click');assert.equal(f.calls.exit,0);assert.equal(f.calls.save,0);
+ f.setActive(true);f.retire();f.fire(f.exit,'click');assert.equal(f.calls.exit,0);assert.equal(f.calls.save,0);
+});
+
+test('Burrow shares drawn station with live HUD, forcing quest changes without per-frame route refresh',()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('const updateHud=createSettlementHudCadence('),end=source.indexOf('\n const tick=',start);
+ const sampleStart=source.indexOf('const sensed=nearestStation(state)??null;'),sampleEnd=source.indexOf('\n  // Reproject',sampleStart);
+ assert(start>=0&&end>start&&sampleStart>=0&&sampleEnd>sampleStart);
+ const run=new Function('createSettlementHudCadence','createSettlementControlSync',
+ 'let stage=0,terraceErrand=0,lastMap=null,state={},hud={},sample=null,reads=0,refreshes=0;const interact={disabled:true},sprint={disabled:false},exit={disabled:false};const syncControls=createSettlementControlSync(interact,sprint,exit,()=>false);const nearestStation=()=>{reads++;return sample;};const refreshHubHud=(h,s,stage,map,terraceErrand,st)=>{refreshes++;return {stage,terraceErrand,station:st?.id??null};};'+source.slice(start,end)+'return (now,st,main=stage,optional=terraceErrand)=>{sample=st;stage=main;terraceErrand=optional;'+source.slice(sampleStart,sampleEnd)+'return {station,visible:lastMap.station,disabled:interact.disabled,reads,refreshes};};')(createSettlementHudCadence,createSettlementControlSync);
+ const market={id:'market'};let receipt=run(0,null);assert.equal(receipt.visible,null);assert.equal(receipt.disabled,true);
+ receipt=run(16,market);assert.equal(receipt.visible,'market');assert.equal(receipt.disabled,false);
+ receipt=run(32,market);assert.equal(receipt.refreshes,2);
+ receipt=run(48,market,1);assert.equal(receipt.refreshes,3);
+ receipt=run(64,market,1,1);assert.equal(receipt.refreshes,4);
+ receipt=run(80,null);assert.equal(receipt.visible,null);assert.equal(receipt.disabled,true);
+ for(let i=1;i<=120;i++)receipt=run(80+i*16,null);
+ assert.equal(receipt.reads,126);assert(receipt.refreshes<25);
+});
