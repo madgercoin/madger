@@ -190,6 +190,7 @@ test('paused causeway draws refresh without advancing, resaving or inventing fra
  let now=2289.6,draws=0,advances=0,saves=0,publishes=0,stops=0,fail=false;
  const env={exports:{},mounted:ref(true),sceneRef:ref({stats:{},draw(s,time){assert.equal(s,state);assert.equal(time,.5);if(fail)throw Error('draw interrupted');draws++;}}),
  lastFrame:ref(null),runRef:ref(state),courseRef:ref([]),foreground:ref(true),focused:ref(true),visualTime:ref(.5),
+ decisionReceipt:ref(null),roadForegroundNow:()=>env.foreground.current,
  finishedBanked:ref(''),lastFinish:ref(0),audioRef:ref(null),clockRef:ref({}),lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),
  lastDrawn:ref({id:'',mode:null,calm:false,at:0}),needsDraw:ref(true),atlasVisible:ref(false),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),rendererEvidence:ref(''),raf:ref(null),
  window:{},performance:{now:()=>now},Date,Math,console:{warn(){},error(){}},nativeGameHost:()=>false,nearbyHint:()=>undefined,environmentZone:()=>0,
@@ -227,6 +228,8 @@ for(const [label,scene,frameId,live,saveError=null,foregroundActive=true,focusAc
   const calls=[],ref=current=>({current}),sentinel=Error('course construction');
   const env={exports:{},useCallback:fn=>fn,runRef:ref({mode:'paused'}),foreground:ref(foregroundActive),focused:ref(focusActive),
    sceneRef:ref(scene),raf:ref(frameId),resume:()=>calls.push('resume'),stopAndSave:()=>calls.push('pause'),
+   decisionReceipt:ref(null),roadForegroundNow:()=>env.foreground.current,
+   roadActivityReady:save=>save.ready&&!save.error,roadResumeReady:save=>save.ready&&!save.error,roadDecisionReady:save=>save.ready&&!save.error,
    lastFrame:ref(0),clockRef:ref({accumulator:0}),audioRef:ref(null),environmentZone:()=>0,publish:()=>{},
    steer:()=>calls.push('steer'),jump:()=>{},burrow:()=>{},burst:()=>{},onEvents:()=>{},riverActive:false,
    ready3d:true,saved:{ready:true,error:null,saving:false,profile:{}},worldMap:false,
@@ -251,6 +254,7 @@ function diagnosticFrameHarness(frameSource, state, options={}){
  let now=1000,draws=0,frames=0,stops=0,saves=0;
  const env={exports:{},useCallback:fn=>fn,mounted:ref(true),foreground:ref(true),focused:ref(true),
   runRef:ref(state),courseRef:ref([]),sceneRef:ref({stats:{madgerRig:'authored-3d'},setAtlasIdle(idle){this.atlasIdle=idle;},draw(){draws++;}}),
+  decisionReceipt:ref(null),roadForegroundNow:()=>env.foreground.current,
   lastFrame:ref(options.lastFrame??null),visualTime:ref(0),clockRef:ref({}),audioRef:ref(null),finishedBanked:ref(''),lastFinish:ref(0),
   lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),lastDrawn:ref({id:'',mode:null,calm:false,at:0}),
   needsDraw:ref(true),atlasVisible:ref(options.atlasVisible??false),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),
@@ -557,3 +561,72 @@ test('road HUD resume advertises the exact recovery and renderer gate',()=>{
  assert(iconSource.includes('accessibilityState={{selected,disabled}} disabled={disabled}'));
  assert(source.includes("label={active?'Pause expedition':phase==='paused'?'Resume expedition':'Classic games'} disabled={phase==='paused'&&(!ready3d||!recoveryConfirmed)}"));
 });
+
+/** A browser can update document.hidden before delivering visibilitychange.
+ * Execute the actual road action, frame and lifecycle declarations in that gap.
+ * Fixture storage/drawing are not browser or Android acceptance. */
+const liveRoadDeclaration=screen.body.statements.find(node=>declares(node,'roadForegroundNow'));
+const liveRoadCode=ts.transpileModule(syncDeclaration.getText(parsed)+'\n'+
+ (liveRoadDeclaration?liveRoadDeclaration.getText(parsed)+'\nexports.roadForegroundNow=roadForegroundNow;':'')+
+ '\nexports.syncForeground=syncForeground;',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+const liveRoadActions=['command','startRun','continueRun','upgrade','fork','claimChamber','summon'];
+const liveRoadActionCode=ts.transpileModule(liveRoadActions.map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+
+ '\nexports.actions={'+liveRoadActions.join(',')+'};',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+function liveRoadGapFixture(phase){
+ const state={id:'visibility-gap',mode:phase,board:'overgrown',distance:110,route:'main'};
+ const h=diagnosticFrameHarness(installDiagnosticFrame,state,{lastFrame:984}),env=h.env;
+ const ref=current=>({current}),mutations=[];let cancels=0;
+ const mutate=name=>()=>{mutations.push(name);};
+ Object.assign(env,{Platform:{OS:'web'},document:{hidden:false},appActive:ref(true),nativeActive:ref(true),pageHidden:ref(false),
+  cancelFrame:()=>{cancels++;env.raf.current=null;},ready3d:true,riverActive:false,worldMap:false,
+  roadActivityReady:()=>true,roadResumeReady:()=>true,roadDecisionReady:()=>true,
+  steer:mutate('steer'),jump:mutate('jump'),burrow:mutate('burrow'),burst:mutate('burst'),resume:mutate('resume'),
+  freshOvergrownExpedition:()=>{mutations.push('start');throw Error('unexpected departure');},
+  chooseUpgrade:mutate('upgrade'),chooseFork:mutate('fork'),resolveChamber:mutate('chamber'),activateHero:mutate('summon'),
+  saveRoadBoundary:mutate('decision'),store:{getSnapshot:()=>({ready:true,error:null,profile:{}})}});
+ vm.runInNewContext(replacementStopCode,env);env.stopAndSave=env.exports.stopAndSave;
+ vm.runInNewContext(liveRoadCode,env);
+ if(env.exports.roadForegroundNow)env.roadForegroundNow=env.exports.roadForegroundNow;
+ vm.runInNewContext(liveRoadActionCode,env);
+ return {h,env,state,mutations,actions:env.exports.actions,sync:env.exports.syncForeground,get cancels(){return cancels;}};
+}
+for(const phase of ['running','countdown']){
+ for(const action of ['frame','left','pause','startRun','continueRun','upgrade','fork','claimChamber','summon']){
+  test('live hidden road '+phase+' vetoes '+action+' before notification',()=>{
+   const f=liveRoadGapFixture(phase),{h,env,state,actions}=f;
+   env.clockRef.current.accumulator=.012;
+   env.document.hidden=true; // no event delivered yet
+   if(action==='frame')h.tick(1000);
+   else if(action==='left'||action==='pause')actions.command(action);
+   else if(action==='startRun'||action==='continueRun')actions[action]();
+   else actions[action]('snow');
+   assert.equal(state.mode,'paused');
+   assert.equal(state.distance,110);
+   assert.equal(env.foreground.current,false);
+   assert.equal(env.clockRef.current.accumulator,0);
+   assert.equal(env.lastFrame.current,null);
+   assert.equal(env.raf.current,null);
+   assert.equal(f.cancels,1);
+   assert.equal(h.saves,1);
+   assert.equal(h.draws,0);
+   assert.deepEqual(h.advances,[]);
+   assert.deepEqual(f.mutations,[]);
+   f.sync();h.tick(1016); // delayed event and retired frame
+   assert.equal(h.saves,1);
+   assert.equal(f.cancels,1);
+   assert.equal(h.draws,0);
+   env.document.hidden=false;
+   env.nativeActive.current=false;f.sync();
+   assert.equal(env.foreground.current,false);
+   env.nativeActive.current=true;f.sync();h.tick(1032);
+   assert.equal(state.mode,'paused');
+   assert.equal(h.saves,1);
+   assert.deepEqual(h.advances,[]);
+   assert.equal(h.draws,1);
+  });
+ }
+}

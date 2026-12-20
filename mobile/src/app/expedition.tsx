@@ -143,6 +143,22 @@ export default function ExpeditionScreen(){
   }
  },[]);
  const stopAndSave=useCallback(()=>{pause(runRef.current);decisionReceipt.current=null;audioRef.current?.active(false);clockRef.current.accumulator=0;lastFrame.current=null;const saved=checkpoint();publish();return saved;},[checkpoint,publish]);
+ // AppState, the host and document visibility are independent vetoes.
+ // A late positive hint cannot clear another source's suspension.
+ const syncForeground=useCallback(()=>{
+  const active=appActive.current&&nativeActive.current&&!pageHidden.current&&(Platform.OS!=='web'||typeof document==='undefined'||!document.hidden);
+  if(active===foreground.current)return;
+  foreground.current=active;lastFrame.current=null;needsDraw.current=true;
+  if(!active){cancelFrame();stopAndSave();}else scheduleFrame();
+ },[stopAndSave,cancelFrame,scheduleFrame]);
+ // A queued callback can arrive after document.hidden changes but before
+ // visibilitychange is delivered. Only a live negative signal is acted on here;
+ // a positive signal must still pass the independent lifecycle vetoes.
+ const roadForegroundNow=useCallback(()=>{
+  if(!foreground.current)return false;
+  if(Platform.OS==='web'&&typeof document!=='undefined'&&document.hidden){syncForeground();return false;}
+  return true;
+ },[syncForeground]);
  // A live road sample must be retried through its own checkpoint, not
  // followed by a generic write that could acknowledge an older profile.
  const retryRoadSave=useCallback(()=>{
@@ -154,12 +170,12 @@ export default function ExpeditionScreen(){
  },[stopAndSave,store]);
  // Ref-based ownership also protects input queued before the error UI rerenders.
  const command=useCallback((action:Command)=>{
-  const s=runRef.current,save=store.getSnapshot();if(!save.ready||save.error||!foreground.current||!focused.current||!sceneRef.current||raf.current===null||(decisionReceipt.current&&action!=='pause'))return;
+  const s=runRef.current,save=store.getSnapshot();if(!save.ready||save.error||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow()||(decisionReceipt.current&&action!=='pause'))return;
   const events:GameEvent[]=[];
   if(action==='pause'){if(s.mode==='running'||s.mode==='countdown')stopAndSave();else if(roadResumeReady(save,s)){resume(s);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));}publish();return;}
   if(action==='left')steer(s,-1);if(action==='right')steer(s,1);if(action==='jump')jump(s,events);if(action==='burrow')burrow(s,events);if(action==='burst')burst(s,events);
   onEvents(events);publish();
- },[onEvents,publish,stopAndSave,store]);
+ },[onEvents,publish,stopAndSave,store,roadForegroundNow]);
  useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;contextGeneration.current++;retireFrame();if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store,retireFrame]);
  useEffect(()=>{
   preferences.current={sound:saved.profile.settings.sound,calm:saved.profile.settings.calm,music:saved.profile.settings.music};
@@ -167,14 +183,6 @@ export default function ExpeditionScreen(){
   if(saved.ready&&!booted.current){booted.current=true;const checkpoint=saved.profile.checkpoint;if(checkpoint){runRef.current=JSON.parse(JSON.stringify(checkpoint)) as Expedition;courseRef.current=buildExpeditionCourse(checkpoint);sceneRef.current?.setCourse(courseRef.current);publish();}}
  },[saved.ready,saved.profile.settings,saved.profile.checkpoint,publish]);
  useFocusEffect(useCallback(()=>{focused.current=true;lastFrame.current=null;needsDraw.current=true;scheduleFrame();return()=>{focused.current=false;cancelFrame();stopAndSave();};},[stopAndSave,cancelFrame,scheduleFrame]));
- // AppState, the host and document visibility are independent vetoes.
- // A late positive hint cannot clear another source's suspension.
- const syncForeground=useCallback(()=>{
-  const active=appActive.current&&nativeActive.current&&!pageHidden.current&&(Platform.OS!=='web'||typeof document==='undefined'||!document.hidden);
-  if(active===foreground.current)return;
-  foreground.current=active;lastFrame.current=null;needsDraw.current=true;
-  if(!active){cancelFrame();stopAndSave();}else scheduleFrame();
- },[stopAndSave,cancelFrame,scheduleFrame]);
  useEffect(()=>{
   const state=AppState.addEventListener('change',next=>{appActive.current=next==='active';syncForeground();});
   const back=BackHandler.addEventListener('hardwareBackPress',()=>{if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return true;}return false;});
@@ -230,7 +238,7 @@ export default function ExpeditionScreen(){
  });
 
  const frame=useCallback(function tick(timestamp:number){
-  if(!mounted.current||!sceneRef.current||!foreground.current||!focused.current)return;
+  if(!mounted.current||!sceneRef.current||!focused.current||!roadForegroundNow())return;
   const seconds=lastFrame.current===null?0:(timestamp-lastFrame.current)/1000;lastFrame.current=timestamp;
   const s=runRef.current,events:GameEvent[]=[];
   if(foreground.current&&focused.current){
@@ -293,7 +301,7 @@ export default function ExpeditionScreen(){
    }
   }
   scheduleFrame();
- },[checkpoint,onEvents,publish,stopAndSave,store,scheduleFrame,retireFrame]);
+ },[checkpoint,onEvents,publish,stopAndSave,store,scheduleFrame,retireFrame,roadForegroundNow]);
  const contextLost=useCallback(()=>{contextGeneration.current++;retireFrame();raf.current=null;stopAndSave();setReady3d(false);setRenderError('The graphics context was interrupted. Your run is paused.');},[stopAndSave,retireFrame]);
  // A retired canvas can finish loading after Retry, context loss or hub
  // travel. Only the latest live request owns the scene and animation loop.
@@ -392,7 +400,7 @@ export default function ExpeditionScreen(){
  },[closeWorldMap]);
  const startRun=(routeId?:RouteId)=>{
   const saved=store.getSnapshot();
-  if(riverActive||!roadActivityReady(saved,runRef.current)||!ready3d||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;
+  if(riverActive||!roadActivityReady(saved,runRef.current)||!ready3d||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;
   if(routeId&&(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate')return;
   const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
   if(routeId==='WAY-03'){
@@ -408,7 +416,7 @@ export default function ExpeditionScreen(){
   runRef.current=next;courseRef.current=buildExpeditionCourse(next);sceneRef.current?.setCourse(courseRef.current);clockRef.current=createClock();lastFrame.current=null;lastSave.current=0;finishedBanked.current='';setBanner(null);setJournal(false);setCrew(false);setShop(false);closeWorldMap();audioRef.current?.reset();saveRoadBoundary('countdown');
  };
  const start=()=>startRun();
- const continueRun=()=>{const saved=store.getSnapshot();if(!ready3d||!roadResumeReady(saved,runRef.current)||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
+ const continueRun=()=>{const saved=store.getSnapshot();if(!ready3d||!roadResumeReady(saved,runRef.current)||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;resume(runRef.current);lastFrame.current=null;clockRef.current.accumulator=0;audioRef.current?.active(true,environmentZone(runRef.current));publish();};
  // A restored voyage owns the viewport before any hub or road UI. Retain
  // its screen until terminal storage has been confirmed, even when the
  // store has already cleared the in-memory intent.
@@ -453,10 +461,10 @@ export default function ExpeditionScreen(){
   void checkpoint().then(written=>{receipt.acknowledged=written;},()=>{receipt.acknowledged=false;});
   publish();
  };
- const upgrade=(choice:Upgrade)=>{const save=store.getSnapshot();if(!roadDecisionReady(save,runRef.current,'upgrade')||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);if(runRef.current.mode==='running'){saveRoadBoundary();onEvents(events);}};
- const fork=(choice:Route)=>{const save=store.getSnapshot();if(!roadDecisionReady(save,runRef.current,'fork')||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){saveRoadBoundary();onEvents(events);}};
- const claimChamber=(choice:'fragment'|'supplies')=>{const save=store.getSnapshot();if(!roadDecisionReady(save,runRef.current,'chamber')||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){saveRoadBoundary();onEvents(events);}};
- const summon=(id:'snow'|'gorilla'|'bot')=>{const save=store.getSnapshot();if(decisionReceipt.current||!save.ready||save.error||!foreground.current||!focused.current||!sceneRef.current||raf.current===null)return;const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){saveRoadBoundary('running','support');onEvents(events);}};
+ const upgrade=(choice:Upgrade)=>{const save=store.getSnapshot();if(!roadDecisionReady(save,runRef.current,'upgrade')||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;const events:GameEvent[]=[];chooseUpgrade(runRef.current,choice,events);if(runRef.current.mode==='running'){saveRoadBoundary();onEvents(events);}};
+ const fork=(choice:Route)=>{const save=store.getSnapshot();if(!roadDecisionReady(save,runRef.current,'fork')||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;const events:GameEvent[]=[];if(chooseFork(runRef.current,choice,events)){saveRoadBoundary();onEvents(events);}};
+ const claimChamber=(choice:'fragment'|'supplies')=>{const save=store.getSnapshot();if(!roadDecisionReady(save,runRef.current,'chamber')||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;const events:GameEvent[]=[];if(resolveChamber(runRef.current,choice,events)){saveRoadBoundary();onEvents(events);}};
+ const summon=(id:'snow'|'gorilla'|'bot')=>{const save=store.getSnapshot();if(decisionReceipt.current||!save.ready||save.error||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){saveRoadBoundary('running','support');onEvents(events);}};
  const buy=(id:MetaUpgrade)=>{const current=store.getSnapshot();if(current.ready&&!current.saving&&!current.error)void store.buy(id);};
  const settings=(change:Partial<ExpeditionProfile['settings']>)=>{if(!store.getSnapshot().error)void store.preferences(change);};
  const phase=ui.mode,active=['running','countdown'].includes(phase),finished=ui.finished,activityReady=roadActivityReady(saved,ui),readyToPlay=activityReady&&ready3d;
