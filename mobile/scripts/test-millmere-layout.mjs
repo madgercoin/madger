@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing,millmereGuideStick,MILLMERE_STICK_RADIUS,createMillmereHudCadence} from '../public/blackroot/millmere-layout.mjs';
+import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing,millmereGuideStick,MILLMERE_STICK_RADIUS,createMillmereHudCadence,syncMillmereControls} from '../public/blackroot/millmere-layout.mjs';
 import {settlementCameraInput} from '../public/blackroot/hub-layout.mjs';
 import {reedbankOverlaps} from '../public/blackroot/reedbank-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper,createMillmereVisibility} from '../public/blackroot/millmere-scene.mjs';
@@ -697,4 +697,23 @@ test('Millmere publishes station entry and departure on the drawn frame without 
   boundaries+=localBoundaries;refreshes+=localRefreshes;
  }
  assert.equal(frames,3240);assert.equal(boundaries,36);assert(refreshes<420);
+});
+
+test('Millmere control availability follows save and lifecycle gates without route resampling or repeated DOM writes',()=>{
+ let writes=0;
+ const control=()=>{let disabled=false;return {get disabled(){return disabled;},set disabled(value){writes++;disabled=value;}};};
+ const interact=control(),run=control(),exit=control(),station=MILLMERE_STATIONS[0];
+ const sync=(near,blocked)=>{syncMillmereControls(interact,run,exit,near,blocked);return [interact.disabled,run.disabled,exit.disabled];};
+ assert.deepEqual(sync(null,false),[true,false,false]);
+ assert.deepEqual(sync(station,false),[false,false,false]);
+ assert.deepEqual(sync(station,true),[true,true,true]);
+ const atLock=writes;
+ for(let i=0;i<180;i++)assert.deepEqual(sync(station,true),[true,true,true]);
+ assert.equal(writes,atLock);
+ assert.deepEqual(sync(null,true),[true,true,true]);
+ assert.equal(writes,atLock);
+ assert.deepEqual(sync(null,false),[true,false,false]);
+ assert.deepEqual(sync(station,false),[false,false,false]);
+ assert.deepEqual(sync(station,true),[true,true,true]);
+ assert.deepEqual(sync(station,false),[false,false,false]);
 });
