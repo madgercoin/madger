@@ -193,19 +193,39 @@ export function sampleFootGait(distance,phase=0){
  if(p<stance)return {z:-reach+p*period,lift:0,contact:true};
  const swing=(p-stance)/(1-stance);return {z:reach-2*reach*smooth(swing),lift:.18*Math.sin(swing*Math.PI),contact:false};
 }
-function batchRigidParts(group){
+export function batchRigidParts(group){
  group.updateMatrixWorld(true);const inverse=group.matrixWorld.clone().invert(),byMaterial=new Map();
- for(const child of group.children){
-  if(!child.isMesh||!child.visible||child.userData.rigidBatch)continue;
-  let geometry=child.geometry.clone().applyMatrix4(inverse.clone().multiply(child.matrixWorld));
-  if(geometry.index){const indexed=geometry;geometry=indexed.toNonIndexed();indexed.dispose();}
-  const list=byMaterial.get(child.material)||[];list.push(geometry);byMaterial.set(child.material,list);
-  child.visible=false;child.userData.batchedSource=true;
+ const temporary=new Set(),combinedGeometries=new Set(),batches=[],sources=[];
+ let failed=false,failure;
+ const attempt=operation=>{try{operation();}catch(error){if(!failed){failed=true;failure=error;}}};
+ // Keep the original meshes visible until every batch has been attached and
+ // its staging geometry retired. Ownership is explicit even if add throws
+ // after inserting a child or a disposal listener interrupts cleanup.
+ attempt(()=>{
+  for(const child of group.children){
+   if(!child.isMesh||!child.visible||child.userData.rigidBatch)continue;
+   let geometry=child.geometry.clone();temporary.add(geometry);
+   geometry.applyMatrix4(inverse.clone().multiply(child.matrixWorld));
+   if(geometry.index){geometry=geometry.toNonIndexed();temporary.add(geometry);}
+   const list=byMaterial.get(child.material)||[];list.push(geometry);byMaterial.set(child.material,list);
+   sources.push(child);
+  }
+  for(const [material,parts] of byMaterial){
+   const combined=mergeGeometries(parts,false);
+   if(!combined)throw new Error('Incompatible rigid hero geometry');
+   combinedGeometries.add(combined);
+   const object=new T.Mesh(combined,material);batches.push(object);
+   object.name=group.name+'-rigid-batch';object.castShadow=true;object.receiveShadow=true;object.userData.rigidBatch=true;
+   group.add(object);
+  }
+ });
+ for(const g of temporary)attempt(()=>g.dispose());
+ if(failed){
+  for(const object of batches)attempt(()=>group.remove(object));
+  for(const g of combinedGeometries)attempt(()=>g.dispose());
+  throw failure;
  }
- for(const [material,parts] of byMaterial){
-  const combined=mergeGeometries(parts,false);parts.forEach(g=>g.dispose());
-  const object=mesh(group,group.name+'-rigid-batch',combined,material);object.userData.rigidBatch=true;
- }
+ for(const child of sources){child.visible=false;child.userData.batchedSource=true;}
 }
 
 export class MadgerHero {
