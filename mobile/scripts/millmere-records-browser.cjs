@@ -22,8 +22,11 @@ const server=http.createServer((req,res)=>{try{
   const arrival=JSON.parse(old);assert.equal(arrival.status,'PASS');const fixture=arrival.recovered.profile;assert.equal(fixture.world.at,'millmere');assert.equal(fixture.world.settlements.millmere,undefined);assert.deepEqual(fixture,arrival.arrived.profile);report.fixture=fixture;record();
   await new Promise(r=>server.listen(0,'127.0.0.1',r));started=true;const base='http://127.0.0.1:'+server.address().port;
   browser=await chromium.launch({headless:true,args:process.env.MADGER_SOFTWARE_GL==='1'?['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']:[],executablePath:process.env.CHROMIUM_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':undefined)});
-  const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});
-  await context.addInitScript(({key,value})=>{if(localStorage.getItem(key)===null)localStorage.setItem(key,value);},{key,value:JSON.stringify(fixture)});
+  // Apply the declared fixture once, at context creation. A reload must
+  // expose missing storage rather than silently reinstalling the fixture.
+  const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true,
+   storageState:{cookies:[],origins:[{origin:base,localStorage:[{name:key,value:JSON.stringify(fixture)}]}]}});
+  report.fixturePolicy='initial browser context storage only; no navigation reseed';
   page=await context.newPage();page.on('pageerror',e=>report.errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')report.errors.push(m.text()+' @ '+JSON.stringify(m.location()));});page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.errors.push(r.status()+' '+r.url());});
   report.browser={version:browser.version(),playwright:require('playwright/package.json').version,viewport:{width:430,height:920}};
   const button=name=>page.getByRole('button',{name,exact:true}),read=()=>page.evaluate(key=>({profile:JSON.parse(localStorage.getItem(key)||'null'),documentAt:performance.timeOrigin}),key),diag=()=>page.evaluate(()=>window.madgerSettlementDiagnostics);
@@ -138,7 +141,7 @@ const server=http.createServer((req,res)=>{try{
   const saved=await read();report.saved=saved;assert.equal(saved.profile.world.settlements.millmere.stage,1);
   const returnGuide=await guidance('return objective',1);assert(returnGuide.metres>noticesGuide.metres,'New objective did not switch to the exit');
   // Cold reload from the exact durable position, no coordinate injection.
-  await page.reload();await enter();report.recovered=await diag();assert.equal(report.recovered.stage,1);assert.deepEqual(report.recovered.position,saved.profile.world.settlements.millmere.position);await screenshot('03-cold-reentry');
+  await page.reload();const cold=await read();report.coldCheckpoint=cold;assert(cold.documentAt>saved.documentAt,'Expected a new document');assert.deepEqual(cold.profile,saved.profile,'Cold reload must retain exact durable profile before entering');await enter();report.recovered=await diag();assert.equal(report.recovered.stage,1);assert.deepEqual(report.recovered.position,saved.profile.world.settlements.millmere.position);await screenshot('03-cold-reentry');
   const restoredGuide=await guidance('cold return objective',1);assert.equal(restoredGuide.walkAtDoorway,false);assert.equal(restoredGuide.metres,returnGuide.metres,'Cold recovery changed walking distance');
   await go(-4,-5);await go(0,-5);await go(0,-7);
   const exitGuide=await guidance('exit',1);assert(exitGuide.walkAtDoorway,'Missing walking cue after return');assert(exitGuide.metres<restoredGuide.metres,'Return distance did not decrease during actual travel');
@@ -148,7 +151,7 @@ const server=http.createServer((req,res)=>{try{
   assert.equal(millmere.stage,2);assert.equal(millmere.floor,0);assert.deepEqual([...millmere.visitedRooms].sort(),['Passage/stairs','Public reading']);
   assert.deepEqual({...arrived.profile,world:{...arrived.profile.world,settlements:older}},fixture);
   assert.equal(await button('Travel to Reedbank').count(),0);await screenshot('04-atlas');
-  await page.reload();await enter();const final=await diag();assert.equal(final.stage,2);assert.deepEqual(final.position,millmere.position);report.final=final;await screenshot('05-completed-reentry');
+  await page.reload();const completedCold=await read();report.completedColdCheckpoint=completedCold;assert(completedCold.documentAt>arrived.documentAt,'Expected a new completed document');assert.deepEqual(completedCold.profile,arrived.profile,'Completed profile must survive before reentry');await enter();const final=await diag();assert.equal(final.stage,2);assert.deepEqual(final.position,millmere.position);report.final=final;await screenshot('05-completed-reentry');
   assert((await guidance('completed cold reentry',2)).walkAtDoorway,'Free exploration should retain local doorway safety advice');await button('LEAVE RECORDS HOUSE').click();report.inputs.push('Leave Records House click');await button('Enter Millmere Records House').waitFor({timeout:30000});assert.deepEqual((await read()).profile,arrived.profile);
   report.touchMoveCommands=commands;assert(commands>0);assert.deepEqual(report.errors,[]);report.status='PASS';report.checks=['Exact retained earned arrival as sole fixture','Trusted proportional touch through measured public opening','Public notice task persists','Cold reload restores exact saved position and stage','Exit persists completed task and returns to atlas without modifying prior economy, route or arrival','Completed task remains after cold reentry and leave'];record();
  }catch(e){report.failure=String(e.stack||e);if(page)try{report.last=await page.evaluate(()=>window.madgerSettlementDiagnostics);await page.screenshot({path:path.join(out,'failure.png')});}catch{}record();console.error(report.failure);process.exitCode=1;}

@@ -31,8 +31,11 @@ const server=http.createServer((req,res)=>{try{
   await new Promise(r=>server.listen(0,'127.0.0.1',r));started=true;
   const base='http://127.0.0.1:'+server.address().port;
   browser=await chromium.launch({headless:true,args:process.env.MADGER_SOFTWARE_GL==='1'?['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader']:[],executablePath:process.env.CHROMIUM_PATH||(process.platform==='win32'?'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe':undefined)});
-  const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true});
-  await context.addInitScript(({key,value})=>{if(localStorage.getItem(key)===null)localStorage.setItem(key,value);},{key:P.EXPEDITION_KEY,value:JSON.stringify(fixture)});
+  // Apply the declared fixture once, at context creation. A reload must
+  // expose missing storage rather than silently reinstalling the fixture.
+  const context=await browser.newContext({viewport:{width:430,height:920},deviceScaleFactor:1,isMobile:true,hasTouch:true,
+   storageState:{cookies:[],origins:[{origin:base,localStorage:[{name:P.EXPEDITION_KEY,value:JSON.stringify(fixture)}]}]}});
+  report.fixturePolicy='initial browser context storage only; no navigation reseed';
   page=await context.newPage();page.on('pageerror',e=>report.errors.push(String(e)));page.on('console',m=>{if(m.type()==='error')report.errors.push(m.text()+' @ '+JSON.stringify(m.location()));});page.on('response',r=>{if(r.status()>=400&&!r.url().endsWith('favicon.ico'))report.errors.push(r.status()+' '+r.url());});
   report.browser={version:browser.version(),playwright:require('playwright/package.json').version,viewport:{width:430,height:920}};
   const button=name=>page.getByRole('button',{name,exact:true});
