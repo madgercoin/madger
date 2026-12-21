@@ -792,6 +792,8 @@ export const PUBLIC_COURTS=[
 // Prototype movable market stalls use identical visible and collision bounds.
 export const STALLS=[[-29,20,7,4],[-17,25,7,4],[-5,25,7,4],[7,25,7,4],[19,25,7,4],[31,20,7,4],[-30,-20,7,4],[28,-20,7,4]];
 export const SPAWN=[0,-9,0];
+// Advisory velocity only: retain physical speed and collision at narrow turns.
+export const BURROW_GUIDE_INTERMEDIATE_GAIN=.25;
 export const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const EPS=1e-8;
 export const dist2=(x,n,a)=>Math.hypot(x-a[0],n-a[1]);

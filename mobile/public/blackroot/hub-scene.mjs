@@ -10,7 +10,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
-import {createSettlementPositionCheckpoint} from './hub-layout.mjs';
+import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
@@ -199,7 +199,13 @@ function refreshHubHud(view,state,stage,lastMap,terraceErrand=0,st=nearestStatio
  // accumulate until it crosses half a backing-store pixel. Quest changes
  // and canvas resizing always invalidate the map.
  const w=minimap.width,h=minimap.height,k=Math.min((w-18)/600,(h-12)/440);
- if(!lastMap||lastMap.stage!==stage||lastMap.terraceErrand!==terraceErrand||lastMap.w!==w||lastMap.h!==h||Math.abs(state.h-lastMap.height)>=.25||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)*k>=.5){
+ // Near an intermediate turn, refresh before the half-pixel redraw threshold.
+ // Otherwise a held stick can keep pointing beyond a corner on the old sample.
+ // No additional per-frame pathfinding: this remains inside the HUD cadence.
+ const moved=lastMap?Math.hypot(state.x-lastMap.x,state.n-lastMap.n):Infinity;
+ const next=lastMap?.route?.points?.length>2?lastMap.route.points[1]:null;
+ const nearTurn=next&&moved>=.25&&Math.hypot(state.x-next[0],state.n-next[1])<=2.5;
+ if(!lastMap||lastMap.stage!==stage||lastMap.terraceErrand!==terraceErrand||lastMap.w!==w||lastMap.h!==h||Math.abs(state.h-lastMap.height)>=.25||moved*k>=.5||nearTurn){
   const optionalStation=terraceObjectiveFor(terraceErrand).station;
   const [route,optionalRoute=null]=hubObjectiveRoutes(state,optionalStation?[objectiveFor(stage),optionalStation]:[objectiveFor(stage)]);
   drawMap(minimap,state,stage,terraceErrand,route,optionalRoute);
@@ -286,7 +292,7 @@ export async function mountBurrowHub(host,options,signal){
  const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Drag the control to walk. Drag the scene to orbit the camera. Follow solid gold and the gold stick marker to your main objective; dashed blue guides optional work. Approach a resident to interact.');msg.setAttribute('role','status');top.append(msg);
  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#0c221f9e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');
  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#b9cb9d,#607a57);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
- const projectGuide=createSettlementGuideMarker(joystick,guideStatus);
+ const projectGuide=createSettlementGuideMarker(joystick,guideStatus,BURROW_GUIDE_INTERMEDIATE_GAIN);
  const actions=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;align-items:stretch;gap:8px;width:132px;pointer-events:none;');
  const interact=button('INTERACT','min-height:57px;background:linear-gradient(#ffe3a0,#c7953e);color:#16291d;');interact.disabled=true;interact.setAttribute('aria-label','Interact with nearby resident');
  const run=button('SPRINT'),exit=button('LEAVE HUB');run.setAttribute('aria-pressed','false');actions.append(interact,run,exit);root.append(actions);

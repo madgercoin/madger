@@ -1080,7 +1080,7 @@ test('all four settlement movement call sites use the previous displayed bearing
  }
 });
 
-import {settlementGuideStick,createSettlementGuideMarker,burrowGuideSample} from '../public/blackroot/hub-layout.mjs';
+import {settlementGuideStick,createSettlementGuideMarker,burrowGuideSample,BURROW_GUIDE_INTERMEDIATE_GAIN} from '../public/blackroot/hub-layout.mjs';
 import {createLatchfordObjectiveGuide,latchfordPosition} from '../public/blackroot/latchford-layout.mjs';
 import {createReedbankObjectiveGuide,reedbankPosition} from '../public/blackroot/reedbank-layout.mjs';
 
@@ -1154,7 +1154,7 @@ test('Burrow joystick guidance follows the existing measured minimap route witho
    const calls=routeCalls,sample=burrowGuideSample(map,stage,station);
    assert.equal(sample.route,map.route);
    assert.equal(sample.ready,false);
-   const target=settlementGuideStick(sample.route,sample.pose,sample.ready,eye,look,angle,sprint);
+   const target=settlementGuideStick(sample.route,sample.pose,sample.ready,eye,look,angle,sprint,BURROW_GUIDE_INTERMEDIATE_GAIN);
    assert(target,'measured route must provide a stick bearing');
    assert.equal(routeCalls,calls,'projection cannot search the graph');
    let remaining=hold;
@@ -1396,4 +1396,48 @@ test('settlement checkpoint owns its sampled array and retains synchronous error
  const writes=[];let fail=true;
  const save=createSettlementPositionCheckpoint([0,0,0],p=>{writes.push([...p]);p[0]=999;if(fail)throw Error('storage');return true;},.06);
  const pose=[1,0,0];assert.throws(()=>save(pose));assert.deepEqual(pose,[1,0,0]);fail=false;save(pose);save(pose);assert.equal(writes.length,2);
+});
+
+test('Burrow held-touch guidance clears measured bridge and gate turns without per-frame path searches',()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('function refreshHubHud('),end=source.indexOf('const objectives=',start);
+ assert(start>=0&&end>start);
+ let queries=0;
+ const refresh=new Function('nearestStation','objectiveFor','terraceObjectiveFor','hubObjectiveRoutes','settlementHeadingChanged','drawMap',source.slice(start,end)+'return refreshHubHud;')(
+  nearestStation,objectiveFor,terraceObjectiveFor,(s,ids)=>{queries++;return hubObjectiveRoutes(s,ids);},settlementHeadingChanged,()=>{});
+ const cases=[
+  {p:[260.12,-24.83,0],stage:3,sprint:true,hz:4,orbit:0},
+  {p:[260.12,-24.83,0],stage:3,sprint:true,hz:10,orbit:.73},
+  {p:[-86,-56,0],stage:0,sprint:false,hz:10,orbit:.73},
+  {p:[-86,-56,0],stage:2,sprint:false,hz:10,orbit:.73},
+  {p:[-77.88,-164.83,8.808],stage:3,sprint:true,hz:10,orbit:.73},
+  {p:[-182.232941,133.258235,18],stage:1,sprint:true,hz:10,orbit:.73},
+  {p:[-182.232941,133.258235,18],stage:3,sprint:true,hz:10,orbit:.73},
+ ];
+ for(const {p,stage,sprint,hz,orbit} of cases){
+  const state=spawnAt(p),eye={x:Math.sin(orbit)*10,z:Math.cos(orbit)*10},look={x:0,z:0};
+  const view={interact:{style:{},getAttribute(){return this.aria;},setAttribute(_,v){this.aria=v;}},location:{dataset:{}},errand:{},minimap:{width:260,height:200}};
+  let map=null,station,marker,move={x:0,n:0},hit=false;
+  const hud=createSettlementHudCadence(()=>{map=refresh(view,state,stage,map,3,station);},()=>{});
+  for(let i=0;i<=180*hz;i++){
+   station=nearestStation(state);
+   if(station?.id===objectiveFor(stage)){hit=true;break;}
+   hud(i*1000/hz,station);
+   const before=queries,sample=burrowGuideSample(map,stage,station?.id);
+   marker=settlementGuideStick(sample.route,sample.pose,sample.ready,eye,look,orbit,sprint,BURROW_GUIDE_INTERMEDIATE_GAIN);
+   assert.equal(queries,before,'Marker projection must not search the graph');
+   if(i%hz===0){
+    assert(marker,'Missing advisory marker');
+    // Pixel-rounded, one-second held touch; no automatic steering in gameplay.
+    move=settlementCameraInput(Math.round(marker.x*4800)/4800,Math.round(marker.n*4800)/4800,sprint,eye,look,orbit);
+   }
+   stepHub(state,move,1/hz);
+   assert.notEqual(groundAt(...pos(state)),null,'Movement left measured public surfaces');
+  }
+  assert(hit,'Held marker stalled: '+JSON.stringify({p,stage,hz,sprint,orbit,final:pos(state)}));
+  // Repeated stationary HUD samples cannot issue additional graph searches.
+  map=refresh(view,state,stage,map,3,station);const count=queries,drawn=map;
+  for(let i=0;i<30;i++)assert.equal(refresh(view,state,stage,map,3,station),drawn);
+  assert.equal(queries,count);
+ }
 });
