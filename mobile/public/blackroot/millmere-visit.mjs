@@ -3,6 +3,7 @@
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
 import {hubFrameSeconds,createSettlementCameraDamping,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from './hub-layout.mjs';
+import {createSettlementPositionCheckpoint} from './hub-layout.mjs';
 import {createMillmereLayout,MILLMERE_FLOOR as F,MILLMERE_ROOMS,MILLMERE_STATIONS,stepMillmere,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideStick,MILLMERE_STICK_RADIUS,createMillmereHudCadence,syncMillmereControls} from './millmere-layout.mjs';
 import {buildMillmereRecords} from './millmere-scene.mjs';
 import {createMillmereMaterials,createMillmerePlaque} from './millmere-art.mjs';
@@ -42,10 +43,11 @@ export async function mountMillmere(host,options,signal){
  let renderer=null,root=null;
  const cameraDamping=createSettlementCameraDamping();
  const camera=new T.PerspectiveCamera(55,1,.08,80),look=new T.Vector3(s.x,F+1.25,-s.n),desired=new T.Vector3(),target=new T.Vector3(),keys=createSettlementKeyboardState(),textures=createTextureLifetime(),meshResources=createSettlementMeshLifetime(textures),materials={add:meshResources.addMaterial};
- let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null,stage=options.progress.stage,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.9,zoom=6.8,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,lastSaved=position(s),saveAt=0,lastRoom=layout.roomAt(s.x,s.n),pressureHistory=[],density=1.5,frames=0,lastInteract=-100,exiting=false;
+ let hero=null,dead=false,frameLoop=null,pageHidden=false,resize=null,stage=options.progress.stage,active=!document.hidden&&window.__madgerNativeActive!==false,orbit=0,pitch=5.9,zoom=6.8,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastRoom=layout.roomAt(s.x,s.n),pressureHistory=[],density=1.5,frames=0,lastInteract=-100,exiting=false;
  const sessionId='millmere-records-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',(...args)=>console.info(...args));
- const save=(force=false)=>{if(exiting)return;const p=position(s);if(force||Math.hypot(p[0]-lastSaved[0],p[1]-lastSaved[1])>.06){lastSaved=p;options.onPosition(p);}};
+ const checkpointPosition=createSettlementPositionCheckpoint(position(s),options.onPosition,0.06,2);
+ const save=(force=false)=>{if(exiting)return;checkpointPosition(position(s),force);};
  const lifetime=createSettlementSurfaceLifetime({
   retire:()=>{dead=true;active=false;},checkpoint:()=>save(true),
   beforeListeners:[()=>frameLoop?.dispose(),()=>resize?.disconnect()],

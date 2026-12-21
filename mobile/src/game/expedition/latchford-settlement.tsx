@@ -4,7 +4,7 @@ import { useSettlementExit } from './use-settlement-exit';
 import { createSettlementMount } from './settlement-mount';
 import type { createExpeditionStore, HubPosition, LatchfordProgress, LatchfordReply, LatchfordStation } from './profile';
 type ExitMode='close'|'map';
-type Options={progress:LatchfordProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:LatchfordStation,p:HubPosition)=>LatchfordReply|null;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type Options={progress:LatchfordProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>Promise<boolean>;onInteract:(id:LatchfordStation,p:HubPosition)=>LatchfordReply|null;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type Session={dispose:()=>void;snapshot:()=>HubPosition};
 declare global {interface Window {madgerMountLatchford?:(host:HTMLElement,options:Options,signal:AbortSignal)=>Promise<Session>;}}
 let moduleLoad:Promise<void>|null=null;
@@ -26,7 +26,7 @@ export function LatchfordSettlement(props:Omit<Options,'onError'|'onExit'>&{onEx
   const showError=(message:string)=>{if(mount.live()){setError(message);setReady(false);}};
   void loadSettlement().then(async()=>{
    if(!mount.live())return;const host=document.getElementById('madger-latchford-host');if(!host||!window.madgerMountLatchford)throw Error('The Latchford viewport is unavailable.');
-   const next=await window.madgerMountLatchford(host,{...initial,onPosition:p=>{if(mount.canSavePosition()&&!locked.current)handlers.current.onPosition(p);},onInteract:(id,p)=>mount.live()?handlers.current.onInteract(id,p):null,onExit:mode=>{if(mount.live())void requestExit(mode);},onError:showError,isSaveBlocked:()=>!mount.live()||blocked()||handlers.current.isSaveBlocked()},mount.signal);
+   const next=await window.madgerMountLatchford(host,{...initial,onPosition:p=>mount.canSavePosition()&&!locked.current?handlers.current.onPosition(p):Promise.resolve(false),onInteract:(id,p)=>mount.live()?handlers.current.onInteract(id,p):null,onExit:mode=>{if(mount.live())void requestExit(mode);},onError:showError,isSaveBlocked:()=>!mount.live()||blocked()||handlers.current.isSaveBlocked()},mount.signal);
    if(mount.attach(next))setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The Latchford scene could not start.'));
   return mount.dispose;

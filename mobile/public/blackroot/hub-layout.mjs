@@ -1295,3 +1295,29 @@ export function createSettlementFrameLoop(tick,requestFrame,cancelFrame){
   dispose(){if(closed)return;closed=true;active=false;stop();}
  };
 }
+
+/** A movement sample is not a durable checkpoint until its exact write
+ * acknowledges. Keep pending samples distinct from confirmed poses; a failed
+ * or superseded receipt must not suppress a later stationary retry. */
+export function createSettlementPositionCheckpoint(initial,write,threshold,dimensions=2){
+ let confirmed=[...initial],serial=0,confirmedSerial=0,latest=null,retry=false;
+ const moved=(a,b)=>Math.hypot(...a.slice(0,dimensions).map((v,i)=>v-b[i]))>threshold;
+ return (position,force=false)=>{
+  if(force!==true){
+   if(latest?.pending){if(!moved(position,latest.position))return;}
+   else if(!retry&&!moved(position,confirmed))return;
+  }
+  const receipt={serial:++serial,position:[...position],pending:true};
+  latest=receipt;
+  const finish=ok=>{
+   receipt.pending=false;
+   if(ok===true&&receipt.serial>confirmedSerial){confirmedSerial=receipt.serial;confirmed=receipt.position;}
+   if(latest===receipt)retry=ok!==true;
+  };
+  try{
+   const result=write([...receipt.position]);
+   if(typeof result==='boolean')finish(result);
+   else Promise.resolve(result).then(finish,()=>finish(false));
+  }catch(error){finish(false);throw error;}
+ };
+}

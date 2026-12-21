@@ -8,6 +8,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import { hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater,createSettlementGuideMarker,SETTLEMENT_GUIDE_RADIUS } from './hub-layout.mjs';
+import {createSettlementPositionCheckpoint} from './hub-layout.mjs';
 import { createLatchfordLayout,LATCHFORD_STATIONS,latchfordPosition,latchfordObjective,latchfordRoadPieces,stepLatchford,createLatchfordObjectiveGuide } from './latchford-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -219,12 +220,13 @@ export async function mountLatchford(host,options,signal){
  const state=layout.spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.08,650),textures=createTextureLifetime(),meshResources=createSettlementMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,staticCulling=null,dead=false,frameLoop=null,pageHidden=false,resize=null;
  const sessionId='latchford-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
  const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_SETTLEMENT_FRAME',(marker,body)=>console.info(marker,body));
- let stage=options.progress?.stage??0,active=false,orbit=0,pitch=5.2,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastPos=latchfordPosition(state),lastRoom=layout.roomAt(state.x,state.n),lastMap=null,timing=[],density=1.5,rendered=0,lastInteract=-100,lastStep=0;
+ let stage=options.progress?.stage??0,active=false,orbit=0,pitch=5.2,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,lastRoom=layout.roomAt(state.x,state.n),lastMap=null,timing=[],density=1.5,rendered=0,lastInteract=-100,lastStep=0;
  const audio={step:null,pickup:null,ambience:null};
  const setupAudio=()=>{if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.23;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.33;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.12;audio.ambience.loop=true;}};
  const play=a=>{if(a)try{a.currentTime=0;void a.play().catch(()=>{});}catch{}};
  const wake=()=>{if(audio.ambience?.paused)void audio.ambience.play().catch(()=>{});};
- const save=(force=false)=>{const p=latchfordPosition(state);if(force===true||Math.hypot(p[0]-lastPos[0],p[1]-lastPos[1])>.06){lastPos=p;options.onPosition(p);}};
+ const checkpointPosition=createSettlementPositionCheckpoint(latchfordPosition(state),options.onPosition,0.06,2);
+ const save=(force=false)=>{checkpointPosition(latchfordPosition(state),force);};
  const lifetime=createSettlementSurfaceLifetime({
   retire:()=>{dead=true;active=false;},checkpoint:()=>save(true),
   beforeListeners:[()=>frameLoop?.dispose(),()=>resize?.disconnect()],

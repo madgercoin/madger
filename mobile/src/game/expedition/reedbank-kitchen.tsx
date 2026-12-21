@@ -4,7 +4,7 @@ import { useSettlementExit } from './use-settlement-exit';
 import { createSettlementMount } from './settlement-mount';
 import type { createExpeditionStore, HubPosition, ReedbankProgress, ReedbankReply, ReedbankStation } from './profile';
 type ExitMode='close'|'map';
-type Options={progress:ReedbankProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:ReedbankStation,p:HubPosition)=>ReedbankReply|null;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type Options={progress:ReedbankProgress;sound:boolean;calm:boolean;onPosition:(p:HubPosition)=>Promise<boolean>;onInteract:(id:ReedbankStation,p:HubPosition)=>ReedbankReply|null;onExit:(mode:ExitMode)=>void;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type Session={dispose:()=>void;snapshot:()=>HubPosition};
 declare global {interface Window {madgerMountReedbank?:(host:HTMLElement,options:Options,signal:AbortSignal)=>Promise<Session>;}}
 let moduleLoad:Promise<void>|null=null;
@@ -26,7 +26,7 @@ export function ReedbankKitchen(props:Omit<Options,'onError'|'onExit'>&{onExit:(
   const showError=(message:string)=>{if(mount.live()){setError(message);setReady(false);}};
   void loadSettlement().then(async()=>{
    if(!mount.live())return;const host=document.getElementById('madger-reedbank-host');if(!host||!window.madgerMountReedbank)throw Error('The Reedbank viewport is unavailable.');
-   const next=await window.madgerMountReedbank(host,{...initial,onPosition:p=>{if(mount.canSavePosition()&&!locked.current)handlers.current.onPosition(p);},onInteract:(id,p)=>mount.live()?handlers.current.onInteract(id,p):null,onExit:mode=>{if(mount.live())void requestExit(mode);},onError:showError,isSaveBlocked:()=>!mount.live()||blocked()||handlers.current.isSaveBlocked()},mount.signal);
+   const next=await window.madgerMountReedbank(host,{...initial,onPosition:p=>mount.canSavePosition()&&!locked.current?handlers.current.onPosition(p):Promise.resolve(false),onInteract:(id,p)=>mount.live()?handlers.current.onInteract(id,p):null,onExit:mode=>{if(mount.live())void requestExit(mode);},onError:showError,isSaveBlocked:()=>!mount.live()||blocked()||handlers.current.isSaveBlocked()},mount.signal);
    if(mount.attach(next))setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The Reedbank scene could not start.'));
   return mount.dispose;

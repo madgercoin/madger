@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {createSettlementPositionCheckpoint,CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -239,7 +239,7 @@ test('settlement hosts read live storage error, show retry, and block known fail
  for(const [component,file,leave] of [['BurrowHub','burrow-hub','Hub'],['LatchfordSettlement','latchford-settlement','Latchford'],['ReedbankKitchen','reedbank-kitchen','Reedbank']]){
   const host=fs.readFileSync(new URL('../src/game/expedition/'+file+'.tsx',import.meta.url),'utf8');
   assert(host.includes('isSaveBlocked:()=>!mount.live()||blocked()||handlers.current.isSaveBlocked()'));
-  assert(host.includes('props.saveError||retrying||recoveryRequired?'));assert(host.includes('Retry settlement save'));assert(host.includes('if(mount.attach(next))setReady(true)'));assert(host.includes('if(mount.live())void requestExit(mode)'));assert(host.includes('if(mount.canSavePosition()&&!locked.current)handlers.current.onPosition(p)'));assert(host.includes('void retrySave()'));
+  assert(host.includes('props.saveError||retrying||recoveryRequired?'));assert(host.includes('Retry settlement save'));assert(host.includes('if(mount.attach(next))setReady(true)'));assert(host.includes('if(mount.live())void requestExit(mode)'));assert(host.includes('onPosition:p=>mount.canSavePosition()&&!locked.current?handlers.current.onPosition(p):Promise.resolve(false)'));assert(host.includes('void retrySave()'));
   const row=screen.split('\n').find(line=>line.includes('<'+component+' '));assert(row?.includes('isSaveBlocked={()=>Boolean(store.getSnapshot().error)}'));
   assert(row?.includes('store={store}'));assert(row?.includes('saveError={saved.error}'));assert(host.includes("useSettlementExit(props.store,"));assert(host.includes('createSettlementMount(surface)'));
   const callback=screen.slice(screen.indexOf('const leave'+leave+'=useCallback'),screen.indexOf('},[closeWorldMap,store]);',screen.indexOf('const leave'+leave+'=useCallback')));
@@ -264,7 +264,7 @@ test('Millmere Back ownership lives in its durable host even during loading or g
  assert(host.includes('onExit:mode=>mount.live()?requestExit(mode):Promise.resolve(false)'));
  assert(host.includes('if(mount.attach(next))setReady(true)'));
  assert(host.includes('isSaveBlocked:()=>!mount.live()||blocked()'));
- assert(host.includes('if(mount.canSavePosition()&&!locked.current)void store.saveMillmerePosition(p)'));
+ assert(host.includes('onPosition:p=>mount.canSavePosition()&&!locked.current?store.saveMillmerePosition(p):Promise.resolve(false)'));
  assert(host.includes('createSettlementMount(surface)'));assert(host.includes('void retrySave()'));
  assert(host.includes("void requestExit('close')"));
  assert(!scene.includes('madger-native-back'),'no competing viewport Back listener');
@@ -359,25 +359,25 @@ test('settlement pointer ownership ignores same-id synthetic events but retains 
 });
 
 function settlementLifecycleFixture(source){
- const saveStart=source.indexOf('const save=(force=false)=>'),saveEnd=source.indexOf('const lifetime=',saveStart);
+ const saveStart=source.indexOf('const checkpointPosition='),saveEnd=source.indexOf('const lifetime=',saveStart);
  const lifetimeEnd=source.indexOf('const {listen,dispose}=lifetime;',saveEnd);
  const lifecycleStart=source.indexOf('const setActive=value=>'),lifecycleEnd=source.indexOf('const frameGuard=',lifecycleStart);
  const exitStart=source.indexOf('return {dispose:()=>dispose(true),snapshot:()=>'),exitEnd=source.indexOf(';',exitStart);
  if([saveStart,saveEnd,lifetimeEnd,lifecycleStart,lifecycleEnd,exitStart,exitEnd].some(v=>v<0))throw Error('Missing production lifecycle boundary');
  // Run the real mounted checkpoint, lifetime and event callbacks. Only
  // resources unrelated to the lifecycle (GPU, audio, DOM) are stand-ins.
- return new Function('createSettlementSurfaceLifetime','releaseSettlementAudio',
+ return new Function('createSettlementSurfaceLifetime','releaseSettlementAudio','createSettlementPositionCheckpoint',
   "const listeners=new Map(),captured=new Map(),writes=[],frameStates=[],cleanup=[];"+
   "const target=()=>({addEventListener(n,f){listeners.set(n,f);captured.set(n,f);},removeEventListener(n,f){if(listeners.get(n)===f)listeners.delete(n);}});"+
   "const window=target(),document=Object.assign(target(),{hidden:false}),frameLoop={setActive:v=>frameStates.push(v),dispose:()=>cleanup.push('frame')},resize={disconnect:()=>cleanup.push('resize')},state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};"+
-  "let active=true,last=100,timing=[],pressureHistory=[],lastPos=[0,0,0],lastSaved=[0,0,0],current=[0,0,0],dead=false,exiting=false,pageHidden=false,hero=null,staticCulling=null;"+
+  "let active=true,last=100,timing=[],pressureHistory=[],current=[0,0,0],dead=false,exiting=false,pageHidden=false,hero=null,staticCulling=null;"+
   "const nativeHubSession='hub',sessionId='settlement',scene={},meshResources={add(){},dispose:()=>cleanup.push('meshes')},renderer={dispose:()=>cleanup.push('renderer'),forceContextLoss:()=>cleanup.push('context')},root={remove:()=>cleanup.push('root')};"+
-  "const options={onPosition:p=>writes.push(p.slice())},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;};"+
+  "const options={onPosition:p=>{writes.push(p.slice());return true;}},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;};"+
   source.slice(saveStart,lifetimeEnd+'const {listen,dispose}=lifetime;'.length)+
   // The separate control tests exercise UI availability; this fixture owns checkpoint/lifetime only.
   'const syncControls=()=>{};'+source.slice(lifecycleStart,lifecycleEnd)+
   "const session=(()=>{"+source.slice(exitStart,exitEnd)+"})();return {writes,frameStates,cleanup,keys,state,clock:()=>last,active:()=>active,move:p=>current=p,hide:()=>{document.hidden=true;},show:()=>{document.hidden=false;},native:v=>{window.__madgerNativeActive=v;},save,fire:(n,e={})=>listeners.get(n)?.(e),stale:(n,e={})=>captured.get(n)?.(e),listenerCount:()=>listeners.size,dispose:session.dispose};"
- )(createSettlementSurfaceLifetime,releaseSettlementAudio);
+ )(createSettlementSurfaceLifetime,releaseSettlementAudio,createSettlementPositionCheckpoint);
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
  for(const boundary of ['blur','visibilitychange','madger-native-lifecycle','pagehide','dispose']){
@@ -1363,3 +1363,37 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   exerciseSettlementVisibilityRace(source,checkActions);
  });
 }
+
+
+test('settlement checkpoint retries rejected stationary and subthreshold forced samples',async()=>{
+ const writes=[];let result=false;
+ const save=createSettlementPositionCheckpoint([0,0,0],p=>{writes.push(p);return result;},.25,3);
+ save([.01,0,0]);assert.equal(writes.length,0);
+ save([.01,0,0],true);save([.01,0,0]);assert.equal(writes.length,2);
+ result=true;save([.01,0,0]);save([.01,0,0]);assert.equal(writes.length,3);
+ save([.01,0,.3]);assert.equal(writes.length,4);
+});
+test('settlement pending exact sample does not multiply periodic writes and forced saves remain exact',async()=>{
+ const writes=[],pending=[];
+ const save=createSettlementPositionCheckpoint([0,0,0],p=>{writes.push(p);return new Promise(resolve=>pending.push(resolve));},.06);
+ save([1,0,0]);save([1,0,0]);save([1.01,0,0]);assert.equal(writes.length,1);
+ save([1.01,0,0],true);assert.deepEqual(writes,[[1,0,0],[1.01,0,0]]);
+ pending[0](true);pending[1](true);await Promise.resolve();save([1.01,0,0]);assert.equal(writes.length,2);
+});
+test('settlement newer acknowledgement cannot be replaced by an obsolete successful sample',async()=>{
+ const writes=[],pending=[];
+ const save=createSettlementPositionCheckpoint([0,0,0],p=>{writes.push(p);return new Promise(resolve=>pending.push(resolve));},.06);
+ save([1,0,0]);save([2,0,0]);pending[1](true);await Promise.resolve();pending[0](true);await Promise.resolve();
+ save([2,0,0]);assert.equal(writes.length,2);
+});
+test('settlement older success cannot erase a newer failed receipt; rejected promises retry',async()=>{
+ const writes=[],pending=[];
+ const save=createSettlementPositionCheckpoint([0,0,0],p=>{writes.push(p);return new Promise((resolve,reject)=>pending.push({resolve,reject}));},.06);
+ save([1,0,0]);save([2,0,0]);pending[1].reject(Error('storage'));await Promise.resolve();pending[0].resolve(true);await Promise.resolve();
+ save([2,0,0]);assert.equal(writes.length,3);pending[2].resolve(true);await Promise.resolve();save([2,0,0]);assert.equal(writes.length,3);
+});
+test('settlement checkpoint owns its sampled array and retains synchronous error handling',()=>{
+ const writes=[];let fail=true;
+ const save=createSettlementPositionCheckpoint([0,0,0],p=>{writes.push([...p]);p[0]=999;if(fail)throw Error('storage');return true;},.06);
+ const pose=[1,0,0];assert.throws(()=>save(pose));assert.deepEqual(pose,[1,0,0]);fail=false;save(pose);save(pose);assert.equal(writes.length,2);
+});

@@ -6,7 +6,7 @@ import { createSettlementMount } from './settlement-mount';
 
 type ExitMode='close'|'map';
 type Store=ReturnType<typeof createExpeditionStore>;
-type Options={progress:MillmereProgress;calm:boolean;onPosition:(p:HubPosition)=>void;onInteract:(id:MillmereStation,p:HubPosition)=>MillmereReply|null;onExit:(mode:ExitMode,p:HubPosition)=>Promise<boolean>;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
+type Options={progress:MillmereProgress;calm:boolean;onPosition:(p:HubPosition)=>Promise<boolean>;onInteract:(id:MillmereStation,p:HubPosition)=>MillmereReply|null;onExit:(mode:ExitMode,p:HubPosition)=>Promise<boolean>;onError:(message:string)=>void;isSaveBlocked:()=>boolean};
 type Session={dispose:()=>void;snapshot:()=>HubPosition};
 declare global {interface Window {madgerMountMillmere?:(host:HTMLElement,options:Options,signal:AbortSignal)=>Promise<Session>;}}
 let moduleLoad:Promise<void>|null=null;
@@ -32,7 +32,7 @@ export function MillmereRecords({store,progress,calm,onExit,saveError}:{store:St
    const current=store.getSnapshot();
    if(!current.ready||!millmereEligible(current.profile))throw Error('Complete the outward river arrival before entering.');
    const next=await window.madgerMountMillmere(host,{...initial,progress:normalizeMillmere(current.profile.world?.settlements?.millmere),
-    onPosition:p=>{if(mount.canSavePosition()&&!locked.current)void store.saveMillmerePosition(p);},onInteract:(id,p)=>mount.live()?store.interactMillmere(id,p):null,onExit:mode=>mount.live()?requestExit(mode):Promise.resolve(false),onError:showError,isSaveBlocked:()=>!mount.live()||blocked()},mount.signal);
+    onPosition:p=>mount.canSavePosition()&&!locked.current?store.saveMillmerePosition(p):Promise.resolve(false),onInteract:(id,p)=>mount.live()?store.interactMillmere(id,p):null,onExit:mode=>mount.live()?requestExit(mode):Promise.resolve(false),onError:showError,isSaveBlocked:()=>!mount.live()||blocked()},mount.signal);
    if(mount.attach(next))setReady(true);
   }).catch(e=>showError(e instanceof Error?e.message:'The Records House scene could not start.'));
   return mount.dispose;
