@@ -196,3 +196,37 @@ test('Reedbank guidance can be walked through both measured doors in all carry p
  }
  assert(cases>=4400,'doorway coverage unexpectedly shrank');
 });
+
+
+test('Reedbank sampled marker supports held walking and sprint touches through measured carry doorways',async()=>{
+ const {settlementGuideStick,settlementCameraInput,createSettlementHudCadence,SETTLEMENT_GUIDE_RADIUS}=await import('../public/blackroot/hub-layout.mjs');
+ const layout=L.createReedbankLayout(source),guide=L.createReedbankObjectiveGuide(layout);
+ const orbit=.73,eye={x:Math.sin(orbit)*7,z:Math.cos(orbit)*7},look={x:0,z:0};
+ let cases=0;
+ for(let stage=0;stage<5;stage++){
+  layout.setStage(stage);const poses=[],add=(x,n)=>{if(layout.groundAt(x,n,2.4)!==null)poses.push([x,n,2.4]);};
+  for(let x=-131.5;x<=-108.5;x+=2)for(let n=-9.5;n<=9.5;n+=2)add(x,n);
+  for(const x of [-122,-118])for(const dx of [-.8,-.55,0,.55,.8])for(const dn of [-.06,0,.06])add(x+dx,-6+dn);
+  for(const p of poses)for(const hz of [4,10])for(const sprint of [false,true]){
+   const s=layout.spawnAt(p);let route,pose,station,marker,move={x:0,n:0,sprint},hit=false;
+   const refresh=()=>{pose=[s.x,s.n,s.h];route=guide(pose,stage);station=layout.nearestStation(s);assert(route,'Missing measured route');project();};
+   const project=()=>{marker=settlementGuideStick(route,pose,Boolean(route&&station?.id===route.station&&route.points.length===1),eye,look,orbit,sprint,L.REEDBANK_GUIDE_INTERMEDIATE_GAIN);};
+   const hud=createSettlementHudCadence(refresh,project);
+   for(let i=0;i<=40*hz;i++){
+    const live=layout.nearestStation(s);hud(1000*i/hz,live);
+    if(route.points.length===1&&live?.id===route.station){assert.equal(marker,null);hit=true;break;}
+    // Reproduce a one-second held input using the marker's displayed pixel
+    // precision rather than continuously steering a mathematical controller.
+    if(i%hz===0){assert(marker);const x=Number((marker.x*SETTLEMENT_GUIDE_RADIUS).toFixed(2))/SETTLEMENT_GUIDE_RADIUS,n=-Number((-marker.n*SETTLEMENT_GUIDE_RADIUS).toFixed(2))/SETTLEMENT_GUIDE_RADIUS,mag=Math.max(1,Math.hypot(x,n));move=settlementCameraInput(x/mag,n/mag,sprint,eye,look,orbit);}
+    L.stepReedbank(s,move,1/hz,layout);assert.equal(layout.groundAt(s.x,s.n,s.h),2.4,'Guided input left the public floor');
+   }
+   assert(hit,'Held marker stalled: '+JSON.stringify({p,stage,hz,sprint,final:[s.x,s.n]}));
+   assert.equal(layout.getStage(),stage,'Guidance changed carry phase');cases++;
+  }
+ }
+ assert.equal(cases,1408,'Measured scenario coverage changed');
+ const p=[0,0,0],direct={points:[p,[.5,0,0]]},via={points:[p,[.5,0,0],[1,0,0]]};
+ assert.deepEqual(settlementGuideStick(direct,p,false,eye,look,orbit,false,L.REEDBANK_GUIDE_INTERMEDIATE_GAIN),settlementGuideStick(direct,p,false,eye,look,orbit));
+ assert.equal(settlementGuideStick(via,p,false,eye,look,orbit).strength,.225,'Other settlements retain their existing gain');
+ assert.equal(settlementGuideStick(via,p,false,eye,look,orbit,false,L.REEDBANK_GUIDE_INTERMEDIATE_GAIN).strength,.125);
+});

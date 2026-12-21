@@ -5,6 +5,9 @@ import { accordWalls,stepLatchford } from './latchford-layout.mjs';
 export const REEDBANK_BLUEPRINT_SHA='fba915b1c13a56caee9b065779ce8446797eb5b8648a18248e6895c08b4c6df8';
 export const REEDBANK_LIVING_SHA='d75c96d682b335211209c231557d8c681ae61551672acd57afb075d0aa13d627';
 export const REEDBANK_FLOOR=2.4;
+// Narrow measured carry doorways need slower advisory approach velocity for
+// held touches. This does not alter the player's physical movement controls.
+export const REEDBANK_GUIDE_INTERMEDIATE_GAIN=.25;
 export const REEDBANK_SPAWN=Object.freeze([-120,-8,REEDBANK_FLOOR]);
 export const REEDBANK_ROOMS=Object.freeze(['Common room','Kitchen','Passage/stairs']);
 export const reedbankCarry=stage=>stage===2?'empty':stage===3?'prepared':null;

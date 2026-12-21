@@ -11,7 +11,7 @@ import { hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadenc
 import {createSettlementPositionCheckpoint} from './hub-layout.mjs';
 import { loadLatchfordMaterialMaps as materialMaps } from './latchford-scene.mjs';
 import {createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio} from './settlement-texture-lifetime.mjs';
-import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide } from './reedbank-layout.mjs';
+import { createReedbankLayout,REEDBANK_FLOOR,REEDBANK_ROOMS,REEDBANK_STATIONS,reedbankCarry,reedbankPosition,reedbankObjective,stepReedbank,createReedbankObjectiveGuide,REEDBANK_GUIDE_INTERMEDIATE_GAIN } from './reedbank-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#b3d9d5',F=REEDBANK_FLOOR;
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssText=style;if(text)e.textContent=text;return e;};
@@ -156,7 +156,7 @@ export async function mountReedbank(host,options,signal){
   const initialRoom=layout.roomAt(state.x,state.n),initialGuidance=(stage>0?'Welcome back. ':'Reedbank reached. ')+initialRoom+' · raised ground floor +2.4 m. '+reedbankObjective(stage).text+'. This visit begins inside; guest rooms, the upper floor and exterior access are outside this scene.';
   const msg=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;',initialGuidance);msg.setAttribute('role','status');top.append(msg);root.append(top);
   const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#102a369e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
-  let guidance=null;const projectGuide=createSettlementGuideMarker(joystick,location);
+  let guidance=null;const projectGuide=createSettlementGuideMarker(joystick,location,REEDBANK_GUIDE_INTERMEDIATE_GAIN);
   const updateGuideProjection=()=>projectGuide(guidance,camera.position,look,orbit,sprint||keys.has('shift'));
   const actions=el('div','position:absolute;right:14px;bottom:25px;display:flex;flex-direction:column;gap:8px;width:145px;pointer-events:none;'),interact=button('INTERACT','min-height:55px;background:linear-gradient(#ffe3a0,#c7953e);color:#16291d;'),run=button('SPRINT'),exit=button('LEAVE KITCHEN');interact.disabled=true;run.setAttribute('aria-pressed','false');actions.append(interact,run,exit);root.append(actions);for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
   root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d5e1dd;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint'));
