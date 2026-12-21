@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -75,13 +75,15 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
  </>;
 }
 export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart,carriedIntent,onForgetIntent}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId,intent:AtlasTravelIntent|null)=>void;carriedIntent?:AtlasTravelIntent|null;onForgetIntent?:()=>void}){
- const [selected,setSelected]=useState<PlaceId>(carriedIntent?.target??world.at);
- const [preferRiver,setPreferRiver]=useState(carriedIntent?.outwardRiver??false);
- const [carried,setCarried]=useState(Boolean(carriedIntent));
- const forget=()=>{setCarried(false);onForgetIntent?.();};
- const select=(id:PlaceId)=>{if(id!==selected){setPreferRiver(false);forget();}setSelected(id);};
- const follow=(value:boolean)=>{if(value!==preferRiver)forget();setPreferRiver(value);};
- const clearIntent=()=>{forget();setSelected(world.at);setPreferRiver(false);};
+ const [choice,setChoice]=useState({selected:carriedIntent?.target??world.at,preferRiver:carriedIntent?.outwardRiver??false,carried:Boolean(carriedIntent)});
+ const choiceRef=useRef(choice);
+ const {selected,preferRiver,carried}=choice;
+ // Input can arrive again before React commits a selection render. Own the
+ // choice synchronously; a button drawn for an older choice cannot carry it.
+ const changeChoice=(next:typeof choice)=>{choiceRef.current=next;setChoice(next);onForgetIntent?.();};
+ const select=(id:PlaceId)=>{const current=choiceRef.current;if(id!==current.selected)changeChoice({selected:id,preferRiver:false,carried:false});};
+ const follow=(value:boolean)=>{const current=choiceRef.current;if(current.selected==='millmere'&&value!==current.preferRiver)changeChoice({...current,preferRiver:value,carried:false});};
+ const clearIntent=()=>{changeChoice({selected:world.at,preferRiver:false,carried:false});};
  // A river or standalone checkpoint is not represented by world.journey.
  // Use the full profile's existing activity status as well as the road intent.
  const activeJourney=Boolean(world.journey)||recordsHouseStatus==='journey-active';
@@ -108,7 +110,7 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
     {gateRequired?<Text style={styles.body}>To depart the Burrow, enter the 3D settlement, walk to the East Gate and interact with the gate keeper. The map is available here for planning.</Text>:null}
     {available.map(route=>{const to=destination(world.at,route)!;const returning=world.at===route.to,river=route.id==='WAY-03';
      const planned=firstLeg?.routeId===route.id&&firstLeg.from===world.at&&firstLeg.to===to;
-     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>{if(!departureDisabled)onDepart(route.id,planned?{target:selected,outwardRiver:followingRiver}:null);}} style={[styles.route,planned&&styles.plannedRoute,departureDisabled&&{opacity:.5}]}>
+     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>{if(!departureDisabled&&choiceRef.current===choice)onDepart(route.id,planned?{target:selected,outwardRiver:followingRiver}:null);}} style={[styles.route,planned&&styles.plannedRoute,departureDisabled&&{opacity:.5}]}>
       <View style={styles.routeTop}><MaterialCommunityIcons name={river?'sail-boat':'compass-outline'} size={23} color={GOLD}/><Text style={styles.routeName}>{PLACES[to].name}</Text><Text style={styles.small}>{route.id}</Text></View>
       {planned?<Text style={styles.planTitle}>FIRST LEG OF SELECTED ROUTE</Text>:null}
       <Text style={styles.body}>{route.km} km · {route.days} {returning?'prototype return days':'planning days'} · {route.mode}</Text>

@@ -13,7 +13,7 @@ const profile={PLACES,WORLD_ROUTES,destination,availableMapJourneys};
 const world=(at='latchford')=>({version:1,at,visited:['burrow','latchford',...(at==='reedbank'?['reedbank']:[])],completed:['WAY-01',...(at==='reedbank'?['WAY-02']:[])],gameDays:2,journey:null});
 function harness(){
  const slots=new Map(),departures=[],plans=[],intents=[];let forgotten=0;let current,cursor;
- const react={useState(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]=initial;return[state[i],value=>{state[i]=value;}];}};
+ const react={useState(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]=initial;return[state[i],value=>{state[i]=value;}];},useRef(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]={current:initial};return state[i];}};
  const jsx=(type,props,key)=>({type,props,key});
  const plan={};vm.runInNewContext(planCode,{exports:plan,require:name=>name==='./profile'?profile:assert.fail(name)});
  const planner=Object.fromEntries(Object.entries(plan).map(([name,fn])=>[name,(...args)=>{plans.push(name);return fn(...args);} ]));
@@ -114,4 +114,26 @@ test('unavailable carried outward itinerary stays explicit until the player chan
  t=h.render({world:w,carriedIntent:intent,riverSupported:false});h.button(t,'Follow shortest route').props.onPress();
  t=h.render({world:w,carriedIntent:intent,riverSupported:false});assert.equal(h.forgotten,1);assert.doesNotMatch(h.text(t),/Your selected outward river itinerary is unavailable|Continuing your itinerary/);
  assert.match(h.text(h.button(t,'Travel to Latchford')),/FIRST LEG/);h.button(t,'Travel to Latchford').props.onPress();assert.equal(h.intents[2].outwardRiver,false);
+});
+
+test('queued atlas inputs cannot depart using an obsolete selection, even before the next render',()=>{
+ const intent={target:'millmere',outwardRiver:true},h=harness();
+ let t=h.render({carriedIntent:intent});const stale=h.button(t,'Travel to Reedbank');
+ h.select(t,'Burrow');stale.props.onPress();assert.deepEqual(h.departures,[]);
+ h.select(t,'Millmere');t=h.render({carriedIntent:intent});
+ assert.match(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);
+ assert.equal(h.button(t,'Follow shortest route').props.accessibilityState.selected,true);
+ stale.props.onPress();assert.deepEqual(h.departures,[]);
+ h.button(t,'Travel to Millmere').props.onPress();assert.equal(h.intents.length,1);assert.equal(h.intents[0].outwardRiver,false);
+});
+test('stale river selection cannot attach to a different destination and clear invalidates old travel input',()=>{
+ const h=harness();h.select(h.render(),'Millmere');let t=h.render();
+ const follow=h.button(t,'Follow outward river itinerary');h.select(t,'Burrow');follow.props.onPress();t=h.render();
+ assert.match(h.text(h.button(t,'Travel to Burrow')),/FIRST LEG/);
+ h.select(t,'Millmere');t=h.render();assert.equal(h.button(t,'Follow shortest route').props.accessibilityState.selected,true);
+ const carried=harness();t=carried.render({carriedIntent:{target:'millmere',outwardRiver:true}});
+ const stale=carried.button(t,'Travel to Reedbank');carried.button(t,'Clear carried itinerary').props.onPress();stale.props.onPress();
+ assert.deepEqual(carried.departures,[]);assert.equal(carried.forgotten,1);
+ t=carried.render();assert.doesNotMatch(carried.text(t),/Continuing your itinerary|FIRST LEG OF SELECTED ROUTE/);
+ carried.button(t,'Travel to Millmere').props.onPress();assert.equal(carried.intents[0],null);
 });
