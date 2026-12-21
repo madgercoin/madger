@@ -22,7 +22,7 @@ function harness(mode='paused'){
  const jsx=(type,props)=>({type,props});
  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx},'react-native':{View:'View',Text:'Text',Pressable:'Pressable',StyleSheet:{absoluteFill:{},create:x=>x}},'./river':{},'./river-session':{RiverSession},'./river-boundary':{riverInputBlocked:(...args)=>boundaryExports.riverInputBlocked(...args),riverCheckpointRecoveryNeeded:(...args)=>boundaryExports.riverCheckpointRecoveryNeeded(...args),riverCheckpointConfirmed:(...args)=>boundaryExports.riverCheckpointConfirmed(...args),createRiverBoundary:()=> (state,settle,retry,isCurrent)=>new Promise((resolve,reject)=>requests.push({state,settle,retry,isCurrent,resolve,reject}))}};
  const exports={};vm.runInNewContext(code,{exports,window,document:{getElementById:()=>({})},AbortController,require:name=>modules[name]??assert.fail(name)});
- const defaults={journey,store,calm:false,saveError:null,onExit:async()=>{exits.push('exit');return true;},onSettled:()=>exits.push('settled')};
+ const defaults={journey,store,calm:false,saveError:null,onExit:async()=>{exits.push('exit');return true;},onSettled:()=>{exits.push('settled');return true;}};
  const render=(patch={})=>{cursor=0;const tree=exports.RiverVoyage({...defaults,...patch});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return tree;};
  const replay=()=>{const active=slots.filter(s=>s?.fn&&Object.hasOwn(s,'cleanup'));for(const s of active)s.cleanup?.();for(const s of active)s.cleanup=s.fn();};
  const unmount=()=>{for(const s of slots)s?.cleanup?.();};
@@ -187,4 +187,15 @@ for(const mode of ['docked','lost'])test(mode+' confirmed settlement callback fa
  const tree=h.render();assert.throws(()=>h.press(tree,'Retry voyage save'),/missing Retry voyage save/);
  assert.equal(h.writes.length,0);h.press(tree,label);assert.equal(h.requests.length,2);
  h.requests[1].resolve(true);await drain();assert.deepEqual(h.exits,['settled']);h.unmount();
+});
+
+for(const mode of ['docked','lost'])test(mode+' rejected parent arrival acknowledgement keeps retry available without another checkpoint',async()=>{
+ const h=harness(mode),label=mode==='docked'?'Confirm Millmere arrival':'Return to Reedbank',outcomes=[];
+ h.render({onSettled:outcome=>{outcomes.push(outcome);return false;}});await drain();
+ h.press(h.render({onSettled:outcome=>{outcomes.push(outcome);return false;}}),label);
+ h.requests[0].resolve(true);await drain();
+ const tree=h.render({onSettled:outcome=>{outcomes.push(outcome);return true;}});
+ assert.throws(()=>h.press(tree,'Retry voyage save'),/missing Retry voyage save/);
+ assert.equal(h.writes.length,0);h.press(tree,label);assert.equal(h.requests.length,2);
+ h.requests[1].resolve(true);await drain();assert.deepEqual(outcomes,[mode,mode]);h.unmount();
 });

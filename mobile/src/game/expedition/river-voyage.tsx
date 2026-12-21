@@ -22,7 +22,7 @@ function loadRiver(){
  return moduleLoad;
 }
 
-export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{journey:RiverJourney;store:Store;calm:boolean;saveError:string|null;onExit:()=>Promise<boolean>;onSettled:()=>void}){
+export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{journey:RiverJourney;store:Store;calm:boolean;saveError:string|null;onExit:()=>Promise<boolean>;onSettled:(outcome:'docked'|'lost')=>boolean}){
  const [session]=useState(()=>new RiverSession(journey.state.seed,journey.state));
  const [persistBoundary]=useState(()=>createRiverBoundary(store,journey.runId));
  const saved=useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
@@ -74,9 +74,13 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
   locked.current=true;setBusy(true);setBoundaryError('');session.pause('user');setMode(session.mode);
   let done=false,confirmed=false;
   try{
-   confirmed=await persistBoundary(session.snapshot(),settle,false,()=>owner.current===active);
+   const state=session.snapshot();
+   confirmed=await persistBoundary(state,settle,false,()=>owner.current===active);
    done=confirmed;
-   if(done&&owner.current===active){if(settle)handlers.current.onSettled();else done=await handlers.current.onExit();}
+   if(done&&owner.current===active){
+    if(settle)done=(state.mode==='docked'||state.mode==='lost')&&handlers.current.onSettled(state.mode)===true;
+    else done=await handlers.current.onExit();
+   }
    if(!done&&owner.current===active){
     // A rejected boundary can leave an older, structurally identical save in
     // memory. It is not a receipt for this attempt. Explicit recovery owns

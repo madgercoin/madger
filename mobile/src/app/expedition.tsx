@@ -148,7 +148,7 @@ export default function ExpeditionScreen(){
  // viewport responsive without submitting an animated PBR scene every frame.
  const atlasVisible=useRef(false);
  useEffect(()=>{atlasVisible.current=Boolean(worldMap);needsDraw.current=true;},[worldMap]);
- const [riverScreen,setRiverScreen]=useState<RiverJourney|null>(null);
+ const [riverScreen,setRiverScreen]=useState<RiverJourney|null>(null),riverOwner=useRef<RiverJourney|null>(null);
  const riverActive=riverScreen??saved.profile.riverJourney;
  const [uiHint,setUiHint]=useState('');
  const [banner,setBanner]=useState<{text:string;kind:GameEvent['kind'];at:number}|null>(null);
@@ -478,18 +478,27 @@ export default function ExpeditionScreen(){
  // its screen until terminal storage has been confirmed, even when the
  // store has already cleared the in-memory intent.
  useEffect(()=>{
-  if(!saved.profile.riverJourney||riverScreen)return;
+  const live=store.getSnapshot().profile.riverJourney;
+  if(!live||riverScreen||riverOwner.current)return;
+  riverOwner.current=live;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);setRenderError(null);
   audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setSettlement(null);
-  setRiverScreen(saved.profile.riverJourney);
- },[saved.profile.riverJourney,riverScreen,closeWorldMap,retireFrame,setSettlement]);
- const leaveRiver=useCallback(()=>{
+  setRiverScreen(live);
+ },[saved.profile.riverJourney,riverScreen,store,closeWorldMap,retireFrame,setSettlement]);
+ const leaveRiver=useCallback((outcome:'docked'|'lost')=>{
+  // A settled voyage must own this specific screen and its durable outcome.
+  // Consume the receipt synchronously before exposing the replacement atlas.
+  if(!mounted.current||!riverScreen||riverOwner.current!==riverScreen)return false;
+  const snapshot=store.getSnapshot(),p=snapshot.profile;
+  if(!snapshot.ready||snapshot.saving||snapshot.error||p.riverJourney||p.checkpoint||p.world?.journey||!p.completedIds.includes(riverScreen.runId))return false;
+  if(outcome==='docked'?(p.world?.at!=='millmere'||!p.world.completed.includes('WAY-03')||p.riverArrival?.runId!==riverScreen.runId):outcome!=='lost'||p.world?.at!=='reedbank')return false;
+  riverOwner.current=null;
   // A previous road victory must not reappear as the result of a river voyage.
   runRef.current=freshOvergrownExpedition(4242,'lobby');courseRef.current=buildOvergrownCourse(4242);
   clockRef.current=createClock();lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
-  setBanner(null);publish();setRiverScreen(null);setWorldMap('atlas');
- },[publish,setWorldMap]);
+  setBanner(null);publish();setRiverScreen(null);setWorldMap('atlas');return true;
+ },[publish,setWorldMap,riverScreen,store]);
  const exitInFlight=useRef(false);
  const [exitWarning,setExitWarning]=useState(false);
  const exit=useCallback(async()=>{

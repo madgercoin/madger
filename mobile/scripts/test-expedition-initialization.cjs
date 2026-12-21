@@ -777,3 +777,20 @@ test('settlement owner is replaced even when the same place is reopened',()=>{
  vm.runInNewContext(code,env);env.exports.set('burrow');const old=env.settlementOwner.current;
  env.exports.set(null);assert.equal(env.settlementOwner.current,null);env.exports.set('burrow');assert.notEqual(env.settlementOwner.current,old);assert.equal(env.settlementOwner.current.place,'burrow');
 });
+
+/** Arrival consumes the exact voyage screen only after the durable terminal outcome. */
+const riverExitCode=ts.transpileModule(screen.body.statements.find(node=>declares(node,'leaveRiver')).getText(parsed)+'\nexports.leave=leaveRiver;',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+for(const outcome of ['docked','lost'])for(const issue of ['valid','duplicate','stale','unmounted','missing','not-ready','saving','error','pending','checkpoint','road','unearned','wrong-place','wrong-report','wrong-route'])test(outcome+' river arrival receipt: '+issue,()=>{
+ const ref=current=>({current}),receipt={runId:'earned-voyage'},calls=[];
+ const profile={world:{at:issue==='wrong-place'?'burrow':outcome==='docked'?'millmere':'reedbank',completed:issue==='wrong-route'?[]:['WAY-03'],journey:issue==='road'?{}:null},completedIds:issue==='unearned'?[]:[receipt.runId],riverArrival:{runId:issue==='wrong-report'?'older-voyage':receipt.runId},riverJourney:issue==='pending'?receipt:null,checkpoint:issue==='checkpoint'?{}:null};
+ const originalOwner=issue==='stale'?{...receipt}:receipt;
+ const env={exports:{},useCallback:f=>f,mounted:ref(issue!=='unmounted'),riverScreen:issue==='missing'?null:receipt,riverOwner:ref(originalOwner),store:{getSnapshot:()=>({ready:issue!=='not-ready',saving:issue==='saving',error:issue==='error'?'disk':null,profile})},runRef:ref({}),courseRef:ref([]),clockRef:ref({}),lastFrame:ref(7),needsDraw:ref(false),freshOvergrownExpedition:()=>({}),buildOvergrownCourse:()=>[],createClock:()=>({}),setContextKey:()=>calls.push('context'),setBanner:()=>calls.push('banner'),publish:()=>calls.push('publish'),setRiverScreen:()=>calls.push('consume'),setWorldMap:mode=>calls.push(mode)};
+ vm.runInNewContext(riverExitCode,env);
+ const accepted=['valid','duplicate'].includes(issue)||(outcome==='lost'&&['wrong-report','wrong-route'].includes(issue));
+ assert.equal(env.exports.leave(outcome),accepted);
+ if(issue==='duplicate')assert.equal(env.exports.leave(outcome),false);
+ assert.deepEqual(calls,accepted?['context','banner','publish','consume','atlas']:[]);
+ assert.equal(env.riverOwner.current,accepted?null:originalOwner);
+ assert.equal(env.lastFrame.current,accepted?null:7);
+});
