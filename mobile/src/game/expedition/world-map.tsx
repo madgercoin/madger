@@ -46,7 +46,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
    {recordsHouseStatus==='journey-active'?<Text style={styles.small}>Finish or recover your active journey before planning the next one.</Text>:plan?<>
     <Text style={styles.body}>{plan.days} estimated game days · {plan.km} km · {plan.legs.length} {plan.legs.length===1?'leg':'legs'}</Text>
     {plan.legs.map((leg,i)=><Text key={i} style={styles.small}>{i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
-    <Text style={styles.small}>{followingRiver&&!planEndsByRiver?'This is the shortest route for ordinary travel. The selected Records House itinerary is shown below.':'Complete each journey to reach the next stop. Choose a departure below when you are ready.'}</Text>
+    <Text style={styles.small}>{followingRiver&&!planEndsByRiver?(riverPlan?'This is the shortest route for ordinary travel. The selected Records House itinerary is shown below.':'This is the shortest route for ordinary travel, not your selected outward river itinerary.'):'Complete each journey to reach the next stop. Choose a departure below when you are ready.'}</Text>
     {selected==='millmere'&&recordsHouseStatus==='needs-river'?<Text style={styles.small}>Reach Millmere by river to unlock the Records House visit.</Text>:null}
    </>:<Text style={styles.small}>No playable route to this destination is available yet.</Text>}
   </View>:null}
@@ -63,6 +63,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
     </View>:null}
     <Text style={styles.small}>If you still need to unlock the Records House, follow this itinerary and secure the berth on WAY-03. Planning alone grants no access. Taking the highlighted first leg keeps this itinerary for the current play session. Recheck the next leg at each stop.</Text>
    </>:<Text style={styles.small}>No playable outward river itinerary from this location is available yet.</Text>}
+   {followingRiver&&!riverPlan?<View style={styles.legend}><Text style={styles.small}>Your selected outward river itinerary is unavailable. Choose the shortest route or another destination to change it.</Text><Pressable accessibilityRole="button" accessibilityLabel="Follow shortest route" accessibilityState={{selected:false}} aria-pressed={false} onPress={()=>onFollowRiver(false)} style={styles.legendChip}><Text style={styles.legendText}>Follow shortest route</Text></Pressable></View>:null}
   </View>:null}
   {selected==='millmere'&&recordsHouseStatus!=='needs-river'?<View style={styles.plan}>
    <Text style={styles.planTitle}>Records House · visit status</Text>
@@ -87,7 +88,8 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
  const status=activeJourney?'journey-active':recordsHouseStatus;
  const plan=activeJourney?null:planAtlasJourney(world,selected,riverSupported);
  const riverPlan=selected==='millmere'&&status==='needs-river'?planAtlasRiverArrival(world,riverSupported):null;
- const followingRiver=preferRiver&&riverPlan!==null;
+ // An explicitly selected outward itinerary must not silently become an ordinary road recommendation when river support is unavailable.
+ const followingRiver=preferRiver&&selected==='millmere'&&status==='needs-river';
  const firstLeg=(followingRiver?riverPlan:plan)?.legs[0];
  const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired||activeJourney;
  return <View style={styles.overlay}>

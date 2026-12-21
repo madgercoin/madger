@@ -74,7 +74,8 @@ test('river itinerary guidance obeys active journey, gate, save and earned-acces
  const h=harness();h.select(h.render(),'Millmere');h.layout(h.render());h.button(h.render(),'Follow outward river itinerary').props.onPress();
  for(const patch of [{disabled:true},{gateRequired:true}]){const t=h.render(patch);const b=h.button(t,'Travel to Reedbank');assert.match(h.text(b),/FIRST LEG/);assert.equal(b.props.disabled,true);b.props.onPress();}
  h.plans.length=0;let t=h.render({recordsHouseStatus:'journey-active'});assert.deepEqual(h.plans,[]);assert.equal(h.nodes(t,n=>n.key?.startsWith('plan-')).length,0);assert.equal(h.nodes(t,n=>n.props?.accessibilityLabel==='Follow outward river itinerary').length,0);assert.doesNotMatch(h.text(t),/FIRST LEG/);
- for(const patch of [{riverSupported:false},{recordsHouseStatus:'earned-away'}]){t=h.render(patch);assert.match(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);assert.equal(h.nodes(t,n=>n.props?.accessibilityLabel==='Follow outward river itinerary').length,0);assert.equal(h.nodes(t,n=>n.key==='plan-WAY-03').length,0);}
+ t=h.render({riverSupported:false});assert.doesNotMatch(h.text(t),/FIRST LEG OF SELECTED ROUTE/);assert.match(h.text(t),/Your selected outward river itinerary is unavailable/);assert.equal(h.nodes(t,n=>n.key?.startsWith('plan-')).length,0);
+ t=h.render({recordsHouseStatus:'earned-away'});assert.match(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);assert.equal(h.nodes(t,n=>n.props?.accessibilityLabel==='Follow outward river itinerary').length,0);assert.equal(h.nodes(t,n=>n.key==='plan-WAY-03').length,0);
  assert.deepEqual(h.departures,[]);
 });
 test('choosing a different destination clears the optional river preference',()=>{
@@ -99,4 +100,18 @@ test('a carried plan cannot depart when actual progress is not ready',()=>{
  const h=harness();const t=h.render({carriedIntent:{target:'millmere',outwardRiver:true},recordsHouseStatus:'journey-active'});
  for(const b of h.nodes(t,n=>n.type==='Pressable'&&n.props.accessibilityLabel?.startsWith('Travel to ')))b.props.onPress();
  assert.deepEqual(h.departures,[]);assert.deepEqual(h.intents,[]);
+});
+
+
+test('unavailable carried outward itinerary stays explicit until the player changes it or support returns',()=>{
+ const intent={target:'millmere',outwardRiver:true},h=harness(),w=world('reedbank');
+ let t=h.render({world:w,carriedIntent:intent,riverSupported:false});h.layout(t);t=h.render({world:w,carriedIntent:intent,riverSupported:false});
+ assert.match(h.text(t),/Your selected outward river itinerary is unavailable/);
+ assert.doesNotMatch(h.text(t),/FIRST LEG OF SELECTED ROUTE/);assert.equal(h.nodes(t,n=>n.key?.startsWith('plan-')).length,0);
+ h.button(t,'Travel to Latchford').props.onPress();assert.equal(h.intents[0],null);assert.equal(h.forgotten,0);
+ t=h.render({world:w,carriedIntent:intent});assert.match(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);
+ h.button(t,'Travel to Millmere').props.onPress();assert.equal(h.intents[1].outwardRiver,true);
+ t=h.render({world:w,carriedIntent:intent,riverSupported:false});h.button(t,'Follow shortest route').props.onPress();
+ t=h.render({world:w,carriedIntent:intent,riverSupported:false});assert.equal(h.forgotten,1);assert.doesNotMatch(h.text(t),/Your selected outward river itinerary is unavailable|Continuing your itinerary/);
+ assert.match(h.text(h.button(t,'Travel to Latchford')),/FIRST LEG/);h.button(t,'Travel to Latchford').props.onPress();assert.equal(h.intents[2].outwardRiver,false);
 });
