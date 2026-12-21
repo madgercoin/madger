@@ -721,3 +721,25 @@ test('accepted journeys alone carry itinerary and stale map cannot clear the nex
   status='ready';profile.world.at='millmere';a.setWorldMap('atlas');assert.equal(env.mapOwner.current.intent,null);assert.equal(env.atlasIntent.current,null);
  }
 });
+
+/** A delayed lobby atlas press must not replace a gate receipt or cover live gameplay. */
+const lobbyAtlasDeclaration=screen.body.statements.find(node=>declares(node,'openLobbyAtlas'));
+const lobbyAtlasCode=ts.transpileModule(lobbyAtlasDeclaration.getText(parsed)+'\nexports.open=openLobbyAtlas;',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+for(const issue of ["valid-ready","valid-finished","save-loading","save-error-planning","hidden","unfocused","unmounted","no-scene","no-frame","not-ready3d","river-screen","river-pending","running","countdown","paused","fork","chamber","upgrade","gate-owner","atlas-owner","duplicate"]){
+ test('lobby atlas ownership: '+issue,()=>{
+  const ref=current=>({current}),snapshot={ready:issue!=='save-loading',error:issue==='save-error-planning'?'save error':null,profile:{riverJourney:issue==='river-pending'?{}:null}};
+  const mode=['running','countdown','paused','fork','chamber','upgrade'].includes(issue)?issue:issue==='valid-finished'?'won':'ready';
+  const env={exports:{},store:{getSnapshot:()=>snapshot},runRef:ref({mode,finished:issue==='valid-finished'}),
+   mounted:ref(issue!=='unmounted'),focused:ref(issue!=='unfocused'),roadForegroundNow:()=>issue!=='hidden',
+   riverActive:issue==='river-screen',ready3d:issue!=='not-ready3d',sceneRef:ref(issue==='no-scene'?null:{}),raf:ref(issue==='no-frame'?null:1),
+   mapOwner:ref(issue==='gate-owner'?{mode:'gate'}:issue==='atlas-owner'?{mode:'atlas'}:null)};
+  const original=env.mapOwner.current,calls=[];
+  env.setWorldMap=mode=>{calls.push(mode);env.mapOwner.current={mode};};
+  vm.runInNewContext(lobbyAtlasCode,env);env.exports.open();
+  if(issue==='duplicate')env.exports.open();
+  const allowed=['valid-ready','valid-finished','save-error-planning','duplicate'].includes(issue);
+  assert.deepEqual(calls,allowed?['atlas']:[]);
+  if(!allowed)assert.equal(env.mapOwner.current,original);
+ });
+}
