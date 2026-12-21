@@ -335,8 +335,13 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
  const capture=async(name,current)=>{validateWay02Observation(current,runId,{spec});await shot(name);const after=await sample();validateWay02Observation(after,runId,{spec});result.screenshots.push({name,before:brief(current),after:brief(after)});record();return after;};
  try{
   const baseline=validateBaseline(await save(),priorRunId);result.baseline=baseline;
+  // Attach on the earned settlement result before opening the atlas. CI252
+  // timed out in the initial observer install with the atlas already open.
+  // Keep the exact same owner, 2s RPC deadline and all subsequent draw/input
+  // gates; this changes preparation order, not acceptance or proof freshness.
+  await install();
   await click('Explore the world map');await page.getByText('Departures from Latchford',{exact:true}).waitFor({timeout:10000});
-  await page.getByText('2 GAME DAYS',{exact:true}).waitFor({timeout:10000});await shot('16-'+spec.key+'-earned-latchford-departure');await install();
+  await page.getByText('2 GAME DAYS',{exact:true}).waitFor({timeout:10000});await shot('16-'+spec.key+'-earned-latchford-departure');
   const journeyBegan=performance.now(),journeyDeadline=journeyBegan+180000;result.departureInput={label:'Travel to '+spec.name,attempt:1,at:journeyBegan};await click('Travel to '+spec.name);
   await page.getByText(spec.brand,{exact:true}).waitFor({timeout:30000});
   await page.waitForFunction(way02DepartureReady,spec,{timeout:30000});

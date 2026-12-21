@@ -478,3 +478,39 @@ test('linked-road pause waits for the visible durable recovery gate inside the e
  }
  }
 });
+
+/** CI252 failed at initial observer installation, before any departure input.
+ * Keep the full earned baseline and fail closed if any preparation fails.
+ * These are controlled RPC/UI boundary cases, not real gameplay receipts. */
+for(const spec of [W.WAY02,W.WAY04])for(const failure of ['install','atlas','heading','screenshot','departure']){
+ test(spec.id+' installs its observer before the atlas and cleans up after '+failure+' failure',async()=>{
+  const page=new (require('node:events').EventEmitter)(),calls=[],stop=Error(failure),report={latchford:{status:'PASS'}};
+  page.evaluate=async(fn,args)=>{assert.equal(fn,W.readWay02SavedProof);assert.deepEqual(args,{priorRunId:'earned-way01',runId:null});calls.push('baseline');return baseline();};
+  page.evaluateHandle=async fn=>{
+   calls.push('install');if(failure==='install')throw stop;
+   return {async evaluate(fn){return fn({dispose(){calls.push('dispose');}});},async dispose(){calls.push('release');}};
+  };
+  page.getByText=label=>({async waitFor(){calls.push(label);if(failure==='heading')throw stop;}});
+  const click=async label=>{calls.push(label);if((failure==='atlas'&&label==='Explore the world map')||label==='Travel to '+spec.name)throw stop;};
+  const shot=async()=>{calls.push('shot');if(failure==='screenshot')throw stop;};
+  await assert.rejects(W.verifyWay02Journey({page,report,record(){},click,shot,runId:'earned-way01',assertHealthy(){}},spec),error=>error===stop);
+  const expected=['baseline','install'];
+  if(failure!=='install'){
+   expected.push('Explore the world map');
+   if(failure!=='atlas'){
+    expected.push('Departures from Latchford');
+    if(failure!=='heading'){
+     expected.push('2 GAME DAYS','shot');
+     if(failure!=='screenshot')expected.push('Travel to '+spec.name);
+    }
+   }
+   expected.push('dispose','release');
+  }
+  assert.deepEqual(calls,expected);assert.equal(report[spec.key].status,'FAIL');
+  assert.equal(report[spec.key].observerTelemetry.operations[0].timeoutMs,2000);
+  assert.equal(report[spec.key].observerTelemetry.operations[0].label,spec.key+'.journey-observer.install');
+  assert.equal(report[spec.key].observerTelemetry.operations[0].outcome,failure==='install'?'rejected':'returned');
+  assert.equal(page.eventNames().length,0,'Lifecycle telemetry listeners leaked');
+  assert.equal(Boolean(report[spec.key].departureInput),failure==='departure');
+ });
+}
