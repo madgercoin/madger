@@ -21,8 +21,8 @@ export function canalRoadSection(distance:number){
 }
 export function parseCanalRoadBoard(value:unknown):CanalRoadBoard|null{
  if(!value||typeof value!=='object'||Array.isArray(value))return null;
- const p=value as Partial<CanalRoadBoard>;
- if(p.id!==WAY04_CANAL_ROAD.id||p.revision!==1||Object.keys(p).length!==2||!Object.hasOwn(p,'id')||!Object.hasOwn(p,'revision'))return null;
+ const p=value as Partial<CanalRoadBoard>,keys=Object.keys(p);
+ if(p.id!==WAY04_CANAL_ROAD.id||p.revision!==1||keys.length!==2||!keys.includes('id')||!keys.includes('revision'))return null;
  return {id:p.id,revision:p.revision};
 }
 type RoadHazard=Extract<Kind,'crate'|'mud'|'roots'|'gap'>;

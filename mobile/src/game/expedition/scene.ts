@@ -4,7 +4,7 @@ import { multiply, segment, transform, type Mat4, type Vec3 } from './math';
 import { gaitPose, burrowPose, reactionEnvelope } from './animation';
 import { companionId, COMPANIONS } from './companions';
 import { drawCompanion, drawTeam } from './companion-models';
-import { causewaySurfaceRects } from './transit-boards';
+import { causewaySurfaceRects, parseTransitBoard } from './transit-boards';
 import { planCanalRoadVisuals, CANAL_ROAD_PALETTE } from './canal-road-visual-plan';
 const C={fur:color('#24272a',-4),furLight:color('#353237',-4),black:color('#0d1117'),cream:color('#f2d9a2'),pale:color('#fff0c7'),gold:color('#ffcb5a'),goldGlow:color('#ffc765',1.15),mint:color('#70e4d7',.35),violet:color('#b4a0fa',.45),red:color('#e8795e'),pink:color('#da818b'),stone:color('#758474',-8),stoneDark:color('#425450',-8),wood:color('#6c4b35',-7),woodLight:color('#a47c4b',-7),leaf:color('#427763'),leafLight:color('#75aa63'),iron:color('#657579'),copper:color('#ad8155'),water:color('#254d56',-2),shadow:color('#000000',-3)};
 const TAU=Math.PI*2;
@@ -162,6 +162,7 @@ export class ExpeditionScene {
   for(let i=0;i<10;i++){const a=i/10*TAU+time;this.shape('box',C.iron,x+Math.cos(a)*r,y+Math.sin(a)*r,z,.20,.26,.23,0,0,a);}
  }
  private scenery(s:Expedition,time:number,calm:boolean){
+  if(s.transitBoard!==undefined&&!parseTransitBoard(s.transitBoard))throw Error('Unsupported transit environment.');
   if(s.transitBoard?.id==='way02-raised-causeway'){this.causewayScenery(s);return;}
   if(s.transitBoard?.id==='way04-canal-service-road'){this.canalRoadScenery(s);return;}
   if(s.board==='overgrown'){this.overgrownScenery(s,time,calm);return;}
@@ -376,7 +377,7 @@ export class ExpeditionScene {
   if(this.renderer.authoredWorld)return;
   if(s.transitBoard?.id!=='way04-canal-service-road')return;
   if(s.transitBoard.revision!==1)throw Error('Unsupported canal road revision.');
-  if(Object.keys(s.transitBoard).length!==2||!Object.hasOwn(s.transitBoard,'id')||!Object.hasOwn(s.transitBoard,'revision'))throw Error('Unsupported canal road descriptor.');
+  if(!parseTransitBoard(s.transitBoard))throw Error('Unsupported canal road descriptor.');
   if(!Number.isSafeInteger(s.seed)||s.seed<0||s.seed>0xffffffff||!Number.isFinite(s.distance)||s.distance<0||s.distance>1080)throw Error('Unsupported canal road viewport.');
   const d=s.distance,anchor=Math.floor(d/6)*6,base=curve(d),from=anchor-18,to=from+120;
   const detail=this.renderer.sceneryBudget===2?'full':'reduced';

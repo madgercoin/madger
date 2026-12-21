@@ -1382,8 +1382,8 @@ function canalRoadSection(distance) {
 function parseCanalRoadBoard(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value))
         return null;
-    const p = value;
-    if (p.id !== exports.WAY04_CANAL_ROAD.id || p.revision !== 1 || Object.keys(p).length !== 2 || !Object.hasOwn(p, 'id') || !Object.hasOwn(p, 'revision'))
+    const p = value, keys = Object.keys(p);
+    if (p.id !== exports.WAY04_CANAL_ROAD.id || p.revision !== 1 || keys.length !== 2 || !keys.includes('id') || !keys.includes('revision'))
         return null;
     return { id: p.id, revision: p.revision };
 }
@@ -1479,7 +1479,8 @@ function parseTransitBoard(input) {
     const p = input;
     if (p.id === canal_road_course_1.WAY04_CANAL_ROAD.id)
         return (0, canal_road_course_1.parseCanalRoadBoard)(p);
-    if (p.id !== exports.WAY02_TRANSIT.id || p.revision !== 1 || Object.keys(p).some(k => k !== 'id' && k !== 'revision'))
+    const keys = Object.keys(p);
+    if (p.id !== exports.WAY02_TRANSIT.id || p.revision !== 1 || keys.length !== 2 || !keys.includes('id') || !keys.includes('revision'))
         return null;
     return { id: exports.WAY02_TRANSIT.id, revision: 1 };
 }
@@ -2150,6 +2151,8 @@ class ExpeditionScene {
         }
     }
     scenery(s, time, calm) {
+        if (s.transitBoard !== undefined && !(0, transit_boards_1.parseTransitBoard)(s.transitBoard))
+            throw Error('Unsupported transit environment.');
         if (s.transitBoard?.id === 'way02-raised-causeway') {
             this.causewayScenery(s);
             return;
@@ -2445,7 +2448,7 @@ class ExpeditionScene {
             return;
         if (s.transitBoard.revision !== 1)
             throw Error('Unsupported canal road revision.');
-        if (Object.keys(s.transitBoard).length !== 2 || !Object.hasOwn(s.transitBoard, 'id') || !Object.hasOwn(s.transitBoard, 'revision'))
+        if (!(0, transit_boards_1.parseTransitBoard)(s.transitBoard))
             throw Error('Unsupported canal road descriptor.');
         if (!Number.isSafeInteger(s.seed) || s.seed < 0 || s.seed > 0xffffffff || !Number.isFinite(s.distance) || s.distance < 0 || s.distance > 1080)
             throw Error('Unsupported canal road viewport.');

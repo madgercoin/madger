@@ -169,7 +169,19 @@ test('renderer explicitly switches WAY04 and WAY02 environments without reusing 
  assert.equal(renderer.stats.biome,'service-road');assert.equal(renderer.stats.terrainMaterial,'canal-earth-gravel');assert.equal(renderer.stats.causeway,null);assert(renderer.stats.canalRoad.roadTriangles>0);
  renderer.run={...run(640),transitBoard:{id:'way02-raised-causeway',revision:1}};renderer.course=B.buildExpeditionCourse(renderer.run);renderer.scans(640);
  assert(causeway.root.visible);assert.equal(canal.root.visible,false);assert.equal(renderer.stats.canalRoad,null);assert.equal(renderer.stats.terrainMaterial,'causeway-stone');
- renderer.run={...run(),transitBoard:{...board,revision:2}};assert.throws(()=>renderer.scans(100));canal.dispose();causeway.dispose();
+ const before={canal:canal.root.visible,causeway:causeway.root.visible,terrain:renderer.terrain.visible,stats:JSON.stringify(renderer.stats)};
+ const fallback=Object.create(legacyCharacters(class {}).Scene.prototype);let draws=0;
+ fallback.renderer={authoredWorld:false,sceneryBudget:2};fallback.shape=()=>draws++;
+ for(const id of ['way02-raised-causeway','way04-canal-service-road']){
+  const good={id,revision:1};
+  for(const malformed of [Object.create(good),Object.assign([],good),{...good,revision:2},{...good,extra:1},Object.defineProperties({extra:1,other:2},{id:{value:id},revision:{value:1}}),null]){
+   assert.equal(B.parseTransitBoard(malformed),null);
+   renderer.run={...run(),transitBoard:malformed};assert.throws(()=>renderer.scans(100),/Unsupported transit environment/);
+   assert.deepEqual({canal:canal.root.visible,causeway:causeway.root.visible,terrain:renderer.terrain.visible,stats:JSON.stringify(renderer.stats)},before);
+   assert.throws(()=>fallback.scenery(renderer.run,0,false),/Unsupported transit environment/);assert.equal(draws,0);
+  }
+ }
+ canal.dispose();causeway.dispose();
 });
 
 test('each owned resource is disposed once and borrowed texture lifetimes remain with their owner',()=>{
@@ -238,6 +250,8 @@ test('both WAY04 render paths reject malformed cached descriptors before touchin
   {transitBoard:{...board,extra:true}},
   {transitBoard:Object.create(board)},
   {transitBoard:Object.assign(Object.create({id:board.id}),{revision:1})},
+  {transitBoard:Object.assign([],board)},
+  {transitBoard:Object.defineProperties({extra:1,other:2},{id:{value:board.id},revision:{value:1}})},
   {transitBoard:{...board,revision:2}},
   {distance:1080.1},{seed:-1},{seed:2**32},{seed:NaN}
  ]){

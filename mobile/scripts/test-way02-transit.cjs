@@ -45,7 +45,7 @@ test('100 causeway seeds are deterministic, main-only and leave a static safe la
 test('supported descriptors bind only the outward canonical WAY-02; reverse travel stays historical',()=>{
  assert.deepEqual(B.transitBoardForJourney('WAY-02','latchford','reedbank'),descriptor());
  for(const args of [['WAY-02','reedbank','latchford'],['WAY-04','millmere','latchford'],['causeway','latchford','reedbank']])assert.equal(B.transitBoardForJourney(...args),undefined);
- for(const bad of [null,[],{},'causeway',{id:'causeway',revision:1},{id:descriptor().id,revision:2},{...descriptor(),routeId:'WAY-01'}]){
+ for(const bad of [null,[],{},'causeway',{id:'causeway',revision:1},{id:descriptor().id,revision:2},{...descriptor(),routeId:'WAY-01'},Object.create(descriptor()),Object.assign(Object.create({id:descriptor().id}),{revision:1}),Object.assign([] ,descriptor()),Object.defineProperty({id:descriptor().id},'revision',{value:1}),Object.defineProperties({extra:1,other:2},{id:{value:descriptor().id},revision:{value:1}})]){
   assert.equal(B.parseTransitBoard(bad),null);assert.throws(()=>B.buildTransitCourse(17,bad));
   assert.equal(P.sanitizeExpedition({...run(),transitBoard:bad}),null);
  }

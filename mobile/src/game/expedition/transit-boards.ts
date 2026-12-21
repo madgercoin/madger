@@ -15,7 +15,8 @@ export function parseTransitBoard(input:unknown):TransitBoard|null {
  if(!input||typeof input!=='object'||Array.isArray(input))return null;
  const p=input as Partial<TransitBoard>;
  if(p.id===WAY04_CANAL_ROAD.id)return parseCanalRoadBoard(p);
- if(p.id!==WAY02_TRANSIT.id||p.revision!==1||Object.keys(p).some(k=>k!=='id'&&k!=='revision'))return null;
+ const keys=Object.keys(p);
+ if(p.id!==WAY02_TRANSIT.id||p.revision!==1||keys.length!==2||!keys.includes('id')||!keys.includes('revision'))return null;
  return {id:WAY02_TRANSIT.id,revision:1};
 }
 export function sameTransitBoard(a:unknown,b:unknown){

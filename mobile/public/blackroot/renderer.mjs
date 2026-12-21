@@ -439,11 +439,14 @@ export class ForestRenderer {
     const s=this.run;if(!s)return;
     const causeway=s.transitBoard?.id==='way02-raised-causeway'&&s.transitBoard.revision===1;
     const canalRoad=s.transitBoard?.id==='way04-canal-service-road'&&s.transitBoard.revision===1;
-    if(s.transitBoard&&!causeway&&!canalRoad)throw Error('Unsupported transit environment.');
+    if(s.transitBoard!==undefined){
+      const board=s.transitBoard,keys=board&&typeof board==='object'&&!Array.isArray(board)?Object.keys(board):[];
+      if((!causeway&&!canalRoad)||keys.length!==2||!keys.includes('id')||!keys.includes('revision'))throw Error('Unsupported transit environment.');
+      if((causeway&&!this.causeway)||(canalRoad&&!this.canalRoad))throw Error('The transit environment is not ready.');
+    }
     if(this.causeway)this.causeway.root.visible=causeway;
     if(this.canalRoad)this.canalRoad.root.visible=canalRoad;
     if(causeway||canalRoad){
-      if((causeway&&!this.causeway)||(canalRoad&&!this.canalRoad))throw Error('The transit environment is not ready.');
       // Keep the old forest and its twelve fork surfaces intact but hidden on
       // this independently versioned, main-only regional transit challenge.
       this.terrain.visible=false;this.trees.count=0;this.shafts.count=0;
