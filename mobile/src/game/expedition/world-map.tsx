@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { planAtlasJourney, planAtlasRiverArrival, type AtlasPlan } from './atlas-plan';
+import { planAtlasJourney, planAtlasRiverArrival, type AtlasPlan, type AtlasTravelIntent } from './atlas-plan';
 import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress, type RecordsHouseAtlasStatus } from './profile';
 
 const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
@@ -61,7 +61,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
      <Pressable accessibilityRole="button" accessibilityLabel="Follow shortest route" accessibilityState={{selected:!followingRiver}} aria-pressed={!followingRiver} onPress={()=>onFollowRiver(false)} style={[styles.legendChip,!followingRiver&&styles.legendSelected]}><Text style={styles.legendText}>Follow shortest route</Text></Pressable>
      <Pressable accessibilityRole="button" accessibilityLabel="Follow outward river itinerary" accessibilityState={{selected:followingRiver}} aria-pressed={followingRiver} onPress={()=>onFollowRiver(true)} style={[styles.legendChip,followingRiver&&styles.legendSelected]}><Text style={styles.legendText}>Follow outward river itinerary</Text></Pressable>
     </View>:null}
-    <Text style={styles.small}>If you still need to unlock the Records House, follow this itinerary and secure the berth on WAY-03. Planning alone grants no access. The highlight is local to this open atlas; recheck the itinerary and use the departure list at each stop.</Text>
+    <Text style={styles.small}>If you still need to unlock the Records House, follow this itinerary and secure the berth on WAY-03. Planning alone grants no access. Taking the highlighted first leg keeps this itinerary for the current play session. Recheck the next leg at each stop.</Text>
    </>:<Text style={styles.small}>No playable outward river itinerary from this location is available yet.</Text>}
   </View>:null}
   {selected==='millmere'&&recordsHouseStatus!=='needs-river'?<View style={styles.plan}>
@@ -73,10 +73,14 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>onSelect(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
-export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId)=>void}){
- const [selected,setSelected]=useState<PlaceId>(world.at);
- const [preferRiver,setPreferRiver]=useState(false);
- const select=(id:PlaceId)=>{if(id!==selected)setPreferRiver(false);setSelected(id);};
+export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart,carriedIntent,onForgetIntent}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId,intent:AtlasTravelIntent|null)=>void;carriedIntent?:AtlasTravelIntent|null;onForgetIntent?:()=>void}){
+ const [selected,setSelected]=useState<PlaceId>(carriedIntent?.target??world.at);
+ const [preferRiver,setPreferRiver]=useState(carriedIntent?.outwardRiver??false);
+ const [carried,setCarried]=useState(Boolean(carriedIntent));
+ const forget=()=>{setCarried(false);onForgetIntent?.();};
+ const select=(id:PlaceId)=>{if(id!==selected){setPreferRiver(false);forget();}setSelected(id);};
+ const follow=(value:boolean)=>{if(value!==preferRiver)forget();setPreferRiver(value);};
+ const clearIntent=()=>{forget();setSelected(world.at);setPreferRiver(false);};
  // A river or standalone checkpoint is not represented by world.journey.
  // Use the full profile's existing activity status as well as the road intent.
  const activeJourney=Boolean(world.journey)||recordsHouseStatus==='journey-active';
@@ -93,7 +97,8 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
     <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
-    <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={select} plan={plan} riverPlan={riverPlan} followingRiver={followingRiver} onFollowRiver={setPreferRiver}/>
+    <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={select} plan={plan} riverPlan={riverPlan} followingRiver={followingRiver} onFollowRiver={follow}/>
+    {carried?<View style={styles.plan}><Text style={styles.planTitle}>Continuing your itinerary</Text><Text style={styles.small}>The next leg is recalculated from your actual location and earned progress. No journey starts automatically.</Text><Pressable accessibilityRole="button" accessibilityLabel="Clear carried itinerary" onPress={clearIntent} style={styles.legendChip}><Text style={styles.legendText}>Clear carried itinerary</Text></Pressable></View>:null}
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
     <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. WAY-04 follows the canal service road toward Millmere, with a recovery stretch before the final approach. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
     {riverSupported?<Text style={styles.small}>Travel upstream from Reedbank to Millmere after completing the causeway. Secure the berth to arrive. The river currently supports this direction only; use the road connections for a return journey.</Text>:null}
@@ -101,7 +106,7 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
     {gateRequired?<Text style={styles.body}>To depart the Burrow, enter the 3D settlement, walk to the East Gate and interact with the gate keeper. The map is available here for planning.</Text>:null}
     {available.map(route=>{const to=destination(world.at,route)!;const returning=world.at===route.to,river=route.id==='WAY-03';
      const planned=firstLeg?.routeId===route.id&&firstLeg.from===world.at&&firstLeg.to===to;
-     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>{if(!departureDisabled)onDepart(route.id);}} style={[styles.route,planned&&styles.plannedRoute,departureDisabled&&{opacity:.5}]}>
+     return <Pressable key={route.id} accessibilityRole="button" accessibilityLabel={'Travel to '+PLACES[to].name} accessibilityState={{disabled:departureDisabled}} disabled={departureDisabled} onPress={()=>{if(!departureDisabled)onDepart(route.id,planned?{target:selected,outwardRiver:followingRiver}:null);}} style={[styles.route,planned&&styles.plannedRoute,departureDisabled&&{opacity:.5}]}>
       <View style={styles.routeTop}><MaterialCommunityIcons name={river?'sail-boat':'compass-outline'} size={23} color={GOLD}/><Text style={styles.routeName}>{PLACES[to].name}</Text><Text style={styles.small}>{route.id}</Text></View>
       {planned?<Text style={styles.planTitle}>FIRST LEG OF SELECTED ROUTE</Text>:null}
       <Text style={styles.body}>{route.km} km · {route.days} {returning?'prototype return days':'planning days'} · {route.mode}</Text>

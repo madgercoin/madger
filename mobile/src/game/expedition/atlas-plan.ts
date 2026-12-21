@@ -1,4 +1,4 @@
-import { availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress } from './profile';
+import { availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress, type RecordsHouseAtlasStatus } from './profile';
 
 export type AtlasLeg = {
   routeId: RouteId; from: PlaceId; to: PlaceId;
@@ -8,6 +8,14 @@ export type AtlasPlan = {
   legs: AtlasLeg[]; km: number; days: number;
 };
 type Candidate = AtlasPlan & { world: WorldProgress };
+
+/** A session-only navigation preference, never an authorization or save field. */
+export type AtlasTravelIntent = { target: PlaceId; outwardRiver: boolean };
+export function remainingAtlasIntent(intent: AtlasTravelIntent | null, at: PlaceId, status: RecordsHouseAtlasStatus): AtlasTravelIntent | null {
+  if (!intent) return null;
+  if (intent.outwardRiver) return status==='needs-river'||status==='journey-active'?intent:null;
+  return intent.target===at?null:intent;
+}
 
 // Planning only: this never creates a journey, updates a save, grants gate
 // access, or authorizes a departure. Reevaluate actual eligibility at each stop.

@@ -91,3 +91,15 @@ test('every proposed Records House itinerary ends in the legal outward river and
   assert.equal(p.km,km);assert.equal(p.days,days);assert.equal(JSON.stringify(w),before);
  }
 });
+
+test('session itinerary continues until actual destination or earned outward arrival, not planning alone',()=>{
+ const road={target:'millmere',outwardRiver:false},river={target:'millmere',outwardRiver:true};
+ assert.equal(A.remainingAtlasIntent(null,'burrow','needs-river'),null);
+ assert.equal(A.remainingAtlasIntent(road,'latchford','needs-river'),road);
+ assert.equal(A.remainingAtlasIntent(road,'millmere','needs-river'),null);
+ for(const place of ['burrow','latchford','reedbank','millmere']){
+  assert.equal(A.remainingAtlasIntent(river,place,'needs-river'),river);
+  assert.equal(A.remainingAtlasIntent(river,place,'journey-active'),river);
+  for(const status of ['ready','earned-away','notices-read','complete'])assert.equal(A.remainingAtlasIntent(river,place,status),null);
+ }
+});

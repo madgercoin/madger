@@ -668,14 +668,14 @@ for(const [index,name] of entryNames.entries()){
 }
 
 /** A queued atlas input owns only the specific map opening and departure place. */
-const atlasNames=['setWorldMap','closeWorldMap','closeOwnedMap','startRun'];
+const atlasNames=['setWorldMap','closeWorldMap','closeOwnedMap','forgetAtlasIntent','startRun'];
 const atlasCode=ts.transpileModule(atlasNames.map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+
  '\nexports.actions={'+atlasNames.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 for(const issue of ['closed','reopened','moved','no-receipt','burrow-atlas','burrow-gate','valid-road','valid-river','stale-river','stale-close']){
  test('atlas departure receipt: '+issue,()=>{
   const place=issue.startsWith('burrow-')?'burrow':issue.includes('river')?'reedbank':'latchford';
   const profile={world:{at:place}},calls=[],ref=current=>({current}),sentinel=Error('road entered');
-  const env={exports:{},useCallback:f=>f,mapOwner:ref(null),setMapReceipt:()=>{},worldMap:'atlas',
+  const env={exports:{},useCallback:f=>f,mapOwner:ref(null),atlasIntent:ref(null),mapSerial:ref(0),setMapReceipt:()=>{},worldMap:'atlas',
    Platform:{OS:'web'},riverActive:false,ready3d:true,focused:ref(true),sceneRef:ref({}),raf:ref(1),roadForegroundNow:()=>true,
    runRef:ref({mode:'ready'}),roadActivityReady:()=>true,travelSeed:n=>n,riverMapDeparture:()=>true,
    freshOvergrownExpedition:()=>{calls.push('road');throw sentinel;},
@@ -696,3 +696,28 @@ for(const issue of ['closed','reopened','moved','no-receipt','burrow-atlas','bur
   assert.equal(calls.filter(c=>c==='river').length,issue==='valid-river'?1:0);
  });
 }
+
+test('accepted journeys alone carry itinerary and stale map cannot clear the next one',()=>{
+ const ref=current=>({current}),intent={target:'millmere',outwardRiver:true};
+ for(const scenario of ['road','river','denied','stale','clear']){
+  const profile={world:{at:scenario==='river'?'reedbank':'latchford'},heroShards:{},upgrades:{},heroUnlocks:{}};
+  const calls=[],accepted=scenario!=='denied';let status='needs-river';
+  const env={exports:{},useCallback:f=>f,mapOwner:ref(null),atlasIntent:ref(null),mapSerial:ref(0),setMapReceipt:()=>{},
+   // Policy is tested separately with the actual profile module.
+   remainingAtlasIntent:(value,at,s)=>s==='ready'?null:value,recordsHouseAtlasStatus:()=>status,
+   Platform:{OS:'web'},riverActive:false,ready3d:true,focused:ref(true),sceneRef:ref({setCourse(){}}),raf:ref(1),roadForegroundNow:()=>true,
+   runRef:ref({mode:'ready'}),roadActivityReady:()=>true,travelSeed:n=>n,riverMapDeparture:()=>true,
+   freshOvergrownExpedition:()=>({mode:'ready'}),routeById:()=>({}),destination:()=> 'millmere',transitBoardForJourney:()=>undefined,begin:n=>{n.mode='countdown';},
+   courseRef:ref(null),buildExpeditionCourse:()=>[],clockRef:ref(null),createClock:()=>({}),lastFrame:ref(null),lastSave:ref(0),finishedBanked:ref(''),
+   setBanner(){},setJournal(){},setCrew(){},setShop(){},audioRef:ref(null),saveRoadBoundary(){},
+   store:{getSnapshot:()=>({profile}),cancelGateDeparture(){},depart:()=>{calls.push('road');return accepted;},departRiver:()=>{calls.push('river');return accepted;}}};
+  vm.runInNewContext(atlasCode,env);const a=env.exports.actions;a.setWorldMap('atlas');const old=env.mapOwner.current;
+  if(scenario==='stale'){a.closeWorldMap();a.setWorldMap('atlas');}
+  a.startRun(scenario==='river'?'WAY-03':'WAY-04',old,intent);
+  if(scenario==='stale'||scenario==='denied'){assert.equal(env.atlasIntent.current,null);assert.equal(calls.length,scenario==='stale'?0:1);continue;}
+  assert.equal(env.atlasIntent.current,intent);profile.world.at='reedbank';a.setWorldMap('atlas');const next=env.mapOwner.current;
+  assert.equal(next.intent,intent);assert.notEqual(next.serial,old.serial);a.forgetAtlasIntent(old);assert.equal(env.atlasIntent.current,intent);
+  if(scenario==='clear'){a.forgetAtlasIntent(next);assert.equal(env.atlasIntent.current,null);continue;}
+  status='ready';profile.world.at='millmere';a.setWorldMap('atlas');assert.equal(env.mapOwner.current.intent,null);assert.equal(env.atlasIntent.current,null);
+ }
+});

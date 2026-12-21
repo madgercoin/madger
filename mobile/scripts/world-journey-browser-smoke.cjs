@@ -162,6 +162,9 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
   await page.getByText('Departures from The Burrow',{exact:true}).waitFor({timeout:10000});
   await shot('02-east-gate-departure');
   report.activeTarget=null;report.checks.push('Physical joystick approach to the measured East Gate opens the canonical Burrow departure map');record();
+  // Choose the actual multi-leg itinerary before physical travel. This does not grant any progression.
+  await click('Select Millmere');await click('Follow outward river itinerary');
+  await page.getByRole('button',{name:'Travel to Latchford',exact:true}).getByText('FIRST LEG OF SELECTED ROUTE',{exact:true}).waitFor();
   await owner.install();
   await click('Travel to Latchford');
   await page.getByText('The Burrow → Latchford',{exact:true}).waitFor({timeout:30000});
@@ -223,12 +226,19 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    await page.getByText(/^You are in Latchford\. Complete a travel board/).waitFor({timeout:10000});
    const identity=(await sample()).identity;validateArrival(identity,runId);return identity;
   };
-  report.atlasArrival=await assertAtlas();await shot('04-latchford-atlas');
+  report.atlasArrival=await assertAtlas();
+  await page.getByText('Continuing your itinerary',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Select Millmere',exact:true}).getAttribute('aria-pressed'),'true');
+  await page.getByRole('button',{name:'Travel to Reedbank',exact:true}).getByText('FIRST LEG OF SELECTED ROUTE',{exact:true}).waitFor();
+  assert.equal(await page.getByRole('button',{name:'Follow outward river itinerary',exact:true}).getAttribute('aria-pressed'),'true');
+  report.checks.push('Actual WAY-01 arrival carries the selected outward river itinerary and recalculates its next leg at Latchford');
+  await shot('04-latchford-atlas');
   await owner.remove();
   await page.reload({waitUntil:'networkidle',timeout:90000});
   await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});
   await owner.install();
   report.reloadedArrival=await assertAtlas();
+  assert.equal(await page.getByText('Continuing your itinerary',{exact:true}).count(),0,'Session-only navigation preference must not masquerade as durable progression');
   assert.deepEqual(report.reloadedArrival,report.arrival,'Arrival, planning days or result changed across a real reload');
   await shot('05-reloaded-latchford');
   report.checks.push('Real reload retains Latchford, both visited locations, WAY-01 completion, two planning days, one successful result, and no active journey/checkpoint');

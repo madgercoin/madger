@@ -12,7 +12,7 @@ const availableMapJourneys=(w,supported)=>WORLD_ROUTES.filter(r=>r.playable?dest
 const profile={PLACES,WORLD_ROUTES,destination,availableMapJourneys};
 const world=(at='latchford')=>({version:1,at,visited:['burrow','latchford',...(at==='reedbank'?['reedbank']:[])],completed:['WAY-01',...(at==='reedbank'?['WAY-02']:[])],gameDays:2,journey:null});
 function harness(){
- const slots=new Map(),departures=[],plans=[];let current,cursor;
+ const slots=new Map(),departures=[],plans=[],intents=[];let forgotten=0;let current,cursor;
  const react={useState(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]=initial;return[state[i],value=>{state[i]=value;}];}};
  const jsx=(type,props,key)=>({type,props,key});
  const plan={};vm.runInNewContext(planCode,{exports:plan,require:name=>name==='./profile'?profile:assert.fail(name)});
@@ -20,14 +20,14 @@ function harness(){
  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'react-native':{Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{absoluteFill:{},create:s=>s}},'expo-linear-gradient':{LinearGradient:'Gradient'},'@expo/vector-icons':{MaterialCommunityIcons:'Icon'},'./profile':profile,'./atlas-plan':planner};
  const exports={};vm.runInNewContext(mapCode,{exports,require:name=>modules[name]??assert.fail(name)});
  function expand(node){if(Array.isArray(node))return node.map(expand);if(!node||typeof node!=='object')return node;if(typeof node.type==='function'){current=node.type;cursor=0;if(!slots.has(current))slots.set(current,[]);return expand(node.type(node.props));}return {...node,props:{...node.props,children:expand(node.props?.children)}};}
- const defaults={world:world(),disabled:false,gateRequired:false,riverSupported:true,recordsHouseStatus:'needs-river',onClose:()=>{},onDepart:id=>departures.push(id)};
+ const defaults={world:world(),disabled:false,gateRequired:false,riverSupported:true,recordsHouseStatus:'needs-river',onClose:()=>{},onDepart:(id,intent)=>{departures.push(id);intents.push(intent);},onForgetIntent:()=>{forgotten++;}};
  const render=(patch={})=>expand(jsx(exports.WorldMap,{...defaults,...patch}));
  const nodes=(node,predicate)=>{if(Array.isArray(node))return node.flatMap(n=>nodes(n,predicate));if(!node||typeof node!=='object')return [];return [...(predicate(node)?[node]:[]),...nodes(node.props?.children,predicate)];};
  const button=(tree,label)=>{const result=nodes(tree,n=>n.type==='Pressable'&&n.props.accessibilityLabel===label);assert.equal(result.length,1,label);return result[0];};
  const text=node=>Array.isArray(node)?node.map(text).join(' '):node&&typeof node==='object'?text(node.props?.children):typeof node==='string'||typeof node==='number'?String(node):'';
  const select=(tree,label)=>button(tree,'Select '+label).props.onPress();
  const layout=tree=>nodes(tree,n=>typeof n.props?.onLayout==='function')[0].props.onLayout({nativeEvent:{layout:{width:320}}});
- return {render,button,text,select,layout,nodes,departures,plans};
+ return {render,button,text,select,layout,nodes,departures,plans,intents,get forgotten(){return forgotten;}};
 }
 test('selecting Millmere highlights the exact first leg, never auto-departs or substitutes the outward river itinerary',()=>{
  const h=harness();h.select(h.render(),'Millmere');let t=h.render();const road=h.button(t,'Travel to Millmere'),reed=h.button(t,'Travel to Reedbank');
@@ -79,4 +79,24 @@ test('river itinerary guidance obeys active journey, gate, save and earned-acces
 });
 test('choosing a different destination clears the optional river preference',()=>{
  const h=harness();h.select(h.render(),'Millmere');h.button(h.render(),'Follow outward river itinerary').props.onPress();h.select(h.render(),'Burrow');h.select(h.render(),'Millmere');const t=h.render();assert.match(h.text(h.button(t,'Travel to Millmere')),/FIRST LEG/);assert.equal(h.button(t,'Follow shortest route').props.accessibilityState.selected,true);assert.deepEqual(h.departures,[]);
+});
+
+test('taking the selected first leg carries only navigation intent to the next settlement',()=>{
+ const first=harness();first.select(first.render(),'Millmere');let t=first.render();first.button(t,'Follow outward river itinerary').props.onPress();t=first.render();
+ first.button(t,'Travel to Reedbank').props.onPress();assert.equal(first.intents[0].target,'millmere');assert.equal(first.intents[0].outwardRiver,true);
+ const second=harness();t=second.render({world:world('reedbank'),carriedIntent:first.intents[0]});
+ assert.match(second.text(t),/Continuing your itinerary/);assert.match(second.text(second.button(t,'Travel to Millmere')),/FIRST LEG/);
+ assert.deepEqual(second.departures,[]);second.button(t,'Travel to Millmere').props.onPress();assert.equal(second.intents[0].target,'millmere');assert.equal(second.intents[0].outwardRiver,true);
+});
+test('a different departure never carries a misleading itinerary; clear and new destination remove the session preference',()=>{
+ const intent={target:'millmere',outwardRiver:true},h=harness();let t=h.render({carriedIntent:intent});
+ h.button(t,'Travel to Millmere').props.onPress();assert.equal(h.intents[0],null);
+ h.button(t,'Clear carried itinerary').props.onPress();t=h.render({carriedIntent:intent});assert.equal(h.forgotten,1);
+ assert.doesNotMatch(h.text(t),/Continuing your itinerary|FIRST LEG OF SELECTED ROUTE/);
+ const next=harness();t=next.render({carriedIntent:intent});next.select(t,'Burrow');t=next.render({carriedIntent:intent});assert.equal(next.forgotten,1);assert.doesNotMatch(next.text(t),/Continuing your itinerary/);
+});
+test('a carried plan cannot depart when actual progress is not ready',()=>{
+ const h=harness();const t=h.render({carriedIntent:{target:'millmere',outwardRiver:true},recordsHouseStatus:'journey-active'});
+ for(const b of h.nodes(t,n=>n.type==='Pressable'&&n.props.accessibilityLabel?.startsWith('Travel to ')))b.props.onPress();
+ assert.deepEqual(h.departures,[]);assert.deepEqual(h.intents,[]);
 });
