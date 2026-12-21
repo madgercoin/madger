@@ -642,14 +642,13 @@ for(const [index,name] of entryNames.entries()){
   test(name+' owns exactly one live foreground scene: '+issue,()=>{
    const place=['burrow','latchford','reedbank','millmere'][index],calls=[],ref=current=>({current});
    const env={exports:{},useCallback:f=>f,Platform:{OS:'web'},mounted:ref(true),ready3d:true,riverActive:false,
-    focused:ref(true),mapOwner:ref(issue==='atlas-owner'?{mode:'atlas'}:issue==='gate-owner'?{mode:'gate'}:null),sceneRef:ref({dispose:()=>calls.push('dispose')}),raf:ref(4),contextGeneration:ref(1),lastFrame:ref(5),
+    settlementOwner:ref(null),focused:ref(true),mapOwner:ref(issue==='atlas-owner'?{mode:'atlas'}:issue==='gate-owner'?{mode:'gate'}:null),sceneRef:ref({dispose:()=>calls.push('dispose')}),raf:ref(4),contextGeneration:ref(1),lastFrame:ref(5),
     audioRef:ref({active:()=>calls.push('audio')}),roadForegroundNow:()=>!['hidden','native'].includes(issue),
     store:{getSnapshot:()=>({profile:{world:{at:issue==='wrong-place'?'other':place}}})},runRef:ref({mode:'ready'}),
     roadActivityReady:()=>issue!=='save',millmereEligible:p=>p.world.at==='millmere',
     retireFrame:()=>{calls.push('retire');env.raf.current=null;},setReady3d:()=>calls.push('ready'),
     closeWorldMap:()=>calls.push('map'),setJournal:()=>{},setCrew:()=>{},setShop:()=>{},
-    setHubOpen:()=>calls.push('hub'),setLatchfordOpen:()=>calls.push('latchford'),
-    setReedbankOpen:()=>calls.push('reedbank'),setMillmereOpen:()=>calls.push('millmere')};
+    setSettlement:place=>{env.settlementOwner.current={place};calls.push(place==='burrow'?'hub':place);}};
    if(issue==='focus')env.focused.current=false;
    if(issue==='unmounted')env.mounted.current=false;
    if(issue==='retired')env.sceneRef.current=null;
@@ -758,3 +757,23 @@ for(const mode of [null,'atlas','gate']){
   assert.deepEqual(calls,mode?[]:['road']);assert.equal(env.mapOwner.current,owner);
  });
 }
+
+/** Actual parent departure callbacks consume only the current durable opening. */
+const departureNames=['acceptSettlementExit','leaveHub','leaveLatchford','leaveReedbank','leaveMillmere'];
+const departureCode=ts.transpileModule(['setSettlement',...departureNames].map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+'\nexports.actions={'+departureNames.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+for(const [index,name] of departureNames.slice(1).entries())for(const issue of ['valid','duplicate','stale-opening','wrong-place','unmounted','saving','error','not-ready','checkpoint','journey','river','missing'])test(name+' acknowledges exact settlement exit: '+issue,()=>{
+ const place=['burrow','latchford','reedbank','millmere'][index],ref=current=>({current}),receipt={place},calls=[];
+ const snapshot={ready:issue!=='not-ready',saving:issue==='saving',error:issue==='error'?'disk':null,profile:{checkpoint:issue==='checkpoint'?{}:null,riverJourney:issue==='river'?{}:null,world:{at:issue==='wrong-place'?'other':place,journey:issue==='journey'?{}:null}}};
+ const env={exports:{},useCallback:f=>f,mounted:ref(issue!=='unmounted'),settlementReceipt:issue==='missing'?null:receipt,settlementOwner:ref(issue==='stale-opening'?{place}:receipt),store:{getSnapshot:()=>snapshot},millmereEligible:()=>true,lastFrame:ref(7),needsDraw:ref(false),setContextKey:()=>calls.push('context'),closeWorldMap:()=>calls.push('close'),setWorldMap:mode=>calls.push(mode),setShop:()=>calls.push('shop'),setSettlementReceipt:next=>{assert.equal(next,null);calls.push('consume');}};
+ vm.runInNewContext(departureCode,env);const accepted=issue==='valid'||issue==='duplicate';assert.equal(env.exports.actions[name]('map'),accepted);
+ if(issue==='duplicate')assert.equal(env.exports.actions[name]('map'),false);
+ assert.deepEqual(calls,accepted?(place==='burrow'?['consume','context','gate']:['consume','context','close','atlas']):[]);assert.equal(env.lastFrame.current,accepted?null:7);assert.equal(env.needsDraw.current,accepted);
+});
+
+test('settlement owner is replaced even when the same place is reopened',()=>{
+ const declaration=screen.body.statements.find(node=>declares(node,'setSettlement'));
+ const code=ts.transpileModule(declaration.getText(parsed)+'\nexports.set=setSettlement;',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ const env={exports:{},useCallback:f=>f,settlementOwner:{current:null},setSettlementReceipt:next=>assert.equal(env.settlementOwner.current,next)};
+ vm.runInNewContext(code,env);env.exports.set('burrow');const old=env.settlementOwner.current;
+ env.exports.set(null);assert.equal(env.settlementOwner.current,null);env.exports.set('burrow');assert.notEqual(env.settlementOwner.current,old);assert.equal(env.settlementOwner.current.place,'burrow');
+});

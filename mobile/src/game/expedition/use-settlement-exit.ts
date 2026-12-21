@@ -7,7 +7,7 @@ type Surface={snapshot:()=>HubPosition};
 
 /** One mounted settlement owns its departure. Native Back, the viewport
  * exit, and the loading/error overlay all take the same durable path. */
-export function useSettlementExit<M extends 'close'|'map'|'shop'>(store:Store,place:SettlementPlace,onExit:(mode:M)=>void){
+export function useSettlementExit<M extends 'close'|'map'|'shop'>(store:Store,place:SettlementPlace,onExit:(mode:M)=>boolean){
  const surface=useRef<Surface|null>(null),locked=useRef(false),failure=useRef(false),recovery=useRef(false),owner=useRef<{store:Store;place:SettlementPlace}|null>(null),handler=useRef(onExit);
  const [pending,setPending]=useState(false),[boundaryError,setBoundaryError]=useState(false),[retrying,setRetrying]=useState(false),[recoveryRequired,setRecoveryRequired]=useState(false);
  useEffect(()=>{handler.current=onExit;},[onExit]);
@@ -22,7 +22,7 @@ export function useSettlementExit<M extends 'close'|'map'|'shop'>(store:Store,pl
   try{
    const position=surface.current?.snapshot();
    if(await confirmSettlementExit(store,place,position,()=>owner.current===active)&&owner.current===active){
-    handler.current(mode);done=true;
+    done=handler.current(mode)===true;
    }
    return done;
   }catch{return false;}

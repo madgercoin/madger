@@ -19,7 +19,7 @@ function loadRecords(){
  });
  return moduleLoad;
 }
-export function MillmereRecords({store,progress,calm,onExit,saveError}:{store:Store;progress:MillmereProgress;calm:boolean;onExit:(mode:ExitMode)=>void;saveError:string|null}){
+export function MillmereRecords({store,progress,calm,onExit,saveError}:{store:Store;progress:MillmereProgress;calm:boolean;onExit:(mode:ExitMode)=>boolean;saveError:string|null}){
  const [initial]=useState(()=>({progress,calm})),[ready,setReady]=useState(false),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
  const {surface,locked,blocked,dismiss,requestExit,pending,boundaryError,retrySave,retrying,recoveryRequired}=useSettlementExit(store,'millmere',onExit);
  const busy=pending||retrying;

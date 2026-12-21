@@ -18,7 +18,7 @@ function loadHub(){
  });
  return moduleLoad;
 }
-type Props=Omit<HubOptions,'onError'>&{store:ReturnType<typeof createExpeditionStore>;saveError:string|null};
+type Props=Omit<HubOptions,'onError'|'onExit'>&{onExit:(mode:ExitMode)=>boolean;store:ReturnType<typeof createExpeditionStore>;saveError:string|null};
 export function BurrowHub(props:Props){
  const [initial]=useState(()=>({progress:props.progress,sound:props.sound,calm:props.calm}));
  const [ready,setReady]=useState(false),[error,setError]=useState('');

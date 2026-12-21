@@ -16,7 +16,7 @@ function loadSettlement(){
   script.onerror=()=>{moduleLoad=null;script.remove();reject(Error('The bundled Latchford scene could not load.'));};document.head.appendChild(script);
  });return moduleLoad;
 }
-export function LatchfordSettlement(props:Omit<Options,'onError'>&{store:ReturnType<typeof createExpeditionStore>;saveError:string|null}){
+export function LatchfordSettlement(props:Omit<Options,'onError'|'onExit'>&{onExit:(mode:ExitMode)=>boolean;store:ReturnType<typeof createExpeditionStore>;saveError:string|null}){
  const [initial]=useState(()=>({progress:props.progress,sound:props.sound,calm:props.calm})),[ready,setReady]=useState(false),[error,setError]=useState('');
  const {surface,locked,blocked,dismiss,requestExit,pending,boundaryError,retrySave,retrying,recoveryRequired}=useSettlementExit(props.store,'latchford',props.onExit);
  const busy=pending||retrying;

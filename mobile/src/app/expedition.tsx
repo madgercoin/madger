@@ -26,11 +26,13 @@ import { ReedbankKitchen } from '@/game/expedition/reedbank-kitchen';
 import { MillmereRecords } from '@/game/expedition/millmere-records';
 import { RiverVoyage } from '@/game/expedition/river-voyage';
 import type { RiverJourney } from '@/game/expedition/river-journey';
+import type { SettlementPlace } from '@/game/expedition/settlement-boundary';
 const WEB_GL_PROPS=Platform.OS==='web'?{webglContextAttributes:{alpha:false,antialias:false,depth:true,stencil:false,preserveDrawingBuffer:false,powerPreference:'high-performance' as const}}:{};
 const THEME={gold:'#FFD078',cream:'#F9EED6',ink:'#071813',muted:'#B8CEC1',mint:'#8AE5C7',red:'#FFAC92'};
 type Icon=React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 type Command='left'|'right'|'jump'|'burrow'|'burst'|'pause';
 type AtlasReceipt={mode:'atlas'|'gate';from:PlaceId;serial:number;intent:AtlasTravelIntent|null};
+type SettlementReceipt={place:SettlementPlace};
 function roadKeyboardCommand(event:KeyboardEvent,mode:Expedition['mode'],covered:boolean):Command|undefined{
  // Road controls must not intercept browser shortcuts, assistive controls,
  // editable focus, synthetic events or input owned by another world surface.
@@ -136,7 +138,12 @@ export default function ExpeditionScreen(){
   }
   mapOwner.current=receipt;setMapReceipt(receipt);
  },[store]);
- const [hubOpen,setHubOpen]=useState(false),[latchfordOpen,setLatchfordOpen]=useState(false),[reedbankOpen,setReedbankOpen]=useState(false),[millmereOpen,setMillmereOpen]=useState(false);
+ const [settlementReceipt,setSettlementReceipt]=useState<SettlementReceipt|null>(null),settlementOwner=useRef<SettlementReceipt|null>(null);
+ const hubOpen=settlementReceipt?.place==='burrow',latchfordOpen=settlementReceipt?.place==='latchford',reedbankOpen=settlementReceipt?.place==='reedbank',millmereOpen=settlementReceipt?.place==='millmere';
+ const setSettlement=useCallback((place:SettlementPlace|null)=>{
+  const receipt=place?{place}:null;
+  settlementOwner.current=receipt;setSettlementReceipt(receipt);
+ },[]);
  // The atlas is a full-screen planning surface. Keep the hidden idle road
  // viewport responsive without submitting an animated PBR scene every frame.
  const atlasVisible=useRef(false);
@@ -380,54 +387,69 @@ export default function ExpeditionScreen(){
  };
  const forgetAtlasIntent=(receipt:AtlasReceipt|null)=>{if(receipt&&mapOwner.current===receipt)atlasIntent.current=null;};
  // A queued lobby press must not replace a suspended or already retired canvas.
- const settlementEntryReady=useCallback(()=>Boolean(mounted.current&&ready3d&&!riverActive&&focused.current&&sceneRef.current&&raf.current!==null&&roadForegroundNow()&&!mapOwner.current),[ready3d,riverActive,roadForegroundNow]);
+ const settlementEntryReady=useCallback(()=>Boolean(mounted.current&&ready3d&&!riverActive&&focused.current&&sceneRef.current&&raf.current!==null&&roadForegroundNow()&&!mapOwner.current&&!settlementOwner.current),[ready3d,riverActive,roadForegroundNow]);
+ // The child has already confirmed its durable pose. Recheck the live
+ // profile and consume the exact opening before accepting its UI handoff.
+ // A rejected handoff must be reported to the child, not leave it locked.
+ const acceptSettlementExit=useCallback((receipt:SettlementReceipt|null,place:SettlementPlace)=>{
+  if(!mounted.current||!receipt||settlementOwner.current!==receipt||receipt.place!==place)return false;
+  const snapshot=store.getSnapshot(),p=snapshot.profile;
+  if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||p.riverJourney||p.world?.journey||
+     (p.world?.at??'burrow')!==place||(place==='millmere'&&!millmereEligible(p)))return false;
+  setSettlement(null);return true;
+ },[store,setSettlement]);
  const enterHub=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,at=snapshot.profile.world?.at??'burrow';
   if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||at!=='burrow')return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
-  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(true);
- },[settlementEntryReady,store,closeWorldMap,retireFrame]);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setSettlement('burrow');
+ },[settlementEntryReady,store,closeWorldMap,retireFrame,setSettlement]);
  const leaveHub=useCallback((mode:'close'|'map'|'shop'='close')=>{
-  if(store.getSnapshot().error)return;
-  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setHubOpen(false);
+  if(!acceptSettlementExit(settlementReceipt,'burrow'))return false;
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
   if(mode==='map')setWorldMap('gate');else closeWorldMap();if(mode==='shop')setShop(true);
- },[closeWorldMap,store,setWorldMap]);
+  return true;
+ },[acceptSettlementExit,settlementReceipt,closeWorldMap,setWorldMap]);
  const enterLatchford=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
   if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||world?.at!=='latchford')return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
-  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setLatchfordOpen(true);
- },[settlementEntryReady,store,closeWorldMap,retireFrame]);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setSettlement('latchford');
+ },[settlementEntryReady,store,closeWorldMap,retireFrame,setSettlement]);
  const leaveLatchford=useCallback((mode:'close'|'map'='close')=>{
-  if(store.getSnapshot().error)return;
-  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setLatchfordOpen(false);
+  if(!acceptSettlementExit(settlementReceipt,'latchford'))return false;
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
- },[closeWorldMap,store,setWorldMap]);
+  return true;
+ },[acceptSettlementExit,settlementReceipt,closeWorldMap,setWorldMap]);
  const enterReedbank=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
   if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||world?.at!=='reedbank')return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
-  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setReedbankOpen(true);
- },[settlementEntryReady,store,closeWorldMap,retireFrame]);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setSettlement('reedbank');
+ },[settlementEntryReady,store,closeWorldMap,retireFrame,setSettlement]);
  const leaveReedbank=useCallback((mode:'close'|'map'='close')=>{
-  if(store.getSnapshot().error)return;
-  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setReedbankOpen(false);
+  if(!acceptSettlementExit(settlementReceipt,'reedbank'))return false;
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
- },[closeWorldMap,store,setWorldMap]);
+  return true;
+ },[acceptSettlementExit,settlementReceipt,closeWorldMap,setWorldMap]);
  const enterMillmere=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current;
   if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||!millmereEligible(snapshot.profile))return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);
-  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setMillmereOpen(true);
- },[settlementEntryReady,store,closeWorldMap,retireFrame]);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setSettlement('millmere');
+ },[settlementEntryReady,store,closeWorldMap,retireFrame,setSettlement]);
  const leaveMillmere=useCallback((mode:'close'|'map'='close')=>{
-  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setMillmereOpen(false);
+  if(!acceptSettlementExit(settlementReceipt,'millmere'))return false;
+  lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
- },[closeWorldMap,setWorldMap]);
+  return true;
+ },[acceptSettlementExit,settlementReceipt,closeWorldMap,setWorldMap]);
  const startRun=(routeId?:RouteId,receipt?:AtlasReceipt|null,intent?:AtlasTravelIntent|null)=>{
   const saved=store.getSnapshot();
   if(riverActive||!roadActivityReady(saved,runRef.current)||!ready3d||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;
@@ -459,9 +481,9 @@ export default function ExpeditionScreen(){
   if(!saved.profile.riverJourney||riverScreen)return;
   retireFrame();
   contextGeneration.current++;raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);setRenderError(null);
-  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setHubOpen(false);setLatchfordOpen(false);setReedbankOpen(false);setMillmereOpen(false);
+  audioRef.current?.active(false);closeWorldMap();setJournal(false);setCrew(false);setShop(false);setSettlement(null);
   setRiverScreen(saved.profile.riverJourney);
- },[saved.profile.riverJourney,riverScreen,closeWorldMap,retireFrame]);
+ },[saved.profile.riverJourney,riverScreen,closeWorldMap,retireFrame,setSettlement]);
  const leaveRiver=useCallback(()=>{
   // A previous road victory must not reappear as the result of a river voyage.
   runRef.current=freshOvergrownExpedition(4242,'lobby');courseRef.current=buildOvergrownCourse(4242);

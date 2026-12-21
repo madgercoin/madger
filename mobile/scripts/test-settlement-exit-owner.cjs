@@ -23,7 +23,7 @@ function harness(boundary){
  return {store,render,replay,unmount,requests,exits,listeners};
 }
 for(const place of ['burrow','latchford','reedbank','millmere'])test(place+' replacement store owns its own departure even while the old receipt drains',async()=>{
- const h=harness(),old=h.store(),next=h.store(),oldCallback=v=>h.exits.push('old:'+v),newCallback=v=>h.exits.push('new:'+v);
+ const h=harness(),old=h.store(),next=h.store(),oldCallback=v=>{h.exits.push('old:'+v);return true;},newCallback=v=>{h.exits.push('new:'+v);return true;};
  let a=h.render(old,place,oldCallback);a.surface.current={snapshot:()=>[1,2,3]};
  const first=a.requestExit('map');assert.equal(a.locked.current,true);assert.equal(h.requests.length,1);
  let b=h.render(next,place,newCallback);b.surface.current={snapshot:()=>[4,5,6]};
@@ -36,7 +36,7 @@ for(const place of ['burrow','latchford','reedbank','millmere'])test(place+' rep
  h.unmount();assert.equal(h.listeners.size,0);
 });
 test('obsolete failure cannot unlock or show an error in a replacement settlement',async()=>{
- const h=harness(),store=h.store(),callback=v=>h.exits.push(v);
+ const h=harness(),store=h.store(),callback=v=>{h.exits.push(v);return true;};
  const a=h.render(store,'burrow',callback),first=a.requestExit('map');
  const b=h.render(store,'latchford',callback),second=b.requestExit('close');
  assert.equal(h.requests.length,2);h.requests[0].reject(Error('old disk failure'));assert.equal(await first,false);
@@ -44,14 +44,14 @@ test('obsolete failure cannot unlock or show an error in a replacement settlemen
  h.requests[1].resolve(true);assert.equal(await second,true);assert.deepEqual(h.exits,['close']);h.unmount();
 });
 test('effect cleanup/replay retires pending navigation even with unchanged store and place',async()=>{
- const h=harness(),store=h.store(),callback=v=>h.exits.push(v);
+ const h=harness(),store=h.store(),callback=v=>{h.exits.push(v);return true;};
  const a=h.render(store,'millmere',callback),first=a.requestExit('map');h.replay();
  assert.equal(a.locked.current,false);const second=a.requestExit('close');assert.equal(h.requests.length,2);
  h.requests[0].resolve(true);assert.equal(await first,false);assert.equal(a.locked.current,true);assert.deepEqual(h.exits,[]);
  h.requests[1].resolve(true);assert.equal(await second,true);assert.deepEqual(h.exits,['close']);h.unmount();
 });
 test('same owner uses latest callback, exact pose and ordinary failure recovery',async()=>{
- const h=harness(),store=h.store(),old=v=>h.exits.push('old:'+v),latest=v=>h.exits.push('latest:'+v);
+ const h=harness(),store=h.store(),old=v=>{h.exits.push('old:'+v);return true;},latest=v=>{h.exits.push('latest:'+v);return true;};
  const a=h.render(store,'reedbank',old);a.surface.current={snapshot:()=>[7,8,9]};
  const fail=a.requestExit('map');assert.equal(await a.requestExit('close'),false);assert.equal(h.requests.length,1);
  h.requests[0].resolve(false);assert.equal(await fail,false);
@@ -61,12 +61,12 @@ test('same owner uses latest callback, exact pose and ordinary failure recovery'
  assert.equal(await done,true);assert.deepEqual(h.exits,['latest:map']);h.unmount();assert.equal(h.listeners.size,0);
 });
 test('unmount blocks delayed success and leaves no native-back listener',async()=>{
- const h=harness(),store=h.store(),callback=v=>h.exits.push(v);
+ const h=harness(),store=h.store(),callback=v=>{h.exits.push(v);return true;};
  const a=h.render(store,'burrow',callback),first=a.requestExit('close');h.unmount();
  assert.equal(h.listeners.size,0);assert.equal(a.blocked(),true);h.requests[0].resolve(true);assert.equal(await first,false);assert.deepEqual(h.exits,[]);
 });
 test('native Back is owned by the active effect and cannot replay a retired listener',async()=>{
- const h=harness(),store=h.store(),callback=v=>h.exits.push(v);
+ const h=harness(),store=h.store(),callback=v=>{h.exits.push(v);return true;};
  const a=h.render(store,'millmere',callback),oldBack=h.listeners.get('madger-native-back');
  h.replay();oldBack();assert.equal(h.requests.length,0);
  h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);assert.equal(a.locked.current,true);
@@ -113,20 +113,20 @@ function retryStore(){
 }
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 test('replacement settlement retains its departure lock when an obsolete retry finishes',async()=>{
- const h=harness(),old=retryStore(),next=retryStore(),cb=v=>h.exits.push(v);
+ const h=harness(),old=retryStore(),next=retryStore(),cb=v=>{h.exits.push(v);return true;};
  const a=h.render(old,'millmere',cb),first=a.retrySave();assert(a.locked.current);assert.equal(await a.requestExit('close'),false);
  const b=h.render(next,'millmere',cb);next.state.error=null;const departure=b.requestExit('close');assert(b.locked.current);assert.equal(h.requests.length,1);
  old.state.error=null;old.retries[0].resolve();await tick();assert.equal(old.flushes.length,1);old.flushes[0]();assert.equal(await first,false);
  assert(b.locked.current);assert.equal(await b.requestExit('close'),false);h.requests[0].resolve(true);assert.equal(await departure,true);assert.deepEqual(h.exits,['close']);h.unmount();
 });
 test('same-store effect replay cannot clear a replacement retry or its failed receipt',async()=>{
- const h=harness(),store=retryStore(),cb=v=>h.exits.push(v),a=h.render(store,'millmere',cb),first=a.retrySave();h.replay();
+ const h=harness(),store=retryStore(),cb=v=>{h.exits.push(v);return true;},a=h.render(store,'millmere',cb),first=a.retrySave();h.replay();
  const second=a.retrySave();assert.equal(store.retries.length,2);store.retries[0].resolve();await tick();store.flushes[0]();assert.equal(await first,false);
  assert(a.locked.current);assert.equal(h.render(store,'millmere',cb).retrying,true);store.retries[1].reject(Error('disk failure'));assert.equal(await second,false);
  const b=h.render(store,'millmere',cb);assert(!b.locked.current);assert(b.boundaryError);assert(!b.retrying);h.unmount();
 });
 test('recovery waits for the actual durable flush, blocks duplicate retry and clears failure only on success',async()=>{
- const h=harness(),store=retryStore(),cb=v=>h.exits.push(v),a=h.render(store,'millmere',cb),first=a.retrySave();
+ const h=harness(),store=retryStore(),cb=v=>{h.exits.push(v);return true;},a=h.render(store,'millmere',cb),first=a.retrySave();
  assert.equal(await a.retrySave(),false);assert.equal(store.retries.length,1);store.state.error=null;store.retries[0].resolve();await tick();
  assert(a.locked.current);assert.equal(await a.requestExit('map'),false);assert.equal(h.render(store,'millmere',cb).retrying,true);store.flushes[0]();assert.equal(await first,true);
  const b=h.render(store,'millmere',cb);assert(!b.locked.current);assert(!b.boundaryError);assert(!b.retrying);assert(!b.blocked());h.unmount();
@@ -164,7 +164,7 @@ function recordsHarness(place='millmere'){
   if(name==='./settlement-mount')return {createSettlementMount:()=>({live:()=>false,dispose(){}})};
   return assert.fail(name);
  }});
- const render=store=>{cursor=0;const node=component[componentName]({store,progress:{},calm:true,onExit:v=>exits.push(v),saveError:store.state.error,onRetrySave:()=>{void store.retry();}});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return node;};
+ const render=store=>{cursor=0;const node=component[componentName]({store,progress:{},calm:true,onExit:v=>{exits.push(v);return true;},saveError:store.state.error,onRetrySave:()=>{void store.retry();}});const batch=effects.splice(0);for(const {previous} of batch)previous?.cleanup?.();for(const {slot} of batch)slot.cleanup=slot.fn();return node;};
  function button(node,label){if(Array.isArray(node)){for(const child of node){const match=button(child,label);if(match)return match;}}else if(node&&typeof node==='object'){if(node.type==='Pressable'&&node.props.children?.props?.children===label)return node.props;return button(node.props?.children,label);}return null;}
  return {render,button,departures,exits,back:()=>listeners.get('madger-native-back')(),unmount:()=>{for(const s of slots)s?.cleanup?.();}};
 }
@@ -208,14 +208,14 @@ function boundaryStore(place){
 }
 for(const place of ['burrow','latchford','reedbank','millmere']){
  test(place+' retired exit cannot submit a new pose write after its initial flush',async()=>{
-  const h=harness(boundaryExports.confirmSettlementExit),store=boundaryStore(place),a=h.render(store,place,v=>h.exits.push(v));
+  const h=harness(boundaryExports.confirmSettlementExit),store=boundaryStore(place),a=h.render(store,place,v=>{h.exits.push(v);return true;});
   a.surface.current={snapshot:()=>[1,2,3]};const old=a.requestExit('map');assert.equal(store.flushes.length,1);
   h.replay();a.surface.current={snapshot:()=>[4,5,6]};store.local.position=[4,5,6];
   store.flushes[0]();await tick();assert.deepEqual(store.writes,[],'retired boundary submitted a stale pose');assert.equal(await old,false);assert.deepEqual(store.local.position,[4,5,6]);assert.deepEqual(h.exits,[]);
   const next=a.requestExit('close');store.flushes[1]();await tick();assert.deepEqual(store.writes,[[4,5,6]]);store.flushes[2]();assert.equal(await next,true);assert.deepEqual(h.exits,['close']);h.unmount();
  });
  test(place+' already submitted pose drains after retirement without navigating',async()=>{
-  const h=harness(boundaryExports.confirmSettlementExit),store=boundaryStore(place),a=h.render(store,place,v=>h.exits.push(v));
+  const h=harness(boundaryExports.confirmSettlementExit),store=boundaryStore(place),a=h.render(store,place,v=>{h.exits.push(v);return true;});
   a.surface.current={snapshot:()=>[1,2,3]};const old=a.requestExit('map');store.flushes[0]();await tick();assert.deepEqual(store.writes,[[1,2,3]]);assert.equal(store.flushes.length,2);
   h.replay();store.flushes[1]();assert.equal(await old,false);assert.deepEqual(store.writes,[[1,2,3]]);assert.deepEqual(h.exits,[]);assert.equal(a.locked.current,false);h.unmount();
  });
@@ -225,7 +225,7 @@ for(const place of ['burrow','latchford','reedbank','millmere']){
  // interrupted flush can leave recovery incomplete. Native Back and stale
  // dismissal callbacks must not bypass the recovery owner.
  for(const place of ['burrow','latchford','reedbank','millmere'])for(const issue of ['saving','not-ready','rejected'])test(place+' retains recovery after '+issue+' with a cleared store error',async()=>{
-  const h=harness(),store=retryStore(),cb=v=>h.exits.push(v);
+  const h=harness(),store=retryStore(),cb=v=>{h.exits.push(v);return true;};
   let a=h.render(store,place,cb);const first=a.retrySave();store.state.error=null;store.retries[0].resolve();await tick();
   store.state.saving=issue==='saving';store.state.ready=issue!=='not-ready';
   if(issue==='rejected'){// The adapter rejects its flush after clearing the displayed error.
@@ -251,4 +251,14 @@ for(const place of ['burrow','latchford','reedbank','millmere']){
   store.state.saving=false;retry.onPress();store.retries[1].resolve();await tick();store.flushes[1]();await tick();
   assert.equal(h.button(h.render(store),'Retry settlement save'),null);h.back();assert.equal(h.departures.length,1);h.departures[0].resolve(true);await tick();assert.deepEqual(h.exits,['close']);h.unmount();
  });
- 
+
+// A confirmed write is necessary but not sufficient: the parent must accept
+// the same opening before the child reports navigation or retains its lock.
+for(const place of ['burrow','latchford','reedbank','millmere'])test(place+' rejected parent handoff remains recoverable after confirmed save',async()=>{
+ const h=harness(),store=h.store();let accepts=false,attempts=0;
+ const cb=mode=>{attempts++;if(!accepts)return false;h.exits.push(mode);return true;};
+ let a=h.render(store,place,cb),first=a.requestExit('map');h.requests[0].resolve(true);
+ assert.equal(await first,false);a=h.render(store,place,cb);assert(!a.locked.current);assert(!a.pending);assert(a.boundaryError);assert(a.blocked());assert.equal(attempts,1);assert.deepEqual(h.exits,[]);
+ a.dismiss();a=h.render(store,place,cb);assert(!a.blocked());accepts=true;
+ const second=a.requestExit('close');h.requests[1].resolve(true);assert.equal(await second,true);assert.equal(attempts,2);assert.deepEqual(h.exits,['close']);h.unmount();
+});
