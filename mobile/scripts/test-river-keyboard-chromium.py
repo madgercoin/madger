@@ -50,13 +50,15 @@ def run(source, report):
     html = fixture(production_blocks(source))
     results = []
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=os.environ.get('MADGER_CHROME', '/usr/bin/chromium'), args=['--no-sandbox'])
+        browser = pw.chromium.launch(executable_path=os.environ.get('MADGER_CHROME', '/usr/bin/chromium'), headless=True, chromium_sandbox=True)
         for w,h in [(320,740),(480,960)]:
             for direction in ('Tab','Shift+Tab'):
                 for key,axis in [('ArrowUp',[0,1]),('KeyC',[0,.055]),('ArrowRight',[1,0]),('KeyS',[0,-1])]:
                     # Playwright uses character names for letter key presses.
                     physical = {'KeyC':'c','KeyS':'s'}.get(key,key)
                     page = browser.new_page(viewport={'width':w,'height':h})
+                    errors = []
+                    page.on('pageerror', lambda error: errors.append(str(error)))
                     page.set_content(html)
                     page.locator('#power').focus()
                     read = lambda: page.locator('#helm').evaluate('(n)=>[Number(n.dataset.steer),Number(n.dataset.throttle)]')
@@ -86,6 +88,7 @@ def run(source, report):
                             'repeat_ignored':repeated==[0,0] and rep['trusted'] and rep['repeat'],
                             'fresh_press':restarted==axis and ended==[0,0],
                             'pointer_independence':mixed==[1,1] and pointer_only==[0,1] and released==[0,0]}
+                    assert not errors, (w,h,direction,key,errors)
                     results.append({'viewport':[w,h],'navigation':direction,'key':key,'checks':checks,'observed':{'cleared':cleared,'repeated':repeated,'pointer_only':pointer_only}})
                     page.close()
         browser.close()
