@@ -1115,3 +1115,39 @@ test('river unchanged sub-step draws reuse vessel setters and used-ID visibility
   assert.deepEqual(counts,{position:2,rotation:2,visibility:course.length*3});
  }finally{scene.dispose();}
 });
+
+test('river guidance gives early lateral drift warnings without changing the physical helm',()=>{
+ let traces=0;
+ for(const seed of [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15])for(const direction of [-1,1]){
+  const state=P.freshRiver(seed),course=P.riverObstacles(seed),side=direction<0?'port':'starboard';
+  let driftWarning=null,closeWarning=null,contact=null;
+  for(let i=0;i<2000&&state.mode==='running';i++){
+   const before=JSON.stringify(state),hint=riverNavigationHint(P,state,course);
+   assert.equal(JSON.stringify(state),before,'advice must not drive the boat');
+   if(hint.startsWith('Drifting toward ')){
+    assert.equal(hint,'Drifting toward '+side+' bank · Steer toward channel centre.');
+    if(driftWarning===null)driftWarning=state.tick;
+   }
+   if(hint.startsWith('Bank close on ')&&closeWarning===null)closeWarning=state.tick;
+   const hull=state.hull;
+   P.stepRiver(state,{steer:direction,throttle:1},course);
+   if(state.hull<hull){contact=state.tick;break;}
+  }
+  assert(driftWarning!==null&&closeWarning!==null&&contact!==null,'Expected earned physical bank approach and contact');
+  assert((closeWarning-driftWarning)*W.step>=.5,'Drift cue should precede the close-bank cue');
+  assert((contact-driftWarning)*W.step>=.75,'Provide a useful reaction interval in this held-rudder trace');
+  traces++;
+ }
+ assert.equal(traces,32);
+ const s=P.freshRiver(29),distance=100,c=P.riverChannel(distance);
+ for(const direction of [-1,1]){
+  Object.assign(s,{distance,x:c.centre+direction*(c.halfWidth-1.5),vx:direction*2,speed:4,heading:0});
+  assert.match(riverNavigationHint(P,s,[]),/^Drifting toward /);
+  s.vx=-direction*2;assert.doesNotMatch(riverNavigationHint(P,s,[]),/^Drifting toward /);
+  s.vx=0;assert.equal(riverNavigationHint(P,s,[]),riverBerthHint(P,s));
+  s.x=c.centre+direction*(c.halfWidth-.75);
+  assert.match(riverNavigationHint(P,s,[]),/^Bank close on /);
+ }
+ Object.assign(s,{distance:711,x:W.berthX,speed:.7,vx:2});
+ assert.match(riverNavigationHint(P,s,[]),/brake to 0.65/,'Actual berth guidance retains priority');
+});

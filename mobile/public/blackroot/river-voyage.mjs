@@ -68,6 +68,15 @@ export function riverNavigationHint(physics,s,course=[]){
  const c=physics.riverChannel(s.distance),offset=s.x-c.centre;
  if(c.halfWidth-Math.abs(offset)<=1.2)
   return 'Bank close on '+(offset<0?'port':'starboard')+' · Steer toward channel centre.';
+ // Warn about sustained sideways drift before the existing close-bank cue.
+ // This is a short advisory projection, not collision prediction or steering.
+ // The projected channel uses the same physical centre, width and current.
+ if(Math.abs(s.vx)>.35){
+  const horizon=.75,projectedDistance=s.distance+(s.speed*Math.cos(s.heading)-c.current)*horizon;
+  const projected=physics.riverChannel(projectedDistance),lateral=s.x+s.vx*horizon-projected.centre;
+  if(lateral*s.vx>0&&projected.halfWidth-Math.abs(lateral)<=1.2)
+   return 'Drifting toward '+(lateral<0?'port':'starboard')+' bank · Steer toward channel centre.';
+ }
  let driftwood=null,cargo=null;
  for(const item of course){
   // Cull only objects whose entire longitudinal motion envelope is outside
