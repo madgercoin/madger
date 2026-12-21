@@ -346,6 +346,29 @@ test('idle atlas retains real bounded draws without animating the obscured lobby
  h.env.atlasVisible.current=false;h.tick(2080);h.tick(2100);assert.equal(h.draws,7);
  assert(h.env.visualTime.current>0);assert.equal(h.env.sceneRef.current.atlasIdle,false);
 });
+for(const phase of ['won','lost']){
+ test('atlas over a '+phase+' result keeps bounded genuine draws and banks only once',()=>{
+  const state={id:'terminal-'+phase,mode:phase,finished:true,board:'overgrown',distance:110,route:'main'};
+  const h=diagnosticFrameHarness(installDiagnosticFrame,state,{atlasVisible:true});let banks=0;
+  h.env.store.finish=s=>{assert.equal(s,state);banks++;};
+  for(let time=1000;time<=2000;time+=20)h.tick(time);
+  assert.equal(h.draws,3);assert.equal(h.frames,51);assert.equal(h.env.visualTime.current,0);
+  assert.equal(h.env.sceneRef.current.atlasIdle,true);assert.equal(banks,1);assert.deepEqual(h.advances,[]);assert.equal(h.saves,0);
+  assert.equal(h.env.window.madgerRenderedExpedition.frameAt,2000);
+  assert.equal(h.env.window.madgerRenderedExpedition.renderedFrames,3);
+  h.env.needsDraw.current=true;h.tick(2020);assert.equal(h.draws,4);
+  h.env.preferences.current.calm=true;h.tick(2040);assert.equal(h.draws,5);
+  h.env.atlasVisible.current=false;h.tick(2060);h.tick(2080);
+  assert.equal(h.draws,7);assert.equal(h.env.sceneRef.current.atlasIdle,false);assert(h.env.visualTime.current>0);
+  assert.equal(banks,1);assert.deepEqual(h.advances,[]);assert.equal(h.saves,0);
+ });
+ test('uncovered '+phase+' result retains existing reaction animation',()=>{
+  const state={id:'terminal-'+phase,mode:phase,finished:true,board:'overgrown',distance:110,route:'main'};
+  const h=diagnosticFrameHarness(installDiagnosticFrame,state);h.env.finishedBanked.current=state.id;
+  h.tick(1000);h.tick(1020);h.tick(1040);
+  assert.equal(h.draws,3);assert(h.env.visualTime.current>0);assert.equal(h.env.sceneRef.current.atlasIdle,false);
+ });
+}
 for(const phase of ['running','countdown']){
  test('atlas idle cadence cannot suppress '+phase+' physics or draw',()=>{
   const state={id:'active',mode:phase,board:'overgrown',distance:110,route:'main'};

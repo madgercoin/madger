@@ -291,7 +291,10 @@ export default function ExpeditionScreen(){
    if(!decision&&!saveBlocked&&seconds>.4&&(was==='running'||was==='countdown')&&!introWarmup){try{console.warn('MADGER_EXPEDITION_FRAME_STALL',JSON.stringify({frameMs:Math.round(seconds*1000),drawMs:Math.round(lastDrawMs.current),phase:was,...sceneRef.current.stats}));}catch{/* Diagnostics must not prevent the protective simulation pause. */}}
    if(introWarmup){try{console.info('MADGER_INTRO_GPU_WARMUP',Math.round(seconds*1000));}catch{/* Warm-up policy is independent of logging. */}}
    if(!decision&&!saveBlocked&&(was==='running'||was==='countdown'))advance(s,courseRef.current,(was==='countdown'&&seconds>.4)||introWarmup?0:seconds,clockRef.current,events);
-   const atlasIdle=atlasVisible.current&&s.mode==='ready'&&typeof sceneRef.current.setAtlasIdle==='function';
+   // The atlas can cover a banked result after a settlement visit as well
+   // as the lobby. Retain genuine bounded draws without animating the hidden
+   // terminal scene or polluting adaptive gameplay timing.
+   const atlasIdle=atlasVisible.current&&(s.mode==='ready'||s.mode==='won'||s.mode==='lost')&&typeof sceneRef.current.setAtlasIdle==='function';
    if(!decision&&!atlasIdle&&(s.mode==='ready'||s.mode==='running'||s.mode==='countdown'||s.mode==='won'||s.mode==='lost'))visualTime.current+=Math.min(seconds,.075);
    // Let the final reaction finish; do not continue physics after completion.
    if(s.finished&&finishedBanked.current!==s.id){finishedBanked.current=s.id;lastFinish.current=timestamp;void store.finish(s);}
