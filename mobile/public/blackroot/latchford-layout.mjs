@@ -6,6 +6,9 @@
 export const LATCHFORD_SOURCE_SHA='fba915b1c13a56caee9b065779ce8446797eb5b8648a18248e6895c08b4c6df8';
 // Game staging just outside the recorded south entrance. No source maps a
 // regional arrival route to a precise local spawn coordinate.
+// Narrow Accord door approaches require slower advisory velocity for held
+// touch input; the physical locomotion and collision model stay unchanged.
+export const LATCHFORD_GUIDE_INTERMEDIATE_GAIN=.25;
 export const LATCHFORD_SPAWN=Object.freeze([-120,-11,0]);
 export const LATCHFORD_STATIONS=Object.freeze([
  {id:'arrival',name:'Arrival desk',room:'Passage',at:[-120,-5.2,0]},

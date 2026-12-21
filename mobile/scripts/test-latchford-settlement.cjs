@@ -202,3 +202,42 @@ test('warm Latchford route guidance avoids redundant measured clearance queries'
  // Allow headroom while preventing a return to repeated candidate scans.
  assert(queries<=32000,'warm guidance made '+queries+' clearance queries');
 });
+
+
+test('sampled Accord guidance supports held walking and sprint touches through measured doors',async()=>{
+ const H=await import('../public/blackroot/hub-layout.mjs');
+ const measured=L.createLatchfordLayout(source),guide=H.createSettlementGuideCache(L.createLatchfordObjectiveGuide(measured)),sense=H.createSettlementStationCache(measured.nearestStation);
+ const poses=[];
+ for(let x=-133;x<=-107;x+=3)for(let n=-11;n<=11;n+=3)if(measured.groundAt(x,n,0)!==null)poses.push([x,n,0]);
+ assert.equal(poses.length,52,'Measured starting coverage changed');
+ let cases=0;
+ for(const orbit of [0,.73]){
+  const eye={x:Math.sin(orbit)*7,z:Math.cos(orbit)*7},look={x:0,z:0};
+  for(const p of poses)for(let stage=0;stage<4;stage++)for(const hz of [4,10])for(const sprint of [false,true]){
+   const s=measured.spawnAt(p);let route,pose,marker,station,move={x:0,n:0,sprint},hit=false;
+   const project=()=>{marker=H.settlementGuideStick(route,pose,Boolean(route&&station?.id===route.station),eye,look,orbit,sprint,L.LATCHFORD_GUIDE_INTERMEDIATE_GAIN);};
+   const refresh=()=>{pose=[s.x,s.n,s.h];route=guide(pose,stage).route;assert(route,'Missing measured route');project();};
+   const hud=H.createSettlementHudCadence(refresh,project);
+   for(let i=0;i<=40*hz;i++){
+    station=sense(s,stage);hud(1000*i/hz,station);
+    if(route&&station?.id===route.station){assert.equal(marker,null);hit=true;break;}
+    // Hold the displayed, pixel-rounded marker direction for a full second.
+    // This is a controlled movement probe, not injected in-game steering.
+    if(i%hz===0){
+     assert(marker,'Missing actionable guide marker');
+     const r=H.SETTLEMENT_GUIDE_RADIUS,x=Number((marker.x*r).toFixed(2))/r,n=Number((marker.n*r).toFixed(2))/r,mag=Math.max(1,Math.hypot(x,n));
+     move=H.settlementCameraInput(x/mag,n/mag,sprint,eye,look,orbit);
+    }
+    L.stepLatchford(s,move,1/hz,measured);
+    assert.equal(measured.groundAt(s.x,s.n,s.h),0,'Guided input left the public floor');
+   }
+   assert(hit,'Held marker stalled: '+JSON.stringify({p,stage,hz,sprint,orbit,final:[s.x,s.n]}));
+   cases++;
+  }
+ }
+ assert.equal(cases,1664,'Measured scenario coverage changed');
+ const p=[0,0,0],eye={x:0,z:7},look={x:0,z:0},direct={points:[p,[.5,0,0]]},via={points:[p,[.5,0,0],[1,0,0]]};
+ assert.deepEqual(H.settlementGuideStick(direct,p,false,eye,look,0,false,L.LATCHFORD_GUIDE_INTERMEDIATE_GAIN),H.settlementGuideStick(direct,p,false,eye,look,0));
+ assert.equal(H.settlementGuideStick(via,p,false,eye,look,0).strength,.225);
+ assert.equal(H.settlementGuideStick(via,p,false,eye,look,0,false,L.LATCHFORD_GUIDE_INTERMEDIATE_GAIN).strength,.125);
+});
