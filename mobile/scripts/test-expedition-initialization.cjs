@@ -666,3 +666,33 @@ for(const [index,name] of entryNames.entries()){
   });
  }
 }
+
+/** A queued atlas input owns only the specific map opening and departure place. */
+const atlasNames=['setWorldMap','closeWorldMap','closeOwnedMap','startRun'];
+const atlasCode=ts.transpileModule(atlasNames.map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+
+ '\nexports.actions={'+atlasNames.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+for(const issue of ['closed','reopened','moved','no-receipt','burrow-atlas','burrow-gate','valid-road','valid-river','stale-river','stale-close']){
+ test('atlas departure receipt: '+issue,()=>{
+  const place=issue.startsWith('burrow-')?'burrow':issue.includes('river')?'reedbank':'latchford';
+  const profile={world:{at:place}},calls=[],ref=current=>({current}),sentinel=Error('road entered');
+  const env={exports:{},useCallback:f=>f,mapOwner:ref(null),setMapReceipt:()=>{},worldMap:'atlas',
+   Platform:{OS:'web'},riverActive:false,ready3d:true,focused:ref(true),sceneRef:ref({}),raf:ref(1),roadForegroundNow:()=>true,
+   runRef:ref({mode:'ready'}),roadActivityReady:()=>true,travelSeed:n=>n,riverMapDeparture:()=>true,
+   freshOvergrownExpedition:()=>{calls.push('road');throw sentinel;},
+   store:{getSnapshot:()=>({profile}),cancelGateDeparture:()=>calls.push('close'),departRiver:()=>{calls.push('river');return true;}}};
+  vm.runInNewContext(atlasCode,env);
+  const a=env.exports.actions;a.setWorldMap(issue==='burrow-gate'?'gate':'atlas');
+  const old=env.mapOwner.current;
+  if(['closed','reopened','stale-river','stale-close'].includes(issue))a.closeWorldMap();
+  if(['reopened','stale-river','stale-close'].includes(issue))a.setWorldMap('atlas');
+  if(issue==='moved')profile.world.at='millmere';
+  if(issue==='stale-close'){const current=env.mapOwner.current;a.closeOwnedMap(old);assert.equal(env.mapOwner.current,current);assert.deepEqual(calls,['close']);return;}
+  const route=issue.includes('river')?'WAY-03':place==='burrow'?'WAY-01':'WAY-04';
+  const receipt=issue==='no-receipt'?undefined:old;
+  const road=issue==='burrow-gate'||issue==='valid-road';
+  if(road)assert.throws(()=>a.startRun(route,receipt),e=>e===sentinel);
+  else assert.doesNotThrow(()=>a.startRun(route,receipt));
+  assert.equal(calls.filter(c=>c==='road').length,road?1:0);
+  assert.equal(calls.filter(c=>c==='river').length,issue==='valid-river'?1:0);
+ });
+}

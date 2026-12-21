@@ -11,7 +11,7 @@ import * as Haptics from 'expo-haptics';
 import { Asset } from 'expo-asset';
 import { nativeTextureSource } from '@/game/expedition/native-asset';
 import { activateHero, canActivateHero, advance, availableForks, begin, buildOvergrownCourse, burst, chooseFork, chooseUpgrade, environmentZone, resolveChamber, CHAMBERS, createClock, MAJOR_FORKS, SUB_FORKS, freshOvergrownExpedition, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, jump, nearbyHint, pause, resume, burrow, steer, TRACK_LENGTH, ZONES, type Expedition, type GameEvent, type Route, type Upgrade } from '@/game/expedition/core';
-import { createExpeditionStore, confirmRoadExit, roadActivityReady, roadResumeReady, roadDecisionReady, roadDecisionContinuation, upgradeCost, freshWorld, PLACES, travelSeed, routeById, destination, riverMapDeparture, normalizeHub, normalizeLatchford, normalizeReedbank, normalizeMillmere, millmereEligible, recordsHouseAtlasStatus, type ExpeditionProfile, type MetaUpgrade, type RouteId } from '@/game/expedition/profile';
+import { createExpeditionStore, confirmRoadExit, roadActivityReady, roadResumeReady, roadDecisionReady, roadDecisionContinuation, upgradeCost, freshWorld, PLACES, travelSeed, routeById, destination, riverMapDeparture, normalizeHub, normalizeLatchford, normalizeReedbank, normalizeMillmere, millmereEligible, recordsHouseAtlasStatus, type ExpeditionProfile, type MetaUpgrade, type RouteId, type PlaceId } from '@/game/expedition/profile';
 import { buildExpeditionCourse, transitBoardForJourney, transitBoardPresentation } from '@/game/expedition/transit-boards';
 import { ExpeditionScene } from '@/game/expedition/scene';
 import { createWebExpeditionScene } from '@/game/expedition/web-renderer';
@@ -29,6 +29,7 @@ const WEB_GL_PROPS=Platform.OS==='web'?{webglContextAttributes:{alpha:false,anti
 const THEME={gold:'#FFD078',cream:'#F9EED6',ink:'#071813',muted:'#B8CEC1',mint:'#8AE5C7',red:'#FFAC92'};
 type Icon=React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 type Command='left'|'right'|'jump'|'burrow'|'burst'|'pause';
+type AtlasReceipt={mode:'atlas'|'gate';from:PlaceId};
 function roadKeyboardCommand(event:KeyboardEvent,mode:Expedition['mode'],covered:boolean):Command|undefined{
  // Road controls must not intercept browser shortcuts, assistive controls,
  // editable focus, synthetic events or input owned by another world surface.
@@ -120,7 +121,15 @@ export default function ExpeditionScreen(){
  const renderedSnapshot=useRef<RenderedSnapshot|null>(null),renderedFrames=useRef(0),lastObservation=useRef(0),lastObservedAction=useRef('');
  const [ui,setUi]=useState(()=>snapshotRun(runRef.current));
  const [ready3d,setReady3d]=useState(false),[renderError,setRenderError]=useState<string|null>(null),[contextKey,setContextKey]=useState(0),[journal,setJournal]=useState(false),[crew,setCrew]=useState(false),[shop,setShop]=useState(false);
- const [worldMap,setWorldMap]=useState<false|'atlas'|'gate'>(false),[hubOpen,setHubOpen]=useState(false),[latchfordOpen,setLatchfordOpen]=useState(false),[reedbankOpen,setReedbankOpen]=useState(false),[millmereOpen,setMillmereOpen]=useState(false);
+ const [mapReceipt,setMapReceipt]=useState<AtlasReceipt|null>(null),mapOwner=useRef<AtlasReceipt|null>(null);
+ const worldMap=mapReceipt?.mode??false;
+ // Each opening gets a distinct receipt, even if React batches close/reopen.
+ // The synchronous owner revokes queued callbacks before the next render.
+ const setWorldMap=useCallback((mode:false|'atlas'|'gate')=>{
+  const receipt:AtlasReceipt|null=mode?{mode,from:store.getSnapshot().profile.world?.at??'burrow'}:null;
+  mapOwner.current=receipt;setMapReceipt(receipt);
+ },[store]);
+ const [hubOpen,setHubOpen]=useState(false),[latchfordOpen,setLatchfordOpen]=useState(false),[reedbankOpen,setReedbankOpen]=useState(false),[millmereOpen,setMillmereOpen]=useState(false);
  // The atlas is a full-screen planning surface. Keep the hidden idle road
  // viewport responsive without submitting an animated PBR scene every frame.
  const atlasVisible=useRef(false);
@@ -350,7 +359,8 @@ export default function ExpeditionScreen(){
  useEffect(()=>{if(riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,riverActive]);
  // Only one heavy 3D scene is alive. Android uses this bundled web
  // screen inside its offline native host, not a remote page.
- const closeWorldMap=useCallback(()=>{store.cancelGateDeparture();setWorldMap(false);},[store]);
+ const closeWorldMap=useCallback(()=>{setWorldMap(false);store.cancelGateDeparture();},[store,setWorldMap]);
+ const closeOwnedMap=(receipt:AtlasReceipt|null)=>{if(receipt&&mapOwner.current===receipt)closeWorldMap();};
  // A queued lobby press must not replace a suspended or already retired canvas.
  const settlementEntryReady=useCallback(()=>Boolean(mounted.current&&ready3d&&!riverActive&&focused.current&&sceneRef.current&&raf.current!==null&&roadForegroundNow()),[ready3d,riverActive,roadForegroundNow]);
  const enterHub=useCallback(()=>{
@@ -364,7 +374,7 @@ export default function ExpeditionScreen(){
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setHubOpen(false);
   if(mode==='map')setWorldMap('gate');else closeWorldMap();if(mode==='shop')setShop(true);
- },[closeWorldMap,store]);
+ },[closeWorldMap,store,setWorldMap]);
  const enterLatchford=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
   if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||world?.at!=='latchford')return;
@@ -376,7 +386,7 @@ export default function ExpeditionScreen(){
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setLatchfordOpen(false);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
- },[closeWorldMap,store]);
+ },[closeWorldMap,store,setWorldMap]);
  const enterReedbank=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current,world=snapshot.profile.world;
   if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||world?.at!=='reedbank')return;
@@ -388,7 +398,7 @@ export default function ExpeditionScreen(){
   if(store.getSnapshot().error)return;
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setReedbankOpen(false);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
- },[closeWorldMap,store]);
+ },[closeWorldMap,store,setWorldMap]);
  const enterMillmere=useCallback(()=>{
   const snapshot=store.getSnapshot(),s=runRef.current;
   if(Platform.OS!=='web'||!settlementEntryReady()||!roadActivityReady(snapshot,s)||!millmereEligible(snapshot.profile))return;
@@ -399,15 +409,18 @@ export default function ExpeditionScreen(){
  const leaveMillmere=useCallback((mode:'close'|'map'='close')=>{
   lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);setMillmereOpen(false);
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
- },[closeWorldMap]);
- const startRun=(routeId?:RouteId)=>{
+ },[closeWorldMap,setWorldMap]);
+ const startRun=(routeId?:RouteId,receipt?:AtlasReceipt|null)=>{
   const saved=store.getSnapshot();
   if(riverActive||!roadActivityReady(saved,runRef.current)||!ready3d||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;
-  if(routeId&&(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate')return;
+  if(routeId){
+    const from=saved.profile.world?.at??'burrow';
+    if(!receipt||mapOwner.current!==receipt||receipt.from!==from||(from==='burrow'&&receipt.mode!=='gate'))return;
+   }
   const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
   if(routeId==='WAY-03'){
    const current=store.getSnapshot(),s=runRef.current;
-   if(Platform.OS!=='web'||!worldMap||!current.profile.world||!riverMapDeparture(current.profile.world)||
+   if(Platform.OS!=='web'||!current.profile.world||!riverMapDeparture(current.profile.world)||
       (s.mode!=='ready'&&!s.finished)||!store.departRiver(id,seed))return;
    return; // The pending river envelope owns the viewport, not a road runner.
   }
@@ -434,7 +447,7 @@ export default function ExpeditionScreen(){
   runRef.current=freshOvergrownExpedition(4242,'lobby');courseRef.current=buildOvergrownCourse(4242);
   clockRef.current=createClock();lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
   setBanner(null);publish();setRiverScreen(null);setWorldMap('atlas');
- },[publish]);
+ },[publish,setWorldMap]);
  const exitInFlight=useRef(false);
  const [exitWarning,setExitWarning]=useState(false);
  const exit=useCallback(async()=>{
@@ -506,7 +519,7 @@ export default function ExpeditionScreen(){
 
   {crew?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>YOUR BURROW BACKUP</Text><Text style={styles.dialogTitle}>Three allies. Three advantages.</Text><Text style={styles.body}>Earn eight rare hero fragments to permanently unlock each ally. Existing unlocked allies stay yours. Charge the hero meter by collecting treasure, then summon one ally when you need their power. They stay briefly and leave when the timer expires. Each run starts without automatic companions.</Text>{COMPANION_IDS.map(id=><View key={id} style={styles.journalEntry}><MaterialCommunityIcons name={id==='snow'?'paw':id==='gorilla'?'shield-check':'chip'} size={29} color={COMPANIONS[id].color}/><View style={{flex:1,gap:5}}><Text style={[styles.upgradeTitle,{color:COMPANIONS[id].color}]}>{COMPANIONS[id].name} · {COMPANIONS[id].role}</Text><Text style={styles.body}>{COMPANIONS[id].description}</Text><Text style={styles.mini}>{saved.profile.heroShards[id]}/{HERO_SHARD_TARGET} FRAGMENTS BANKED · {(saved.profile.heroUnlocks[id]||saved.profile.heroShards[id]>=HERO_SHARD_TARGET)?'UNLOCKED':HERO_SHARD_TARGET-saved.profile.heroShards[id]+' TO UNLOCK'} · {COMPANIONS[id].duration}s SUPPORT</Text></View></View>)}<Button label="Back to the expedition" onPress={()=>setCrew(false)}/></View></ScrollView></View>:null}
   {journal?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>DISCOVERY JOURNAL</Text><Text style={styles.dialogTitle}>The world remembers.</Text><Text style={styles.body}>{saved.profile.discoveries.length} discoveries · {saved.profile.gems} banked relics · {saved.profile.coins} coins</Text>{JOURNAL.map(entry=>{const found=saved.profile.discoveries.includes(entry.id);return <View key={entry.id} style={styles.journalEntry}><MaterialCommunityIcons name={found?'check-decagram':'map-marker-question-outline'} size={26} color={found?THEME.gold:THEME.muted}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{entry.name}</Text><Text style={styles.body}>{found?entry.reward:entry.hint}</Text></View></View>;})}<Button label="Back to the expedition" onPress={()=>setJournal(false)}/></View></ScrollView></View>:null}
-  {worldMap&&!renderError?<WorldMap world={saved.profile.world??freshWorld()} recordsHouseStatus={recordsHouseAtlasStatus(saved.profile)} disabled={!readyToPlay} riverSupported={Platform.OS==='web'} gateRequired={(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate'} onDepart={startRun} onClose={closeWorldMap}/>:null}
+  {worldMap&&!renderError?<WorldMap world={saved.profile.world??freshWorld()} recordsHouseStatus={recordsHouseAtlasStatus(saved.profile)} disabled={!readyToPlay} riverSupported={Platform.OS==='web'} gateRequired={(saved.profile.world?.at??'burrow')==='burrow'&&worldMap!=='gate'} onDepart={id=>startRun(id,mapReceipt)} onClose={()=>closeOwnedMap(mapReceipt)}/>:null}
   {renderError?<View style={styles.scrim}><View style={styles.dialog}><MaterialCommunityIcons name="image-broken-variant" size={38} color={THEME.gold}/><Text style={styles.dialogTitle}>The 3D view needs a restart.</Text><Text style={styles.body}>Your progress is kept separately from the graphics. Restart the view without deleting game data.</Text><Text style={styles.footnote}>{renderError}</Text><Button label="Restart 3D view" icon="refresh" onPress={retryRender}/><Button label="Return to the Burrow" secondary onPress={exit}/></View></View>:null}
   {exitWarning&&!saved.error?<View style={styles.scrim}><View style={styles.dialog}><Text style={styles.dialogTitle}>Recovery point not confirmed.</Text><Text accessibilityLiveRegion="polite" style={styles.body}>Your expedition is still open. Retry leaving to confirm the current recovery point, or return to the expedition.</Text><Button label="Retry leaving" onPress={exit}/><Button label="Return to the expedition" secondary onPress={()=>setExitWarning(false)}/></View></View>:null}
   {saved.error?<View style={styles.scrim}><View style={styles.dialog}><Text style={styles.dialogTitle}>Expedition save needs attention.</Text><Text accessibilityLiveRegion="polite" style={styles.body}>{saved.error}</Text><Text style={styles.footnote}>Retry before continuing the expedition.</Text><Button label="Retry save" disabled={saved.saving} onPress={retryRoadSave}/></View></View>:null}
