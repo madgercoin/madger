@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {createMillmereLayout,MILLMERE_SPAWN,MILLMERE_STATIONS,MILLMERE_FLOOR,MILLMERE_ROOMS,stepMillmere,millmereWalkSegment,millmereObjectiveRoute,createMillmereObjectiveGuide,millmereGuideCue,millmereGuideBearing,millmereGuideStick,MILLMERE_STICK_RADIUS,createMillmereHudCadence,syncMillmereControls} from '../public/blackroot/millmere-layout.mjs';
-import {settlementCameraInput} from '../public/blackroot/hub-layout.mjs';
+import {settlementCameraInput,hubFrameSeconds} from '../public/blackroot/hub-layout.mjs';
 import {reedbankOverlaps} from '../public/blackroot/reedbank-layout.mjs';
 import {buildMillmereRecords,millmereUpperOccludes,createMillmereUpper,createMillmereVisibility} from '../public/blackroot/millmere-scene.mjs';
 const bytes=fs.readFileSync(new URL('../public/blackroot/canon/millmere-3.0.json',import.meta.url)),source=JSON.parse(bytes);
@@ -576,7 +576,7 @@ test('Millmere displayed gold touch target supplies proportional input through t
    const target=millmereGuideStick(route,pos,station,eye,look,orbit+Math.PI);
    if(station?.id===route.station){assert.equal(target,null);hit=true;break;}
    assert(target);
-   const [x,n]=route.points[1],d=Math.hypot(x-s.x,n-s.n),strength=Math.min(1,d*(route.points.length>2?.45:.9));
+   const [x,n]=route.points[1],d=Math.hypot(x-s.x,n-s.n),strength=Math.min(1,d*(route.points.length>2?.25:.9));
    assert(Math.abs(Math.hypot(target.x,target.n)-strength)<1e-10);
    if(strength<.99)partial++;else full++;
    const dx=Number((target.x*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS,dn=-Number((-target.n*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
@@ -716,4 +716,38 @@ test('Millmere control availability follows save and lifecycle gates without rou
  assert.deepEqual(sync(station,false),[false,false,false]);
  assert.deepEqual(sync(station,true),[true,true,true]);
  assert.deepEqual(sync(station,false),[false,false,false]);
+});
+
+test('Millmere held touch advice remains followable at low render rates and one-second response intervals',()=>{
+ const positions=[];
+ for(let x=-11.5;x<=1.5;x+=.5)for(let n=-8.5;n<=8.5;n+=.5)
+  if(layout.groundAt(x,n,MILLMERE_FLOOR)!==null)positions.push([x,n,MILLMERE_FLOOR]);
+ assert.equal(positions.length,531);
+ let reached=0,steps=0;const stalled=[];
+ for(const hz of [4,10])for(const sprint of [false,true])for(const p of positions)for(const stage of [0,1]){
+  const s=layout.spawnAt(p),guide=createMillmereObjectiveGuide(layout);
+  const orbit=.39,eye={x:Math.sin(orbit),z:Math.cos(orbit)},look={x:0,z:0};
+  let pose,route,station,marker,move={x:0,n:0},hit=false;
+  const update=createMillmereHudCadence(()=>{
+   pose=[s.x,s.n,s.h];route=guide(pose,stage);station=layout.nearestStation(s);
+  },()=>{marker=millmereGuideStick(route,pose,station,eye,look,orbit,sprint);});
+  for(let i=0;i<30*hz;i++){
+   update(i*1000/hz,false,layout.nearestStation(s)?.id??null);assert(route);
+   if(station?.id===route.station){assert.equal(marker,null);hit=true;break;}
+   // One real-time second of held, pixel-rounded advice. This is a
+   // controlled physics test, not an actual browser or emulator input pass.
+   if(i%hz===0){
+    assert(marker);
+    const x=Number((marker.x*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
+    const n=Number((marker.n*MILLMERE_STICK_RADIUS).toFixed(2))/MILLMERE_STICK_RADIUS;
+    const mag=Math.max(1,Math.hypot(x,n));
+    move=settlementCameraInput(x/mag,n/mag,sprint,eye,look,orbit);
+   }
+   stepMillmere(s,move,hubFrameSeconds(1000/hz),layout);steps++;
+   assert.equal(layout.groundAt(s.x,s.n,s.h),MILLMERE_FLOOR);
+  }
+  if(hit)reached++;else stalled.push({p,stage,hz,sprint});
+ }
+ assert.equal(reached,4248,'Stalled approaches: '+stalled.length+'; first '+JSON.stringify(stalled[0]));
+ assert(steps>10000);
 });
