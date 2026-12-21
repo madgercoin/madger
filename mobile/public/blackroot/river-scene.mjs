@@ -166,24 +166,36 @@ export class RiverScene {
   if(state.seed!==this.seed||state.revision!==this.W.revision)throw Error('River scene identity mismatch');
   // Reduced effects changes only cosmetic time. Hazard poses and navigation
    // continue to use the actual physical tick, distance, heading and current.
-   this.waterTime.value=this.calm?0:state.tick*this.W.step;
-  this.vessel.position.set(state.x,.035*Math.sin(this.waterTime.value*2.4),-state.distance);
-  this.vessel.rotation.set(0,-state.heading,0);
-  const used=new Set(state.used),firstPose=this.lastObstacleTick===undefined;
+   const waterTime=this.calm?0:state.tick*this.W.step;
+  this.waterTime.value=waterTime;
+  const bob=.035*Math.sin(waterTime*2.4),position=this.vessel.position,rotation=this.vessel.rotation;
+  // A paused or sub-step draw still submits a real frame. Avoid redundant
+  // transform setters (including Euler-to-quaternion conversion) on that draw.
+  if(!Object.is(position.x,state.x)||!Object.is(position.y,bob)||!Object.is(position.z,-state.distance))
+   position.set(state.x,bob,-state.distance);
+  if(!Object.is(rotation.x,0)||!Object.is(rotation.y,-state.heading)||!Object.is(rotation.z,0))
+   rotation.set(0,-state.heading,0);
+  const firstPose=this.lastObstacleTick===undefined;
   const tickChanged=this.lastObstacleTick!==state.tick;
-  for(const item of this.course){
-   const a=this.hazards.get(item.id);
-   // Visibility is checkpoint state, not a function of the motion clock.
-   // Always reconcile it, even when recovery replaces a same-tick snapshot.
-   a.visible=!used.has(item.id);
-   // Cargo is stationary in this course revision; driftwood moves only with
-   // the exact simulation tick. Recompute on rewind as well as forward travel.
-   if(firstPose||(tickChanged&&item.kind==='driftwood')){
-    const p=this.physics.riverObstaclePose(item,state.tick);
-    a.position.set(p.x,item.kind==='cargo'?.24:.16,-p.d);
+  // The snapshot array is freshly copied by RiverSession. Compare values,
+  // not object identity or just tick/length: a same-tick recovery may replace
+  // the used IDs. Own a copy so a caller cannot mutate the cached receipt.
+  const usedChanged=!this.lastUsed||this.lastUsed.length!==state.used.length||
+   state.used.some((id,i)=>id!==this.lastUsed[i]);
+  if(firstPose||tickChanged||usedChanged){
+   const used=usedChanged?new Set(state.used):null;
+   for(const item of this.course){
+    const a=this.hazards.get(item.id);
+    if(used)a.visible=!used.has(item.id);
+    // Cargo is stationary; moving hazards use the exact tick on rewind too.
+    if(firstPose||(tickChanged&&item.kind==='driftwood')){
+     const p=this.physics.riverObstaclePose(item,state.tick);
+     a.position.set(p.x,item.kind==='cargo'?.24:.16,-p.d);
+    }
    }
+   if(usedChanged)this.lastUsed=[...state.used];
+   this.lastObstacleTick=state.tick;
   }
-  this.lastObstacleTick=state.tick;
   // A fixed offset follows continuous physics, including backwards current.
   // It snaps to the same pose on cold restore instead of interpolating from spawn.
   const nextAspect=Math.max(.2,Math.min(4,aspect));

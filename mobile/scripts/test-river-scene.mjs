@@ -1077,3 +1077,41 @@ test('misaligned berth approaches can correct with ordinary rudder and creep bef
  }
  assert.equal(docked,24);
 });
+
+test('river unchanged sub-step draws reuse vessel setters and used-ID visibility without stale recovery',()=>{
+ const scene=new RiverScene(new T.Scene(),P,29),s=P.freshRiver(29),course=P.riverObstacles(29);
+ const counts={position:0,rotation:0,visibility:0};
+ for(const name of ['position','rotation']){
+  const transform=scene.vessel[name],set=transform.set.bind(transform);
+  transform.set=(...args)=>{counts[name]++;return set(...args);};
+ }
+ for(const mesh of scene.hazards.values()){
+  let visible=mesh.visible;
+  Object.defineProperty(mesh,'visible',{configurable:true,get:()=>visible,set:value=>{counts.visibility++;visible=value;}});
+ }
+ const check=()=>{
+  const before=JSON.stringify(s);scene.update(s,.48);assert.equal(JSON.stringify(s),before);
+  assert.equal(scene.vessel.position.x,s.x);assert.equal(scene.vessel.position.z,-s.distance);
+  assert.equal(scene.vessel.rotation.y,-s.heading);
+  for(const item of course){
+   const mesh=scene.hazards.get(item.id),pose=P.riverObstaclePose(item,s.tick);
+   assert.deepEqual(mesh.position.toArray(),[pose.x,item.kind==='cargo'?.24:.16,-pose.d]);
+   assert.equal(mesh.visible,!s.used.includes(item.id));
+  }
+ };
+ try{
+  for(let i=0;i<120;i++){s.used=[...s.used];check();}
+  assert.deepEqual(counts,{position:0,rotation:0,visibility:0});
+  Object.assign(s,{tick:120,x:1,distance:12,heading:.1,used:[course[0].id]});check();
+  assert.deepEqual(counts,{position:1,rotation:1,visibility:course.length});
+  for(let i=0;i<120;i++){s.used=[...s.used];check();}
+  assert.deepEqual(counts,{position:1,rotation:1,visibility:course.length});
+  // Same tick, same array identity and length, different content: visibility
+  // must reflect the replaced checkpoint, not the prior snapshot.
+  s.used[0]=course[1].id;check();
+  assert.equal(counts.visibility,course.length*2);
+  // Rewind and recover a different pose; all visible transforms stay exact.
+  Object.assign(s,{tick:0,x:0,distance:0,heading:0,used:[]});check();
+  assert.deepEqual(counts,{position:2,rotation:2,visibility:course.length*3});
+ }finally{scene.dispose();}
+});
