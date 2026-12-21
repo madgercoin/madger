@@ -863,3 +863,58 @@ for(const error of [null,'write failed'])test('owned rejected road exit preserve
  const h=roadExitHarness(),pending=h.exit();h.env.snapshot.error=error;h.complete(false);
  assert.equal(await pending,false);assert.deepEqual(h.actions,[]);assert.deepEqual(h.warnings,error?[false]:[false,true]);assert.equal(h.env.exitInFlight.current,false);
 });
+
+/** A voyage's own exact acknowledged save is a distinct exit boundary. */
+const voyageNavigationDeclaration=screen.body.statements.find(node=>declares(node,'exitRiver'));
+assert(voyageNavigationDeclaration,'Expected actual voyage exit callback');
+const voyageNavigationCode=ts.transpileModule(voyageNavigationDeclaration.getText(parsed)+'\nexports.exit=exitRiver;',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+const riverBoundarySource=fs.readFileSync(path.join(__dirname,'../src/game/expedition/river-boundary.ts'),'utf8');
+const riverBoundaryExports={};
+vm.runInNewContext(ts.transpileModule(riverBoundarySource,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{
+ exports:riverBoundaryExports,require:name=>name==='./river'?{restoreRiver:s=>({...s})}:name==='./river-journey'?{}:assert.fail(name)
+});
+function voyageNavigationHarness(mode='paused',native=true){
+ const ref=current=>({current}),actions=[],state={seed:19,tick:42,mode},receipt={runId:'voyage',state:{...state,tick:0}};
+ const profile={riverJourney:{runId:receipt.runId,state:{...state}},checkpoint:null,world:{at:'reedbank',completed:[]},completedIds:[]};
+ const snapshot={ready:true,saving:false,error:null,profile};
+ const env={exports:{},useCallback:f=>f,mounted:ref(true),focused:ref(true),riverScreen:receipt,riverOwner:ref(receipt),
+  mapOwner:ref(null),settlementOwner:ref(null),exitInFlight:ref(false),riverExitRequested:ref(null),store:{getSnapshot:()=>snapshot},
+  riverCheckpointConfirmed:riverBoundaryExports.riverCheckpointConfirmed,nativeGameHost:()=>native?{postMessage:m=>actions.push(m)}:null,
+  router:{replace:m=>actions.push(m)}};
+ vm.runInNewContext(voyageNavigationCode,env);
+ return {env,receipt,state,snapshot,profile,actions,exit:env.exports.exit};
+}
+for(const mode of ['paused','docked','lost'])for(const native of [true,false])test(mode+' exact voyage save exits once via '+(native?'native':'browser'),async()=>{
+ const h=voyageNavigationHarness(mode,native);
+ assert.equal(await h.exit(h.receipt.runId,h.state),true);assert.equal(await h.exit(h.receipt.runId,h.state),false);
+ assert.deepEqual(h.actions,[native?'{"type":"exit"}':'/legacy']);assert.equal(h.env.riverOwner.current,h.receipt);
+});
+for(const [label,change] of [
+ ['unmounted',h=>{h.env.mounted.current=false;}],['unfocused',h=>{h.env.focused.current=false;}],
+ ['stale screen',h=>{h.env.riverOwner.current={...h.receipt};}],['atlas',h=>{h.env.mapOwner.current={};}],
+ ['settlement',h=>{h.env.settlementOwner.current={};}],['road exit pending',h=>{h.env.exitInFlight.current=true;}],
+ ['wrong run',h=>{h.profile.riverJourney.runId='other';}],['wrong seed',h=>{h.state.seed++;}],
+ ['wrong tick',h=>{h.state.tick++;}],['running',h=>{h.state.mode='running';h.profile.riverJourney.state.mode='running';}],
+ ['saving',h=>{h.snapshot.saving=true;}],['not ready',h=>{h.snapshot.ready=false;}],
+ ['save error',h=>{h.snapshot.error='disk';}],['road checkpoint',h=>{h.profile.checkpoint={};}],
+ ['road journey',h=>{h.profile.world.journey={};}],['removed journey',h=>{h.profile.riverJourney=null;}]
+])test('voyage exit rejects '+label,async()=>{
+ const h=voyageNavigationHarness();change(h);assert.equal(await h.exit(h.receipt.runId,h.state),false);
+ assert.deepEqual(h.actions,[]);assert.equal(h.env.riverExitRequested.current,null);
+});
+for(const mode of ['docked','lost'])for(const issue of ['valid','unearned','wrong-place','wrong-receipt','wrong-route','saving'])test(mode+' already settled voyage exit: '+issue,async()=>{
+ const h=voyageNavigationHarness(mode);
+ h.profile.riverJourney=null;h.profile.completedIds=issue==='unearned'?[]:[h.receipt.runId];
+ h.profile.world={at:issue==='wrong-place'?'burrow':mode==='docked'?'millmere':'reedbank',completed:issue==='wrong-route'?[]:['WAY-03']};
+ h.profile.riverArrival={runId:issue==='wrong-receipt'?'other':h.receipt.runId};h.snapshot.saving=issue==='saving';
+ const accepted=issue==='valid'||(mode==='lost'&&['wrong-receipt','wrong-route'].includes(issue));
+ assert.equal(await h.exit(h.receipt.runId,h.state),accepted);assert.equal(h.actions.length,accepted?1:0);
+});
+test('a rejected native navigation can retry its exact voyage',async()=>{
+ const h=voyageNavigationHarness(),host=h.env.nativeGameHost;
+ h.env.nativeGameHost=()=>({postMessage(){throw Error('host interrupted');}});
+ await assert.rejects(h.exit(h.receipt.runId,h.state),/host interrupted/);assert.equal(h.env.riverExitRequested.current,null);
+ h.env.nativeGameHost=host;assert.equal(await h.exit(h.receipt.runId,h.state),true);assert.deepEqual(h.actions,['{"type":"exit"}']);
+});

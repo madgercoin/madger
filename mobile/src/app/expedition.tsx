@@ -26,6 +26,8 @@ import { ReedbankKitchen } from '@/game/expedition/reedbank-kitchen';
 import { MillmereRecords } from '@/game/expedition/millmere-records';
 import { RiverVoyage } from '@/game/expedition/river-voyage';
 import type { RiverJourney } from '@/game/expedition/river-journey';
+import type { RiverState } from '@/game/expedition/river';
+import { riverCheckpointConfirmed } from '@/game/expedition/river-boundary';
 import type { SettlementPlace } from '@/game/expedition/settlement-boundary';
 const WEB_GL_PROPS=Platform.OS==='web'?{webglContextAttributes:{alpha:false,antialias:false,depth:true,stencil:false,preserveDrawingBuffer:false,powerPreference:'high-performance' as const}}:{};
 const THEME={gold:'#FFD078',cream:'#F9EED6',ink:'#071813',muted:'#B8CEC1',mint:'#8AE5C7',red:'#FFAC92'};
@@ -503,6 +505,24 @@ export default function ExpeditionScreen(){
   setBanner(null);publish();setRiverScreen(null);setWorldMap('atlas');return true;
  },[publish,setWorldMap,riverScreen,store]);
  const exitInFlight=useRef(false);
+ const riverExitRequested=useRef<RiverJourney|null>(null);
+ const exitRiver=useCallback(async(runId:string,state:RiverState)=>{
+  // The voyage has already persisted its own boundary. A road save cannot
+  // acknowledge this exit, and a delayed receipt cannot retire a newer surface.
+  if(!mounted.current||!focused.current||!riverScreen||riverOwner.current!==riverScreen||
+     riverScreen.runId!==runId||riverScreen.state.seed!==state.seed||state.mode==='running'||
+     mapOwner.current||settlementOwner.current||exitInFlight.current||riverExitRequested.current===riverScreen)return false;
+  const snapshot=store.getSnapshot(),p=snapshot.profile;
+  const terminalReceipt=!p.riverJourney&&snapshot.ready&&!snapshot.saving&&!snapshot.error&&!p.checkpoint&&!p.world?.journey&&
+   p.completedIds.includes(runId)&&
+   (state.mode==='docked'?p.world?.at==='millmere'&&p.world.completed.includes('WAY-03')&&p.riverArrival?.runId===runId:
+    state.mode==='lost'&&p.world?.at==='reedbank');
+  if(!riverCheckpointConfirmed(snapshot,runId,state)&&!terminalReceipt)return false;
+  riverExitRequested.current=riverScreen;
+  try{
+   const host=nativeGameHost();if(host)host.postMessage(JSON.stringify({type:'exit'}));else router.replace('/legacy');return true;
+  }catch(error){riverExitRequested.current=null;throw error;}
+ },[riverScreen,store,router]);
  const [exitWarning,setExitWarning]=useState(false);
  const exit=useCallback(async()=>{
   // Confirming a road checkpoint is not permission to exit a replacement
@@ -553,7 +573,7 @@ export default function ExpeditionScreen(){
  const transit=transitBoardPresentation(ui.transitBoard);
  const compactHud=phase==='running'||phase==='countdown';
  const retryRender=()=>{contextGeneration.current++;stopAndSave();retireFrame();raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
- if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} calm={saved.profile.settings.calm} saveError={saved.error} onExit={exit} onSettled={leaveRiver}/>;
+ if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} calm={saved.profile.settings.calm} saveError={saved.error} onExit={exitRiver} onSettled={leaveRiver}/>;
  if(hubOpen)return <BurrowHub store={store} progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveHubPosition(p);}} onInteract={store.interactHub} onExit={leaveHub} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error}/>;
  if(latchfordOpen)return <LatchfordSettlement store={store} progress={normalizeLatchford(saved.profile.world?.settlements?.latchford)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={p=>{void store.saveLatchfordPosition(p);}} onInteract={store.interactLatchford} onExit={leaveLatchford} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error}/>;
  if(millmereOpen)return <MillmereRecords store={store} progress={normalizeMillmere(saved.profile.world?.settlements?.millmere)} calm={saved.profile.settings.calm} onExit={leaveMillmere} saveError={saved.error}/>;

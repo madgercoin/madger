@@ -22,7 +22,7 @@ function loadRiver(){
  return moduleLoad;
 }
 
-export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{journey:RiverJourney;store:Store;calm:boolean;saveError:string|null;onExit:()=>Promise<boolean>;onSettled:(outcome:'docked'|'lost')=>boolean}){
+export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{journey:RiverJourney;store:Store;calm:boolean;saveError:string|null;onExit:(runId:string,state:physics.RiverState)=>Promise<boolean>;onSettled:(outcome:'docked'|'lost')=>boolean}){
  const [session]=useState(()=>new RiverSession(journey.state.seed,journey.state));
  const [persistBoundary]=useState(()=>createRiverBoundary(store,journey.runId));
  const saved=useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
@@ -79,7 +79,7 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
    done=confirmed;
    if(done&&owner.current===active){
     if(settle)done=(state.mode==='docked'||state.mode==='lost')&&handlers.current.onSettled(state.mode)===true;
-    else done=await handlers.current.onExit();
+    else done=await handlers.current.onExit(journey.runId,state);
    }
    if(!done&&owner.current===active){
     // A rejected boundary can leave an older, structurally identical save in

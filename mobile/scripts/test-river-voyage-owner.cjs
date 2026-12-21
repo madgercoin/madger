@@ -199,3 +199,13 @@ for(const mode of ['docked','lost'])test(mode+' rejected parent arrival acknowle
  assert.equal(h.writes.length,0);h.press(tree,label);assert.equal(h.requests.length,2);
  h.requests[1].resolve(true);await drain();assert.deepEqual(outcomes,[mode,mode]);h.unmount();
 });
+
+for(const mode of ['paused','docked','lost'])test(mode+' save-and-exit passes the exact confirmed voyage checkpoint to the parent',async()=>{
+ const h=harness(mode),receipts=[];
+ const handler=async(runId,state)=>{receipts.push({runId,state});return true;};
+ h.render({onExit:handler});await drain();
+ h.listeners.get('madger-native-back')();assert.equal(h.requests.length,1);assert.deepEqual(receipts,[]);
+ const request=h.requests[0];request.resolve(true);await drain();
+ assert.equal(receipts.length,1);assert.equal(receipts[0].runId,h.journey.runId);
+ assert.equal(receipts[0].state,request.state);assert.equal(request.settle,false);h.unmount();
+});
