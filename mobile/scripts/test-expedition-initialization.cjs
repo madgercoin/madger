@@ -232,7 +232,7 @@ for(const [label,scene,frameId,live,saveError=null,foregroundActive=true,focusAc
    roadActivityReady:save=>save.ready&&!save.error,roadResumeReady:save=>save.ready&&!save.error,roadDecisionReady:save=>save.ready&&!save.error,
    lastFrame:ref(0),clockRef:ref({accumulator:0}),audioRef:ref(null),environmentZone:()=>0,publish:()=>{},
    steer:()=>calls.push('steer'),jump:()=>{},burrow:()=>{},burst:()=>{},onEvents:()=>{},riverActive:false,
-   ready3d:true,saved:{ready:true,error:null,saving:false,profile:{}},worldMap:false,
+   ready3d:true,saved:{ready:true,error:null,saving:false,profile:{}},worldMap:false,mapOwner:ref(null),
    store:{getSnapshot:()=>({...env.saved,error:saveError})},
    freshOvergrownExpedition:()=>{calls.push('start');throw sentinel;},
    chooseUpgrade:()=>calls.push('upgrade'),chooseFork:()=>{calls.push('fork');return false;},
@@ -582,7 +582,7 @@ function liveRoadGapFixture(phase){
  const ref=current=>({current}),mutations=[];let cancels=0;
  const mutate=name=>()=>{mutations.push(name);};
  Object.assign(env,{Platform:{OS:'web'},document:{hidden:false},appActive:ref(true),nativeActive:ref(true),pageHidden:ref(false),
-  cancelFrame:()=>{cancels++;env.raf.current=null;},ready3d:true,riverActive:false,worldMap:false,
+  cancelFrame:()=>{cancels++;env.raf.current=null;},ready3d:true,riverActive:false,worldMap:false,mapOwner:ref(null),
   roadActivityReady:()=>true,roadResumeReady:()=>true,roadDecisionReady:()=>true,
   steer:mutate('steer'),jump:mutate('jump'),burrow:mutate('burrow'),burst:mutate('burst'),resume:mutate('resume'),
   freshOvergrownExpedition:()=>{mutations.push('start');throw Error('unexpected departure');},
@@ -638,11 +638,11 @@ const entryDeclarations=['settlementEntryReady',...entryNames].map(name=>screen.
 const entryCode=ts.transpileModule(entryDeclarations.map(node=>node.getText(parsed)).join('\n')+
  '\nexports.actions={'+entryNames.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 for(const [index,name] of entryNames.entries()){
- for(const issue of ['hidden','native','focus','unmounted','retired','no-frame','not-ready','river','save','wrong-place','valid','duplicate']){
+ for(const issue of ['hidden','native','focus','unmounted','retired','no-frame','not-ready','river','save','wrong-place','atlas-owner','gate-owner','valid','duplicate']){
   test(name+' owns exactly one live foreground scene: '+issue,()=>{
    const place=['burrow','latchford','reedbank','millmere'][index],calls=[],ref=current=>({current});
    const env={exports:{},useCallback:f=>f,Platform:{OS:'web'},mounted:ref(true),ready3d:true,riverActive:false,
-    focused:ref(true),sceneRef:ref({dispose:()=>calls.push('dispose')}),raf:ref(4),contextGeneration:ref(1),lastFrame:ref(5),
+    focused:ref(true),mapOwner:ref(issue==='atlas-owner'?{mode:'atlas'}:issue==='gate-owner'?{mode:'gate'}:null),sceneRef:ref({dispose:()=>calls.push('dispose')}),raf:ref(4),contextGeneration:ref(1),lastFrame:ref(5),
     audioRef:ref({active:()=>calls.push('audio')}),roadForegroundNow:()=>!['hidden','native'].includes(issue),
     store:{getSnapshot:()=>({profile:{world:{at:issue==='wrong-place'?'other':place}}})},runRef:ref({mode:'ready'}),
     roadActivityReady:()=>issue!=='save',millmereEligible:p=>p.world.at==='millmere',
@@ -726,9 +726,9 @@ test('accepted journeys alone carry itinerary and stale map cannot clear the nex
 const lobbyAtlasDeclaration=screen.body.statements.find(node=>declares(node,'openLobbyAtlas'));
 const lobbyAtlasCode=ts.transpileModule(lobbyAtlasDeclaration.getText(parsed)+'\nexports.open=openLobbyAtlas;',{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-for(const issue of ["valid-ready","valid-finished","save-loading","save-error-planning","hidden","unfocused","unmounted","no-scene","no-frame","not-ready3d","river-screen","river-pending","running","countdown","paused","fork","chamber","upgrade","gate-owner","atlas-owner","duplicate"]){
+for(const issue of ["valid-ready","valid-finished","save-loading","save-error-planning","hidden","unfocused","unmounted","no-scene","no-frame","not-ready3d","river-screen","river-pending","road-checkpoint","road-journey","running","countdown","paused","fork","chamber","upgrade","gate-owner","atlas-owner","duplicate"]){
  test('lobby atlas ownership: '+issue,()=>{
-  const ref=current=>({current}),snapshot={ready:issue!=='save-loading',error:issue==='save-error-planning'?'save error':null,profile:{riverJourney:issue==='river-pending'?{}:null}};
+  const ref=current=>({current}),snapshot={ready:issue!=='save-loading',error:issue==='save-error-planning'?'save error':null,profile:{riverJourney:issue==='river-pending'?{}:null,checkpoint:issue==='road-checkpoint'?{}:null,world:{journey:issue==='road-journey'?{}:null}}};
   const mode=['running','countdown','paused','fork','chamber','upgrade'].includes(issue)?issue:issue==='valid-finished'?'won':'ready';
   const env={exports:{},store:{getSnapshot:()=>snapshot},runRef:ref({mode,finished:issue==='valid-finished'}),
    mounted:ref(issue!=='unmounted'),focused:ref(issue!=='unfocused'),roadForegroundNow:()=>issue!=='hidden',
@@ -741,5 +741,20 @@ for(const issue of ["valid-ready","valid-finished","save-loading","save-error-pl
   const allowed=['valid-ready','valid-finished','save-error-planning','duplicate'].includes(issue);
   assert.deepEqual(calls,allowed?['atlas']:[]);
   if(!allowed)assert.equal(env.mapOwner.current,original);
+ });
+}
+
+/** The covered lobby may not launch an unrelated expedition from a queued tap. */
+for(const mode of [null,'atlas','gate']){
+ test('ordinary expedition respects current atlas owner: '+mode,()=>{
+  const ref=current=>({current}),calls=[],sentinel=Error('road entered');
+  const owner=mode?{mode,from:'burrow'}:null;
+  const env={exports:{},useCallback:f=>f,mapOwner:ref(owner),store:{getSnapshot:()=>({profile:{world:{at:'burrow'}}})},
+   riverActive:false,ready3d:true,focused:ref(true),sceneRef:ref({}),raf:ref(1),roadForegroundNow:()=>true,
+   runRef:ref({mode:'ready'}),roadActivityReady:()=>true,freshOvergrownExpedition:()=>{calls.push('road');throw sentinel;}};
+  vm.runInNewContext(atlasCode,env);
+  if(mode)assert.doesNotThrow(()=>env.exports.actions.startRun());
+  else assert.throws(()=>env.exports.actions.startRun(),e=>e===sentinel);
+  assert.deepEqual(calls,mode?[]:['road']);assert.equal(env.mapOwner.current,owner);
  });
 }
