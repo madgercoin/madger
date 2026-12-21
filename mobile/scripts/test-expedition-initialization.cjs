@@ -817,3 +817,49 @@ for(const outcome of ['docked','lost'])for(const issue of ['valid','duplicate','
  assert.equal(env.riverOwner.current,accepted?null:originalOwner);
  assert.equal(env.lastFrame.current,accepted?null:7);
 });
+
+/** The road exit's durable acknowledgement must still own the road surface. */
+const roadExitDeclaration=screen.body.statements.find(node=>declares(node,'exit'));
+assert(roadExitDeclaration,'Expected actual road exit callback');
+const roadExitCode=ts.transpileModule(roadExitDeclaration.getText(parsed)+'\nexports.exit=exit;',{
+ compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+}).outputText;
+function roadExitHarness(native=true){
+ const ref=current=>({current}),actions=[],warnings=[],writes=[],snapshot={profile:{riverJourney:null},error:null};
+ let complete;
+ const env={exports:{},mounted:ref(true),focused:ref(true),mapSerial:ref(0),contextGeneration:ref(1),mapOwner:ref(null),settlementOwner:ref(null),riverOwner:ref(null),
+  exitInFlight:ref(false),runRef:ref({id:'lobby',mode:'ready'}),snapshot,store:{getSnapshot:()=>snapshot},
+  setExitWarning:v=>warnings.push(v),stopAndSave:()=>{writes.push('save');return Promise.resolve(true);},
+  confirmRoadExit:()=>new Promise(resolve=>{complete=resolve;}),
+  nativeGameHost:()=>native?{postMessage:m=>actions.push(m)}:null,router:{replace:m=>actions.push(m)},useCallback:fn=>fn};
+ vm.runInNewContext(roadExitCode,env);
+ return {env,actions,warnings,writes,exit:env.exports.exit,complete:value=>complete(value),hasConfirmation:()=>Boolean(complete)};
+}
+const competingRoadExitSurfaces=[
+ ['unmounted',e=>{e.mounted.current=false;}],['unfocused',e=>{e.focused.current=false;}],
+ ['atlas',e=>{e.mapOwner.current={};}],['settlement',e=>{e.settlementOwner.current={};}],
+ ['river screen',e=>{e.riverOwner.current={};}],['pending river',e=>{e.snapshot.profile.riverJourney={};}],
+];
+for(const [label,takeOwnership] of competingRoadExitSurfaces){
+ test('queued road exit cannot start behind '+label,async()=>{
+  const h=roadExitHarness();takeOwnership(h.env);const pending=h.exit();
+  // Resolve a mistakenly initiated confirmation so a failing test never hangs.
+  if(h.hasConfirmation())h.complete(true);
+  assert.equal(await pending,false);assert.deepEqual(h.writes,[]);assert.deepEqual(h.actions,[]);assert.deepEqual(h.warnings,[]);
+ });
+}
+for(const [label,takeOwnership] of [...competingRoadExitSurfaces,
+ ['map opened and closed',e=>{e.mapSerial.current++;}],['canvas replaced',e=>{e.contextGeneration.current++;}]]){
+ for(const confirmed of [true,false])test('road exit acknowledgement cannot retire '+label+' (saved='+confirmed+')',async()=>{
+  const h=roadExitHarness(),pending=h.exit();takeOwnership(h.env);h.complete(confirmed);
+  assert.equal(await pending,false);assert.deepEqual(h.actions,[]);assert.deepEqual(h.warnings,[false]);assert.equal(h.env.exitInFlight.current,false);
+ });
+}
+for(const native of [true,false])test('owned road exit confirms once using '+(native?'native host':'browser router'),async()=>{
+ const h=roadExitHarness(native),pending=h.exit();assert.equal(await h.exit(),false);assert.deepEqual(h.writes,['save']);
+ h.complete(true);assert.equal(await pending,true);assert.deepEqual(h.actions,[native?'{"type":"exit"}':'/legacy']);assert.equal(h.env.exitInFlight.current,false);
+});
+for(const error of [null,'write failed'])test('owned rejected road exit preserves recovery UI ('+error+')',async()=>{
+ const h=roadExitHarness(),pending=h.exit();h.env.snapshot.error=error;h.complete(false);
+ assert.equal(await pending,false);assert.deepEqual(h.actions,[]);assert.deepEqual(h.warnings,error?[false]:[false,true]);assert.equal(h.env.exitInFlight.current,false);
+});

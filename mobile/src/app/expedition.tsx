@@ -505,11 +505,19 @@ export default function ExpeditionScreen(){
  const exitInFlight=useRef(false);
  const [exitWarning,setExitWarning]=useState(false);
  const exit=useCallback(async()=>{
-  if(exitInFlight.current)return false;
+  // Confirming a road checkpoint is not permission to exit a replacement
+  // settlement, voyage or atlas. Keep the exact road surface through the
+  // asynchronous save acknowledgement, even if a newer map has since closed.
+  const opening=mapSerial.current,generation=contextGeneration.current;
+  const ownsRoadExit=()=>mounted.current&&focused.current&&mapSerial.current===opening&&contextGeneration.current===generation&&
+   !mapOwner.current&&!settlementOwner.current&&!riverOwner.current&&!store.getSnapshot().profile.riverJourney;
+  if(exitInFlight.current||!ownsRoadExit())return false;
   exitInFlight.current=true;setExitWarning(false);
   try{
-   if(!await confirmRoadExit(store,stopAndSave(),()=>runRef.current)){
-    if(mounted.current&&!store.getSnapshot().error)setExitWarning(true);
+   const confirmed=await confirmRoadExit(store,stopAndSave(),()=>runRef.current);
+   if(!ownsRoadExit())return false;
+   if(!confirmed){
+    if(!store.getSnapshot().error)setExitWarning(true);
     return false;
    }
    const host=nativeGameHost();if(host)host.postMessage(JSON.stringify({type:'exit'}));else router.replace('/legacy');return true;
