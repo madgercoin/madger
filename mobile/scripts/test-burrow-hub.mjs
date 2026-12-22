@@ -1566,3 +1566,69 @@ test('Millmere departure preserves retry, duplicate suppression and retired-owne
   assert.deepEqual(f.events,[]);assert.deepEqual(f.writes,[]);assert.equal(f.read().exiting,true);
  }
 });
+
+
+// Exercise actual registered input callbacks through the owning event lifetime.
+// The controlled targets deliberately throw at DOM/storage boundaries. No
+// synthetic fixture is used to claim physical input, GPU or durable save proof.
+function settlementInputFailureFixture(source,kind,createLifetime=createSettlementSurfaceLifetime){
+ const start=source.indexOf('const updateJoy='),end=source.indexOf('const setActive=',start);
+ assert(start>=0&&end>start);
+ const body=source.slice(start,end);
+ const millmere=kind==='millmere-visit';
+ return new Function('createSettlementSurfaceLifetime','createSettlementFrameGuard','createSettlementKeyboardState','bindSettlementPointer','bindSettlementWheel','createSettlementControlSync','SETTLEMENT_GUIDE_RADIUS','MILLMERE_STICK_RADIUS',
+  "let active=true,dead=false,site=null,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=8;const keys=createSettlementKeyboardState(),events=[];"+
+  "const fault=name=>{if(site===name)throw Error('controlled input '+name);};"+
+  "const target=()=>({handlers:new Map(),capture:new Set(),style:{},disabled:false,clientHeight:740,addEventListener(n,f,opt){this.handlers.set(n,{f,opt});},removeEventListener(n,f,opt){const entry=this.handlers.get(n);if(entry?.f!==f||entry?.opt!==opt)throw Error('listener identity changed');this.handlers.delete(n);},setPointerCapture(id){this.capture.add(id);},hasPointerCapture(id){return this.capture.has(id);},releasePointerCapture(id){this.capture.delete(id);},getBoundingClientRect(){fault('bounds');return {left:0,top:0,width:96,height:96};},setAttribute(){fault('sprint');}});"+
+  "const window=target(),document={hidden:false},joystick=target(),renderer={domElement:target()},knob=target(),run=target(),interact=target(),exit=target();"+
+  "const lifetime=createSettlementSurfaceLifetime({retire:()=>{dead=true;events.push('retire');},checkpoint:()=>events.push('unexpected explicit checkpoint'),beforeListeners:[()=>events.push('stop')],afterListeners:[()=>events.push('release')]});const {listen,dispose}=lifetime;"+
+  "const frameGuard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;events.push('pause');},checkpoint:()=>events.push(active?'invalid live checkpoint':'checkpoint'),dispose,onError:message=>events.push(message)});"+
+  "const options={isSaveBlocked:()=>{fault('blocked');return false;},onExit:()=>{fault('exit');events.push('exit');}},save=()=>fault('save'),wake=()=>{},doInteract=()=>{},clamp=(v,a,b)=>Math.min(b,Math.max(a,v));"+
+  (millmere?"const blocked=()=>dead||!active||options.isSaveBlocked(),leave=()=>{},syncControls=()=>{};":"")+
+  body+
+  (source.includes('lifetime.setEventErrorHandler(frameGuard.fail);')?"lifetime.setEventErrorHandler(frameGuard.fail);":"")+
+  "const fire=(target,name,extra={})=>{const event={isTrusted:true,key:'w',pointerId:1,pointerType:'touch',button:0,buttons:1,clientX:60,clientY:48,deltaMode:0,deltaX:0,deltaY:30,cancelable:true,preventDefault(){fault('prevent');}};Object.defineProperties(event,Object.getOwnPropertyDescriptors(extra));return target.handlers.get(name)?.f.call(target,event);};"+
+  "return {events,window,joystick,renderer,run,exit,fire,keys,closed:()=>lifetime.closed,active:()=>active,fault:name=>{site=name;}};"
+ )(createLifetime,createSettlementFrameGuard,createSettlementKeyboardState,bindSettlementPointer,bindSettlementWheel,createSettlementControlSync,SETTLEMENT_GUIDE_RADIUS,SETTLEMENT_GUIDE_RADIUS);
+}
+for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+ const cases=['blocked','keydown','keyup','focusin','joystick-start','joystick-move','camera-move','wheel','sprint',...(name==='millmere-visit'?[]:['save','exit'])];
+ for(const site of cases)test(name+' retires failed '+site+' input through its mounted event owner',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+  const f=settlementInputFailureFixture(source,name);
+  const retained=f.window.handlers.get('keydown').f;
+  const bad=()=>{throw Error('controlled input '+site);};
+  if(site==='joystick-move')f.fire(f.joystick,'pointerdown');
+  if(site==='camera-move')f.fire(f.renderer.domElement,'pointerdown');
+  if(site==='blocked'){f.fault('blocked');f.fire(f.window,'keydown');}
+  if(site==='keydown'){f.fault('prevent');f.fire(f.window,'keydown');}
+  if(site==='keyup')f.fire(f.window,'keyup',{get code(){return bad();}});
+  if(site==='focusin')f.fire(f.window,'focusin',{target:{closest:bad}});
+  if(site==='joystick-start'||site==='joystick-move'){f.fault('bounds');f.fire(f.joystick,site==='joystick-start'?'pointerdown':'pointermove');}
+  if(site==='camera-move'){f.fire(f.renderer.domElement,'pointermove',{get clientX(){return bad();}});}
+  if(site==='wheel'){f.fault('prevent');f.fire(f.renderer.domElement,'wheel');}
+  if(site==='sprint'){f.fault('sprint');f.fire(f.run,'click');}
+  if(site==='save'||site==='exit'){f.fault(site);f.fire(f.exit,'click');}
+  assert.equal(f.closed(),true,site);assert.equal(f.active(),false,site);
+  assert.deepEqual(f.events.slice(0,-1),['pause','checkpoint','retire','stop','release'],site);
+  assert.match(f.events.at(-1),/controlled input/);
+  assert.equal(f.window.handlers.size,0);
+  const before=f.events.length;retained.call(f.window,{isTrusted:true,key:'w',preventDefault:bad});assert.equal(f.events.length,before);
+ });
+}
+test('settlement event error handler preserves pre-mount and teardown failures, argument identity and retired listener isolation',()=>{
+ const events=[],handlers=new Map(),target={addEventListener(n,f,o){handlers.set(n,{f,o});},removeEventListener(n,f,o){assert.equal(handlers.get(n).f,f);assert.equal(handlers.get(n).o,o);handlers.delete(n);}};
+ const owner=createSettlementSurfaceLifetime({retire:()=>events.push('retire'),checkpoint:()=>events.push('save'),beforeListeners:[],afterListeners:[()=>events.push('release')]});
+ const opt={capture:true},arg={value:1};
+ owner.listen(target,'ordinary',function(a,b){assert.equal(this,target);assert.equal(a,arg);assert.equal(b,2);return 7;},opt);
+ owner.listen(target,'fault',()=>{throw 0;});
+ owner.listen(target,'cleanup',()=>{owner.dispose();throw Error('cleanup failure');});
+ assert.equal(handlers.get('ordinary').f.call(target,arg,2),7);
+ let caught=false;try{handlers.get('fault').f();}catch(e){caught=true;assert.equal(e,0);}assert.equal(caught,true);
+ owner.setEventErrorHandler(e=>events.push(e));
+ handlers.get('fault').f();assert.deepEqual(events,[0]);
+ const stale=handlers.get('ordinary').f;
+ assert.throws(()=>handlers.get('cleanup').f(),/cleanup failure/);
+ assert.deepEqual(events,[0,'retire','release']);assert.equal(handlers.size,0);
+ assert.equal(stale.call(target,arg,2),undefined);
+});
