@@ -6,6 +6,14 @@ export function mapTransform(w,h,zoom=1,center=[0,0]){
  return {k,toPixel:([x,n])=>[w/2+(x-center[0])*k,h/2-(n-center[1])*k],
  toWorld:([x,y])=>[center[0]+(x-w/2)/k,center[1]-(y-h/2)/k]};
 }
+// Preserve the world coordinate under the two-finger midpoint as fingers
+// translate and spread. Bounds apply to the resulting camera, not the pin.
+export function pinchMap(w,h,zoom,center,from,to,scale){
+ const next=clamp(zoom*scale,1,6);
+ const anchor=mapTransform(w,h,zoom,center).toWorld(from);
+ const k=mapTransform(w,h,next,center).k;
+ return {zoom:next,center:[clamp(anchor[0]-(to[0]-w/2)/k,-300,300),clamp(anchor[1]+(to[1]-h/2)/k,-220,220)]};
+}
 export function waypointAt(x,n,preferredHeight=0){
  if(![x,n,preferredHeight].every(Number.isFinite))return null;
  // Choose the closest accessible elevation; never snap to a path or open a door.
@@ -24,14 +32,16 @@ export function mountDistrictMap(parent,readState,onOpen,onClose){
  const header=el('div','','display:flex;align-items:center;justify-content:space-between;gap:8px;');
  const title=el('strong','The Burrow • district map','font-size:18px;');
  const canvas=el('canvas','','width:100%;min-height:0;flex:1;display:block;background:#233f32;touch-action:none;border:1px solid #728b73;border-radius:8px;');
- canvas.setAttribute('aria-label','Geographical map: tap public ground to set waypoint; drag to pan');canvas.tabIndex=0;
+ canvas.setAttribute('aria-label','Geographical map: tap public ground to set waypoint; drag to pan');canvas.tabIndex=0;canvas.setAttribute('aria-description','Pinch with two fingers to zoom around the midpoint.');
  const status=el('div','Tap accessible ground or choose a landmark.','font-size:13px;min-height:38px;');status.setAttribute('role','status');
  const controls=el('div','','display:flex;gap:6px;flex-wrap:wrap;');
  const select=el('select','','max-width:100%;min-height:44px;color:#f8eed0;background:#214439;border:1px solid #9bb49b;border-radius:6px;font-size:14px;');
  select.setAttribute('aria-label','Choose waypoint landmark');
  for(const s of [{id:'',name:'Select landmark'},...STATIONS]){const opt=el('option',s.name,'');opt.value=s.id;select.append(opt);}
- let open=false,zoom=1,center=[0,0],waypoint=null,drag=null,lastStatus='',invalid=false;
- const close=()=>{if(!open)return;open=false;panel.style.display='none';onClose();};
+ let open=false,zoom=1,center=[0,0],waypoint=null,drag=null,pinch=null,lastStatus='',invalid=false;
+ const pointers=new Map();
+ const clearGesture=()=>{pointers.clear();drag=null;pinch=null;};
+ const close=()=>{if(!open)return;clearGesture();open=false;panel.style.display='none';onClose();};
  const openMap=()=>{if(open)return;open=true;panel.style.display='flex';onOpen();render();closeButton.focus();};
  const closeButton=control('Return to world',close);header.append(title,closeButton);
  const zoomBy=f=>{zoom=clamp(zoom*f,1,6);render();};
@@ -64,10 +74,38 @@ export function mountDistrictMap(parent,readState,onOpen,onClose){
  }
  function choose(x,n,h){const pin=waypointAt(x,n,h);invalid=!pin;if(pin)waypoint=pin;render();}
  select.addEventListener('change',()=>{const st=STATIONS.find(s=>s.id===select.value);if(st)choose(...st.at);});
- canvas.addEventListener('pointerdown',e=>{if(drag)return;canvas.setPointerCapture(e.pointerId);drag={id:e.pointerId,x:e.clientX,y:e.clientY,center:[...center],moved:false};});
- canvas.addEventListener('pointermove',e=>{if(drag?.id!==e.pointerId)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;if(Math.hypot(dx,dy)>5)drag.moved=true;if(drag.moved){const k=mapTransform(canvas.width,canvas.height,zoom,center).k;center=[clamp(drag.center[0]-dx/k,-300,300),clamp(drag.center[1]+dy/k,-220,220)];render();}});
- canvas.addEventListener('pointerup',e=>{if(drag?.id!==e.pointerId)return;const d=drag;drag=null;if(!d.moved){const r=canvas.getBoundingClientRect();const [x,n]=mapTransform(canvas.width,canvas.height,zoom,center).toWorld([e.clientX-r.left,e.clientY-r.top]);select.value='';choose(x,n,readState().h);}});
- for(const type of ['pointercancel','lostpointercapture'])canvas.addEventListener(type,()=>{drag=null;});
+ // Pointer coordinates are mapped into canvas pixels, including CSS borders.
+ const local=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left-canvas.clientLeft,e.clientY-r.top-canvas.clientTop];};
+ const pair=()=>{const [a,b]=pointers.values();return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],span:Math.hypot(a[0]-b[0],a[1]-b[1])};};
+ canvas.addEventListener('pointerdown',e=>{
+  if(e.pointerType==='mouse'&&e.button!==0)return;
+  canvas.setPointerCapture(e.pointerId);const p=local(e);pointers.set(e.pointerId,p);
+  if(pointers.size===1)drag={id:e.pointerId,p,center:[...center],moved:false};
+  else{drag=null;pinch=pointers.size===2?pair():null;}
+ });
+ canvas.addEventListener('pointermove',e=>{
+  if(!pointers.has(e.pointerId))return;
+  const p=local(e);pointers.set(e.pointerId,p);
+  if(pointers.size===2){
+   const next=pair();
+   if(pinch&&pinch.span>1&&next.span>1){const v=pinchMap(canvas.width,canvas.height,zoom,center,pinch.mid,next.mid,next.span/pinch.span);zoom=v.zoom;center=v.center;render();}
+   pinch=next;return;
+  }
+  if(drag?.id!==e.pointerId)return;
+  const dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];
+  if(Math.hypot(dx,dy)>5)drag.moved=true;
+  if(drag.moved){const k=mapTransform(canvas.width,canvas.height,zoom,center).k;center=[clamp(drag.center[0]-dx/k,-300,300),clamp(drag.center[1]+dy/k,-220,220)];render();}
+ });
+ const finish=(e,tap)=>{
+  if(!pointers.has(e.pointerId))return;
+  const d=drag;const single=pointers.size===1;
+  pointers.delete(e.pointerId);drag=null;pinch=null;
+  if(pointers.size===2)pinch=pair();
+  // A pinch or cancelled pointer can never become a waypoint tap on release.
+  if(tap&&single&&d?.id===e.pointerId&&!d.moved){const p=local(e);if(Math.hypot(p[0]-d.p[0],p[1]-d.p[1])<=5){const [x,n]=mapTransform(canvas.width,canvas.height,zoom,center).toWorld(p);select.value='';choose(x,n,readState().h);}}
+ };
+ canvas.addEventListener('pointerup',e=>finish(e,true));
+ for(const type of ['pointercancel','lostpointercapture'])canvas.addEventListener(type,e=>finish(e,false));
  canvas.addEventListener('wheel',e=>{e.preventDefault();zoomBy(e.deltaY<0?1.25:.8);},{passive:false});
  panel.addEventListener('keydown',e=>{
   if(e.key==='Escape'){e.preventDefault();close();}

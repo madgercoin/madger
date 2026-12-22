@@ -29,12 +29,27 @@ const server=http.createServer((req,res)=>{try{let p=decodeURIComponent(new URL(
  await tap('DISTRICT MAP');const map=page.getByRole('dialog',{name:'Burrow district map'});await map.waitFor({state:'visible'});
  await tap('+');await tap('+');await tap('+');await tap('+');
  const canvas=map.getByLabel('Geographical map: tap public ground to set waypoint; drag to pan');
- const dims=await canvas.evaluate(c=>{const r=c.getBoundingClientRect();return {x:r.left,y:r.top,w:c.width,h:c.height};});
+ const dims=await canvas.evaluate(c=>{const r=c.getBoundingClientRect();return {x:r.left+c.clientLeft,y:r.top+c.clientTop,w:c.width,h:c.height};});
  const k=Math.min(dims.w/620,dims.h/460)*Math.min(6,1.5**4);
  const at=async(x,n)=>page.touchscreen.tap(dims.x+dims.w/2+x*k,dims.y+dims.h/2-n*k);
  await at(12,-12);const status=map.getByRole('status');await status.getByText(/Waypoint:.*direct distance/).waitFor({timeout:10000});
  const priorDistance=(await status.textContent()).match(/Waypoint: (\d+) m direct distance/)[1];await shot('vertical-02-map-pin');
  await at(0,0);await status.getByText(/not accessible public ground/).waitFor({timeout:10000});
+ // Real two-finger gesture: shrink around the map centre, then release.
+ // Neither finger's release may create a pin or clear the invalid-tap status.
+ const touch=await page.context().newCDPSession(page),cx=dims.x+dims.w/2,cy=dims.y+dims.h/2;
+ const pair=d=>[{x:cx-d,y:cy,id:1},{x:cx+d,y:cy,id:2}];
+ const beforePinch=await canvas.evaluate(c=>c.toDataURL());
+ await touch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:pair(80)});
+ try{for(const d of [70,60,50,40])await touch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:pair(d)});}
+ finally{await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+ assert.notEqual(await canvas.evaluate(c=>c.toDataURL()),beforePinch,'Pinch must redraw the map');
+ assert.match(await status.textContent(),/not accessible public ground/,'Pinch release must not set a pin');
+ await page.touchscreen.tap(cx+12*k/2,cy+12*k/2);
+ await status.getByText(/Waypoint:.*direct distance/).waitFor({timeout:10000});
+ assert.equal((await status.textContent()).match(/Waypoint: (\d+) m direct distance/)[1],priorDistance,'Same geographic pin at half zoom');
+ await shot('vertical-02b-map-pinch');await touch.detach();
+ report.checks.push('Trusted two-finger pinch zoom, no release-created pin, exact geographic retap');
  await tap('Return to world');await map.waitFor({state:'hidden'});const afterMap=await after(initial);stationary(initial,afterMap);assert(await page.getByText(new RegExp('Custom pin.*'+priorDistance+' m direct')).isVisible());
  report.checks.push('Trusted map taps: zoom, valid pin, invalid fountain pin retains prior pin, return without progress or movement');write();
  await tap('MARKET FILM');const film=page.getByRole('dialog',{name:'Sunwell Market cinematic preview'});await film.waitFor({state:'visible'});await page.waitForTimeout(1800);await shot('vertical-03-film');await tap('SKIP');await film.waitFor({state:'hidden'});const skipped=await after(afterMap);stationary(afterMap,skipped);
