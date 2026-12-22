@@ -1472,3 +1472,43 @@ test('all settlement lifecycle event faults checkpoint and retire the failed sur
   }
  }
 });
+
+ // Station callbacks run outside the animation frame. A synchronous failure
+ // in sensing, quest mutation or presentation must retire the same owner
+ // rather than leave a moving surface with a partially published quest.
+function settlementInteractionFaultFixture(source,site,blockedInitially=false){
+ const row=source.split('\n').find(l=>l.includes('const doInteract=()=>{'));
+ assert(row,'Missing production station callback');
+ let dead=false,active=true,events=[],calls=0,departures=0;
+ const frameGuard=createSettlementFrameGuard({
+  isDead:()=>dead,pause:()=>{active=false;events.push('pause');},
+  checkpoint:()=>events.push('checkpoint'),dispose:()=>{dead=true;events.push('dispose');},
+  onError:message=>{assert.match(message,/controlled station/);events.push('error');}
+ });
+ const fault=key=>{if(key===site)throw Error('controlled station '+key);};
+ const action=new Function('frameGuard','fault','record','blocked','depart',
+  "const state={clock:5},s=state;let lastInteract=-100,stage=0,terraceErrand=0;const active=true;const pointerBlocked=blocked;const pos=()=>[0,0,0],position=pos,latchfordPosition=pos,reedbankPosition=pos;"+
+  "const nearestStation=()=>{fault('sense');return {id:'station'};};const layout={nearestStation,setStage(){fault('stage');},getStage(){return stage;}};const senseStation=nearestStation;"+
+  "const msg={},quest={},errand={dataset:{}},status={};const objectives=['a','b','c','d'],terraceObjectiveFor=()=>({text:'task'});const audio={pickup:0},play=()=>fault('presentation');"+
+  "const updateHud=()=>fault('presentation'),save=()=>fault('save'),leave=()=>depart();const options={onInteract(){record();fault('quest');return {stage:1,message:'ok',open:'map'};},onExit(){depart();}};const performance={now:()=>0};"+
+  row+";return doInteract;")(frameGuard,fault,()=>calls++,()=>blockedInitially||dead||!active,()=>{departures++;fault('exit');});
+ return {action,events,dead:()=>dead,calls:()=>calls,departures:()=>departures};
+}
+for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+ test(name+' retires its surface after a synchronous station interaction fault',()=>{
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+  // Millmere owns an asynchronous leave boundary separately; do not treat
+  // the synchronous departure stand-in here as proof of that boundary.
+  const sites=['sense','quest','presentation',...(name==='reedbank-scene'?['stage']:[]),...(name==='millmere-visit'?[]:['save','exit'])];
+  for(const site of sites){
+   const f=settlementInteractionFaultFixture(source,site);
+   assert.doesNotThrow(f.action);assert(f.dead());assert.deepEqual(f.events,['pause','checkpoint','dispose','error']);
+   const calls=f.calls(),departures=f.departures();
+   f.action();assert.equal(f.calls(),calls);assert.equal(f.departures(),departures);assert.equal(f.events.length,4);
+  }
+  const normal=settlementInteractionFaultFixture(source,null);normal.action();normal.action();
+  assert.equal(normal.calls(),1);assert.equal(normal.departures(),1);assert.equal(normal.dead(),false);assert.deepEqual(normal.events,[]);
+  const blocked=settlementInteractionFaultFixture(source,'quest',true);blocked.action();
+  assert.equal(blocked.calls(),0);assert.equal(blocked.departures(),0);assert.equal(blocked.dead(),false);
+ });
+}
