@@ -1328,6 +1328,6 @@ for(const kind of ["stale-abort","dispose-abort","abort-dispose","dispose-observ
 
 // Checkpoint delivery can synchronously reenter the profile/surface owner.
 for(const kind of ["start-retire","pause-retire","lifecycle-retire","save-block-retire","dock-retire","periodic-retire","periodic-pause"])test('river checkpoint owner change: '+kind,()=>{
- const source=fs.readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
+ const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,'checkpoint-owner-'+kind,assert);
 });
