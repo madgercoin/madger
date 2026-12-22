@@ -23,6 +23,21 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
  const inView=(p:{x:number;y:number})=>p.x>=markerSize/2&&p.y>=markerSize/2&&p.x<=width-markerSize/2&&p.y<=height-markerSize/2;
  // Clip segment geometry before drawing the local map. The underlying route
  // register and itinerary stay untouched, including routes leaving the survey.
+ const visible=places.flatMap(id=>{const p=point(id);return p&&inView(p)?[{id,...p}]:[];});
+ // Use surveyed positions and collision-checked placement; do not move markers
+ // to force labels to fit. The accessible destination list always remains.
+ type Bounds={left:number;top:number;width:number;height:number};
+ const overlaps=(a:Bounds,b:Bounds)=>a.left<b.left+b.width+3&&a.left+a.width+3>b.left&&a.top<b.top+b.height+3&&a.top+a.height+3>b.top;
+ const occupied:Bounds[]=visible.map(p=>({left:p.x-markerSize/2,top:p.y-markerSize/2,width:markerSize,height:markerSize}));
+ occupied.push({left:Math.max(0,width-38),top:0,width:38,height:31},{left:0,top:height-36,width:78,height:36});
+ const labelPriority=(id:PlaceId)=>id===world.at?0:id===selected?1:world.visited.includes(id)?2:3;
+ const labels:{id:PlaceId;bounds:Bounds}[]=[];
+ for(const p of [...visible].sort((a,b)=>labelPriority(a.id)-labelPriority(b.id))){
+  const w=Math.max(43,PLACES[p.id].name.length*7+13),h=19,r=markerSize/2+5;
+  const candidates=[{left:p.x+r,top:p.y-h/2},{left:p.x-r-w,top:p.y-h/2},{left:p.x-w/2,top:p.y+r},{left:p.x-w/2,top:p.y-r-h}];
+  const fit=candidates.map(pos=>({...pos,width:w,height:h})).find(b=>b.left>=3&&b.top>=3&&b.left+b.width<=width-3&&b.top+b.height<=height-3&&!occupied.some(o=>overlaps(b,o)));
+  if(fit){labels.push({id:p.id,bounds:fit});occupied.push(fit);}
+ }
  const routeSegment=(from:PlaceId,to:PlaceId)=>{
   const a=point(from),b=point(to);if(!a||!b)return null;
   const dx=b.x-a.x,dy=b.y-a.y;let low=0,high=1;
@@ -62,6 +77,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
     return <View key={'plan-'+route.id} testID={'atlas-plan-'+route.id} pointerEvents="none" style={{position:'absolute',width:len,height:thickness,left:(a.x+b.x-len)/2,top:(a.y+b.y-thickness)/2,backgroundColor:legIndex===0?GOLD:CREAM,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
    </View>
+   {width>0&&labels.map(({id,bounds})=><View key={'atlas-label-'+id} pointerEvents="none" style={[styles.pinLabel,bounds]}><Text numberOfLines={1} style={[styles.pinLabelText,id===world.at&&{color:GOLD},id===selected&&{color:CREAM}]}>{PLACES[id].name}</Text></View>)}
    {width>0&&places.map((id,i)=>{
     const p=point(id);if(!p||!inView(p))return null;
     const current=id===world.at,chosen=id===selected,seen=world.visited.includes(id);
@@ -187,7 +203,7 @@ const styles=StyleSheet.create({
  statusDot:{height:8,width:8,borderRadius:4},
  north:{position:'absolute',right:10,top:8,color:GOLD,fontWeight:'700',fontSize:12},
  pin:{position:'absolute',width:22,height:22,borderRadius:11,borderWidth:1.5,alignItems:'center',justifyContent:'center'},
- pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},
+ pinLabel:{position:'absolute',justifyContent:'center',alignItems:'center',borderRadius:4,backgroundColor:'#142923E8',paddingHorizontal:3},pinLabelText:{color:MUTED,fontSize:10,fontWeight:'700'},pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},
  topClose:{width:40,height:40,borderRadius:20,alignItems:'center',justifyContent:'center',backgroundColor:'#254B3C'},legend:{flexDirection:'row',flexWrap:'wrap',gap:6},legendChip:{minHeight:44,justifyContent:'center',paddingVertical:7,paddingHorizontal:9,borderWidth:1,borderColor:'#416858',borderRadius:8},legendSelected:{borderColor:GOLD,backgroundColor:'#3A4933'},legendText:{color:CREAM,fontSize:11},
  plan:{gap:5,borderWidth:1,borderColor:'#416858',borderRadius:10,padding:10,backgroundColor:'#112F26'},planTitle:{color:GOLD,fontSize:13,fontWeight:'800'},
  section:{fontSize:19,color:CREAM,fontWeight:'800',marginTop:6},
