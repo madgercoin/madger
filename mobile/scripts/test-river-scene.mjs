@@ -202,7 +202,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const signal=new Element();signal.aborted=false;
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);const action=reenter;reenter=null;action?.();if(stage==='dispose-checkpoint'||stage==='abort-checkpoint'||stage==='cleanup-primary'&&cleanupFault)throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
- const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ const deliver=(now=16)=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(now);};
  if(stage.startsWith('input-fault-')){
   const kind=stage.slice('input-fault-'.length);
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
@@ -241,6 +241,42 @@ function exerciseRiverFrameFailure(source,stage,assert){
   assert.equal(frames.size,0);assert.equal(sceneDisposed,1);assert.equal(rendererDisposed,1);assert.equal(contextLost,1);
   assert(elements.every(e=>e.listeners.size===0));
   retired(16);resizeCallback();surface.dispose();assert.equal(draws,drawCount);assert.equal(saves.length,count+1);
+  return;
+ }
+
+
+ if(stage.startsWith('checkpoint-owner-')){
+  const kind=stage.slice('checkpoint-owner-'.length),toggle=elements.find(e=>e.textContent==='Begin voyage');
+  const click=()=>toggle.listeners.get('click')({isTrusted:true});
+  let afterRetire=null;
+  if(kind!=='start-retire')click();
+  const beforeDraws=draws;
+  reenter=()=>{
+   if(kind==='periodic-pause'){session.pause('user');return;}
+   surface.dispose();afterRetire=mutations;
+  };
+  if(kind==='start-retire'||kind==='pause-retire')click();
+  else if(kind==='lifecycle-retire')win.listeners.get('blur')();
+  else if(kind==='save-block-retire'){saveBlocked=true;deliver();}
+  else if(kind==='dock-retire'){
+   session.advance=()=>{state.mode='docked';state.tick++;state.distance++;};
+   deliver();
+  }else if(kind==='periodic-retire'||kind==='periodic-pause')deliver(3000);
+  else throw Error(kind);
+  assert.equal(draws,beforeDraws,'checkpoint changed owner or mode before draw');
+  if(kind==='periodic-pause'){
+   assert.equal(state.mode,'paused');assert.equal(frames.size,1);
+   deliver(3016);assert.equal(draws,beforeDraws+1);
+   assert.equal(JSON.parse(renderer.domElement.dataset.riverDraw).mode,'paused');
+   surface.dispose();
+  }else{
+   assert.notEqual(afterRetire,null);
+   assert.equal(mutations,afterRetire,'retired controls were changed after checkpoint returned');
+   assert.equal(frames.size,0);assert.equal(sceneDisposed,1);assert.equal(rendererDisposed,1);
+   assert.equal(contextLost,1);assert(elements.every(e=>e.listeners.size===0));
+   assert.equal(errors.length,0);
+   surface.dispose();assert.equal(sceneDisposed,1);
+  }
   return;
  }
 
@@ -1288,4 +1324,10 @@ test('river input and teardown faults cannot leave propulsion active or skip the
 for(const kind of ["stale-abort","dispose-abort","abort-dispose","dispose-observers","context-fault","context-normal"])test('river retirement is single-owner: '+kind,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,'retirement-'+kind,assert);
+});
+
+// Checkpoint delivery can synchronously reenter the profile/surface owner.
+for(const kind of ["start-retire","pause-retire","lifecycle-retire","save-block-retire","dock-retire","periodic-retire","periodic-pause"])test('river checkpoint owner change: '+kind,()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
+ exerciseRiverFrameFailure(source,'checkpoint-owner-'+kind,assert);
 });

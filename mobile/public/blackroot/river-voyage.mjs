@@ -245,7 +245,7 @@ export function mountRiverVoyage(host,options,signal){
    setDisabled(toggle,!active||['docked','lost'].includes(s.mode)||saveBlocked);
    for(const b of buttons.values())setDisabled(b,s.mode!=='running'||!active||saveBlocked);
   };
-  listen(toggle,'click',guardEvent(e=>{if(!e.isTrusted||!active||document.hidden||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());}));
+  listen(toggle,'click',guardEvent(e=>{if(!e.isTrusted||!active||document.hidden||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}if(!dead&&!recovering)updateHud(session.snapshot());}));
   // A browser shortcut or text-entry focus must not operate the vessel.
   // Cancel only keyboard ownership: a separate, captured touch still owns
   // its control until released or a save/lifecycle boundary clears all input.
@@ -275,7 +275,7 @@ export function mountRiverVoyage(host,options,signal){
    if(next===active)return;
    active=next;frameLoop?.setActive(active);session.setActive(active);
    last=0;pressure=[];clear();if(!active)checkpoint();
-   updateHud(session.snapshot());
+   if(!dead&&!recovering)updateHud(session.snapshot());
   };
   listen(window,'blur',guardEvent(()=>{focused=false;syncActivity();}));
   listen(window,'focus',guardEvent(()=>{focused=true;syncActivity();}));
@@ -315,6 +315,7 @@ export function mountRiverVoyage(host,options,signal){
     const elapsed=last?now-last:0;last=now;
     const p=hubRenderPressure(pressure,elapsed);if(p!==null){const next=hubRenderDensity(density,p,sizedRatio);if(next!==density){density=next;size();}}
     if(options.isSaveBlocked?.()&&session.mode==='running')stop('save');
+    if(dead||recovering||!active)return;
     // The profile owner can pause the session outside this frame (Native Back,
     // departure or a rejected asynchronous checkpoint). Retire its captured
     // input before sampling the paused draw; the owner owns the save boundary.
@@ -324,6 +325,9 @@ export function mountRiverVoyage(host,options,signal){
     const s=session.snapshot();
     if(s.mode!==before){clear();checkpoint();}
     if(s.mode==='running'&&now-saveAt>=2500){saveAt=now;checkpoint();}
+    // The profile callback may synchronously retire or pause this owner.
+    // Never render a retired surface or publish a now-obsolete running pose.
+    if(dead||recovering||!active||session.mode!==s.mode)return;
     // The successfully allocated buffer is the viewport authority. Avoid a
     // layout read after input/HUD DOM writes, and do not apply a new CSS
     // aspect to an old buffer before ResizeObserver has reconciled it.
