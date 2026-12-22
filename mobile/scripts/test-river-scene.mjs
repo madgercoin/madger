@@ -245,12 +245,18 @@ function exerciseRiverFrameFailure(source,stage,assert){
  }
 
 
+ if(stage==='independent-stationary-checkpoints'){
+  win.listeners.get('blur')();win.listeners.get('focus')();win.listeners.get('blur')();
+  assert.equal(saves.length,2);assert.deepEqual(saves[0],saves[1]);
+  surface.dispose();assert.equal(saves.length,3);assert.deepEqual(saves[1],saves[2]);
+  assert.equal(sceneDisposed,1);assert.equal(errors.length,0);return;
+ }
  if(stage.startsWith('checkpoint-owner-')){
   const kind=stage.slice('checkpoint-owner-'.length),toggle=elements.find(e=>e.textContent==='Begin voyage');
   const click=()=>toggle.listeners.get('click')({isTrusted:true});
   let afterRetire=null;
   if(kind!=='start-retire')click();
-  const beforeDraws=draws;
+  const beforeDraws=draws,beforeSaves=saves.length;
   reenter=()=>{
    if(kind==='periodic-pause'){session.pause('user');return;}
    surface.dispose();afterRetire=mutations;
@@ -264,6 +270,14 @@ function exerciseRiverFrameFailure(source,stage,assert){
   }else if(kind==='periodic-retire'||kind==='periodic-pause')deliver(3000);
   else throw Error(kind);
   assert.equal(draws,beforeDraws,'checkpoint changed owner or mode before draw');
+  const submitted=saves.slice(beforeSaves);
+  const runningRetire=kind==='start-retire'||kind==='periodic-retire';
+  assert.equal(submitted.length,runningRetire?2:1,'only a distinct paused successor may be submitted during synchronous retirement');
+  if(runningRetire){
+   assert.equal(submitted[0].mode,'running');
+   assert.deepEqual(submitted[1],{...submitted[0],mode:'paused'});
+  }else if(kind==='dock-retire')assert.equal(submitted[0].mode,'docked');
+  else if(kind!=='periodic-pause')assert.equal(submitted[0].mode,'paused');
   if(kind==='periodic-pause'){
    assert.equal(state.mode,'paused');assert.equal(frames.size,1);
    deliver(3016);assert.equal(draws,beforeDraws+1);
@@ -1330,4 +1344,9 @@ for(const kind of ["stale-abort","dispose-abort","abort-dispose","dispose-observ
 for(const kind of ["start-retire","pause-retire","lifecycle-retire","save-block-retire","dock-retire","periodic-retire","periodic-pause"])test('river checkpoint owner change: '+kind,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,'checkpoint-owner-'+kind,assert);
+});
+
+test('separate stationary lifecycle checkpoints are not suppressed by synchronous delivery ownership',()=>{
+ const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
+ exerciseRiverFrameFailure(source,'independent-stationary-checkpoints',assert);
 });

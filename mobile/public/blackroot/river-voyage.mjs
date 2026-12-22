@@ -114,7 +114,17 @@ export function mountRiverVoyage(host,options,signal){
  const resetStick=()=>{const id=stickId;stickId=null;stick={steer:0,throttle:0};if(id!==null)releaseCapture(helm,id);showStick();};
  const listen=(a,n,f,o)=>{a.addEventListener(n,f,o);listeners.push(()=>a.removeEventListener(n,f,o));};
  const clear=()=>{for(const [id,name] of held){held.delete(id);releaseCapture(buttons.get(name),id);}pressed.clear();resetStick();for(const b of buttons.values())setAttr(b,'aria-pressed','false');if(helm){setData(helm,'steer','0');setData(helm,'throttle','0');}};
- const checkpoint=()=>options.onCheckpoint(session.snapshot());
+ // Synchronous checkpoint delivery may cause the parent to retire this
+ // surface. Do not request an identical paused/terminal sample twice in
+ // that nested shutdown. A running sample still needs its distinct paused
+ // successor, and a later independent retry must never be suppressed.
+ const delivering=new Set();
+ const checkpoint=()=>{
+  const state=session.snapshot(),identity=JSON.stringify(state);
+  if(delivering.has(identity))return;
+  delivering.add(identity);
+  try{return options.onCheckpoint(state);}finally{delivering.delete(identity);}
+ };
  // Stop propulsion before fallible presentation cleanup. Even if a control
  // reset throws, request the exact paused checkpoint and preserve the first
  // failure for the owner. A checkpoint request is not a durable receipt.
