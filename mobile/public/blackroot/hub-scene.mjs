@@ -8,6 +8,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
+import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan} from './market-display.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
@@ -297,7 +298,7 @@ export async function mountBurrowHub(host,options,signal){
  const errand=el('div','font-size:11px;line-height:1.35;font-weight:650;color:'+BLUE+';margin-top:5px;',terraceObjectiveFor(terraceErrand).text);errand.setAttribute('aria-label','Optional quest');errand.dataset.stage=String(terraceErrand);
  const guideStatus=el('div','font-size:11px;color:'+GOLD+';margin-top:3px;');guideStatus.setAttribute('aria-label','Burrow walking guidance');
  title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,errand,location,guideStatus);
- const minimap=el('canvas','flex:none;width:130px;height:100px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');const mapButton=button('DISTRICT MAP','min-height:44px;font-size:11px;');const mapColumn=el('div','display:flex;flex-direction:column;gap:4px;');mapColumn.append(minimap,mapButton);header.append(title,mapColumn);top.append(header);root.append(top);
+ const minimap=el('canvas','flex:none;width:130px;height:100px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');const mapButton=button('DISTRICT MAP','min-height:44px;font-size:11px;');const mapColumn=el('div','display:flex;flex-direction:column;gap:4px;');const cinematicButton=button('MARKET FILM','min-height:44px;font-size:11px;');mapColumn.append(minimap,mapButton,cinematicButton);header.append(title,mapColumn);top.append(header);root.append(top);
  const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Drag the control to walk. Drag the scene to orbit the camera. Follow solid gold and the gold stick marker to your main objective; dashed blue guides optional work. Approach a resident to interact.');msg.setAttribute('role','status');top.append(msg);
  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#0c221f9e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');
  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#b9cb9d,#607a57);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
@@ -308,10 +309,11 @@ export async function mountBurrowHub(host,options,signal){
  // Delayed Android touches can become text selection or a context menu.
  // Keep action buttons on their normal click/keyboard path, including disabled state.
  for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
- root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint'));
+ const keyboardHint=el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint');root.append(keyboardHint);
  const doInteract=()=>{try{if(pointerBlocked())return;const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}}catch(error){frameGuard.fail(error);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
- const pointerBlocked=()=>lifetime.closed||!active||document.hidden||districtMap.isOpen()||Boolean(options.isSaveBlocked?.());
+ const cinematic=createCinematicPlayback(sunwellEstablishing);let cameraBeforeFilm=null;
+ const pointerBlocked=()=>lifetime.closed||!active||document.hidden||cinematic.status==='playing'||districtMap.isOpen()||Boolean(options.isSaveBlocked?.());
  const syncControls=createSettlementControlSync(interact,run,exit,pointerBlocked);
  const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
  const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,17);};})()});
@@ -354,6 +356,31 @@ export async function mountBurrowHub(host,options,signal){
  let lastHeading=state.heading,rendered=0,lastMap=null;
  const hud={interact,location,minimap,errand};
  const updateHud=createSettlementHudCadence(st=>{lastMap=refreshHubHud(hud,state,stage,lastMap,terraceErrand,st);},()=>{});
+
+ // Optional authoring preview; no automatic story unlock, quest or save changes.
+ const film=el('div','position:absolute;inset:0;z-index:40;display:none;pointer-events:none;');
+ film.setAttribute('role','dialog');film.setAttribute('aria-label','Sunwell Market cinematic preview');
+ const fade=el('div','position:absolute;inset:0;background:black;opacity:1;pointer-events:none;');
+ const filmTop=el('div','position:absolute;inset:0 0 auto;height:9%;background:#080b0b;');
+ const filmBottom=el('div','position:absolute;inset:auto 0 0;height:12%;background:#080b0b;');
+ const filmTitle=el('div','position:absolute;left:14px;top:12px;font-size:13px;letter-spacing:2px;color:#e6d9b9;','SUNWELL MARKET');
+ const skipFilm=button('SKIP','position:absolute;right:12px;bottom:12px;pointer-events:auto;');
+ film.append(fade,filmTop,filmBottom,filmTitle,skipFilm);root.append(film);
+ const gameHud=[top,joystick,actions,keyboardHint];
+ const finishFilm=()=>{
+  if(!cameraBeforeFilm)return;
+  cinematic.skip();camera.position.copy(cameraBeforeFilm.eye);look.copy(cameraBeforeFilm.look);camera.fov=cameraBeforeFilm.fov;camera.updateProjectionMatrix();camera.lookAt(look);cameraBeforeFilm=null;
+  film.style.display='none';for(const h of gameHud)h.style.visibility='';
+  keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();cinematicButton.focus();
+ };
+ listen(cinematicButton,'click',()=>{
+  if(pointerBlocked()||!cinematic.start())return;
+  cameraBeforeFilm={eye:camera.position.clone(),look:look.clone(),fov:camera.fov};
+  keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();for(const h of gameHud)h.style.visibility='hidden';
+  fade.style.opacity='1';film.style.display='block';skipFilm.focus();
+ });
+ listen(skipFilm,'click',finishFilm);
+ listen(skipFilm,'keydown',e=>{if(e.key==='Escape'){e.preventDefault();finishFilm();}});
  const tick=frameGuard.wrap(now=>{
   if(lifetime.closed||!active)return;if(document.hidden){syncActivity();return;}const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;
   if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;syncControls();return;}
@@ -362,6 +389,14 @@ export async function mountBurrowHub(host,options,signal){
   if(pressure!==null){
    const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());
    if(next!==density){density=next;size();}
+  }
+  if(cinematic.status==='playing'){
+   const shot=cinematic.advance(dt);if(shot){
+    camera.position.set(...shot.eye);camera.fov=shot.fov;camera.updateProjectionMatrix();camera.lookAt(...shot.target);fade.style.opacity=String(shot.blackout);
+    waypointMarker.visible=false;renderer.render(scene,camera);
+    if(shot.done)finishFilm();
+   }
+   return; // A cinematic frame is not evidence of real gameplay input.
   }
   const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
   if(dt>0&&!districtMap.isOpen())stepHub(state,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt);
