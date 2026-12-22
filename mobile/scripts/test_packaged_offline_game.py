@@ -74,6 +74,18 @@ class PackagedOfflineGameTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Missing required 3D settlement'):
             self.verify(self.fixture(manifest_change=remove))
 
+    def test_partial_burrow_vertical_slice_fails_even_with_consistent_manifest(self):
+        for name in ('blackroot/hub-navigation.mjs', 'blackroot/hub-navigation-data.mjs',
+                     'blackroot/burrow-district-map.mjs', 'blackroot/market-display.mjs',
+                     'blackroot/cinematic-timeline.mjs', 'blackroot/canal-road-environment.mjs',
+                     'blackroot/canal-road-channel.mjs'):
+            with self.subTest(resource=name):
+                def remove(manifest, files):
+                    del files[name]
+                    manifest['files'] = [item for item in manifest['files'] if item['path'] != name]
+                with self.assertRaisesRegex(ValueError, 'Missing required 3D settlement resources'):
+                    self.verify(self.fixture(manifest_change=remove))
+
     def test_same_size_tampering_fails(self):
         def change(files):
             name = 'blackroot/hub-scene.mjs'
