@@ -62,7 +62,15 @@ function validateWay02Observation(observation,runId,{phase='running',saved=true,
  const p=validateProgress(d.transitProgress);assert.equal(d.distance_m,Math.floor(p.distance),'Draw distance disagrees with its exact snapshot');
  board(g?.transitBoard,spec);assert.equal(g.biome,spec.biome);assert.equal(g.route,'main');assert.equal(g.terrainMaterial,spec.material);assert.equal(g.madgerRig,'authored-3d');
  if(spec===WAY04){
-  assert(g.causeway==null&&g.canalRoad?.roadTriangles>0&&g.canalRoad.surfaceRects>0&&g.canalRoad.roadDrawGroups>=1&&g.canalRoad.roadDrawGroups<=2,'The actual canal road draw is missing or invalid');
+  const road=g.canalRoad;
+  assert(g.causeway==null&&Number.isSafeInteger(road?.surfaceRects)&&road.surfaceRects>0&&road.roadTriangles===road.surfaceRects*2&&[1,2].includes(road.roadDrawGroups),'The actual canal road draw is missing or invalid');
+  // The channel is part of the reviewed PBR environment, not merely a road
+  // label. Bind the producer receipt and independently check its bounded
+  // service-section coverage at the actual rendered pose (not rounded HUD).
+  assert(g.runId===runId&&finite(g.submittedAt)&&g.submittedAt===observation.drawAt&&g.submittedAt<=d.frameAt,'Canal road diagnostics are not bound to the observed draw');
+  const anchor=Math.floor(p.distance/6)*6,lo=Math.max(180,anchor-18),hi=Math.min(590,anchor+102);
+  const expectedChannelTriangles=4*Math.ceil(Math.max(0,hi-lo)/6);
+  assert.equal(road.channelTriangles,expectedChannelTriangles,'Actual canal channel geometry does not match the rendered service-road window');
  }else assert(g.causeway?.pavementTriangles>0&&g.causeway.riverTriangles>0,'The actual river/pavement draw is missing');
  if(saved)validateBinding(observation.binding,runId,spec);return observation;
 }
@@ -118,7 +126,7 @@ function validatePerformanceSessions(sessions,runId,beforeDocument,afterDocument
 function readWay02Page(observer,spec){
  const value=observer.read(true),g=window.madgerForestDiagnostics;
  return {...value,documentAt:window.performance.timeOrigin,draw:window.madgerRenderedExpedition??null,
-  renderInfo:g?{transitBoard:g.transitBoard,route:g.route,biome:g.biome,terrainMaterial:g.terrainMaterial,madgerRig:g.madgerRig,causeway:g.causeway,...(spec?.id==='WAY-04'?{canalRoad:g.canalRoad}: {})}:null};
+  renderInfo:g?{transitBoard:g.transitBoard,route:g.route,biome:g.biome,terrainMaterial:g.terrainMaterial,madgerRig:g.madgerRig,causeway:g.causeway,...(spec?.id==='WAY-04'?{canalRoad:g.canalRoad,runId:g.runId,submittedAt:g.submittedAt}: {})}:null};
 }
 /** Opaque full-checkpoint digest is proof only; its seed/course are never exposed. */
 async function readWay02SavedProof({priorRunId,runId}){
@@ -358,7 +366,11 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
    validateWay02Observation(current,runId,{spec});assert.equal(current.mode,'running','A main-only '+spec.id+' cannot enter a legacy fork or chamber');
    if(current.at-lastLogged>=500){result.observations.push(brief(current));lastLogged=current.at;record();}
    const cue=parseRoadCue(current.hint),clear=current.hud.action==='running'&&current.draw.action==='running'&&!cue;
-   if(clear&&!riverCaptured&&current.hud.distance>=350&&current.hud.distance<800&&(spec===WAY04?current.renderInfo.canalRoad.roadTriangles>0:current.renderInfo.causeway.surfaceRects>84)){current=await capture(spec===WAY04?'18-way04-live-midcourse':'18-way02-live-river-and-cut-pavement',current);riverCaptured=true;}
+   if(clear&&!riverCaptured&&current.hud.distance>=350&&current.hud.distance<800&&(spec===WAY04?current.renderInfo.canalRoad.channelTriangles===80:current.renderInfo.causeway.surfaceRects>84)){
+    current=await capture(spec===WAY04?'18-way04-live-midcourse':'18-way02-live-river-and-cut-pavement',current);
+    if(spec===WAY04)assert(current.renderInfo.canalRoad.channelTriangles>0,'Midcourse capture no longer brackets the visible canal channel');
+    riverCaptured=true;
+   }
    if(!result.reload&&riverCaptured&&current.hud.distance>=350&&current.hud.distance<800&&current.hud.action==='running'&&current.draw.action==='running'&&!parseRoadCue(current.hint)){
     validateWay02Observation(current,runId,{hostNow:performance.now(),spec});result.reload={status:'FAIL',pauseInput:{label:'Pause expedition',attempt:1,before:brief(current)}};record();await click('Pause expedition');
     const paused=await confirmedPause(),saved=validatePausedSave(paused,await save(),baseline,spec);result.reload.before={observation:paused,saved};record();

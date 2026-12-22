@@ -322,7 +322,7 @@ const canalObservation=(phase='running')=>{
  const o=observation(phase),board=()=>({...W.WAY04_BOARD});
  o.draw.transitBoard=board();o.binding.checkpoint.transitBoard=board();
  o.binding.journey={...o.binding.journey,routeId:'WAY-04',to:'millmere',transitBoard:board()};
- o.renderInfo={...o.renderInfo,transitBoard:board(),biome:'service-road',terrainMaterial:'canal-earth-gravel',causeway:null,canalRoad:{roadTriangles:200,surfaceRects:100,roadDrawGroups:2}};
+ o.renderInfo={...o.renderInfo,transitBoard:board(),biome:'service-road',terrainMaterial:'canal-earth-gravel',causeway:null,canalRoad:{roadTriangles:200,surfaceRects:100,roadDrawGroups:2,channelTriangles:80},runId:o.runId,submittedAt:o.drawAt};
  return o;
 };
 test('WAY04 is distinguished from the causeway and rejects foreign geometry or saved route bindings',()=>{
@@ -330,6 +330,27 @@ test('WAY04 is distinguished from the causeway and rejects foreign geometry or s
  assert.throws(()=>W.validateWay02Observation(o,'fresh-way02'));
  for(const mutate of [x=>x.binding.journey.to='reedbank',x=>x.binding.journey.routeId='WAY-02',x=>x.binding.checkpoint.transitBoard.revision=2,x=>x.renderInfo.canalRoad.roadTriangles=0,x=>x.renderInfo.canalRoad.surfaceRects=0,x=>x.renderInfo.canalRoad.roadDrawGroups=3,x=>x.renderInfo.causeway={},x=>x.renderInfo.biome='river',x=>x.draw.frameAt=0]){
   const bad=clone(o);mutate(bad);assert.throws(()=>W.validateWay02Observation(bad,'fresh-way02',{spec:W.WAY04}));
+ }
+});
+test('WAY04 requires the exact channel extent and current producer receipt at the rendered pose',()=>{
+ // Independent boundary fixtures: partial, full and absent service channel.
+ // HUD may lag the completed draw, so keep it deliberately unchanged.
+ for(const [distance,triangles] of [[0,0],[78,0],[84,4],[180,68],[198,80],[410.25,80],[492,80],[498,76],[600,8],[606,4],[612,0],[1080,0]]){
+  const o=canalObservation();o.draw.transitProgress.distance=distance;o.draw.distance_m=Math.floor(distance);
+  o.renderInfo.canalRoad.channelTriangles=triangles;
+  W.validateWay02Observation(o,'fresh-way02',{spec:W.WAY04});
+  for(const value of [undefined,null,-1,triangles+1,triangles===0?80:0,triangles===80?84:80,'80']){
+   if(value===triangles)continue;
+   const bad=clone(o);bad.renderInfo.canalRoad.channelTriangles=value;
+   assert.throws(()=>W.validateWay02Observation(bad,'fresh-way02',{spec:W.WAY04}),/Actual canal channel geometry/);
+  }
+ }
+ const o=canalObservation();
+ for(const mutate of [x=>delete x.renderInfo.runId,x=>x.renderInfo.runId='retired',x=>delete x.renderInfo.submittedAt,x=>x.renderInfo.submittedAt=x.drawAt-1,x=>x.draw.frameAt=x.drawAt-1]){
+  const bad=clone(o);mutate(bad);assert.throws(()=>W.validateWay02Observation(bad,'fresh-way02',{spec:W.WAY04}),/diagnostics are not bound/);
+ }
+ for(const mutate of [x=>x.renderInfo.canalRoad.surfaceRects=.5,x=>x.renderInfo.canalRoad.roadTriangles++,x=>x.renderInfo.canalRoad.roadDrawGroups=1.5]){
+  const bad=clone(o);mutate(bad);assert.throws(()=>W.validateWay02Observation(bad,'fresh-way02',{spec:W.WAY04}),/canal road draw is missing/);
  }
 });
 test('WAY04 arrival banks exactly once with only its own route and three outward days',()=>{
