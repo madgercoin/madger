@@ -101,7 +101,7 @@ export function mountRiverVoyage(host,options,signal){
  if(signal?.aborted)throw Error('River mount aborted');
  const {physics,session}=options;
  let nativeActive=window.__madgerNativeActive!==false,focused=true,pageHidden=false;
- let dead=false,frameLoop=null,resize=null,renderer=null,river=null,root=null,active=!document.hidden&&nativeActive;
+ let dead=false,recovering=false,frameLoop=null,resize=null,renderer=null,river=null,root=null,active=!document.hidden&&nativeActive;
  let last=0,saveAt=0,mode=null,rendered=0,density=1.4,pressure=[],frameAt=0;
  const listeners=[],held=new Map(),pressed=new Set(),buttons=new Map();
  const sessionId='way03-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
@@ -119,19 +119,28 @@ export function mountRiverVoyage(host,options,signal){
  // A failed frame cannot leave physics advancing behind a frozen viewport.
  // Pause first, then request the exact checkpoint; never claim durability here.
  const failGraphics=error=>{
-  if(dead)return;
+  if(dead||recovering)return;
+  recovering=true;
   retire(()=>{
-   session.pause('graphics');
-   try{clear();checkpoint();}
-   finally{
-    if(error){try{console.error('MADGER_RIVER_FRAME_ERROR',error);}catch{/* A diagnostic sink must not suppress the recovery UI. */}}
-    options.onError('River graphics interrupted. Voyage paused. Confirm the save before retrying graphics.');
-   }
+   let message='River graphics interrupted.';
+   // A control reset failure must not prevent the exact checkpoint request.
+   // A request is not a durable save receipt.
+   try{session.pause('graphics');message+=' Voyage paused.';}
+   catch{message+=' Voyage pause request failed.';}
+   try{clear();}catch{message+=' Helm reset failed.';}
+   try{checkpoint();}catch{message+=' Latest voyage save request failed.';}
+   try{console.error('MADGER_RIVER_FRAME_ERROR',error);}catch{/* Diagnostics must not suppress recovery UI. */}
+   options.onError(message+' Confirm the save before retrying graphics.');
   });
+ };
+ // DOM lifecycle and toggle callbacks are outside the draw try/catch.
+ const guardEvent=operation=>event=>{
+  if(dead||recovering)return;
+  try{operation(event);}catch(error){failGraphics(error);}
  };
  // Visibility may change before its event reaches this surface. Never admit
  // a command in that interval; the frame gate below freezes any held input.
- const canDrive=()=>!dead&&active&&!document.hidden&&session.mode==='running'&&!options.isSaveBlocked?.();
+ const canDrive=()=>!dead&&!recovering&&active&&!document.hidden&&session.mode==='running'&&!options.isSaveBlocked?.();
  // Do not retain a command unless the pointer is actually captured. A stale
  // or cancelled pointer can throw here, particularly during WebView focus loss.
  const capture=(node,id)=>{try{node.setPointerCapture(id);return node.hasPointerCapture(id);}catch{return false;}};
@@ -225,7 +234,7 @@ export function mountRiverVoyage(host,options,signal){
    setDisabled(toggle,!active||['docked','lost'].includes(s.mode)||saveBlocked);
    for(const b of buttons.values())setDisabled(b,s.mode!=='running'||!active||saveBlocked);
   };
-  listen(toggle,'click',e=>{if(!e.isTrusted||!active||document.hidden||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());});
+  listen(toggle,'click',guardEvent(e=>{if(!e.isTrusted||!active||document.hidden||options.isSaveBlocked?.())return;if(session.mode==='running')stop('user');else if(session.resume()){clear();saveAt=performance.now();checkpoint();}updateHud(session.snapshot());}));
   // A browser shortcut or text-entry focus must not operate the vessel.
   // Cancel only keyboard ownership: a separate, captured touch still owns
   // its control until released or a save/lifecycle boundary clears all input.
@@ -254,12 +263,12 @@ export function mountRiverVoyage(host,options,signal){
    last=0;pressure=[];clear();if(!active)checkpoint();
    updateHud(session.snapshot());
   };
-  listen(window,'blur',()=>{focused=false;syncActivity();});
-  listen(window,'focus',()=>{focused=true;syncActivity();});
-  listen(document,'visibilitychange',syncActivity);
-  listen(window,'madger-native-lifecycle',e=>{nativeActive=Boolean(e.detail?.active);syncActivity();});
-  listen(window,'pagehide',()=>{pageHidden=true;syncActivity();});
-  listen(window,'pageshow',()=>{pageHidden=false;syncActivity();});
+  listen(window,'blur',guardEvent(()=>{focused=false;syncActivity();}));
+  listen(window,'focus',guardEvent(()=>{focused=true;syncActivity();}));
+  listen(document,'visibilitychange',guardEvent(syncActivity));
+  listen(window,'madger-native-lifecycle',guardEvent(e=>{nativeActive=Boolean(e.detail?.active);syncActivity();}));
+  listen(window,'pagehide',guardEvent(()=>{pageHidden=true;syncActivity();}));
+  listen(window,'pageshow',guardEvent(()=>{pageHidden=false;syncActivity();}));
   listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics();});
   if(signal)listen(signal,'abort',()=>retire(()=>stop('background')),{once:true});
   // Repeated layout notifications must not reallocate the same drawing

@@ -1151,3 +1151,48 @@ test('river guidance gives early lateral drift warnings without changing the phy
  Object.assign(s,{distance:711,x:W.berthX,speed:.7,vx:2});
  assert.match(riverNavigationHint(P,s,[]),/brake to 0.65/,'Actual berth guidance retains priority');
 });
+
+
+test('river lifecycle and voyage toggle faults pause, request exact checkpoint and retire the surface',()=>{
+ // Actual production callbacks in controlled event/renderer fixtures, not
+ // integrated gameplay or durable storage verification.
+ const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
+ const recovery=source.slice(source.indexOf(' const failGraphics=error=>'),source.indexOf(' // Visibility may change'));
+ const activity=source.slice(source.indexOf('  const syncActivity=()=>'),source.indexOf("  listen(renderer.domElement,'webglcontextlost'"));
+ const toggle=source.split('\n').find(line=>line.startsWith("  listen(toggle,'click',"));
+ const factory=new Function('fault','startActive','startRunning',`
+  let dead=false,recovering=false,active=startActive,nativeActive=true,focused=startActive,pageHidden=false;
+  let last=9,saveAt=0,pressure=[],remaining=true;
+  const window={},document={hidden:false},toggle={},handlers=new Map(),calls=[],messages=[],saved=[];
+  const pose={seed:29,tick:123,distance:711,used:[42],mode:startRunning?'running':'paused'};
+  const hit=name=>{calls.push(name);if(name===fault&&remaining){remaining=false;throw Error(name);}};
+  const session={get mode(){return pose.mode;},setActive(value){hit('activity');if(!value)pose.mode='paused';},pause(){hit('pause');pose.mode='paused';},resume(){hit('resume');pose.mode='running';return true;},snapshot(){return {...pose,used:[...pose.used]};}};
+  const frameLoop={setActive(){hit('frame');}},clear=()=>hit('clear'),checkpoint=()=>{hit('save');saved.push(session.snapshot());};
+  const stop=reason=>{clear();session.pause(reason);checkpoint();},updateHud=()=>hit('hud');
+  const performance={now:()=>99},console={error(){hit('log');}},options={onError:message=>messages.push(message)};
+  const retire=operation=>{try{operation();}finally{dead=true;calls.push('dispose');}};
+  const listen=(_target,name,fn)=>handlers.set(name,fn);
+  ${recovery}
+  ${toggle}
+  ${activity}
+  return {calls,messages,saved,pose,fire(name,event={}){handlers.get(name)(event);},hide(){document.hidden=true;},get dead(){return dead;}};
+ `);
+ const cases=[
+  ['blur',true,true,{}],['visibilitychange',true,true,{}],['madger-native-lifecycle',true,true,{detail:{active:false}}],['pagehide',true,true,{}],['focus',false,false,{}],['click',true,true,{isTrusted:true}],['click',true,false,{isTrusted:true}]
+ ];
+ for(const [name,active,running,event] of cases){
+  const faults=name==='click'?(running?['clear','pause','save','hud']:['resume','clear','save','hud']):['frame','activity','clear','hud',...(active?['save']:[])];
+  for(const fault of faults){
+   const h=factory(fault,active,running);if(name==='visibilitychange')h.hide();
+   h.fire(name,event);
+   assert.equal(h.dead,true,name+' '+fault);
+   assert.equal(h.pose.mode,'paused');
+   assert.equal(h.messages.length,1);
+   assert.match(h.messages[0],/Confirm the save/);
+   assert.deepEqual(h.saved.at(-1),h.pose);
+   const calls=h.calls.length;h.fire(name,event);assert.equal(h.calls.length,calls,'retired callback must be inert');
+  }
+ }
+ const normal=factory(null,true,true);normal.fire('blur');normal.fire('blur');
+ assert.equal(normal.dead,false);assert.equal(normal.saved.length,1);assert.equal(normal.pose.mode,'paused');
+});
