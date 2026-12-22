@@ -27,8 +27,8 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
     <Text style={styles.atlasTitle}>{detail?'Local survey':'Regional atlas'}</Text>
     <Text style={styles.small}>{detail?'Centred on '+anchor.name:'The Open Ways'}</Text>
    </View>
-   <Pressable accessibilityRole="button" accessibilityLabel="Show regional atlas" accessibilityState={{selected:!detail}} onPress={()=>setDetail(false)} style={[styles.mapControl,!detail&&styles.mapControlActive]}><MaterialCommunityIcons name="map-outline" size={18} color={CREAM}/><Text style={styles.legendText}>World</Text></Pressable>
-   <Pressable accessibilityRole="button" accessibilityLabel="Show local atlas detail" accessibilityState={{selected:detail}} onPress={()=>setDetail(true)} style={[styles.mapControl,detail&&styles.mapControlActive]}><MaterialCommunityIcons name="magnify-plus-outline" size={18} color={CREAM}/><Text style={styles.legendText}>Detail</Text></Pressable>
+   <Pressable accessibilityRole="button" accessibilityLabel="Show regional atlas" accessibilityState={{selected:!detail}} aria-pressed={!detail} onPress={()=>setDetail(false)} style={[styles.mapControl,!detail&&styles.mapControlActive]}><MaterialCommunityIcons name="map-outline" size={18} color={CREAM}/><Text style={styles.legendText}>World</Text></Pressable>
+   <Pressable accessibilityRole="button" accessibilityLabel="Show local atlas detail" accessibilityState={{selected:detail}} aria-pressed={detail} onPress={()=>setDetail(true)} style={[styles.mapControl,detail&&styles.mapControlActive]}><MaterialCommunityIcons name="magnify-plus-outline" size={18} color={CREAM}/><Text style={styles.legendText}>Detail</Text></Pressable>
   </View>
   <View testID="atlas-schematic" style={styles.atlas} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
    <LinearGradient colors={['#234336','#142C2B','#101B27']} start={{x:0,y:0}} end={{x:1,y:1}} style={StyleSheet.absoluteFill}/>
