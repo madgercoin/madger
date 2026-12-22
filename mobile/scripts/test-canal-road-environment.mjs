@@ -1,6 +1,7 @@
 import test,{after} from 'node:test';
 import './test-canal-road-channel.mjs';
 import './test-canal-channel-owner.mjs';
+import './test-canal-road-cache-recovery.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -198,8 +198,16 @@ export class CanalRoadEnvironment {
   const keys=Array.isArray(run.transitBoard)?[]:Object.keys(run.transitBoard);
   if(keys.length!==2||!keys.includes('id')||!keys.includes('revision'))throw Error('Unsupported canal road descriptor.');
   if(!Number.isSafeInteger(run.seed)||run.seed<0||run.seed>0xffffffff)throw Error('Unsupported canal road seed.');
-  if(this.anchor!==anchor||this.seed!==run.seed){this.rebuild(run,anchor,tier);this.anchor=anchor;this.seed=run.seed;this.tier=tier;}
-  else if(this.tier!==tier){this.setStoneTier(anchor,tier);this.tier=tier;}
+  // Both streaming and tier changes mutate live buffers. A failed write
+  // invalidates the entire cached viewport: returning to the old anchor or
+  // tier must rebuild rather than render partially overwritten geometry.
+  try{
+   if(this.anchor!==anchor||this.seed!==run.seed){this.rebuild(run,anchor,tier);this.anchor=anchor;this.seed=run.seed;this.tier=tier;}
+   else if(this.tier!==tier){this.setStoneTier(anchor,tier);this.tier=tier;}
+  }catch(error){
+   this.anchor=null;this.seed=null;this.tier=null;this.stats={};this.optionalStones=[];
+   throw error;
+  }
   this.root.position.set(-curve(distance),0,distance-anchor);
  }
  dispose(){
