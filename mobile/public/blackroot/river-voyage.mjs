@@ -20,18 +20,27 @@ export function riverStickInput(clientX,clientY,rect){
  const axis=value=>{const v=Math.max(-1,Math.min(1,value));return Math.abs(v)<=.08?0:Math.sign(v)*(Math.abs(v)-.08)/.92;};
  return {steer:axis(2*(clientX-rect.left)/rect.width-1),throttle:axis(1-2*(clientY-rect.top)/rect.height)};
 }
+// Signed longitudinal drive before the physical channel-end clamp. Through-
+// water vessel speed alone cannot tell a player whether current is winning.
+const riverNetDrive=(s,current)=>s.speed*Math.cos(s.heading)-current;
 export function riverHelmReadout(physics,s){
  const W=physics.WAY03_RIVER,c=physics.riverChannel(s.distance),approaching=W.berthStart-s.distance<45;
  const remaining=Math.max(0,W.berthStart-s.distance);
  const berthDistanceLabel=!approaching?null:s.distance>W.berthEnd?'missed by '+(s.distance-W.berthEnd).toFixed(1)+' m':
   s.distance>=W.berthStart?'inside marked area':remaining.toFixed(1)+' m ahead';
- return {approaching,offset:s.x-(approaching?W.berthX:c.centre),remaining,berthDistanceLabel,current:c.current,drift:s.vx};
+ const netDrive=riverNetDrive(s,c.current);
+ const driveLabel=Math.abs(netDrive)<.05?'balanced':Math.abs(netDrive).toFixed(1)+' m/s '+(netDrive>0?'upstream':'downstream');
+ return {approaching,offset:s.x-(approaching?W.berthX:c.centre),remaining,berthDistanceLabel,current:c.current,drift:s.vx,netDrive,driveLabel};
 }
 /** Explain the actual docking gate without changing controls, physics or
  * settlement. Dwell is earned simulation time, never a wall-clock countdown. */
 export function riverBerthHint(physics,s){
  const W=physics.WAY03_RIVER;
- if(W.berthStart-s.distance>=45)return 'Use the helm for fine steering and power, or hold throttle. Avoid driftwood and follow marked banks.';
+ if(W.berthStart-s.distance>=45){
+  if(riverNetDrive(s,physics.riverChannel(s.distance).current)<=.05)
+   return 'Current is matching or exceeding your drive · Hold throttle to move upstream. Avoid driftwood and follow marked banks.';
+  return 'Use the helm for fine steering and power, or hold throttle. Avoid driftwood and follow marked banks.';
+ }
  switch(physics.riverBerthReadiness(s)){
   case 'approach':{
    const middle=(W.berthStart+W.berthEnd)/2;
@@ -247,7 +256,7 @@ export function mountRiverVoyage(host,options,signal){
    setText(status,'Channel '+Math.floor(s.distance)+' / '+physics.WAY03_RIVER.length+' m  |  Hull '+s.hull+'/3  |  Cargo '+s.cargo+'  |  Speed '+s.speed.toFixed(1)+' m/s');
    const h=riverHelmReadout(physics,s);
    const side=Math.abs(h.offset)<.05?'centred':Math.abs(h.offset).toFixed(1)+' m '+(h.offset<0?'port':'starboard');
-   setText(alignment,h.approaching?'Berth: '+h.berthDistanceLabel+' | '+side+' of berth | Drift '+Math.abs(h.drift).toFixed(1)+' m/s':'Channel: '+side+' | Upstream current '+h.current.toFixed(1)+' m/s');
+   setText(alignment,h.approaching?'Berth: '+h.berthDistanceLabel+' | '+side+' of berth | Drift '+Math.abs(h.drift).toFixed(1)+' m/s':'Channel: '+side+' | Current '+h.current.toFixed(1)+' m/s | Net drive: '+h.driveLabel);
    const saveBlocked=Boolean(options.isSaveBlocked?.());
    setAttr(helm,'aria-disabled',String(!active||s.mode!=='running'||saveBlocked));
    setText(hint,s.mode==='docked'?'Berth secured. Awaiting voyage settlement.':s.mode==='lost'?'Voyage interrupted. No arrival recorded.':s.mode==='paused'?(session.pauseReason==='stall'?'Graphics interrupted; voyage paused. Resume when ready.':'Voyage paused. Resume to continue.') :riverNavigationHint(physics,s,river.course));

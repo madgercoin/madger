@@ -198,7 +198,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  // Load the actual module body with explicit, local fixture dependencies.
  const body=source.replace(/^import .*;\n/gm,'').replace(/^export /gm,'');
  const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','createSettlementFrameLoop','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},stage==='actual-density-pressure'?hubRenderDensity:()=>1,()=>pressure,createSettlementFrameLoop,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
- const physics=['berth-guidance','navigation-guidance'].includes(stage)?P:{WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
+ const physics=['berth-guidance','navigation-guidance','net-drive-guidance'].includes(stage)?P:{WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
  const signal=new Element();signal.aborted=false;
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);const action=reenter;reenter=null;action?.();if(stage==='dispose-checkpoint'||stage==='abort-checkpoint'||stage==='cleanup-primary'&&cleanupFault)throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
@@ -414,6 +414,20 @@ function exerciseRiverFrameFailure(source,stage,assert){
   assert.equal(sizes.length,count);
   assert.equal(state.mode,'paused');assert.equal(state.tick,0);assert.equal(errors.length,0);
   surface.dispose();return;
+ }
+ if(stage==='net-drive-guidance'){
+  const toggle=elements.find(e=>e.textContent==='Begin voyage');
+  const alignment=elements.find(e=>e.attributes.has('data-river-alignment'));
+  const hint=elements.find(e=>e.textContent.startsWith('Voyage paused.'));
+  assert(alignment&&hint);toggle.listeners.get('click')({isTrusted:true});
+  assert.match(alignment.textContent,/Net drive: .*downstream/);
+  assert.match(hint.textContent,/Hold throttle/);
+  state.speed=4;deliver();
+  assert.match(alignment.textContent,/Net drive: .*upstream/);
+  assert.match(hint.textContent,/Use the helm/);
+  toggle.listeners.get('click')({isTrusted:true});
+  assert.match(hint.textContent,/Voyage paused/);
+  assert.equal(errors.length,0);surface.dispose();return;
  }
  if(stage==='navigation-guidance'){
   const toggle=elements.find(e=>e.textContent==='Begin voyage');
@@ -741,7 +755,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  if(stage==='context')assert.match(String(logs[0][1]),/River WebGL context lost/);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
-for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','owner-pause','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','hidden-before-start','hidden-before-frame','hidden-before-frame-only','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary','berth-creep'])test('river frame lifecycle: '+stage,()=>{
+for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','owner-pause','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','hidden-before-start','hidden-before-frame','hidden-before-frame-only','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','net-drive-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary','berth-creep'])test('river frame lifecycle: '+stage,()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,stage,assert);
 });
@@ -1349,4 +1363,29 @@ for(const kind of ["start-retire","pause-retire","lifecycle-retire","save-block-
 test('separate stationary lifecycle checkpoints are not suppressed by synchronous delivery ownership',()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  exerciseRiverFrameFailure(source,'independent-stationary-checkpoints',assert);
+});
+
+test('river helm distinguishes through-water speed from signed net drive and preserves hazard/berth advice',()=>{
+ const s={...P.freshRiver(29),distance:160,heading:.3};
+ s.x=P.riverChannel(s.distance).centre;
+ const current=P.riverChannel(s.distance).current;
+ for(const [net,label] of [[-.6,'0.6 m/s downstream'],[0,'balanced'],[.6,'0.6 m/s upstream']]){
+  s.speed=(current+net)/Math.cos(s.heading);
+  const before=JSON.stringify(s),readout=riverHelmReadout(P,s);
+  assert(Math.abs(readout.netDrive-net)<1e-9);
+  assert.equal(readout.driveLabel,label);
+  const hint=riverNavigationHint(P,s,[]);
+  if(net<=.05)assert.match(hint,/Current is matching or exceeding your drive/);
+  else assert.match(hint,/Use the helm/);
+  assert.equal(JSON.stringify(s),before);
+ }
+ // At the origin the clamp can keep the vessel stationary despite negative
+ // potential drive. The label deliberately describes drive, not measured motion.
+ Object.assign(s,P.freshRiver(29));
+ assert.match(riverHelmReadout(P,s).driveLabel,/downstream/);
+ assert.match(riverNavigationHint(P,s,[]),/Hold throttle/);
+ Object.assign(s,{distance:160,x:P.riverChannel(160).centre,speed:.2,heading:0});
+ assert.match(riverNavigationHint(P,s,[{id:999,d:170,x:s.x,radius:.7,kind:'driftwood'}]),/^Driftwood /);
+ Object.assign(s,{distance:715,x:W.berthX,speed:.2});
+ assert.match(riverNavigationHint(P,s,[]),/Berth dwell/);
 });
