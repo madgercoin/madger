@@ -1,4 +1,6 @@
 import test,{after} from 'node:test';
+import './test-canal-road-channel.mjs';
+import './test-canal-channel-owner.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -24,6 +26,7 @@ test('actual bounded road buffers match the versioned planner across both layout
  for(const seed of [0,0x80000000])for(let distance=0;distance<=1080;distance+=12){
   const s=run(distance,seed),before=JSON.stringify(s),anchor=Math.floor(distance/6)*6;
   env.update(s,1);assert.equal(JSON.stringify(s),before);
+  assert.equal(env.channel.visible,anchor+102>180&&anchor-18<590);assert.equal(env.channelGeometry.drawRange.count,env.stats.channelTriangles*3);
   const plan=V.planCanalRoadVisuals(seed,board,anchor-18,anchor+102,'full');
   assert.equal(env.roadGeometry.drawRange.count,weldCanalRoadSurface(plan.surface).length*6);assert.equal(env.stats.sourceSurfaceRects,plan.surface.length);assert.equal(env.stats.surfaceRects*6,env.roadGeometry.drawRange.count);assert(env.roadGeometry.drawRange.count<=CANAL_ROAD_VERTEX_LIMIT);
   assert(env.roadGeometry.groups.length<=2);assert.equal(env.roadGeometry.groups.reduce((n,g)=>n+g.count,0),env.roadGeometry.drawRange.count);
@@ -302,7 +305,7 @@ test('WAY04 construction and retirement are transactional even when scene or GPU
   try{
    if(fault==='normal'||fault.startsWith('dispose-')){
     const env=new CanalRoadEnvironment(scene,{map:texture},{map:texture},V.planCanalRoadVisuals,V.CANAL_ROAD_PALETTE);
-    if(fault==='normal'){env.dispose();completeCount=counts.size;assert.equal(completeCount,12);}
+    if(fault==='normal'){env.dispose();completeCount=counts.size;assert.equal(completeCount,14);}
     else{
      const fail=()=>{throw marker;};
      if(fault==='dispose-detach'||fault==='dispose-multiple')env.root.addEventListener('removed',fail);
@@ -316,7 +319,7 @@ test('WAY04 construction and retirement are transactional even when scene or GPU
    }else{
     assert.throws(()=>new CanalRoadEnvironment(scene,{map:texture},{map:texture},V.planCanalRoadVisuals,V.CANAL_ROAD_PALETTE),e=>e===marker);
     if(failedBatch)assert.equal(counts.get(failedBatch),1);
-    const expected=fault.startsWith('batch-')?7:fault==='road-before'?10:completeCount;
+    const expected=fault.startsWith('batch-')?7:fault==='road-before'?10:fault==='bed-after'?12:completeCount;
     assert.equal(counts.size,expected,'partial allocations not fully retired');
    }
    assert.equal(scene.children.length,1);assert.equal(scene.children[0],other);

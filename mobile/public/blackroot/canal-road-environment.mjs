@@ -2,6 +2,7 @@
  * destination is introduced; the versioned planner owns all playable cuts. */
 import * as T from './vendor/build/three.module.js';
 import {releaseAll} from './settlement-texture-lifetime.mjs';
+import {configureCanalChannelGeometry,rebuildCanalChannel} from './canal-road-channel.mjs';
 
 export const CANAL_ROAD_VERTEX_LIMIT=4096;
 export const CANAL_ROAD_VIEW_LENGTH=120;
@@ -76,6 +77,11 @@ export class CanalRoadEnvironment {
    this.bedGeometry.setAttribute(name,new T.BufferAttribute(new Float32Array(BED_VERTEX_LIMIT*3),3).setUsage(T.DynamicDrawUsage));
   this.bedGeometry.setDrawRange(0,0);
   this.bed=new T.Mesh(this.bedGeometry,bedMaterial);this.bed.name='CANAL_ROAD_GAP_BED_BELOW_TRAIL';this.bed.frustumCulled=false;this.root.add(this.bed);
+  this.channelGeometry=new T.BufferGeometry();this.geometries.add(this.channelGeometry);
+  configureCanalChannelGeometry(this.channelGeometry);
+  const water=material({color:'#ffffff',vertexColors:true,roughness:.28,metalness:.12});
+  this.channel=new T.Mesh(this.channelGeometry,[water,gravel]);this.channel.name='CANAL_SERVICE_CHANNEL';
+  this.channel.frustumCulled=false;this.channel.visible=false;this.root.add(this.channel);
   scene.add(this.root);
   }catch(error){
    try{this.dispose();}catch{/* preserve the initiating construction failure */}
@@ -178,9 +184,11 @@ export class CanalRoadEnvironment {
   }
   this.bedGeometry.setDrawRange(0,bv);
   for(const a of [bp,bn]){a.clearUpdateRanges();if(bv){a.addUpdateRange(0,bv*a.itemSize);a.needsUpdate=true;}}
+  const channelTriangles=rebuildCanalChannel(this.channelGeometry,from,to,anchor,profile,this.palette.service.verge);
+  this.channel.visible=channelTriangles>0;
   for(const b of this.batches)this.uploadBatch(b);
   this.optionalStones=optionalStones;
-  this.stats={surfaceRects:surface.length,sourceSurfaceRects:planned.surface.length,roadTriangles:vertex/3,roadDrawGroups:this.roadGeometry.groups.length,bedTriangles:bv/3,
+  this.stats={surfaceRects:surface.length,sourceSurfaceRects:planned.surface.length,roadTriangles:vertex/3,roadDrawGroups:this.roadGeometry.groups.length,bedTriangles:bv/3,channelTriangles,
    roadsideMarkers:this.posts.count,optionalVergeStones:this.stones.count,instances:this.batches.reduce((sum,b)=>sum+b.count,0)};
  }
  update(run,quality=1){
