@@ -10,13 +10,31 @@ const places=Object.keys(PLACES) as PlaceId[];
 const colors={Road:'#B99359',River:'#69B4D8','Guided forest':'#79BD84',Caravan:'#E2AF77',Sky:'#A9A0E8',Mountain:'#BAC9D4',Descent:'#BA96CB',Boat:'#69B4D8'};
 function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,riverPlan,followingRiver,onFollowRiver}:{world:WorldProgress;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;selected:PlaceId;onSelect:(id:PlaceId)=>void;plan:AtlasPlan|null;riverPlan:AtlasPlan|null;followingRiver:boolean;onFollowRiver:(value:boolean)=>void}){
  const [width,setWidth]=useState(0);
+ const [detail,setDetail]=useState(false);
  const followedPlan=followingRiver?riverPlan:plan;
  const planEndsByRiver=plan?.legs[plan.legs.length-1]?.routeId==='WAY-03';
- const height=275,scale=Math.min(Math.max(0,width-32)/435,(height-26)/450);
- const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-27.5)*scale,y:height/2-(p.y-45)*scale};};
+ const height=350;
+ const anchor=PLACES[selected].x!==null?PLACES[selected]:PLACES[world.at].x!==null?PLACES[world.at]:PLACES.burrow;
+ const center=detail?{x:anchor.x??0,y:anchor.y??0}:{x:27.5,y:45};
+ const overviewScale=Math.min(Math.max(0,width-50)/435,(height-50)/450);
+ const scale=detail?overviewScale*4:overviewScale;
+ const markerSize=detail?36:24;
+ const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-center.x)*scale,y:height/2-(p.y-center.y)*scale};};
+ const inView=(p:{x:number;y:number})=>p.x>=markerSize/2&&p.y>=markerSize/2&&p.x<=width-markerSize/2&&p.y<=height-markerSize/2;
  return <>
+  <View style={styles.atlasToolbar}>
+   <View style={{flex:1,gap:2}}>
+    <Text style={styles.atlasTitle}>{detail?'Local survey':'Regional atlas'}</Text>
+    <Text style={styles.small}>{detail?'Centred on '+anchor.name:'The Open Ways'}</Text>
+   </View>
+   <Pressable accessibilityRole="button" accessibilityLabel="Show regional atlas" accessibilityState={{selected:!detail}} onPress={()=>setDetail(false)} style={[styles.mapControl,!detail&&styles.mapControlActive]}><MaterialCommunityIcons name="map-outline" size={18} color={CREAM}/><Text style={styles.legendText}>World</Text></Pressable>
+   <Pressable accessibilityRole="button" accessibilityLabel="Show local atlas detail" accessibilityState={{selected:detail}} onPress={()=>setDetail(true)} style={[styles.mapControl,detail&&styles.mapControlActive]}><MaterialCommunityIcons name="magnify-plus-outline" size={18} color={CREAM}/><Text style={styles.legendText}>Detail</Text></Pressable>
+  </View>
   <View testID="atlas-schematic" style={styles.atlas} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
-   <LinearGradient colors={['#19392E','#102C29','#10202C']} style={StyleSheet.absoluteFill}/>
+   <LinearGradient colors={['#234336','#142C2B','#101B27']} start={{x:0,y:0}} end={{x:1,y:1}} style={StyleSheet.absoluteFill}/>
+   {width>0&&[.2,.4,.6,.8].map(fraction=><View key={'atlas-grid-v-'+fraction} pointerEvents="none" style={[styles.gridLine,{width:1,height,left:width*fraction,top:0}]}/>)}
+   {[.2,.4,.6,.8].map(fraction=><View key={'atlas-grid-h-'+fraction} pointerEvents="none" style={[styles.gridLine,{width:'100%',height:1,left:0,top:height*fraction}]}/>)}
+   {width>0&&scale>0?<View pointerEvents="none" style={styles.scaleBar}><View style={[styles.scaleLine,{width:(detail?10:50)*scale}]}/><Text style={styles.scaleText}>{detail?10:50} km</Text></View>:null}
    <Text style={styles.north}>N ↑</Text>
    {width>0&&WORLD_ROUTES.map(route=>{
     const a=point(route.from),b=point(route.to);if(!a||!b)return null;
@@ -31,15 +49,21 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
     return <View key={'plan-'+route.id} testID={'atlas-plan-'+route.id} pointerEvents="none" style={{position:'absolute',width:len,height:thickness,left:(a.x+b.x-len)/2,top:(a.y+b.y-thickness)/2,backgroundColor:legIndex===0?GOLD:CREAM,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
    {width>0&&places.map((id,i)=>{
-    const p=point(id);if(!p)return null;
+    const p=point(id);if(!p||!inView(p))return null;
     const current=id===world.at,chosen=id===selected,seen=world.visited.includes(id);
-    return <Pressable key={id} accessibilityRole="button" accessibilityLabel={PLACES[id].name+(current?', current location':'')} accessibilityState={{selected:chosen}} aria-pressed={chosen} onPress={()=>onSelect(id)} hitSlop={3} style={[styles.pin,{left:p.x-11,top:p.y-11,borderColor:current?GOLD:chosen?CREAM:seen?MINT:'#597E78',backgroundColor:current?'#F5C669':chosen?'#3D6259':'#17312D'}]}>
-     <Text style={[styles.pinNumber,current&&{color:'#15241D'}]}>{i+1}</Text>
+    return <Pressable key={id} accessibilityRole="button" accessibilityLabel={PLACES[id].name+(current?', current location':'')} accessibilityState={{selected:chosen}} aria-pressed={chosen} onPress={()=>onSelect(id)} hitSlop={detail?4:3} style={[styles.pin,{left:p.x-markerSize/2,top:p.y-markerSize/2,width:markerSize,height:markerSize,borderRadius:markerSize/2,borderColor:current?GOLD:chosen?CREAM:seen?MINT:'#75978D',backgroundColor:current?'#F5C669':chosen?'#3D6259':'#17312D',zIndex:current?3:chosen?2:1}]}>
+     <Text style={[styles.pinNumber,detail&&{fontSize:13},current&&{color:'#15241D'}]}>{current?<MaterialCommunityIcons name="map-marker" size={detail?20:14} color="#15241D"/>:i+1}</Text>
     </Pressable>;
    })}
   </View>
-  <Text style={styles.small}>Gold pin: current · mint line: travelled · select a numbered location</Text>
+  <Text style={styles.small}>Select a destination below or on the atlas. Detail view centres on the selected place.</Text>
   {followedPlan&&followedPlan.legs.length>0?<Text style={styles.small}>Selected itinerary: {followingRiver?'Records House':'shortest route'} · thick gold line: first leg · cream lines: later legs. See the ordered legs below for direction and repeat connections.</Text>:null}
+  <View style={styles.statusLegend}>
+   <View style={styles.statusItem}><View style={[styles.statusDot,{backgroundColor:GOLD}]}/><Text style={styles.small}>Current location</Text></View>
+   <View style={styles.statusItem}><View style={[styles.statusDot,{backgroundColor:MINT}]}/><Text style={styles.small}>Travelled</Text></View>
+   <View style={styles.statusItem}><View style={[styles.statusDot,{backgroundColor:'#B99359'}]}/><Text style={styles.small}>Road</Text></View>
+   <View style={styles.statusItem}><View style={[styles.statusDot,{backgroundColor:colors.River}]}/><Text style={styles.small}>River</Text></View>
+  </View>
   <Text style={styles.selected}>{places.indexOf(selected)+1}. {PLACES[selected].name}{world.visited.includes(selected)?' · VISITED':''}</Text>
   {selected!==world.at?<View style={styles.plan}>
    <Text style={styles.planTitle}>Route plan · {PLACES[selected].name}</Text>
@@ -135,7 +159,18 @@ const styles=StyleSheet.create({
  kicker:{fontSize:11,fontWeight:'900',letterSpacing:2,color:GOLD},title:{fontSize:29,fontWeight:'800',color:CREAM},
  body:{color:CREAM,fontSize:14,lineHeight:20},small:{color:MUTED,fontSize:12,lineHeight:17},
  metrics:{flexDirection:'row',flexWrap:'wrap',gap:7},metric:{color:MINT,fontSize:10,fontWeight:'800',backgroundColor:'#173C32',padding:7,borderRadius:6},
- atlas:{height:275,position:'relative',borderWidth:1,borderColor:'#466C59',borderRadius:12,overflow:'hidden'},
+ atlasToolbar:{flexDirection:'row',gap:6,alignItems:'center'},
+ atlasTitle:{fontSize:17,fontWeight:'800',color:CREAM},
+ mapControl:{minHeight:44,minWidth:52,paddingHorizontal:8,paddingVertical:5,alignItems:'center',justifyContent:'center',gap:2,borderWidth:1,borderColor:'#416858',borderRadius:8,backgroundColor:'#142D26'},
+ mapControlActive:{borderColor:GOLD,backgroundColor:'#3A4933'},
+ atlas:{height:350,position:'relative',borderWidth:1,borderColor:'#78917B',borderRadius:12,overflow:'hidden',backgroundColor:'#152D29'},
+ gridLine:{position:'absolute',backgroundColor:'#A6BC9D',opacity:.13},
+ scaleBar:{position:'absolute',bottom:12,left:12,gap:3},
+ scaleLine:{height:4,borderBottomWidth:1,borderLeftWidth:1,borderRightWidth:1,borderColor:CREAM},
+ scaleText:{color:CREAM,fontSize:10,fontWeight:'700'},
+ statusLegend:{flexDirection:'row',flexWrap:'wrap',gap:10},
+ statusItem:{flexDirection:'row',alignItems:'center',gap:5},
+ statusDot:{height:8,width:8,borderRadius:4},
  north:{position:'absolute',right:10,top:8,color:GOLD,fontWeight:'700',fontSize:12},
  pin:{position:'absolute',width:22,height:22,borderRadius:11,borderWidth:1.5,alignItems:'center',justifyContent:'center'},
  pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},

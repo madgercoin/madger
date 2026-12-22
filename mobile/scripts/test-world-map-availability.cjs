@@ -14,7 +14,8 @@ const world=(at='latchford')=>({version:1,at,visited:['burrow','latchford',...(a
 function harness(){
  const slots=new Map(),departures=[],plans=[],intents=[];let forgotten=0;let current,cursor;
  const react={useState(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]=initial;return[state[i],value=>{state[i]=value;}];},useRef(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]={current:initial};return state[i];}};
- const jsx=(type,props,key)=>({type,props,key});
+ // React coerces numeric element keys to strings; preserve real JSX key semantics in the harness.
+ const jsx=(type,props,key)=>({type,props,key:key===undefined?undefined:String(key)});
  const plan={};vm.runInNewContext(planCode,{exports:plan,require:name=>name==='./profile'?profile:assert.fail(name)});
  const planner=Object.fromEntries(Object.entries(plan).map(([name,fn])=>[name,(...args)=>{plans.push(name);return fn(...args);} ]));
  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'react-native':{Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{absoluteFill:{},create:s=>s}},'expo-linear-gradient':{LinearGradient:'Gradient'},'@expo/vector-icons':{MaterialCommunityIcons:'Icon'},'./profile':profile,'./atlas-plan':planner};
@@ -136,4 +137,30 @@ test('stale river selection cannot attach to a different destination and clear i
  assert.deepEqual(carried.departures,[]);assert.equal(carried.forgotten,1);
  t=carried.render();assert.doesNotMatch(carried.text(t),/Continuing your itinerary|FIRST LEG OF SELECTED ROUTE/);
  carried.button(t,'Travel to Millmere').props.onPress();assert.equal(carried.intents[0],null);
+});
+
+test('local atlas detail centres the selected surveyed location without departure or progress mutation',()=>{
+ const h=harness(),w=world(),initial=JSON.stringify(w);
+ h.select(h.render({world:w}),'Millmere');
+ h.layout(h.render({world:w}));
+ let tree=h.render({world:w});
+ const pin=tree=>h.nodes(tree,n=>n.type==='Pressable'&&n.key==='millmere'&&n.props.accessibilityLabel==='Millmere')[0];
+ const before=pin(tree).props.style[1];
+ assert.equal(before.width,24);
+ h.button(tree,'Show local atlas detail').props.onPress();
+ tree=h.render({world:w});
+ assert.equal(h.button(tree,'Show local atlas detail').props.accessibilityState.selected,true);
+ assert.match(h.text(tree),/Centred on Millmere/);
+ const zoomed=pin(tree).props.style[1];
+ assert.equal(zoomed.width,36);
+ assert.equal(zoomed.left,160-18);
+ assert.equal(zoomed.top,175-18);
+ assert.equal(pin(tree).props.hitSlop,4);
+ assert.match(h.text(h.button(tree,'Travel to Millmere')),/FIRST LEG OF SELECTED ROUTE/);
+ h.button(tree,'Show regional atlas').props.onPress();
+ tree=h.render({world:w});
+ assert.equal(h.button(tree,'Show regional atlas').props.accessibilityState.selected,true);
+ assert.equal(pin(tree).props.style[1].width,24);
+ assert.equal(JSON.stringify(w),initial);
+ assert.deepEqual(h.departures,[]);
 });
