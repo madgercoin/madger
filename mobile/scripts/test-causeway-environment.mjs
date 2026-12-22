@@ -1,4 +1,5 @@
 import test,{after} from 'node:test';
+import './test-causeway-owner.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

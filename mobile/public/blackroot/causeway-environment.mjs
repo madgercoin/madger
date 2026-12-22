@@ -4,14 +4,15 @@
  * raised houses/terracotta/timber/flood-stair cues without inventing an interior.
  */
 import * as T from './vendor/build/three.module.js';
+import {releaseAll} from './settlement-texture-lifetime.mjs';
 export const CAUSEWAY_VIEW_LENGTH=168;
 export const CAUSEWAY_VERTEX_LIMIT=16000;
 const curve=d=>Math.sin(d/76)*.8+Math.sin(d/185)*1.1;
 export const causewayFloor=d=>Math.sin(d/34)*.12;
 const hash=n=>{const v=Math.sin(n*127.13+71.7)*43758.5453;return v-Math.floor(v);};
 
-function roofGeometry(){
- const g=new T.BufferGeometry(),p=[
+function roofGeometry(owned){
+ const g=new T.BufferGeometry();owned.add(g);const p=[
   -1,0,-1, 0,1,-1, 1,0,-1, -1,0,1, 1,0,1, 0,1,1,
   -1,0,-1, 0,1,1, 0,1,-1, -1,0,-1, -1,0,1, 0,1,1,
   0,1,-1, 1,0,1, 1,0,-1, 0,1,-1, 0,1,1, 1,0,1,
@@ -20,9 +21,12 @@ function roofGeometry(){
 }
 export class CausewayEnvironment {
  constructor(scene,stonePbr,woodPbr,surfaceRects){
-  this.root=new T.Group();this.root.name='WAY02_RAISED_CAUSEWAY';this.root.visible=false;scene.add(this.root);
+  this.root=new T.Group();this.root.name='WAY02_RAISED_CAUSEWAY';this.root.visible=false;
   this.surfaceRects=surfaceRects;this.course=null;this.anchor=null;this.dead=false;this.stats={};
-  this.materials=new Set();this.geometries=new Set();this.batches=[];this.matrix=new T.Matrix4();
+  this.materials=new Set();this.geometries=new Set();this.batches=[];
+  // Own every allocation before a fallible operation; publish only a complete scene.
+  try{
+  this.matrix=new T.Matrix4();
   this.position=new T.Vector3();this.quaternion=new T.Quaternion();this.scale=new T.Vector3();this.euler=new T.Euler();
   const material=p=>{const m=new T.MeshStandardMaterial(p);this.materials.add(m);return m;};
   const stone=material({...stonePbr,color:'#c4b692',roughness:.94,normalScale:new T.Vector2(.30,.30)});
@@ -32,8 +36,9 @@ export class CausewayEnvironment {
   const reed=material({color:'#7f9556',roughness:.98}),marks=material({color:'#eee5c6',roughness:.9});
   const batch=(name,geometry,mat,capacity)=>{
    this.geometries.add(geometry);const mesh=new T.InstancedMesh(geometry,mat,capacity);mesh.name=name;
+   const b={mesh,count:0,capacity};this.batches.push(b);
    mesh.frustumCulled=false;mesh.count=0;mesh.castShadow=false;mesh.receiveShadow=false;mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
-   this.root.add(mesh);const b={mesh,count:0,capacity};this.batches.push(b);return b;
+   this.root.add(mesh);return b;
   };
   const box=new T.BoxGeometry(1,1,1);
   this.bank=batch('CAUSEWAY_EARTH_BANK',box,earth,128);
@@ -42,7 +47,7 @@ export class CausewayEnvironment {
   this.marks=batch('CAUSEWAY_PHYSICAL_WATERMARKS',box,marks,120);
   this.reeds=batch('CAUSEWAY_RIVER_REEDS',new T.ConeGeometry(.08,.9,5),reed,144);
   this.houses=batch('REEDBANK_STAGED_RAISED_HOUSES',box,plaster,12);
-  this.roofs=batch('REEDBANK_STAGED_TERRACOTTA_ROOFS',roofGeometry(),terracotta,12);
+  this.roofs=batch('REEDBANK_STAGED_TERRACOTTA_ROOFS',roofGeometry(this.geometries),terracotta,12);
   this.roadGeometry=new T.BufferGeometry();this.geometries.add(this.roadGeometry);
   this.roadGeometry.setAttribute('position',new T.BufferAttribute(new Float32Array(CAUSEWAY_VERTEX_LIMIT*3),3).setUsage(T.DynamicDrawUsage));
   this.roadGeometry.setAttribute('normal',new T.BufferAttribute(new Float32Array(CAUSEWAY_VERTEX_LIMIT*3),3).setUsage(T.DynamicDrawUsage));
@@ -51,8 +56,13 @@ export class CausewayEnvironment {
   this.waterTime={value:0};const water=material({color:'#4b7e86',roughness:.28,metalness:.18,envMapIntensity:.6});
   water.onBeforeCompile=shader=>{shader.uniforms.uCausewayTime=this.waterTime;shader.vertexShader='uniform float uCausewayTime;\n'+shader.vertexShader;shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ntransformed.y+=.035*sin(position.x*.13+position.z*.09+uCausewayTime*.7);');};
   water.customProgramCacheKey=()=> 'madger-way02-water-v1';
-  const waterGeometry=new T.PlaneGeometry(170,230,28,38);waterGeometry.rotateX(-Math.PI/2);this.geometries.add(waterGeometry);
+  const waterGeometry=new T.PlaneGeometry(170,230,28,38);this.geometries.add(waterGeometry);waterGeometry.rotateX(-Math.PI/2);
   this.water=new T.Mesh(waterGeometry,water);this.water.name='CAUSEWAY_SEPARATE_RIVER_SURFACE';this.water.frustumCulled=false;this.root.add(this.water);
+  scene.add(this.root);
+  }catch(error){
+   try{this.dispose();}catch{/* preserve the initiating construction failure */}
+   throw error;
+  }
  }
  add(batch,x,y,z,sx,sy,sz,ry=0){
   if(batch.count>=batch.capacity)throw Error('Causeway instance budget exceeded: '+batch.mesh.name);
@@ -109,8 +119,20 @@ export class CausewayEnvironment {
  }
  update(run,course,quality=1){
   if(this.dead)return;const distance=Number.isFinite(run.distance)?run.distance:0,anchor=Math.floor(distance/6)*6,tier=quality>.5?1:0;
-  if(this.course!==course||this.anchor!==anchor||this.tier!==tier){this.rebuild(course,anchor,quality);this.course=course;this.anchor=anchor;this.tier=tier;}
+  if(this.course!==course||this.anchor!==anchor||this.tier!==tier){
+   // Streaming writes into reused buffers. Invalidate the old cache before
+   // the first write so an interrupted rebuild cannot masquerade as a hit.
+   this.course=null;this.anchor=null;this.tier=null;this.stats={};
+   this.rebuild(course,anchor,quality);this.course=course;this.anchor=anchor;this.tier=tier;
+  }
   this.root.position.set(-curve(distance),0,distance-anchor);this.waterTime.value=Number.isFinite(run.time)?run.time:0;
  }
- dispose(){if(this.dead)return;this.dead=true;this.root.removeFromParent();for(const b of this.batches)b.mesh.dispose();for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();this.batches=[];this.course=null;}
+ dispose(){
+  if(this.dead)return;this.dead=true;this.root.visible=false;
+  const resources=[...this.batches.map(b=>b.mesh),...this.geometries,...this.materials];
+  this.batches=[];this.geometries.clear();this.materials.clear();this.course=null;this.anchor=null;this.tier=null;this.surfaceRects=null;this.stats={};
+  // Borrowed PBR maps remain with the renderer. Drain all owned resources
+  // even if detaching or an individual disposal callback fails.
+  releaseAll([()=>this.root.removeFromParent(),...resources.map(resource=>()=>resource.dispose())],fn=>fn());
+ }
 }
