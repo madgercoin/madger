@@ -8,6 +8,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
+import {marketDisplayPlan} from './market-display.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
@@ -96,8 +97,15 @@ function buildTown(scene,m){
   for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(w/2-.25),1.85,-n+sz*(d/2-.25)],s:[.16,3.7,.16]});
   const mat=m.cloth.clone();mat.color.set(['#b97951','#4a836c','#c9ad66','#6f8e9d'][i%4]);
   awnings.push(box(scene,mat,x,3.6,-n,w+.28,.13,d+.6));
-  for(let j=0;j<4;j++)box(scene,m.wood,x-w/2+.8+j*(w-1.6)/3,1.25,-n,.55,.3,.7);
+
  });
+ // Instanced merchandise on existing counter tops: four batches, no new
+ // navigation obstacles. White base materials retain individual instance colors.
+ const goods=marketDisplayPlan(),finish=new T.MeshStandardMaterial({color:0xffffff,roughness:.82}),fruitFinish=new T.MeshStandardMaterial({color:0xffffff,roughness:.62});
+ batch(scene,new T.BoxGeometry(1,1,1),finish,goods.boxes);
+ batch(scene,new T.SphereGeometry(1,12,8),fruitFinish,goods.produce);
+ batch(scene,new T.CylinderGeometry(.8,1,1,12),finish,goods.pots);
+ batch(scene,new T.CylinderGeometry(.6,1,1,6),finish,goods.leaves);
  // The 16 fixed footprints are retained; non-public building shells are
  // provisional massing. Public approaches are open, not invented doors.
  for(const l of CANON.landmarks){
