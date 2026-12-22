@@ -199,7 +199,7 @@ async function resumeWay02Journey({page,sample,paused,entry,record,clock=perform
  assert(Number.isSafeInteger(paused.hudVersion)&&paused.hudVersion>0,'Resume lacks its original visible-HUD version');
  assert(entry.label==='Resume expedition'&&entry.attempt===1,'Resume permits one control input');
  entry.proof='One trusted Resume click, then a changed visible HUD and subsequent same-document/run/context completed draw within the original two-second response scope';
- entry.before=brief(paused);entry.observations=[];let handle=null,deadline=null,click=null,accepted=null,failure=null;
+ entry.before=brief(paused);entry.observations=[];let handle=null,deadline=null,click=null,accepted=null,failed=false,failure;
  const inTime=()=>{const remaining=deadline-clock.now();assert(finite(remaining)&&remaining>0,'WAY-02 resume did not produce fresh HUD and draw within 2000 ms');return remaining;};
  const bounded=async operation=>{const value=await observeWithDeadline(operation,Math.min(2000,inTime()));inTime();return value;};
  const sinceClick=(o,now)=>{
@@ -235,29 +235,29 @@ async function resumeWay02Journey({page,sample,paused,entry,record,clock=perform
    await bounded(()=>page.waitForTimeout(Math.min(20,inTime())));
   }
   assert(accepted,'WAY-02 resume did not produce fresh HUD and draw within 2000 ms');
- }catch(error){failure=error;}
+ }catch(error){failed=true;failure=error;}
  if(handle){const old=handle;handle=null;
-  const cleanupDeadline=accepted&&!failure?deadline:clock.now()+2000;
+  const cleanupDeadline=accepted&&!failed?deadline:clock.now()+2000;
   // Always attempt handle release even if listener removal rejects or hangs.
   // A spent cleanup budget permits only a bounded 1 ms release attempt; that
   // cannot extend acceptance, which is checked again against the same deadline.
   for(const operation of [()=>old.evaluate(o=>o.dispose()),()=>old.dispose()]){
    try{await observeWithDeadline(operation,Math.max(1,Math.min(2000,cleanupDeadline-clock.now())));
     assert(clock.now()<=cleanupDeadline,'Resume observer cleanup exceeded its existing response deadline');}
-   catch(error){(entry.cleanupErrors??=[]).push(String(error));entry.cleanupError??=String(error);failure??=error;}
+   catch(error){(entry.cleanupErrors??=[]).push(String(error));entry.cleanupError??=String(error);if(!failed){failed=true;failure=error;}}
   }
  }
- if(!failure){try{inTime();entry.responseElapsedUpperMs=sinceClick(accepted,clock.now());validateWay02Observation(accepted,paused.runId,{hostNow:clock.now(),spec});}
-  catch(error){failure=error;}}
- if(failure){entry.status='FAIL';entry.failure=String(failure.stack||failure);record();throw failure;}
+ if(!failed){try{inTime();entry.responseElapsedUpperMs=sinceClick(accepted,clock.now());validateWay02Observation(accepted,paused.runId,{hostNow:clock.now(),spec});}
+  catch(error){failed=true;failure=error;}}
+ if(failed){entry.status='FAIL';entry.failure=String(failure?.stack||failure);record();throw failure;}
  entry.status='PASS';entry.after=brief(accepted);entry.completedAt=clock.now();record();return accepted;
 }
 // Keep each observer's existing two-second budget and attempt every release.
 // A cleanup failure is still an acceptance failure, never a retry or a pass.
 async function removeWay02Observers({metrics,observer,telemetry,spec,result,record,clock=performance}){
- let failure=null;
+ let failed=false,failure;
  const errors=result.cleanupErrors??[];
- const fault=(label,error)=>{errors.push({label,error:String(error)});result.cleanupErrors=errors;failure??=error;};
+ const fault=(label,error)=>{errors.push({label,error:String(error)});result.cleanupErrors=errors;if(!failed){failed=true;failure=error;}};
  for(const [kind,handle] of [['performance-observer',metrics],['journey-observer',observer]]){
   if(!handle)continue;
   const deadline=clock.now()+2000;
@@ -283,7 +283,7 @@ async function removeWay02Observers({metrics,observer,telemetry,spec,result,reco
   await stage('release',()=>handle.dispose());
  }
  record();
- if(failure)throw failure;
+ if(failed)throw failure;
 }
 async function waitForLinkedRoadPause({sample,wait,runId,spec=WAY02,clock=performance}){
  const deadline=clock.now()+2000;
@@ -401,7 +401,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
   await page.reload({waitUntil:'networkidle',timeout:90000});await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});result.reloadedArrival=await atlas();assert.deepEqual(result.reloadedArrival,result.arrival,'Reload duplicated banking or changed the completed route');await shot('24-'+spec.destination+'-persisted');
   result.checks.push('Actual same-run victory persists '+spec.name+', five days, two routes, three visited places and one exact earned reward transaction across atlas and cold reload');
   assertHealthy();result.status='PASS';result.completedAt=new Date().toISOString();record();return result;
- }catch(error){result.failure=String(error.stack||error);result.lastObservation=last?brief(last):null;record();throw error;}
+ }catch(error){result.failure=String(error?.stack||error);result.lastObservation=last?brief(last):null;record();throw error;}
  finally{try{if(observer||metrics){try{await remove();}catch(error){result.cleanupError=String(error);if(result.status==='PASS'){result.status='FAIL';record();throw error;}record();}}}finally{telemetry.dispose();}}
 }
 const verifyWay04Journey=args=>verifyWay02Journey(args,WAY04);

@@ -162,3 +162,46 @@ test('WAY01 cleanup shares one original two-second deadline even when first stag
  await owner.install();await assert.rejects(owner.remove(),/existing deadline/);
  assert.deepEqual(calls,[['way01.dispose',2000],['way01.release',1]]);assert.equal(owner.handle,null);await assert.rejects(owner.install(),/invalidated/);
 });
+
+test('linked journey observer cleanup treats every rejected value as failure and preserves the first rejection',async()=>{
+ const {createJourneyObserverOwner}=require('./journey-observer-telemetry.cjs');
+ const {removeWay02Observers,WAY02,WAY04}=require('./way02-journey-browser.cjs');
+ const faults=[undefined,null,false,0,'',NaN];
+ const rejectsExactly=async(p,expected)=>{let caught=false;try{await p;}catch(error){caught=true;assert(Object.is(error,expected),'Original rejection was replaced');}assert.equal(caught,true,'Rejected cleanup was treated as success');};
+ for(const fault of faults){
+  for(const site of ['dispose','release']){
+   const calls=[],handle={evaluate(){calls.push('dispose');if(site==='dispose')throw fault;},dispose(){calls.push('release');throw site==='release'?fault:Error('secondary');}};
+   const telemetry={observeHandle:async()=>handle,observe:async(label,operation)=>operation()};
+   const owner=createJourneyObserverOwner(telemetry,'way01',()=>handle);
+   await owner.install();await rejectsExactly(owner.remove(),fault);
+   assert.equal(owner.handle,null);assert.deepEqual(calls,['dispose','release']);
+   await assert.rejects(owner.install(),/invalidated/);
+  }
+  for(const spec of [WAY02,WAY04])for(const site of ['metrics-read','metrics-release','journey-dispose','journey-release']){
+   const calls=[],result={performanceSessions:[]},step=name=>{calls.push(name);if(name===site)throw fault;if(name==='journey-release'&&site!=='journey-release')throw Error('secondary');};
+   const metrics={evaluate:fn=>fn({read(){step('metrics-read');return {frames:1};},dispose(){step('metrics-dispose');}}),dispose:()=>step('metrics-release')};
+   const observer={evaluate:fn=>fn({dispose:()=>step('journey-dispose')}),dispose:()=>step('journey-release')};
+   const telemetry={observe:async(label,operation)=>operation()};
+   await rejectsExactly(removeWay02Observers({metrics,observer,telemetry,spec,result,record:()=>calls.push('record')}),fault);
+   assert.deepEqual(calls,['metrics-read','metrics-dispose','metrics-release','journey-dispose','journey-release','record']);
+   assert.equal(result.cleanupErrors[0].error,String(fault));
+   assert.equal(result.performanceSessions.length,site==='metrics-read'?0:1);
+  }
+ }
+});
+
+test('linked-road resume records a failed install or click even when the original rejection is falsy',async()=>{
+ const {resumeWay02Journey,WAY02,WAY04}=require('./way02-journey-browser.cjs');
+ for(const spec of [WAY02,WAY04])for(const fault of [undefined,null,false,0,'',NaN])for(const site of ['install','click']){
+  const calls=[],entry={label:'Resume expedition',attempt:1};
+  const page={
+   async evaluateHandle(){calls.push('install');if(site==='install')throw fault;return {evaluate:fn=>fn({dispose:()=>calls.push('dispose')}),dispose:()=>calls.push('release')};},
+   getByRole(){return {last:()=>({click:async()=>{calls.push('click');throw fault;}})};}
+  };
+  let caught=false;
+  try{await resumeWay02Journey({page,sample:()=>{throw Error('must not sample');},paused:{mode:'paused',draw:{mode:'paused'},hudVersion:1},entry,record:()=>calls.push('record'),spec});}
+  catch(error){caught=true;assert(Object.is(error,fault),'Original rejection was replaced');}
+  assert.equal(caught,true);assert.equal(entry.status,'FAIL');assert.equal(entry.failure,String(fault));
+  assert.deepEqual(calls,site==='install'?['install','record']:['install','click','dispose','release','record']);
+ }
+});

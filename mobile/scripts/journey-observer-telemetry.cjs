@@ -77,19 +77,19 @@ function createJourneyObserverOwner(telemetry,label,install,clock=performance){
    if(busy)throw Error('Journey observer operation is still active');
    if(!handle)return;
    const owned=handle;handle=null;busy=true;
-   const deadline=clock.now()+2000;let failure=null;
+   const deadline=clock.now()+2000;let failedCleanup=false,failure;
    const stage=async(name,operation)=>{
     try{
      await telemetry.observe(label+'.'+name,operation,Math.max(1,Math.min(2000,deadline-clock.now())));
      if(clock.now()>deadline)throw Error('Observer cleanup exceeded its existing deadline');
-    }catch(error){failure??=error;}
+    }catch(error){if(!failedCleanup){failedCleanup=true;failure=error;}}
    };
    try{
     await stage('dispose',()=>owned.evaluate(o=>o.dispose()));
     // Release even if remote disposal rejected. The original error remains
     // authoritative; a successful release cannot convert it into acceptance.
     await stage('release',()=>owned.dispose());
-    if(failure){failed=true;throw failure;}
+    if(failedCleanup){failed=true;throw failure;}
    }finally{busy=false;}
   },
  };
