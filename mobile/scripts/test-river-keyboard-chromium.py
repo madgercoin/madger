@@ -19,6 +19,7 @@ def between(source, start, end):
 def production_blocks(source):
     return [
         between(source, 'const keys=', '\n\n/** Shared browser'),
+        between(source, ' const guardEvent=', ' // Visibility may change'),
         between(source, ' const capture=', ' const controls='),
         between(source, ' const controls=()=>{', ' // Retire the surface'),
         between(source, "   listen(b,'pointerdown'", '\n  }\n  // The full-width pad'),
@@ -27,20 +28,21 @@ def production_blocks(source):
 
 
 def fixture(blocks):
-    keys, capture, controls, pointer, keyboard = blocks
+    keys, guard, capture, controls, pointer, keyboard = blocks
     return '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>button{width:110px;height:56px;touch-action:none}#helm{height:70px}</style>
 <button id="first">Before</button><button id="power">Throttle</button><button id="last">After</button>
-<div id="helm"></div><script>
+<input id="field" aria-label="Editable control"><div id="helm"></div><script>
 const held=new Map(),pressed=new Set(),buttons=new Map();
 const helm=document.querySelector('#helm'),b=document.querySelector('#power'),name='throttle';buttons.set(name,b);
-let stickId=null,stick={steer:0,throttle:0};
+let stickId=null,stick={steer:0,throttle:0},dead=false,recovering=false;
 const RIVER_BERTH_CREEP=.055,canDrive=()=>true;
 const setAttr=(n,k,v)=>{if(n.getAttribute(k)!==v)n.setAttribute(k,v);};
 const setData=(n,k,v)=>{if(n.dataset[k]!==v)n.dataset[k]=v;};
 const releaseCapture=(n,id)=>{try{if(n?.hasPointerCapture(id))n.releasePointerCapture(id);}catch{}};
-const listen=(n,k,f)=>n.addEventListener(k,f);
-''' + keys + capture + controls + pointer + '\n' + keyboard + '''
+const listen=(n,k,f,o)=>n.addEventListener(k,f,o);
+const failGraphics=error=>{recovering=true;window.recoveryError=String(error);};
+''' + keys + guard + capture + controls + pointer + '\n' + keyboard + '''
 controls();window.events=[];
 window.addEventListener('keydown',e=>window.events.push({code:e.code,trusted:e.isTrusted,repeat:e.repeat,prevented:e.defaultPrevented}));
 </script>'''
@@ -88,6 +90,19 @@ def run(source, report):
                             'repeat_ignored':repeated==[0,0] and rep['trusted'] and rep['repeat'],
                             'fresh_press':restarted==axis and ended==[0,0],
                             'pointer_independence':mixed==[1,1] and pointer_only==[0,1] and released==[0,0]}
+                    # Nested controls can consume release/focus events before they bubble to window.
+                    page.locator('#power').focus()
+                    page.evaluate("document.querySelector('#power').addEventListener('keyup',e=>e.stopPropagation())")
+                    page.keyboard.down(physical);held_before_release=read();page.keyboard.up(physical);consumed_release=read()
+                    page.keyboard.down(physical)
+                    page.evaluate("document.querySelector('#field').addEventListener('focusin',e=>e.stopPropagation())")
+                    page.locator('#field').focus();consumed_focus=read();page.keyboard.up(physical)
+                    page.locator('#power').focus();page.mouse.move(bounds['x']+20,bounds['y']+20);page.mouse.down()
+                    page.keyboard.down('ArrowRight');consumed_mix=read();page.keyboard.up('ArrowRight');consumed_pointer=read();page.mouse.up();consumed_end=read()
+                    checks.update({'consumed_keyup_clears':held_before_release==axis and consumed_release==[0,0],
+                                   'consumed_editable_focus_clears':consumed_focus==[0,0],
+                                   'consumed_keyup_keeps_pointer':consumed_mix==[1,1] and consumed_pointer==[0,1] and consumed_end==[0,0],
+                                   'no_recovery_error':page.evaluate('!window.recoveryError')})
                     assert not errors, (w,h,direction,key,errors)
                     results.append({'viewport':[w,h],'navigation':direction,'key':key,'checks':checks,'observed':{'cleared':cleared,'repeated':repeated,'pointer_only':pointer_only}})
                     page.close()

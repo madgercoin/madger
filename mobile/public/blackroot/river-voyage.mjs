@@ -257,8 +257,11 @@ export function mountRiverVoyage(host,options,signal){
    e.preventDefault();if(e.repeat&&!pressed.has(e.code))return;
    pressed.add(e.code);controls();
   }));
-  listen(window,'keyup',guardEvent(e=>{if(e.isTrusted===true&&pressed.delete(e.code))controls();}));
-  listen(window,'focusin',guardEvent(e=>{if(e.isTrusted===true&&editable(e.target))clearKeyboard();}));
+  // Release and editable-focus events must clear keyboard ownership even
+  // when a nested control consumes their bubbling phase. Never cancel the
+  // target's default behavior or release a separately captured pointer.
+  listen(window,'keyup',guardEvent(e=>{if(e.isTrusted===true&&pressed.delete(e.code))controls();}),true);
+  listen(window,'focusin',guardEvent(e=>{if(e.isTrusted===true&&editable(e.target))clearKeyboard();}),true);
   // Each lifecycle source owns its own gate. An unrelated focus/visibility
   // notification must not undo a native pause (or vice versa). Duplicate
   // active notifications must not clear the helm or reset the frame clock.
