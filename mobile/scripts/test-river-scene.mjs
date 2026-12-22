@@ -157,7 +157,7 @@ test('reduced effects freezes cosmetic water and bobbing while preserving actual
 // save request and cleanup. Only DOM/WebGL/clock dependencies are substituted.
 // This is not a real GPU or a gameplay acceptance test.
 function exerciseRiverFrameFailure(source,stage,assert){
- let mutations=0,receipts=0,captureFault=false,saveBlocked=false,cleanupFault=null,inputFault=null;
+ let mutations=0,receipts=0,captureFault=false,saveBlocked=false,cleanupFault=null,inputFault=null,reenter=null;
  const failInput=name=>{if(inputFault===name){inputFault=null;throw Error('input '+name);}};const elements=[];
  class Element {
   constructor(){this.style={};this.attributes=new Map();this.dataset=new Proxy({},{set:(obj,key,value)=>{if(key==='riverDraw')receipts++;else {failInput('dataset');mutations++;}obj[key]=value;return true;}});this.listeners=new Map();this.clientWidth=480;this.clientHeight=960;this._text='';this._disabled=false;elements.push(this);}
@@ -200,7 +200,7 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const mount=new Function('T','RiverScene','createNativeWorldReceipt','hubRenderDensity','hubRenderPressure','createSettlementFrameLoop','window','document','ResizeObserver','requestAnimationFrame','cancelAnimationFrame','console','performance',body+'\nreturn mountRiverVoyage;')(T,River,()=>()=>{},stage==='actual-density-pressure'?hubRenderDensity:()=>1,()=>pressure,createSettlementFrameLoop,win,doc,Observer,request,cancel,{error:(...args)=>{logs.push(args);if(stage==='logger')throw Error('log sink');}},{now:()=>16});
  const physics=['berth-guidance','navigation-guidance'].includes(stage)?P:{WAY03_RIVER:{length:720,berthStart:710,berthX:2.4},riverChannel:()=>({centre:0,current:1})};
  const signal=new Element();signal.aborted=false;
- const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint'||stage==='cleanup-primary'&&cleanupFault)throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
+ const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);const action=reenter;reenter=null;action?.();if(stage==='dispose-checkpoint'||stage==='abort-checkpoint'||stage==='cleanup-primary'&&cleanupFault)throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
  if(stage.startsWith('input-fault-')){
@@ -241,6 +241,44 @@ function exerciseRiverFrameFailure(source,stage,assert){
   assert.equal(frames.size,0);assert.equal(sceneDisposed,1);assert.equal(rendererDisposed,1);assert.equal(contextLost,1);
   assert(elements.every(e=>e.listeners.size===0));
   retired(16);resizeCallback();surface.dispose();assert.equal(draws,drawCount);assert.equal(saves.length,count+1);
+  return;
+ }
+
+ if(stage.startsWith('retirement-')){
+  const kind=stage.slice('retirement-'.length);
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  toggle.listeners.get('click')({isTrusted:true});
+  power.listeners.get('pointerdown')({isTrusted:true,pointerId:7,preventDefault(){}});
+  deliver();
+  const abort=signal.listeners.get('abort'),lost=renderer.domElement.listeners.get('webglcontextlost');
+  const pending=frames.values().next().value,drawCount=draws,tick=state.tick,count=saves.length,sizeCount=sizes.length;
+  let prevented=0;
+  const context={preventDefault(){prevented++;}};
+  if(kind==='context-fault')lost({preventDefault(){throw Error('context cancellation fault');}});
+  else if(kind==='context-normal')lost(context);
+  else if(kind==='stale-abort')surface.dispose();
+  else {
+   reenter=()=>{
+    if(kind==='dispose-abort')abort();
+    else if(kind==='abort-dispose')surface.dispose();
+    else if(kind==='dispose-observers'){host.clientWidth=320;resizeCallback();deliver();lost(context);}
+    else throw Error(kind);
+   };
+   if(kind==='abort-dispose')abort();else surface.dispose();
+  }
+  assert.equal(state.mode,'paused');assert.equal(state.tick,tick);
+  assert.equal(saves.length,count+1,'one retiring checkpoint');
+  assert.deepEqual(saves.at(-1),state);
+  assert.equal(draws,drawCount);assert.equal(sizes.length,sizeCount);
+  assert.equal(errors.length,kind.startsWith('context-')?1:0);
+  assert.equal(prevented,kind==='context-normal'?1:0);
+  assert.equal(power.hasPointerCapture(7),false);assert.equal(helm.dataset.throttle,'0');
+  assert.equal(frames.size,0);assert.equal(sceneDisposed,1);assert.equal(rendererDisposed,1);assert.equal(contextLost,1);
+  assert(elements.every(e=>e.listeners.size===0));
+  const changed=mutations;
+  abort();assert.equal(saves.length,count+1,'retained abort cannot save again');
+  lost({preventDefault(){throw Error('retired context callback');}});surface.dispose();resizeCallback();pending(16);
+  assert.equal(saves.length,count+1);assert.equal(draws,drawCount);assert.equal(mutations,changed);
   return;
  }
  if(stage==='owner-pause'){
@@ -1244,4 +1282,10 @@ test('river lifecycle and voyage toggle faults pause, request exact checkpoint a
 test('river input and teardown faults cannot leave propulsion active or skip the exact checkpoint',()=>{
  const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
  for(const kind of ["button-down","button-up","button-cancel","button-lost","button-move","helm-down","helm-move","helm-up","helm-cancel","helm-lost","key-down","key-up","focus-in","shortcut","dispose","abort"])exerciseRiverFrameFailure(source,'input-fault-'+kind,assert);
+});
+
+// Controlled event/renderer fixtures: no browser or durable storage claim.
+for(const kind of ["stale-abort","dispose-abort","abort-dispose","dispose-observers","context-fault","context-normal"])test('river retirement is single-owner: '+kind,()=>{
+ const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
+ exerciseRiverFrameFailure(source,'retirement-'+kind,assert);
 });

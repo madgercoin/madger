@@ -182,6 +182,9 @@ export function mountRiverVoyage(host,options,signal){
  // A cleanup fault must not replace an earlier checkpoint, mount or recovery
  // error. Report the secondary failure without granting durable-save success.
  const retire=operation=>{
+  // Retire input and observers before requesting the final checkpoint.
+  // Reentrant callbacks must not pause or save the same owner twice.
+  recovering=true;
   let failure,failed=false;
   try{operation();}catch(error){failed=true;failure=error;}
   try{dispose();}catch(error){
@@ -280,13 +283,17 @@ export function mountRiverVoyage(host,options,signal){
   listen(window,'madger-native-lifecycle',guardEvent(e=>{nativeActive=Boolean(e.detail?.active);syncActivity();}));
   listen(window,'pagehide',guardEvent(()=>{pageHidden=true;syncActivity();}));
   listen(window,'pageshow',guardEvent(()=>{pageHidden=false;syncActivity();}));
-  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics(Error('River WebGL context lost'));});
-  if(signal)listen(signal,'abort',()=>retire(()=>stop('background')),{once:true});
+  listen(renderer.domElement,'webglcontextlost',e=>{
+   if(dead||recovering)return;
+   try{e.preventDefault();}catch(error){failGraphics(error);return;}
+   failGraphics(Error('River WebGL context lost'));
+  });
+  if(signal)listen(signal,'abort',()=>{if(!dead&&!recovering)retire(()=>stop('background'));},{once:true});
   // Repeated layout notifications must not reallocate the same drawing
   // buffer. Keep the existing pixel budget and adaptive density unchanged.
   let sizedWidth=0,sizedHeight=0,sizedRatio=0;
   const size=()=>{
-   if(dead)return;
+   if(dead||recovering)return;
    const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight),ratio=Math.min(window.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
    if(w===sizedWidth&&h===sizedHeight&&ratio===sizedRatio)return;
    renderer.setDrawingBufferSize(w,h,ratio);
@@ -299,7 +306,7 @@ export function mountRiverVoyage(host,options,signal){
   resize.observe(host);size();
   session.setActive(active);
   const tick=now=>{
-   if(dead||!active)return;
+   if(dead||recovering||!active)return;
    try{
     // Do not integrate even one step after visibility is lost but before
     // visibilitychange is delivered. The same lifecycle boundary clears
@@ -330,7 +337,7 @@ export function mountRiverVoyage(host,options,signal){
   // Initial actual draw precedes any user input. No hidden time advance.
   river.update(session.snapshot(),sizedWidth/sizedHeight);renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
   observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());frameLoop.setActive(active);
-  return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead)return;retire(()=>stop('background'));}};
+  return {snapshot:()=>session.snapshot(),observation:()=>({mode,rendered,frameAt,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles,resolution:renderer.getPixelRatio()}),dispose:()=>{if(dead||recovering)return;retire(()=>stop('background'));}};
  }catch(error){retire(()=>{throw error;});}
 }
 if(typeof window!=='undefined')window.madgerMountRiverVoyage=mountRiverVoyage;
