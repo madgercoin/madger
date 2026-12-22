@@ -157,21 +157,22 @@ test('reduced effects freezes cosmetic water and bobbing while preserving actual
 // save request and cleanup. Only DOM/WebGL/clock dependencies are substituted.
 // This is not a real GPU or a gameplay acceptance test.
 function exerciseRiverFrameFailure(source,stage,assert){
- let mutations=0,receipts=0,captureFault=false,saveBlocked=false,cleanupFault=null;const elements=[];
+ let mutations=0,receipts=0,captureFault=false,saveBlocked=false,cleanupFault=null,inputFault=null;
+ const failInput=name=>{if(inputFault===name){inputFault=null;throw Error('input '+name);}};const elements=[];
  class Element {
-  constructor(){this.style={};this.attributes=new Map();this.dataset=new Proxy({},{set:(obj,key,value)=>{if(key==='riverDraw')receipts++;else mutations++;obj[key]=value;return true;}});this.listeners=new Map();this.clientWidth=480;this.clientHeight=960;this._text='';this._disabled=false;elements.push(this);}
+  constructor(){this.style={};this.attributes=new Map();this.dataset=new Proxy({},{set:(obj,key,value)=>{if(key==='riverDraw')receipts++;else {failInput('dataset');mutations++;}obj[key]=value;return true;}});this.listeners=new Map();this.clientWidth=480;this.clientHeight=960;this._text='';this._disabled=false;elements.push(this);}
   get textContent(){return this._text;}set textContent(value){mutations++;this._text=value;}
   get disabled(){return this._disabled;}set disabled(value){mutations++;this._disabled=value;}
   append(...nodes){for(const node of nodes)node.parent=this;}
   remove(){this.removed=true;if(cleanupFault==='root')throw Error('cleanup root');}
-  setAttribute(name,value){mutations++;this.attributes.set(name,value);}
+  setAttribute(name,value){failInput('attribute');mutations++;this.attributes.set(name,value);}
   getAttribute(name){return this.attributes.get(name)??null;}
   addEventListener(name,fn){this.listeners.set(name,fn);}
   removeEventListener(name){this.listeners.delete(name);if(cleanupFault==='listener'&&name==='pointerdown')throw Error('cleanup listener');}
   setPointerCapture(id){if(captureFault==='silent')return;if(captureFault)throw Error('pointer no longer active');this.captured=id;}
   hasPointerCapture(id){return this.captured===id;}
   releasePointerCapture(id){if(this.captured===id)this.captured=undefined;}
-  getBoundingClientRect(){return {left:0,top:0,width:200,height:100};}
+  getBoundingClientRect(){failInput('bounds');return {left:0,top:0,width:200,height:100};}
  }
  const host=new Element(),win=new Element(),doc=new Element();doc.createElement=()=>new Element();doc.hidden=stage==='initial-inactive';
  let viewportReads=0;const aspects=[];
@@ -202,6 +203,46 @@ function exerciseRiverFrameFailure(source,stage,assert){
  const surface=mount(host,{physics,session,runId:'fixture',isSaveBlocked:()=>saveBlocked,onCheckpoint:s=>{saves.push(s);if(stage==='dispose-checkpoint'||stage==='abort-checkpoint'||stage==='cleanup-primary'&&cleanupFault)throw Error('checkpoint fault');},onError:message=>{errors.push(message);if(stage==='reporter')throw Error('reporter fault');}},signal);
  assert.equal(frames.size,stage==='initial-inactive'?0:1);assert.equal(draws,1);
  const deliver=()=>{const [id,fn]=frames.entries().next().value;frames.delete(id);fn(16);};
+ if(stage.startsWith('input-fault-')){
+  const kind=stage.slice('input-fault-'.length);
+  const toggle=elements.find(e=>e.textContent==='Begin voyage'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
+  const pointer=(id=7,extra={})=>({isTrusted:true,pointerType:'touch',pointerId:id,clientX:200,clientY:0,preventDefault(){},...extra});
+  const key=(extra={})=>({isTrusted:true,code:'ArrowUp',preventDefault(){},...extra});
+  toggle.listeners.get('click')({isTrusted:true});
+  let target,name,event,fault;
+  switch(kind){
+   case 'button-down': target=power;name='pointerdown';event=pointer();fault='attribute';break;
+   case 'button-up':case 'button-cancel':case 'button-lost':case 'button-move':
+    power.listeners.get('pointerdown')(pointer());target=power;name=({'button-up':'pointerup','button-cancel':'pointercancel','button-lost':'lostpointercapture','button-move':'pointermove'})[kind];event=pointer(7,{pointerType:'mouse',buttons:0});fault='attribute';break;
+   case 'helm-down':target=helm;name='pointerdown';event=pointer();fault='bounds';break;
+   case 'helm-move':case 'helm-up':case 'helm-cancel':case 'helm-lost':
+    helm.listeners.get('pointerdown')(pointer());target=helm;name=({'helm-move':'pointermove','helm-up':'pointerup','helm-cancel':'pointercancel','helm-lost':'lostpointercapture'})[kind];event=pointer();fault=kind==='helm-move'?'bounds':'dataset';break;
+   case 'key-down':target=win;name='keydown';event=key();fault='attribute';break;
+   case 'key-up':case 'focus-in':case 'shortcut':
+    win.listeners.get('keydown')(key());target=win;name=kind==='key-up'?'keyup':kind==='focus-in'?'focusin':'keydown';event=key(kind==='focus-in'?{target:{isContentEditable:true}}:kind==='shortcut'?{ctrlKey:true}:{});fault='attribute';break;
+   case 'dispose':case 'abort':power.listeners.get('pointerdown')(pointer());break;
+   default:throw Error(kind);
+  }
+  deliver();const frozen=state.tick,count=saves.length,drawCount=draws,retired=frames.values().next().value;
+  if(kind==='dispose'||kind==='abort'){
+   inputFault='dataset';
+   assert.throws(()=>kind==='dispose'?surface.dispose():signal.listeners.get('abort')(),/input dataset/);
+   assert.equal(errors.length,0);
+  }else{
+   const handler=target.listeners.get(name);
+   inputFault=fault;handler(event);
+   assert.equal(errors.length,1);assert.match(errors[0],/Confirm the save/);
+   handler(event);assert.equal(errors.length,1);
+  }
+  assert.equal(state.mode,'paused');assert.equal(state.tick,frozen);
+  assert.equal(saves.length,count+1);assert.deepEqual(saves.at(-1),state);
+  assert.equal(power.hasPointerCapture(7),false);assert.equal(helm.hasPointerCapture(7),false);
+  assert.equal(helm.dataset.throttle,'0');assert.equal(helm.dataset.steer,'0');
+  assert.equal(frames.size,0);assert.equal(sceneDisposed,1);assert.equal(rendererDisposed,1);assert.equal(contextLost,1);
+  assert(elements.every(e=>e.listeners.size===0));
+  retired(16);resizeCallback();surface.dispose();assert.equal(draws,drawCount);assert.equal(saves.length,count+1);
+  return;
+ }
  if(stage==='owner-pause'){
   const toggle=elements.find(e=>e.textContent==='Begin voyage'),power=elements.find(e=>e.textContent==='THROTTLE'),helm=elements.find(e=>e.getAttribute('aria-label')==='Proportional river helm');
   const click=()=>toggle.listeners.get('click')({isTrusted:true});
@@ -1195,4 +1236,10 @@ test('river lifecycle and voyage toggle faults pause, request exact checkpoint a
  }
  const normal=factory(null,true,true);normal.fire('blur');normal.fire('blur');
  assert.equal(normal.dead,false);assert.equal(normal.saved.length,1);assert.equal(normal.pose.mode,'paused');
+});
+
+
+test('river input and teardown faults cannot leave propulsion active or skip the exact checkpoint',()=>{
+ const source=readFileSync(new URL('../public/blackroot/river-voyage.mjs',import.meta.url),'utf8');
+ for(const kind of ["button-down","button-up","button-cancel","button-lost","button-move","helm-down","helm-move","helm-up","helm-cancel","helm-lost","key-down","key-up","focus-in","shortcut","dispose","abort"])exerciseRiverFrameFailure(source,'input-fault-'+kind,assert);
 });
