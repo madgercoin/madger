@@ -148,6 +148,7 @@ exports.overgrownPathWidth = overgrownPathWidth;
 exports.overgrownPathHeight = overgrownPathHeight;
 exports.freshOvergrownExpedition = freshOvergrownExpedition;
 exports.chooseFork = chooseFork;
+exports.canActivateHero = canActivateHero;
 exports.activateHero = activateHero;
 exports.buildOvergrownCourse = buildOvergrownCourse;
 /** MADGER Expedition: deterministic, renderer-independent 3D gameplay rules.
@@ -261,6 +262,10 @@ exports.ZONES = [
     { name: 'THE FORGOTTEN WORKS', subtitle: 'Pressure, machinery and buried treasure', color: '#74e5df' },
     { name: 'THE CRYSTAL GROTTO', subtitle: 'Broken bridges and valuable discoveries', color: '#c6a5ff' },
 ];
+// Keep warning distance and the physical rockfall centre on the same formula.
+function hazardWorldDistance(item, distance) {
+    return item.kind === 'boulder' ? item.d + .18 * (0, exports.clamp)(item.d - distance, -8, 32) : item.d;
+}
 /** The same motion is used for visible moving traps and their collision centres. */
 function hazardPose(item, time, distance) {
     let x = item.lane * exports.LANE_WIDTH, y = 0, active = true;
@@ -273,7 +278,8 @@ function hazardPose(item, time, distance) {
     if (item.kind === 'steam')
         active = ((time + item.phase) % 3.2) > 1.05;
     const ahead = item.d - distance;
-    let worldD = item.d, roll = 0;
+    const worldD = hazardWorldDistance(item, distance);
+    let roll = 0;
     if (item.kind === 'boulder') {
         // A distance-keyed rockfall starts on a visible bank 32m ahead. Its
         // lateral descent finishes before the collision corridor; the same pose
@@ -282,7 +288,6 @@ function hazardPose(item, time, distance) {
         const fall = (0, exports.smooth)((32 - ahead) / 22), travel = (0, exports.clamp)(32 - ahead, 0, 40);
         x = side * 6.6 + (item.lane * exports.LANE_WIDTH - side * 6.6) * fall;
         y = 2.6 * (1 - fall) + .045 * Math.abs(Math.sin(travel * 3.1)) * fall;
-        worldD = item.d + .18 * (0, exports.clamp)(ahead, -8, 32);
         roll = travel * .62;
     }
     return { x, y, active, ahead: worldD - distance, d: worldD, roll };
@@ -317,7 +322,7 @@ function steer(s, direction) {
 function jump(s, events) {
     if (s.mode !== 'running')
         return;
-    if (s.y - (s.groundHeight ?? 0) <= .025 && s.slide <= .01) {
+    if (s.vy === 0 && s.y - (s.groundHeight ?? 0) <= .025 && s.slide <= .01) {
         s.vy = 8.7;
         s.y = (s.groundHeight ?? 0) + .025;
         s.groundHeight = 0;
@@ -325,7 +330,8 @@ function jump(s, events) {
         s.lastJumpAt = s.time;
         event(s, events, 'jump');
     }
-    else if (s.y > .025)
+    // Buffer only on descent; repeated takeoff input cannot queue a second jump.
+    else if (s.vy < 0 || (s.vy === 0 && s.y - (s.groundHeight ?? 0) > .025))
         s.jumpBuffer = .12;
 }
 /** Down digs beneath overhead obstacles; airborne Down makes a controlled descent.
@@ -338,8 +344,11 @@ function burrow(s, events) {
         steer(s, s.x > 0 ? -1 : 1);
         return;
     }
-    if (s.y > .18) {
+    // A Down input during takeoff or descent must not enter the ground-only
+    // burrow state. Cancel any buffered jump so the deliberate dive can land.
+    if (s.y > 0 || s.vy !== 0) {
         s.vy = Math.min(s.vy, -11);
+        s.jumpBuffer = 0;
         return;
     }
     s.slide = .83;
@@ -585,8 +594,22 @@ function reward(s, item, events) {
     }
     s.lastGood = s.time;
 }
+/** Forced recovery is not a deliberate traversal action. Leave the
+ * burrow cooldown intact, but retire conflicting active/buffered actions. */
+function recoverGap(s) {
+    s.y = Math.max(s.y, .35);
+    s.vy = 6;
+    s.groundHeight = 0;
+    s.slide = 0;
+    s.slideAge = 0;
+    s.jumpBuffer = 0;
+    s.lastJumpAt = -100;
+}
 function hurt(s, item, events) {
     if (s.immune > 0) {
+        // Immunity protects grit, not physical support across a broken ledge.
+        if (item.kind === 'gap')
+            recoverGap(s);
         event(s, events, 'block', 'RECOVERING');
         return;
     }
@@ -615,12 +638,8 @@ function hurt(s, item, events) {
         if (s.courseRevision === 2)
             s.slideCooldown = 0;
         s.lastGood = s.time;
-        if (item.kind === 'gap') {
-            s.y = Math.max(s.y, .35);
-            s.vy = 6;
-            if (s.courseRevision === 2)
-                s.lastJumpAt = -100;
-        }
+        if (item.kind === 'gap')
+            recoverGap(s);
         allyEvent(s, events, 'companion-guard', 'gorilla', item.kind === 'gap' ? 'GORILLA WHITE · LEDGE RESCUE' : 'GORILLA WHITE · BODYGUARD SAVE', 0, item);
         return;
     }
@@ -641,13 +660,10 @@ function hurt(s, item, events) {
     s.combo = 0;
     s.immune = 1.7 + (s.metaArmor ?? 0) * .15;
     s.lastHurt = s.time;
-    if (s.courseRevision === 2)
-        s.lastJumpAt = -100;
+    s.lastJumpAt = -100;
     event(s, events, 'hit', item.kind === 'gap' ? 'LEDGE RECOVERY · −1 GRIT' : 'OUCH! −1 GRIT', -1);
-    if (item.kind === 'gap') {
-        s.vy = 6;
-        s.y = .35;
-    }
+    if (item.kind === 'gap')
+        recoverGap(s);
     if (s.hp <= 0) {
         if (s.lives > 0) {
             s.lives--;
@@ -669,6 +685,20 @@ function hurt(s, item, events) {
 function bonusDeckAt(s, course) {
     return course.find(i => i.kind === 'bonus-ledge' && i.route === s.route
         && s.distance >= i.d + 1.05 && s.distance <= i.d + 13.7 && Math.abs(s.x - i.lane * exports.LANE_WIDTH) < .90);
+}
+// Resolve the longitudinal sweep before evaluating moving lateral/vertical poses.
+// Both endpoints use the exact same centre as the rendered hazard.
+function collisionWindow(item, distance, oldDistance) {
+    const halfLength = item.kind === 'gap' ? 1.55 : item.kind === 'chamber-door' ? 1.35 : item.kind === 'mud' ? 1.25 : .62;
+    const ahead = hazardWorldDistance(item, distance) - distance;
+    const previousAhead = hazardWorldDistance(item, oldDistance) - oldDistance;
+    if (previousAhead >= -halfLength) {
+        if (ahead < -halfLength)
+            return 'passed';
+        if (ahead <= halfLength)
+            return 'within';
+    }
+    return null;
 }
 /** Mutates only this run. fixedStep is called at 120 Hz; rendering is independent. */
 function fixedStep(s, course, events) {
@@ -707,13 +737,18 @@ function fixedStep(s, course, events) {
         s.shields = 0;
     const deck = bonusDeckAt(s, course);
     s.groundHeight = deck && s.y >= exports.BONUS_LEDGE_HEIGHT - .001 ? exports.BONUS_LEDGE_HEIGHT : 0;
-    if (s.y > 0 || s.vy > 0) {
+    // A route-height clamp or recovered checkpoint can leave y=0 with
+    // downward velocity. Resolve ground contact instead of trapping input.
+    if (s.y > 0 || s.vy !== 0) {
         s.vy -= 24 * exports.STEP;
         const nextY = s.y + s.vy * exports.STEP;
         if (deck && s.vy <= 0 && s.y >= exports.BONUS_LEDGE_HEIGHT - .001 && nextY <= exports.BONUS_LEDGE_HEIGHT) {
             s.y = exports.BONUS_LEDGE_HEIGHT;
             s.vy = 0;
             s.groundHeight = exports.BONUS_LEDGE_HEIGHT;
+            // Contact ends the old takeoff; a buffered new jump earns its own timestamp.
+            if (s.lastJumpAt !== undefined)
+                s.lastJumpAt = -100;
             if (oldY > exports.BONUS_LEDGE_HEIGHT + .01)
                 event(s, events, 'land');
             if (s.jumpBuffer > 0)
@@ -724,6 +759,8 @@ function fixedStep(s, course, events) {
             s.y = Math.max(0, nextY);
             if (s.y === 0) {
                 s.vy = 0;
+                if (s.lastJumpAt !== undefined)
+                    s.lastJumpAt = -100;
                 if (oldY > 0)
                     event(s, events, 'land');
                 if (s.jumpBuffer > 0)
@@ -731,6 +768,8 @@ function fixedStep(s, course, events) {
             }
         }
     }
+    else if (s.lastJumpAt !== undefined)
+        s.lastJumpAt = -100;
     const base = 9.8 + Math.min(3.5, s.distance / 300);
     const targetSpeed = base * (s.mud > 0 ? .65 : 1) * (s.burst > 0 ? (s.courseRevision === 2 ? 1.22 : 1.10) : 1);
     s.speed += (targetSpeed - s.speed) * Math.min(1, exports.STEP * 5);
@@ -777,9 +816,11 @@ function fixedStep(s, course, events) {
             continue;
         if (item.d < oldDistance - 4 || used.has(item.id) || item.route !== s.route)
             continue;
-        const pose = hazardPose(item, s.time, s.distance), halfLength = item.kind === 'gap' ? 1.55 : item.kind === 'chamber-door' ? 1.35 : item.kind === 'mud' ? 1.25 : .62;
-        const previousPose = hazardPose(item, s.time - exports.STEP, oldDistance);
-        if (pose.ahead < -halfLength && previousPose.ahead >= -halfLength) {
+        const contact = collisionWindow(item, s.distance, oldDistance);
+        if (!contact)
+            continue;
+        const pose = hazardPose(item, s.time, s.distance);
+        if (contact === 'passed') {
             if (exports.HAZARDS.has(item.kind) && item.kind !== 'mud' && Math.abs(pose.x - s.x) > 1.05 && Math.abs(pose.x - s.x) < 1.65) {
                 s.score += 75;
                 s.nearMisses++;
@@ -788,9 +829,6 @@ function fixedStep(s, course, events) {
             used.add(item.id);
             continue;
         }
-        const withinLongitudinal = pose.ahead <= halfLength && previousPose.ahead >= -halfLength;
-        if (!withinLongitudinal)
-            continue;
         const dx = Math.abs(pose.x - s.x), isHazard = exports.HAZARDS.has(item.kind);
         const radius = isHazard ? (item.kind === 'drone' ? .72 : .82) : .83;
         const attracted = (item.kind === 'coin' || item.kind === 'gem') && (s.magnet > 0 || s.companions.bot.timeLeft > 0 || ((s.metaMagnet ?? 0) > 0 && dx <= .83 + (s.metaMagnet ?? 0) * .5));
@@ -804,15 +842,18 @@ function fixedStep(s, course, events) {
             const chamber = exports.CHAMBERS.find(c => c.route === item.route && c.d === item.d);
             if (!chamber || s.secrets.includes(chamber.id))
                 continue;
-            const entered = chamber.action === 'burrow' ? s.slide > 0 && s.y < .25 : s.y > .65;
+            const entered = actionSatisfied(s, chamber.action);
             if (entered) {
                 s.chamber = chamber.id;
                 s.mode = 'chamber';
                 s.y = 0;
                 s.vy = 0;
+                s.groundHeight = 0;
                 s.slide = 0;
                 s.slideAge = 0;
                 s.jumpBuffer = 0;
+                if (s.lastJumpAt !== undefined)
+                    s.lastJumpAt = -100;
                 used.add(item.id);
                 event(s, events, 'secret', chamber.name.toUpperCase() + ' DISCOVERED');
                 break;
@@ -845,7 +886,7 @@ function fixedStep(s, course, events) {
             continue;
         }
         if (item.kind === 'workshop') {
-            if (s.y > .55) {
+            if (deliberateJumpAbove(s, .55)) {
                 s.mode = 'upgrade';
                 s.secrets.push('workshop');
                 s.score += 500;
@@ -914,10 +955,10 @@ function advance(s, course, seconds, clock, events) {
 function upcomingChallenge(s, course) {
     let item, ahead = 32;
     for (const candidate of course) {
-        if (candidate.route !== s.route || !exports.HAZARDS.has(candidate.kind) || s.used.includes(candidate.id) || Math.abs(candidate.lane * exports.LANE_WIDTH - s.x) >= 1.25)
+        if (candidate.route !== s.route || !exports.HAZARDS.has(candidate.kind) || Math.abs(candidate.lane * exports.LANE_WIDTH - s.x) >= 1.25)
             continue;
-        const distance = hazardPose(candidate, s.time, s.distance).ahead;
-        if (distance > 0 && distance < ahead) {
+        const distance = hazardWorldDistance(candidate, s.distance) - s.distance;
+        if (distance > 0 && distance < ahead && !s.used.includes(candidate.id)) {
             item = candidate;
             ahead = distance;
         }
@@ -927,12 +968,40 @@ function upcomingChallenge(s, course) {
     return { distance: ahead, kind: item.kind,
         action: item.kind === 'roots' || item.kind === 'drone' ? 'burrow' : item.kind === 'gap' || item.kind === 'mud' ? 'jump' : 'jump-or-burst' };
 }
+/** Visible, static rows on the two independently authored road boards.
+ * A consumed crate/root/mud no longer draws or collides. A consumed gap
+ * still cuts the pavement, so it must never be advertised as an open lane.
+ * This is advice only, never steering, reward or checkpoint state. */
+function transitRoadLaneHint(s, course) {
+    if (s.transitBoard?.revision !== 1 || s.route !== 'main' ||
+        (s.transitBoard.id !== 'way04-canal-service-road' && s.transitBoard.id !== 'way02-raised-causeway'))
+        return null;
+    let distance = 32, blocked = 0;
+    for (const item of course) {
+        if (item.route !== s.route || !['crate', 'roots', 'mud', 'gap'].includes(item.kind))
+            continue;
+        if (item.kind !== 'gap' && s.used.includes(item.id))
+            continue;
+        const ahead = item.d - s.distance;
+        if (ahead <= 0 || ahead > distance || ahead >= 32)
+            continue;
+        if (ahead < distance) {
+            distance = ahead;
+            blocked = 0;
+        }
+        blocked |= 1 << (item.lane + 1);
+    }
+    if (!blocked || blocked === 7)
+        return null;
+    const open = ['LEFT', 'CENTRE', 'RIGHT'].filter((_, index) => !(blocked & (1 << index)));
+    return { distance, blocked, label: open.join('/') + ' OPEN' };
+}
 function nearbyHint(s, course) {
     if (s.board === 'overgrown') {
-        const gate = upcomingChallenge(s, course);
+        const gate = upcomingChallenge(s, course), roadLane = transitRoadLaneHint(s, course);
         if (gate) {
             const name = { roots: 'LOW ROOT CANOPY', drone: 'LOW FLYING DRONE', gap: 'BROKEN TRAIL', mud: 'DEEP MUD', boulder: 'ROLLING BOULDER', saw: 'SPINNING SAW', steam: 'STEAM VENT', crate: 'BARRICADE' };
-            return name[gate.kind] + ' · ' + (gate.action === 'burrow' ? 'BURROW' : gate.action === 'jump' ? 'JUMP' : 'JUMP OR BURST') + ' · ' + Math.ceil(gate.distance) + 'm';
+            return name[gate.kind] + ' · ' + (gate.action === 'burrow' ? 'BURROW' : gate.action === 'jump' ? 'JUMP' : 'JUMP OR BURST') + ' · ' + Math.ceil(gate.distance) + 'm' + (roadLane && roadLane.distance === gate.distance ? ' · ' + roadLane.label : '');
         }
         const bonus = course.find(i => i.kind === 'bonus-ledge' && i.route === s.route && i.d - s.distance > 0 && i.d - s.distance < 22);
         if (bonus)
@@ -940,6 +1009,24 @@ function nearbyHint(s, course) {
         const hidden = course.find(i => i.secret && i.route === s.route && !s.used.includes(i.id) && i.d > s.distance && i.d < s.distance + (0, exports.secretRevealDistance)(s));
         if (hidden)
             return hidden.requiredAction === 'burst' ? 'A SEALED CACHE HUMS WITH BURST ENERGY' : hidden.requiredAction === 'burrow' ? 'FRESH CLAW MARKS UNDER THE BANK' : 'A GOLD GLINT ABOVE THE TRAIL';
+        // Both roads offer visible, optional companion fragments. Keep hidden
+        // caches on the existing fortune-limited clue path (never disclose lane).
+        if (s.transitBoard?.revision === 1 && (s.transitBoard.id === 'way04-canal-service-road' || s.transitBoard.id === 'way02-raised-causeway')) {
+            const fragment = course.find(i => i.route === s.route && !i.secret && !s.used.includes(i.id) &&
+                i.d > s.distance && i.d - s.distance <= 24 &&
+                // Do not steer toward optional loot through an earlier blocked row.
+                // A visible gap remains a physical hole even after being consumed.
+                (!roadLane || i.d - s.distance < roadLane.distance || !(roadLane.blocked & (1 << (i.lane + 1)))) &&
+                (['snow-sigil', 'guardian-totem', 'tech-cell'].includes(i.kind) &&
+                    (i.requiredAction === 'jump' || i.requiredAction === 'burrow')));
+            if (fragment) {
+                const hero = fragment.kind === 'snow-sigil' ? 'snow' : fragment.kind === 'guardian-totem' ? 'gorilla' : 'bot';
+                return 'OPTIONAL ' + companions_1.COMPANIONS[hero].name.toUpperCase() + ' FRAGMENT · ' + ['LEFT', 'CENTRE', 'RIGHT'][fragment.lane + 1] +
+                    ' + ' + (fragment.requiredAction === 'jump' ? 'JUMP' : 'BURROW') + ' · ' + Math.ceil(fragment.d - s.distance) + 'm';
+            }
+        }
+        if (roadLane)
+            return (s.transitBoard?.id === 'way02-raised-causeway' ? 'HIGH ROUTE' : 'CANAL ROAD') + ' · ' + roadLane.label + ' · ' + Math.ceil(roadLane.distance) + 'm';
         if (s.transitBoard?.id === 'way02-raised-causeway')
             return s.distance < 180 ? 'WAY-02 · RAISED CAUSEWAY · THE LOWER RIVER BRANCH IS SEPARATE' : s.distance < 880 ? 'HIGH ROUTE · FOLLOW THE OPEN LANE · GOLD GLINTS REWARD A JUMP' : 'REEDBANK HIGH-BANK APPROACH · 1080m CHALLENGE FINISH';
         if (s.transitBoard?.id === 'way04-canal-service-road')
@@ -987,10 +1074,12 @@ exports.HERO_SHARD_TARGET = 8;
 exports.LEGACY_HERO_SHARD_TARGET = 4;
 const secretRevealDistance = (s) => 18 + (0, exports.clamp)(s.metaFortune ?? 0, 0, 3) * 4;
 exports.secretRevealDistance = secretRevealDistance;
+// A raised terrace, a fall or a forced recovery bounce is not an earned jump.
+function deliberateJumpAbove(s, height) {
+    return s.lastJumpAt !== undefined && Number.isFinite(s.lastJumpAt) && s.lastJumpAt >= 0 && s.time - s.lastJumpAt >= 0 && s.time - s.lastJumpAt < .85 && s.lastJumpAt >= s.lastHurt && s.y - (s.groundHeight ?? 0) > height;
+}
 function actionSatisfied(s, action) {
-    // A damage/guardian recovery bounce must never count as an earned jump.
-    const deliberateJump = s.lastJumpAt !== undefined && Number.isFinite(s.lastJumpAt) && s.lastJumpAt >= 0 && s.time - s.lastJumpAt >= 0 && s.time - s.lastJumpAt < .85 && s.lastJumpAt >= s.lastHurt;
-    return action === 'burst' ? s.burst > 0 : action === 'burrow' ? s.slide > 0 && s.y < .25 : deliberateJump && s.y - (s.groundHeight ?? 0) > .65;
+    return action === 'burst' ? s.burst > 0 : action === 'burrow' ? s.slide > 0 && s.y < .25 : deliberateJumpAbove(s, .65);
 }
 const shieldCapacity = (s) => s.upgrade === 'armor' ? 2 : 1 + Math.floor((0, exports.clamp)(s.metaArmor ?? 0, 0, 3) / 2);
 const shieldDuration = (s) => 18 + (0, exports.clamp)(s.metaArmor ?? 0, 0, 3) * 10;
@@ -1065,37 +1154,40 @@ function availableForks(s) {
         return exports.SUB_FORKS[(s.majorPath === 'ridge' || s.majorPath === 'deep') ? s.majorPath : 'rootway'];
     return [];
 }
-function overgrownPathOffset(route, d) {
-    const option = [...exports.MAJOR_FORKS, ...Object.values(exports.SUB_FORKS).flat()].find(o => o.id === route);
-    if (!option)
-        return 0;
+// Fork definitions are static canonical data. Share the same geometry lookup
+// across physics, camera and terrain sampling rather than rebuilding route lists.
+const PATH_GEOMETRY = new Map([...exports.MAJOR_FORKS, ...Object.values(exports.SUB_FORKS).flat()].map(option => {
     const major = option.id === 'rootway' || option.id === 'ridge' || option.id === 'deep';
-    const start = major ? 140 : 455, end = major ? 450 : 900;
+    const grade = ['ridge', 'root-arch', 'watchtower', 'crystal-vein'].includes(option.id) ? 'upper' :
+        ['rootway', 'mosswalk', 'causeway', 'mudslide'].includes(option.id) ? 'lower' : 'tunnel';
+    return [option.id, { option, start: major ? 140 : 455, end: major ? 450 : 900, grade }];
+}));
+function overgrownPathOffset(route, d) {
+    const path = PATH_GEOMETRY.get(route);
+    if (!path)
+        return 0;
+    const { option, start, end } = path;
     return option.side * (exports.LANE_WIDTH + (8.5 - exports.LANE_WIDTH) * (0, exports.smooth)((d - start) / 24)) * (0, exports.smooth)((end - d) / 24);
 }
 /** Each fork opens from one entrance lane into a three-lane road. */
 function overgrownPathWidth(route, d) {
-    if (!exports.OVERGROWN_ROUTES.includes(route))
+    const path = PATH_GEOMETRY.get(route);
+    if (!path)
         return 1;
-    const start = ['rootway', 'ridge', 'deep'].includes(route) ? 140 : 455;
-    const entry = (0, exports.smooth)((d - start) / 24);
+    const entry = (0, exports.smooth)((d - path.start) / 24);
     // The lower road catches a missed jump or tunnel from either entrance.
-    if (['rootway', 'mosswalk', 'causeway', 'mudslide'].includes(route))
+    if (path.grade === 'lower')
         return 1.5 - .5 * entry;
     return 1 / 3 + 2 / 3 * entry;
 }
 /** Metres above the base trail. Upper roads have a real .65m entrance lip;
  * every road eases back to the same elevation before its safe rejoin. */
 function overgrownPathHeight(route, d) {
-    const major = ['rootway', 'ridge', 'deep'].includes(route);
-    const upper = ['ridge', 'root-arch', 'watchtower', 'crystal-vein'].includes(route);
-    const lower = ['rootway', 'mosswalk', 'causeway', 'mudslide'].includes(route);
-    const tunnel = ['deep', 'log-crossing', 'gearworks', 'ancient-vault'].includes(route);
-    const start = major ? 140 : 455, end = major ? 450 : 900;
-    if (d < start || d >= end || (!upper && !lower && !tunnel))
+    const path = PATH_GEOMETRY.get(route);
+    if (!path || d < path.start || d >= path.end)
         return 0;
-    const entry = (0, exports.smooth)((d - start) / 24), exit = (0, exports.smooth)((end - d) / 28);
-    return (upper ? .65 + 1.25 * entry : lower ? -.30 - .55 * entry : -.45 * entry) * exit;
+    const entry = (0, exports.smooth)((d - path.start) / 24), exit = (0, exports.smooth)((path.end - d) / 28);
+    return (path.grade === 'upper' ? .65 + 1.25 * entry : path.grade === 'lower' ? -.30 - .55 * entry : -.45 * entry) * exit;
 }
 function freshOvergrownExpedition(seed, id, shards = { snow: 0, gorilla: 0, bot: 0 }, upgrades = { armor: 0, magnet: 0, fortune: 0 }, earnedUnlocks = {}) {
     const s = freshExpedition(seed, id);
@@ -1165,8 +1257,13 @@ function chooseFork(s, chosen, events) {
     commitFork(s, choice, events);
     return true;
 }
+/** Keep the support dock and the actual activation on the same rule. */
+function canActivateHero(s, id) {
+    return s.board === 'overgrown' && s.mode === 'running' && !s.finished && companions_1.COMPANION_IDS.includes(id) &&
+        s.heroUnlocked?.[id] === true && s.heroCharge === 100 && companions_1.COMPANION_IDS.every(hero => s.companions[hero].timeLeft === 0);
+}
 function activateHero(s, id, events) {
-    if (s.board !== 'overgrown' || s.mode !== 'running' || s.heroUnlocked?.[id] !== true || (s.heroCharge ?? 0) < 100 || companions_1.COMPANION_IDS.some(hero => s.companions[hero].timeLeft > 0))
+    if (!canActivateHero(s, id))
         return false;
     s.heroCharge = 0;
     recruitCompanion(s, id, events);
