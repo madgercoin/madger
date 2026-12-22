@@ -21,6 +21,18 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
  const markerSize=detail?36:24;
  const point=(id:PlaceId)=>{const p=PLACES[id];return p.x===null||p.y===null?null:{x:width/2+(p.x-center.x)*scale,y:height/2-(p.y-center.y)*scale};};
  const inView=(p:{x:number;y:number})=>p.x>=markerSize/2&&p.y>=markerSize/2&&p.x<=width-markerSize/2&&p.y<=height-markerSize/2;
+ // Clip segment geometry before drawing the local map. The underlying route
+ // register and itinerary stay untouched, including routes leaving the survey.
+ const routeSegment=(from:PlaceId,to:PlaceId)=>{
+  const a=point(from),b=point(to);if(!a||!b)return null;
+  const dx=b.x-a.x,dy=b.y-a.y;let low=0,high=1;
+  for(const [p,q] of [[-dx,a.x-2],[dx,width-2-a.x],[-dy,a.y-2],[dy,height-2-a.y]]){
+   if(p===0){if(q<0)return null;continue;}
+   const u=q/p;if(p<0)low=Math.max(low,u);else high=Math.min(high,u);
+   if(low>high)return null;
+  }
+  return [{x:a.x+dx*low,y:a.y+dy*low},{x:a.x+dx*high,y:a.y+dy*high}];
+ };
  return <>
   <View style={styles.atlasToolbar}>
    <View style={{flex:1,gap:2}}>
@@ -36,18 +48,20 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
    {[.2,.4,.6,.8].map(fraction=><View key={'atlas-grid-h-'+fraction} pointerEvents="none" style={[styles.gridLine,{width:'100%',height:1,left:0,top:height*fraction}]}/>)}
    {width>0&&scale>0?<View pointerEvents="none" style={styles.scaleBar}><View style={[styles.scaleLine,{width:(detail?10:50)*scale}]}/><Text style={styles.scaleText}>{detail?10:50} km</Text></View>:null}
    <Text style={styles.north}>N ↑</Text>
+   <View pointerEvents="none" style={[StyleSheet.absoluteFill,{overflow:'hidden'}]}>
    {width>0&&WORLD_ROUTES.map(route=>{
-    const a=point(route.from),b=point(route.to);if(!a||!b)return null;
+    const segment=routeSegment(route.from,route.to);if(!segment)return null;const [a,b]=segment;
     const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),done=world.completed.includes(route.id);
     return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:2,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-1,backgroundColor:done?MINT:colors[route.mode],opacity:route.playable||(route.id==='WAY-03'&&riverSupported)?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
    {width>0&&followedPlan&&WORLD_ROUTES.map(route=>{
     const legIndex=followedPlan.legs.findIndex(leg=>leg.routeId===route.id);
     if(legIndex<0)return null;
-    const a=point(route.from),b=point(route.to);if(!a||!b)return null;
+    const segment=routeSegment(route.from,route.to);if(!segment)return null;const [a,b]=segment;
     const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),thickness=legIndex===0?5:3;
     return <View key={'plan-'+route.id} testID={'atlas-plan-'+route.id} pointerEvents="none" style={{position:'absolute',width:len,height:thickness,left:(a.x+b.x-len)/2,top:(a.y+b.y-thickness)/2,backgroundColor:legIndex===0?GOLD:CREAM,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
+   </View>
    {width>0&&places.map((id,i)=>{
     const p=point(id);if(!p||!inView(p))return null;
     const current=id===world.at,chosen=id===selected,seen=world.visited.includes(id);
