@@ -333,7 +333,7 @@ export function mountRiverVoyage(host,options,signal){
     observeDraw(s,renderedAt,appliedInput);updateHud(s);mode=s.mode;
    }catch(error){failGraphics(error);}
   };
-  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame,cancelAnimationFrame);
+  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame,cancelAnimationFrame,failGraphics);
   // Initial actual draw precedes any user input. No hidden time advance.
   river.update(session.snapshot(),sizedWidth/sizedHeight);renderer.render(scene,river.camera);rendered++;const renderedAt=Date.now();frameAt=performance.now();
   observeDraw(session.snapshot(),renderedAt,{steer:0,throttle:0});updateHud(session.snapshot());frameLoop.setActive(active);

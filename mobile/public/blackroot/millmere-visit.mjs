@@ -172,7 +172,7 @@ export async function mountMillmere(host,options,signal){
    if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),{...snapshot,active:active&&!document.hidden&&window.__madgerNativeActive!==false},Math.hypot(s.vx,s.vn)>.01||Math.hypot(ix,yn)>.01);
    if(room!==lastRoom){lastRoom=room;save(true);}if(now-saveAt>8000){saveAt=now;save();}
   });
-  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>dispose(true),snapshot:()=>position(s)};
+  frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window),frameGuard.fail);frameLoop.setActive(active);return {dispose:()=>dispose(true),snapshot:()=>position(s)};
  }catch(e){try{dispose();}catch{/* Preserve the original mount failure. */}throw e;}
 }
 if(typeof window!=='undefined')window.madgerMountMillmere=mountMillmere;

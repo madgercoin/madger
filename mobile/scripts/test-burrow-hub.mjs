@@ -178,7 +178,7 @@ for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','m
   assert.match(source,/webglcontextlost',e=>\{e\.preventDefault\(\);frameGuard\.fail\('WebGL context lost\.'\);\}/);
   assert.match(source,/return \{dispose:\(\)=>dispose\(true\),snapshot:/);
   assert.match(source,/const lifetime=createSettlementSurfaceLifetime\(\{\s*retire:\(\)=>\{(?:dead=true;)?active=false;\},checkpoint:\(\)=>save\(true\)/);
-  assert.match(source,/frameLoop=createSettlementFrameLoop\(tick,requestAnimationFrame\.bind\(window\),cancelAnimationFrame\.bind\(window\)\);frameLoop\.setActive\(active\)/);
+  assert.match(source,/frameLoop=createSettlementFrameLoop\(tick,requestAnimationFrame\.bind\(window\),cancelAnimationFrame\.bind\(window\),frameGuard\.fail\);frameLoop\.setActive\(active\)/);
   assert.match(source,/beforeListeners:\[\(\)=>frameLoop\?\.dispose\(\),\(\)=>resize\?\.disconnect\(\)\]/);
   assert.doesNotMatch(source,/raf=requestAnimationFrame\(tick\)/);
  });
@@ -1631,4 +1631,51 @@ test('settlement event error handler preserves pre-mount and teardown failures, 
  assert.throws(()=>handlers.get('cleanup').f(),/cleanup failure/);
  assert.deepEqual(events,[0,'retire','release']);assert.equal(handlers.size,0);
  assert.equal(stale.call(target,arg,2),undefined);
+});
+
+
+
+// A failed successor RAF request happens after the guarded draw, not inside
+// the mount or input callback. Exercise the shared production scheduler and
+// settlement guard with controlled scheduling, without claiming GPU proof.
+test('successor frame request failure checkpoints and retires the live owner',()=>{
+ const events=[],queued=[];let dead=false,loop,draws=0;
+ const guard=createSettlementFrameGuard({
+  isDead:()=>dead,pause:()=>events.push('pause'),
+  checkpoint:()=>events.push('checkpoint'),
+  dispose:()=>{dead=true;loop.dispose();events.push('dispose');},
+  onError:message=>events.push(message)
+ });
+ loop=createSettlementFrameLoop(guard.wrap(()=>draws++),callback=>{
+  queued.push(callback);
+  if(queued.length===2)throw Error('successor RAF fault');
+  return queued.length;
+ },()=>{},guard.fail);
+ loop.setActive(true);
+ queued[0](16);
+ assert.equal(draws,1);
+ assert.deepEqual(events,['pause','checkpoint','dispose','successor RAF fault Check save status before reentering.']);
+ queued[1](32);queued[0](48);loop.setActive(true);
+ assert.equal(draws,1);assert.equal(queued.length,2);
+});
+test('initial frame request errors propagate and abandon the failed ticket',()=>{
+ const queued=[];let draws=0,recoveries=0;
+ const loop=createSettlementFrameLoop(()=>draws++,callback=>{
+  queued.push(callback);
+  if(queued.length===1)throw Error('initial RAF fault');
+  return queued.length;
+ },()=>{},()=>recoveries++);
+ assert.throws(()=>loop.setActive(true),/initial RAF fault/);
+ queued[0](16);assert.equal(draws,0);
+ loop.setActive(true);
+ assert.equal(queued.length,2);queued[0](32);queued[1](48);
+ assert.equal(draws,1);assert.equal(queued.length,3);assert.equal(recoveries,0);
+ loop.dispose();queued[2](64);assert.equal(draws,1);
+});
+test('all five continuous world surfaces route successor RAF faults to their existing recovery owner',()=>{
+ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit','river-voyage']){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+  if(name==='river-voyage')assert(source.includes('createSettlementFrameLoop(tick,requestAnimationFrame,cancelAnimationFrame,failGraphics)'));
+  else assert(source.includes('createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window),frameGuard.fail)'));
+ }
 });

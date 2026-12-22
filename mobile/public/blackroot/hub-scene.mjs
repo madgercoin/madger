@@ -368,7 +368,7 @@ export async function mountBurrowHub(host,options,signal){
   if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
   if(now-saveAt>10000){saveAt=now;save();}
  });
- frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window));frameLoop.setActive(active);return {dispose:()=>dispose(true),snapshot:()=>pos(state)};
+ frameLoop=createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window),frameGuard.fail);frameLoop.setActive(active);return {dispose:()=>dispose(true),snapshot:()=>pos(state)};
  }catch(e){try{dispose();}catch{/* Preserve the original mount failure. */}throw e;}
 }
 window.madgerMountBurrowHub=mountBurrowHub;

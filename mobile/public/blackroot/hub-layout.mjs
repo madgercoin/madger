@@ -1275,7 +1275,7 @@ function bindSettlementCameraGesture(listen,target,{blocked,start,move,end,pinch
 
 /** Own one animation callback for an active settlement. Cancelled callbacks
  * cannot advance simulation or replace a newer frame after a lifecycle race. */
-export function createSettlementFrameLoop(tick,requestFrame,cancelFrame){
+export function createSettlementFrameLoop(tick,requestFrame,cancelFrame,onScheduleError){
  let active=false,closed=false,pending=null;
  const stop=()=>{
   const ticket=pending;pending=null;
@@ -1284,13 +1284,25 @@ export function createSettlementFrameLoop(tick,requestFrame,cancelFrame){
  const schedule=()=>{
   if(closed||!active||pending)return;
   const ticket={id:null};pending=ticket;
-  ticket.id=requestFrame(now=>{
-   if(pending!==ticket)return;
-   pending=null;
-   if(closed||!active)return;
-   tick(now);
-   schedule();
-  });
+  try{
+   ticket.id=requestFrame(now=>{
+    if(pending!==ticket)return;
+    pending=null;
+    if(closed||!active)return;
+    tick(now);
+    // The successor request runs outside the caller's mount/event guard.
+    // Recover the live owner rather than leaving controls on a frozen frame.
+    try{schedule();}catch(error){
+     active=false;
+     if(onScheduleError)onScheduleError(error);else throw error;
+    }
+   });
+  }catch(error){
+   // Even an adapter that queued a callback before throwing must not retain
+   // ownership. Initial/resume request errors still reach their caller.
+   if(pending===ticket)pending=null;
+   throw error;
+  }
  };
  return {
   setActive(value){if(closed)return;active=Boolean(value);if(active)schedule();else stop();},
