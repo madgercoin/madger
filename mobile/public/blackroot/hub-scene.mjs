@@ -8,6 +8,7 @@ import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
+import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
@@ -288,7 +289,7 @@ export async function mountBurrowHub(host,options,signal){
  const errand=el('div','font-size:11px;line-height:1.35;font-weight:650;color:'+BLUE+';margin-top:5px;',terraceObjectiveFor(terraceErrand).text);errand.setAttribute('aria-label','Optional quest');errand.dataset.stage=String(terraceErrand);
  const guideStatus=el('div','font-size:11px;color:'+GOLD+';margin-top:3px;');guideStatus.setAttribute('aria-label','Burrow walking guidance');
  title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,errand,location,guideStatus);
- const minimap=el('canvas','flex:none;width:130px;height:100px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');header.append(title,minimap);top.append(header);root.append(top);
+ const minimap=el('canvas','flex:none;width:130px;height:100px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');const mapButton=button('DISTRICT MAP','min-height:44px;font-size:11px;');const mapColumn=el('div','display:flex;flex-direction:column;gap:4px;');mapColumn.append(minimap,mapButton);header.append(title,mapColumn);top.append(header);root.append(top);
  const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Drag the control to walk. Drag the scene to orbit the camera. Follow solid gold and the gold stick marker to your main objective; dashed blue guides optional work. Approach a resident to interact.');msg.setAttribute('role','status');top.append(msg);
  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#0c221f9e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');
  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#b9cb9d,#607a57);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
@@ -302,11 +303,20 @@ export async function mountBurrowHub(host,options,signal){
  root.append(el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint'));
  const doInteract=()=>{try{if(pointerBlocked())return;const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}}catch(error){frameGuard.fail(error);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
- const pointerBlocked=()=>lifetime.closed||!active||document.hidden||Boolean(options.isSaveBlocked?.());
+ const pointerBlocked=()=>lifetime.closed||!active||document.hidden||districtMap.isOpen()||Boolean(options.isSaveBlocked?.());
  const syncControls=createSettlementControlSync(interact,run,exit,pointerBlocked);
  const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
  const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,17);};})()});
  bindSettlementWheel(listen,renderer.domElement,{blocked:()=>pointerBlocked()||endDrag.isPinching(),adjust:delta=>{zoom=clamp(zoom+delta,7.5,17);}});
+ const pinStatus=el('div','font-size:11px;color:'+GOLD+';margin-top:3px;');title.append(pinStatus);
+ const waypointMarker=new T.Group();
+ const waypointRing=new T.Mesh(new T.TorusGeometry(.55,.075,8,32),new T.MeshBasicMaterial({color:0xffd36a}));waypointRing.rotation.x=-Math.PI/2;
+ const waypointBeam=new T.Mesh(new T.CylinderGeometry(.045,.045,3,8),new T.MeshBasicMaterial({color:0xffd36a,transparent:true,opacity:.7}));waypointBeam.position.y=1.5;
+ waypointMarker.add(waypointRing,waypointBeam);waypointMarker.visible=false;scene.add(waypointMarker);
+
+ const districtMap=mountDistrictMap(root,()=>state,()=>{keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();},()=>{keys.clear();mapButton.focus();syncControls();});
+ listen(mapButton,'click',()=>{if(!pointerBlocked())districtMap.open();});
+
  listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e),true);listen(window,'focusin',e=>keys.focus(e),true);listen(interact,'click',doInteract);
  listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(pointerBlocked())return;save();options.onExit('close');});
  // Assets can finish after a native suspend/resume or visibility change.
@@ -328,7 +338,7 @@ export async function mountBurrowHub(host,options,signal){
   // Do not reallocate the canvas when a density change is hidden by the device
   // cap. setDrawingBufferSize updates size and ratio together, not twice.
   if(viewSize.x!==w||viewSize.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);
-  if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
+  if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}districtMap.render();
  };
  resize=new ResizeObserver(frameGuard.wrap(size));resize.observe(host);size();
  const cameraDamping=createSettlementCameraDamping();
@@ -346,7 +356,7 @@ export async function mountBurrowHub(host,options,signal){
    if(next!==density){density=next;size();}
   }
   const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
-  if(dt>0)stepHub(state,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt);
+  if(dt>0&&!districtMap.isOpen())stepHub(state,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt);
   const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn);
   hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);
   hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);
@@ -354,9 +364,13 @@ export async function mountBurrowHub(host,options,signal){
   if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}town.awnings.forEach((m,i)=>m.position.y=3.6+.018*Math.sin(state.clock*2.7+i));}
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);camera.lookAt(look);
+  const pin=districtMap.getWaypoint();waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);
   renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   const sensed=nearestStation(state)??null;
   updateHud(now,sensed,lastMap?.stage!==stage||lastMap?.terraceErrand!==terraceErrand);syncControls(sensed);
+  const pinText=pin?'Custom pin · '+Math.round(waypointDistance(state,pin))+' m direct':'';
+  if(pinStatus.textContent!==pinText)pinStatus.textContent=pinText;
+
   const station=sensed?.id??null;
   // Reproject the retained measured route after each completed camera draw.
   // No extra route search, movement input or interaction is generated here.
@@ -372,3 +386,4 @@ export async function mountBurrowHub(host,options,signal){
  }catch(e){try{dispose();}catch{/* Preserve the original mount failure. */}throw e;}
 }
 window.madgerMountBurrowHub=mountBurrowHub;
+
