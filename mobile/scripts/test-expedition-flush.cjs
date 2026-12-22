@@ -1103,7 +1103,10 @@ test('free departure receipt coalesces exact writes and fails closed on rejectio
  const first=store.checkpoint(run),same=store.checkpoint(run);
  await turn();assert.equal(writes.length,1);assert.equal(status(null),'hold');
  writes[0].reject(Error('disk'));assert.equal(await first,false);assert.equal(await same,false);assert.equal(status(false),'reject');
- const retry=store.checkpoint(run);await turn();assert.equal(writes.length,2);assert.equal(status(null),'hold');
+ const retry=store.checkpoint(run);await turn();assert.equal(writes.length,2);
+ assert.match(store.getSnapshot().error,/Progress is in memory only/);
+ // A pending retry does not clear the previous failure or authorize simulation.
+ assert.equal(status(null),'reject');
  writes[1].resolve();assert.equal(await retry,true);assert.equal(status(true),'release');
  assert.deepEqual(durable[0].checkpoint,JSON.parse(expected));store.dispose();
 });

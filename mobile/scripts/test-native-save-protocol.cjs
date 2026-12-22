@@ -177,7 +177,7 @@ function hostedStorageFixture(search='',hasWindow=true){
  };
  const exports={};
  const storage={getItem:async key=>{calls.push(['get',key]);return payload(2);},setItem:async(key,value)=>{calls.push(['set',key,value]);}};
- const modules={'@react-native-async-storage/async-storage':{default:storage},'./profile':{EXPEDITION_KEY:legacy},'./native-save-protocol':{
+ const modules={'@react-native-async-storage/async-storage':{__esModule:true,default:storage},'./profile':{EXPEDITION_KEY:legacy},'./native-save-protocol':{
   createNativeSaveClient:()=>client,nativeSaveObservation:()=>({}),NATIVE_SAVE_EVENT:'ack'
  }};
  vm.runInNewContext(ts.transpileModule(fs.readFileSync(path.join(root,'src/game/expedition/native-host.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
