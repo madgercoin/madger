@@ -211,3 +211,34 @@ for(const kind of ['pre-aborted','listener','renderer','root','append','material
   const before=[...f.calls];f.late();assert.deepEqual(f.calls,before);
  });
 }
+
+test('late aborted settlement mesh traversal drains every resource despite a disposal fault',()=>{
+ const order=['instance','geometry','map','normal','material','secondMaterial','secondGeometry','secondMap','lastMaterial'];
+ for(const faultName of order){
+  const ownerTextures=createTextureLifetime(),owner=createSettlementMeshLifetime(ownerTextures),calls=[];
+  const fault=Error(faultName);
+  const resource=(name,extra={})=>({...extra,dispose(){calls.push(name);if(name===faultName)throw fault;}});
+  const map=resource('map',{isTexture:true}),normal=resource('normal',{isTexture:true});
+  const material=resource('material',{map,normalMap:normal});
+  const secondMaterial=resource('secondMaterial',{map});
+  const first=resource('instance',{isInstancedMesh:true,geometry:resource('geometry'),material:[material,secondMaterial]});
+  const last={geometry:resource('secondGeometry'),material:resource('lastMaterial',{map:resource('secondMap',{isTexture:true})})};
+  const root={traverse(fn){fn(first);fn(last);fn(first);}};
+  owner.dispose();
+  assert.throws(()=>owner.add(root),error=>error===fault);
+  assert.deepEqual(calls,order,faultName);
+  assert.equal(ownerTextures.size,0);
+  owner.add(root);owner.dispose();
+  assert.deepEqual(calls,order,'repeated late teardown must not dispose a resource twice');
+ }
+});
+test('late standalone material drains every map and its material even when a listener throws undefined',()=>{
+ const textures=createTextureLifetime(),owner=createSettlementMeshLifetime(textures),calls=[];
+ const map={isTexture:true,dispose(){calls.push('map');throw undefined;}};
+ const normal={isTexture:true,dispose(){calls.push('normal');throw Error('secondary');}};
+ const material={map,normalMap:normal,dispose(){calls.push('material');}};
+ owner.dispose();
+ let caught=false;try{owner.addMaterial(material);}catch(error){caught=true;assert.equal(error,undefined);}
+ assert.equal(caught,true);assert.deepEqual(calls,['map','normal','material']);assert.equal(textures.size,0);
+ owner.addMaterial(material);owner.dispose();assert.deepEqual(calls,['map','normal','material']);
+});

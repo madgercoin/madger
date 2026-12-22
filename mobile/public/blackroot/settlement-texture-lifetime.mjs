@@ -52,10 +52,26 @@ export function releaseSettlementAudio(audio){
 /** Shared ownership for authored settlement meshes and their aliased maps. */
 export function createSettlementMeshLifetime(textures){
  const instances=createTextureLifetime(),geometries=createTextureLifetime(),materials=createTextureLifetime();
- const addMaterial=m=>{for(const v of Object.values(m))if(v?.isTexture)textures.add(v);materials.add(m);};
+ // A late GLTF can resolve after this owner has closed. Adding its resources
+ // then disposes them immediately, and a throwing dispose listener must not
+ // abandon the rest of that material or the rest of the scene traversal.
+ const addMaterial=m=>releaseAll([
+  ()=>releaseAll(Object.values(m).filter(v=>v?.isTexture),v=>textures.add(v)),
+  ()=>materials.add(m),
+ ],fn=>fn());
  return {
   addMaterial,
-  add(root){root.traverse(o=>{if(o.isInstancedMesh)instances.add(o);if(o.geometry)geometries.add(o.geometry);if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(addMaterial);});},
+  add(root){
+   let failed=false,failure;
+   root.traverse(o=>{
+    try{releaseAll([
+     ()=>{if(o.isInstancedMesh)instances.add(o);},
+     ()=>{if(o.geometry)geometries.add(o.geometry);},
+     ()=>{if(o.material)releaseAll(Array.isArray(o.material)?o.material:[o.material],addMaterial);},
+    ],fn=>fn());}catch(error){if(!failed){failed=true;failure=error;}}
+   });
+   if(failed)throw failure;
+  },
   dispose(){releaseAll([instances,materials,geometries,textures],owner=>owner.dispose());}
  };
 }
