@@ -277,7 +277,7 @@ export function mountRiverVoyage(host,options,signal){
   listen(window,'madger-native-lifecycle',guardEvent(e=>{nativeActive=Boolean(e.detail?.active);syncActivity();}));
   listen(window,'pagehide',guardEvent(()=>{pageHidden=true;syncActivity();}));
   listen(window,'pageshow',guardEvent(()=>{pageHidden=false;syncActivity();}));
-  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics();});
+  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();failGraphics(Error('River WebGL context lost'));});
   if(signal)listen(signal,'abort',()=>retire(()=>stop('background')),{once:true});
   // Repeated layout notifications must not reallocate the same drawing
   // buffer. Keep the existing pixel budget and adaptive density unchanged.

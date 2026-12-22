@@ -648,7 +648,9 @@ function exerciseRiverFrameFailure(source,stage,assert){
  assert.equal(sceneDisposed,1);assert.equal(rendererDisposed,1);assert.equal(contextLost,1);
  assert.equal(renderer.domElement.listeners.size,0);assert.equal(win.listeners.size,0);assert.equal(doc.listeners.size,0);
  assert.equal(advances,stage==='context'?0:1);
- assert.equal(logs.length,stage==='context'?0:1);
+ assert.equal(logs.length,1);
+ assert.equal(logs[0][0],'MADGER_RIVER_FRAME_ERROR');
+ if(stage==='context')assert.match(String(logs[0][1]),/River WebGL context lost/);
  surface.dispose();assert.equal(saves.length,1);assert.equal(sceneDisposed,1);
 }
 for(const stage of ['healthy','advance','scene','render','reporter','context','logger','dispose-checkpoint','abort-checkpoint','quiet-hud','owner-pause','pointer-recovery','save-input-gate','chorded-button','chorded-helm','keyboard-recovery','keyboard-shortcuts','capture-unconfirmed','physical-input-ownership','initial-inactive','hidden-before-start','hidden-before-frame','hidden-before-frame-only','native-suspend','page-cache','independent-activity','duplicate-activity','stale-frame','native-event-authority','resize-stability','resize-running-fault','resize-paused-fault','viewport-authority','actual-density-pressure','berth-guidance','navigation-guidance','cleanup-raf','cleanup-resize','cleanup-listener','cleanup-scene','cleanup-renderer','cleanup-context','cleanup-root','cleanup-primary','berth-creep'])test('river frame lifecycle: '+stage,()=>{
