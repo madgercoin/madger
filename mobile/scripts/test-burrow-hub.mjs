@@ -366,18 +366,18 @@ function settlementLifecycleFixture(source){
  if([saveStart,saveEnd,lifetimeEnd,lifecycleStart,lifecycleEnd,exitStart,exitEnd].some(v=>v<0))throw Error('Missing production lifecycle boundary');
  // Run the real mounted checkpoint, lifetime and event callbacks. Only
  // resources unrelated to the lifecycle (GPU, audio, DOM) are stand-ins.
- return new Function('createSettlementSurfaceLifetime','releaseSettlementAudio','createSettlementPositionCheckpoint',
-  "const listeners=new Map(),captured=new Map(),writes=[],frameStates=[],cleanup=[];"+
+ return new Function('createSettlementSurfaceLifetime','releaseSettlementAudio','createSettlementPositionCheckpoint','createSettlementFrameGuard',
+  "const listeners=new Map(),captured=new Map(),writes=[],frameStates=[],cleanup=[],errors=[];let faultSite=null;"+
   "const target=()=>({addEventListener(n,f){listeners.set(n,f);captured.set(n,f);},removeEventListener(n,f){if(listeners.get(n)===f)listeners.delete(n);}});"+
-  "const window=target(),document=Object.assign(target(),{hidden:false}),frameLoop={setActive:v=>frameStates.push(v),dispose:()=>cleanup.push('frame')},resize={disconnect:()=>cleanup.push('resize')},state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};"+
+  "const window=target(),document=Object.assign(target(),{hidden:false}),frameLoop={setActive:v=>{frameStates.push(v);if(faultSite==='frame')throw Error('controlled lifecycle frame');},dispose:()=>cleanup.push('frame')},resize={disconnect:()=>cleanup.push('resize')},state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};"+
   "let active=true,last=100,timing=[],pressureHistory=[],current=[0,0,0],dead=false,exiting=false,pageHidden=false,hero=null,staticCulling=null;"+
   "const nativeHubSession='hub',sessionId='settlement',scene={},meshResources={add(){},dispose:()=>cleanup.push('meshes')},renderer={dispose:()=>cleanup.push('renderer'),forceContextLoss:()=>cleanup.push('context')},root={remove:()=>cleanup.push('root')};"+
-  "const options={onPosition:p=>{writes.push(p.slice());return true;}},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;};"+
+  "const options={onPosition:p=>{writes.push(p.slice());if(faultSite==='save')throw Error('controlled lifecycle save');return true;},onError:m=>errors.push(m)},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;};"+
   source.slice(saveStart,lifetimeEnd+'const {listen,dispose}=lifetime;'.length)+
   // The separate control tests exercise UI availability; this fixture owns checkpoint/lifetime only.
-  'const syncControls=()=>{};'+source.slice(lifecycleStart,lifecycleEnd)+
-  "const session=(()=>{"+source.slice(exitStart,exitEnd)+"})();return {writes,frameStates,cleanup,keys,state,clock:()=>last,active:()=>active,move:p=>current=p,hide:()=>{document.hidden=true;},show:()=>{document.hidden=false;},native:v=>{window.__madgerNativeActive=v;},save,fire:(n,e={})=>listeners.get(n)?.(e),stale:(n,e={})=>captured.get(n)?.(e),listenerCount:()=>listeners.size,dispose:session.dispose};"
- )(createSettlementSurfaceLifetime,releaseSettlementAudio,createSettlementPositionCheckpoint);
+  "const syncControls=()=>{if(faultSite==='controls')throw Error('controlled lifecycle controls');};"+source.slice(lifecycleStart,lifecycleEnd)+source.slice(lifecycleEnd,source.indexOf('\n',lifecycleEnd))+
+  "const session=(()=>{"+source.slice(exitStart,exitEnd)+"})();return {writes,frameStates,cleanup,errors,failAt:site=>faultSite=site,keys,state,clock:()=>last,active:()=>active,move:p=>current=p,hide:()=>{document.hidden=true;},show:()=>{document.hidden=false;},native:v=>{window.__madgerNativeActive=v;},save,fire:(n,e={})=>listeners.get(n)?.(e),stale:(n,e={})=>captured.get(n)?.(e),listenerCount:()=>listeners.size,dispose:session.dispose};"
+ )(createSettlementSurfaceLifetime,releaseSettlementAudio,createSettlementPositionCheckpoint,createSettlementFrameGuard);
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
  for(const boundary of ['blur','visibilitychange','madger-native-lifecycle','pagehide','dispose']){
@@ -1439,5 +1439,36 @@ test('Burrow held-touch guidance clears measured bridge and gate turns without p
   map=refresh(view,state,stage,map,3,station);const count=queries,drawn=map;
   for(let i=0;i<30;i++)assert.equal(refresh(view,state,stage,map,3,station),drawn);
   assert.equal(queries,count);
+ }
+});
+
+test('all settlement lifecycle event faults checkpoint and retire the failed surface before reentry',()=>{
+ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
+  const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
+  for(const [suspend,resume] of [['blur','focus'],['visibilitychange','visibilitychange'],['madger-native-lifecycle','madger-native-lifecycle'],['pagehide','pageshow']]){
+   const event=(f,name,active)=>{
+    if(name==='visibilitychange'){if(active)f.show();else f.hide();}
+    f.fire(name,{detail:{active}});
+   };
+   for(const [phase,site] of [['suspend','controls'],['suspend','frame'],['suspend','save'],['resume','controls'],['resume','frame']]){
+    const f=settlementLifecycleFixture(source),p=[.01,.01,0],label=name+' '+suspend+' '+phase+' '+site;
+    if(phase==='resume')event(f,suspend,false);
+    const before=f.writes.length;f.move(p);f.failAt(site);
+    event(f,phase==='resume'?resume:suspend,phase==='resume');
+    assert.equal(f.active(),false,label);
+    assert.equal(f.listenerCount(),0,label);
+    assert.deepEqual(f.cleanup,['frame','resize','meshes','renderer','context','root'],label);
+    assert.equal(f.errors.length,1,label);
+    assert.match(f.errors[0],new RegExp('controlled lifecycle '+site));
+    assert.match(f.errors[0],/Check save status/);
+    const writes=f.writes.slice(before);
+    assert.deepEqual(writes,site==='save'?[p,p]:[p],label);
+    if(site==='save')assert.match(f.errors[0],/save request failed/);
+    f.failAt(null);f.move([3,4,0]);
+    f.stale('focus');f.stale('pageshow');f.stale('madger-native-lifecycle',{detail:{active:true}});f.stale('blur');f.dispose();
+    assert.equal(f.active(),false,label);assert.deepEqual(f.writes.slice(before),writes,label);
+    assert.equal(f.errors.length,1,label);
+   }
+  }
  }
 });

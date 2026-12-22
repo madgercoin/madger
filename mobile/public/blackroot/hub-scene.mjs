@@ -316,7 +316,9 @@ export async function mountBurrowHub(host,options,signal){
   // Independent lifecycle gates: duplicate foreground hints must neither
   // restart suspended movement nor discard held input in a live frame.
   const syncActivity=()=>setActive(nativeActive&&focused&&!pageHidden&&!document.hidden);
-  listen(window,'blur',()=>{focused=false;syncActivity();});listen(window,'focus',()=>{focused=true;syncActivity();});listen(document,'visibilitychange',syncActivity);listen(window,'madger-native-lifecycle',e=>{nativeActive=Boolean(e.detail?.active);syncActivity();});listen(window,'pagehide',()=>{pageHidden=true;syncActivity();});listen(window,'pageshow',()=>{pageHidden=false;syncActivity();});
+  // Lifecycle event callbacks share the same fail-closed recovery as a draw.
+  const guardedActivity=()=>frameGuard.wrap(syncActivity)();
+  listen(window,'blur',()=>{focused=false;guardedActivity();});listen(window,'focus',()=>{focused=true;guardedActivity();});listen(document,'visibilitychange',guardedActivity);listen(window,'madger-native-lifecycle',e=>{nativeActive=Boolean(e.detail?.active);guardedActivity();});listen(window,'pagehide',()=>{pageHidden=true;guardedActivity();});listen(window,'pageshow',()=>{pageHidden=false;guardedActivity();});
  const frameGuard=createSettlementFrameGuard({isDead:()=>lifetime.closed,pause:()=>{active=false;},checkpoint:()=>save(true),onError:message=>options.onError('Burrow graphics interrupted. '+message),dispose});
  listen(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();frameGuard.fail('WebGL context lost.');});
  const viewSize=new T.Vector2();
