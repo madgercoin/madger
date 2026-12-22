@@ -12,7 +12,7 @@ import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.
 import {marketDisplayPlan} from './market-display.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
@@ -42,15 +42,15 @@ function boxGeometry(w,h,d){
  for(let i=0;i<uv.count;i++){const [a,b]=s[Math.floor(i/4)];uv.setXY(i,uv.getX(i)*a/3,uv.getY(i)*b/3);}return g;
 }
 function box(parent,m,x,y,z,w,h,d,rotation=0){
- const mesh=new T.Mesh(boxGeometry(w,h,d),m);mesh.position.set(x,y,z);mesh.rotation.y=rotation;mesh.receiveShadow=true;parent.add(mesh);return mesh;
+ const mesh=new T.Mesh(boxGeometry(w,h,d),m);mesh.position.set(x,y,z);mesh.rotation.y=rotation;mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
 }
 function cylinder(parent,m,x,y,z,r1,r2,h,seg=24){
- const mesh=new T.Mesh(new T.CylinderGeometry(r1,r2,h,seg),m);mesh.position.set(x,y,z);parent.add(mesh);return mesh;
+ const mesh=new T.Mesh(new T.CylinderGeometry(r1,r2,h,seg),m);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
 }
 function roof(parent,m,x,y,z,w,d,rise){
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([-w/2,0,-d/2,w/2,0,-d/2,-w/2,0,d/2,w/2,0,d/2,0,rise,-d/2,0,rise,d/2],3));
  g.setAttribute('uv',new T.Float32BufferAttribute([0,0,w/4,0,0,d/4,w/4,d/4,w/8,0,w/8,d/4],2));g.setIndex([0,4,5,0,5,2,4,1,3,4,3,5,0,1,4,2,5,3]);g.computeVertexNormals();
- const mesh=new T.Mesh(g,m);mesh.position.set(x,y,z);parent.add(mesh);return mesh;
+ const mesh=new T.Mesh(g,m);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
 }
 function batch(parent,g,m,records){
  if(!records.length){g.dispose();return;}
@@ -69,14 +69,14 @@ function buildGround(scene,m){
   uv.setXY(i,(x+300)/6,(n+220)/6);
   c.copy(dark).lerp(light,(Math.sin(x*.039+n*.021)+1)*.325);colors.set([c.r,c.g,c.b],i*3);
  }
- g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();scene.add(new T.Mesh(g,m.ground));
+ g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();const terrainMesh=new T.Mesh(g,m.ground);terrainMesh.receiveShadow=true;scene.add(terrainMesh);
  const supports=[],rails=[],posts=[];
  CANON.routes.forEach((r,i)=>{
   const a=CANON.nodes[r.a],b=CANON.nodes[r.b],road=new T.Mesh(strip(a,b,r.width,.045+i*.0004),r.a==='bridge_w'&&r.b==='bridge_e'?m.wood:m.paving);
-  scene.add(road);
+  road.receiveShadow=true;scene.add(road);
   if(a[2]>1||b[2]>1){const len=Math.hypot(b[0]-a[0],b[1]-a[1]);for(let d=4;d<len;d+=8){const t=d/len,h=a[2]+t*(b[2]-a[2]);if(h>.4)supports.push({p:[a[0]+t*(b[0]-a[0]),h/2,-a[1]-t*(b[1]-a[1])],s:[.8,h,.8]});}}
  });
- for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);const uv=g.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*c.w/4,uv.getY(i)*c.d/4);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);scene.add(plaza);}
+ for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);const uv=g.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*c.w/4,uv.getY(i)*c.d/4);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
  for(let i=1;i<CANON.water.length;i++)scene.add(new T.Mesh(strip(CANON.water[i-1],CANON.water[i],6,.01),m.water));
  for(const c of CANON.crossings){
   const [x,n,h]=c.at,ns=c.id==='BRW-C02',a=ns?[x,n-c.span/2,h]:[x-c.span/2,n,h],b=ns?[x,n+c.span/2,h]:[x+c.span/2,n,h];
@@ -239,7 +239,7 @@ export async function mountBurrowHub(host,options,signal){
  const scene=new T.Scene();scene.background=new T.Color('#acc7c8');scene.fog=new T.FogExp2('#acc7c8',.0065);
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18342b;touch-action:none;font-family:system-ui;color:'+CREAM);
- const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,frameLoop=null,pageHidden=false,resize=null;
+ const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,frameLoop=null,pageHidden=false,resize=null,shadowLight=null;
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
  const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_HUB_FRAME',(marker,body)=>console.info(marker,body));
  let stage=options.progress?.stage??0,terraceErrand=options.progress?.terraceErrand??0,active=false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
@@ -255,7 +255,7 @@ export async function mountBurrowHub(host,options,signal){
    ()=>releaseSettlementAudio(audio),
    ()=>{const owned=hero;hero=null;owned?.dispose();},
    ()=>meshResources.add(scene),()=>meshResources.dispose(),
-   ()=>renderer.dispose(),()=>renderer.forceContextLoss(),()=>root.remove(),
+   ()=>shadowLight?.shadow.dispose(),()=>renderer.dispose(),()=>renderer.forceContextLoss(),()=>root.remove(),
    ()=>{if(window.madgerHubDiagnostics?.sessionId===nativeHubSession)delete window.madgerHubDiagnostics;}
   ]
  });
@@ -265,7 +265,24 @@ export async function mountBurrowHub(host,options,signal){
  if(signal.aborted)throw Error('Hub loading cancelled');
  renderer.domElement.style.cssText='position:absolute;width:100%;height:100%;inset:0;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Burrow settlement');root.append(renderer.domElement);host.append(root);
  if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.26;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.36;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.15;audio.ambience.loop=true;}
- const hemi=new T.HemisphereLight('#d9edf5','#5c6245',2.2),sun=new T.DirectionalLight('#ffe2ac',3.35);sun.position.set(-120,150,65);scene.add(hemi,sun);
+ const hemi=new T.HemisphereLight('#d9edf5','#5c6245',2.2),sun=new T.DirectionalLight('#ffe2ac',3.35);sun.position.set(-120,150,65);scene.add(hemi,sun,sun.target);
+ // One tightly bounded shadow camera; keep distant instanced scenery and the
+ // terrain out of its caster pass. Renderer promotion follows measured headroom.
+ shadowLight=sun;
+ renderer.shadowMap.type=T.PCFSoftShadowMap;
+ renderer.shadowMap.enabled=false;
+ sun.castShadow=false;
+ sun.shadow.mapSize.set(1024,1024);
+ const bounds=sun.shadow.camera;
+ bounds.left=-28;bounds.right=28;bounds.top=28;bounds.bottom=-28;bounds.near=1;bounds.far=280;bounds.updateProjectionMatrix();
+ sun.shadow.bias=-.00025;sun.shadow.normalBias=.045;
+ let shadowBudget={enabled:false,fast:0,slow:0,retired:Boolean(options.calm)};
+ const updateShadowCamera=()=>{
+  if(!shadowBudget.enabled)return;
+  // Snap the light's centre to its texel grid to reduce crawling shadow edges.
+  const step=56/1024,x=Math.round(state.x/step)*step,z=Math.round(-state.n/step)*step;
+  sun.position.set(x-120,state.h+150,z+65);sun.target.position.set(x,state.h,z);
+ };
  const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy());
  const [ground,stone,wood]=await loadAll(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>loadBurrowMaterialMaps(loader,n,textures,aniso)));
  if(lifetime.closed){textures.dispose();throw Error('Hub loading cancelled');}
@@ -291,6 +308,11 @@ export async function mountBurrowHub(host,options,signal){
  }
  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(lifetime.closed){hdr.dispose();throw Error('Hub loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.62;textures.add(hdr);}catch(e){if(lifetime.closed)throw e;console.warn('MADGER_HUB_HDR_FALLBACK',String(e));}
  hero=new MadgerHero(scene,()=>0,null,()=>0);
+ hero.root.traverse(object=>{
+  if(object.isMesh&&object.material&&!Array.isArray(object.material)&&!object.material.transparent){
+   object.castShadow=true;object.receiveShadow=true;
+  }
+ });
  const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;');
  const header=el('div','display:flex;gap:8px;justify-content:space-between;align-items:flex-start;');
  const title=el('div','flex:1;min-width:0;padding:9px 11px;border:1px solid #748b72;border-radius:11px;background:#0c261deb;box-shadow:0 3px 14px #0005;');
@@ -387,6 +409,13 @@ export async function mountBurrowHub(host,options,signal){
   if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
   const pressure=hubRenderPressure(timing,raw);
   if(pressure!==null){
+   if(shadowBudget.enabled||(!districtMap.isOpen()&&cinematic.status!=='playing')){
+    const nextShadow=hubShadowBudget(shadowBudget,pressure,Boolean(options.calm));
+    if(nextShadow.enabled!==shadowBudget.enabled){
+     renderer.shadowMap.enabled=nextShadow.enabled;sun.castShadow=nextShadow.enabled;
+    }
+    shadowBudget=nextShadow;
+   }
    const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());
    if(next!==density){density=next;size();}
   }
@@ -408,7 +437,7 @@ export async function mountBurrowHub(host,options,signal){
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);camera.lookAt(look);
   const pin=districtMap.getWaypoint();waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);
-  renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
+  updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   const sensed=nearestStation(state)??null;
   updateHud(now,sensed,lastMap?.stage!==stage||lastMap?.terraceErrand!==terraceErrand);syncControls(sensed);
   const pinText=pin?'Custom pin · '+Math.round(waypointDistance(state,pin))+' m direct':'';
@@ -420,7 +449,7 @@ export async function mountBurrowHub(host,options,signal){
   projectGuide(burrowGuideSample(lastMap,stage,station),camera.position,look,orbit,sprint||keys.has('shift'));
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
   const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
-  window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio()};
+  window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio(),localSunShadows:shadowBudget.enabled,shadowFallbackRetired:shadowBudget.retired};
   // Emit only completed, active draws; diagnostic sink failure must not end gameplay.
   if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
   if(now-saveAt>10000){saveAt=now;save();}

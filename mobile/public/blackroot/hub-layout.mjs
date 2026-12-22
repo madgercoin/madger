@@ -967,6 +967,21 @@ export function createSettlementControlSync(interact,run,exit,blocked){
  };
 }
 
+/** Promote local sunlight shadows only after sustained rendering headroom.
+ * Each pressure sample represents an actual group of completed frame intervals.
+ * Once rejected by this session, retain the inexpensive contact-shadow fallback
+ * rather than oscillating between render tiers during gameplay. */
+export function hubShadowBudget(state,p75,calm=false){
+ if(calm)return {enabled:false,fast:0,slow:0,retired:true};
+ if(!Number.isFinite(p75)||p75<=0||state.retired)return state;
+ if(state.enabled){
+  const slow=p75>38?state.slow+1:0;
+  return p75>95||slow>=2?{enabled:false,fast:0,slow:0,retired:true}:{...state,slow};
+ }
+ const fast=p75<=23?state.fast+1:0;
+ return {...state,fast,enabled:fast>=8};
+}
+
 export function hubRenderDensity(density,p75,renderedDensity=density){
  if(!Number.isFinite(p75)||p75<=0)return density;
  // The display DPR and framebuffer area cap can hide a requested quality

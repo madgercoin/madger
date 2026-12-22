@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {createSettlementPositionCheckpoint,CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {createSettlementPositionCheckpoint,CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -1678,4 +1678,23 @@ test('all five continuous world surfaces route successor RAF faults to their exi
   if(name==='river-voyage')assert(source.includes('createSettlementFrameLoop(tick,requestAnimationFrame,cancelAnimationFrame,failGraphics)'));
   else assert(source.includes('createSettlementFrameLoop(tick,requestAnimationFrame.bind(window),cancelAnimationFrame.bind(window),frameGuard.fail)'));
  }
+});
+
+test('local sun shadows activate only after sustained completed-frame headroom and retire under real pressure',()=>{
+ let s={enabled:false,fast:0,slow:0,retired:false};
+ for(let i=0;i<7;i++)s=hubShadowBudget(s,18);
+ assert.equal(s.enabled,false);s=hubShadowBudget(s,24);assert.equal(s.fast,0);
+ for(let i=0;i<8;i++)s=hubShadowBudget(s,20);
+ assert.equal(s.enabled,true);
+ s=hubShadowBudget(s,45);assert.equal(s.enabled,true);
+ s=hubShadowBudget(s,20);assert.equal(s.slow,0);
+ s=hubShadowBudget(s,40);s=hubShadowBudget(s,42);assert.equal(s.enabled,false);assert.equal(s.retired,true);
+ for(let i=0;i<16;i++)s=hubShadowBudget(s,15);
+ assert.equal(s.enabled,false);
+});
+test('calm effects disable local shadows and severe pressure immediately restores fallback',()=>{
+ const enabled={enabled:true,fast:8,slow:0,retired:false};
+ assert.equal(hubShadowBudget(enabled,18,true).enabled,false);
+ assert.equal(hubShadowBudget(enabled,100).retired,true);
+ assert.equal(hubShadowBudget(enabled,NaN),enabled);
 });
