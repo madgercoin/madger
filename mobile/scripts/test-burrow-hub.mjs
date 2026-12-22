@@ -1512,3 +1512,57 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   assert.equal(blocked.calls(),0);assert.equal(blocked.departures(),0);assert.equal(blocked.dead(),false);
  });
 }
+
+ // The departure callback is async even when invoked by a station. Its
+ // setup and post-await UI failures cannot escape into a discarded promise.
+function millmereDepartureFixture(source,site,outcome){
+ const begin=source.indexOf('const leave=async mode=>{'),end=source.indexOf('const doInteract=',begin);
+ assert(begin>=0&&end>begin);
+ let dead=false,active=true,events=[],writes=[],calls=0,checks=0,resolveExit,rejectExit;
+ const frameGuard=createSettlementFrameGuard({
+  isDead:()=>dead,pause:()=>{active=false;events.push('pause');},
+  checkpoint:()=>{events.push('checkpoint');if(!read().exiting)writes.push([1,2,0]);},
+  dispose:()=>{dead=true;events.push('dispose');},
+  onError:message=>{assert.match(message,/controlled departure/);events.push('error');}
+ });
+ const fault=key=>{if(site===key)throw Error('controlled departure '+key);};
+ const status={set textContent(value){fault('status');events.push(value);}};
+ const exit=()=>{calls++;if(outcome==='throw')throw Error('save');if(outcome==='pending')return new Promise((resolve,reject)=>{resolveExit=resolve;rejectExit=reject;});return Promise.resolve(outcome);};
+ const api=new Function('frameGuard','status','exit','fault','isDead','sync',
+  'let exiting=false;const s={};const position=()=>[1,2,0],options={onExit:exit};'+
+  "const blocked=()=>{fault('blocked');return exiting||isDead();};const clearInput=()=>fault('clear');const syncControls=sync;"+
+  source.slice(begin,end).replace(/\bdead\b/g,'isDead()')+
+  ';return {leave,read:()=>({exiting})};')(frameGuard,status,exit,fault,()=>dead,()=>{checks++;fault(checks===1?'setup':'restore');});
+ const read=api.read;
+ return {leave:api.leave,read,events,writes,calls:()=>calls,active:()=>active,retire:()=>{dead=true;},resolve:v=>resolveExit(v),reject:()=>rejectExit(Error('save'))};
+}
+test('Millmere departure presentation faults retire the owner without suppressing its checkpoint',async()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/millmere-visit.mjs',import.meta.url),'utf8');
+ for(const [site,outcome,calls] of [['blocked',false,0],['clear',false,0],['setup',false,0],['restore',false,1],['status',false,1],['restore','throw',1],['status','throw',1]]){
+  const f=millmereDepartureFixture(source,site,outcome);
+  await f.leave('map');
+  assert.equal(f.active(),false,site);assert.equal(f.read().exiting,false,site);
+  assert.deepEqual(f.events,['pause','checkpoint','dispose','error'],site);
+  assert.deepEqual(f.writes,[[1,2,0]],site);assert.equal(f.calls(),calls,site);
+ }
+});
+test('Millmere departure preserves retry, duplicate suppression and retired-owner isolation',async()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/millmere-visit.mjs',import.meta.url),'utf8');
+ for(const outcome of [false,'throw']){
+  const f=millmereDepartureFixture(source,null,outcome);await f.leave('map');
+  assert.equal(f.active(),true);assert.equal(f.read().exiting,false);assert.equal(f.calls(),1);
+  assert.deepEqual(f.events,[outcome===false?'Save not confirmed. Retry before leaving.':'Save interrupted. Retry before leaving.']);
+  await f.leave('map');assert.equal(f.calls(),2);assert.deepEqual(f.writes,[]);
+ }
+ for(const result of [true,false,'reject']){
+  const f=millmereDepartureFixture(source,null,'pending'),pending=f.leave('map');
+  assert.equal(f.read().exiting,true);await f.leave('close');assert.equal(f.calls(),1);
+  if(result==='reject')f.reject();else f.resolve(result);
+  await pending;assert.equal(f.read().exiting,result===true);assert.equal(f.active(),true);assert.equal(f.events.length,result===true?0:1);
+ }
+ for(const result of [false,'reject',true]){
+  const f=millmereDepartureFixture(source,null,'pending'),pending=f.leave('map');f.retire();
+  if(result==='reject')f.reject();else f.resolve(result);await pending;
+  assert.deepEqual(f.events,[]);assert.deepEqual(f.writes,[]);assert.equal(f.read().exiting,true);
+ }
+});

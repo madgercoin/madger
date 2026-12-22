@@ -125,10 +125,16 @@ export async function mountMillmere(host,options,signal){
   };
   const updateHud=createMillmereHudCadence(refreshHud,updateProjection);
   const leave=async mode=>{
-   if(blocked())return;
-   exiting=true;clearInput();syncControls();
-   try{if(!await options.onExit(mode,position(s))&&!dead){exiting=false;syncControls();status.textContent='Save not confirmed. Retry before leaving.';}}
-   catch{if(!dead){exiting=false;syncControls();status.textContent='Save interrupted. Retry before leaving.';}}
+   try{
+    if(blocked())return;
+    exiting=true;clearInput();syncControls();
+    let confirmed=false,message='Save not confirmed. Retry before leaving.';
+    try{confirmed=await options.onExit(mode,position(s));}
+    catch{message='Save interrupted. Retry before leaving.';}
+    if(!confirmed&&!dead){exiting=false;syncControls();status.textContent=message;}
+   }catch(error){
+    if(!dead){exiting=false;frameGuard.fail(error);}
+   }
   };
   const doInteract=()=>{try{if(blocked()||s.clock-lastInteract<.25)return;const station=layout.nearestStation(s);if(!station)return;lastInteract=s.clock;const reply=options.onInteract(station.id,position(s));if(!reply)return;stage=reply.stage;status.textContent=reply.message;updateHud(performance.now(),true,senseStation(s,stage)?.id??null);if(reply.open)void leave(reply.open);}catch(error){frameGuard.fail(error);}};
   const updateJoy=e=>{const b=joystick.getBoundingClientRect(),dx=(e.clientX-b.left-b.width/2)/MILLMERE_STICK_RADIUS,dy=(e.clientY-b.top-b.height/2)/MILLMERE_STICK_RADIUS,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
