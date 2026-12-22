@@ -860,7 +860,7 @@ test('river strip submissions retain every potentially visible row across camera
 });
 
 test('local river guidance follows actual moving poses, excludes spent and distant objects, and prioritizes hazards and docking',()=>{
- const s=P.freshRiver(29);
+ const s=P.freshRiver(29);s.speed=2;
  const fallback=riverBerthHint(P,s);
  const wood={id:30000,d:65,x:0,radius:.7,kind:'driftwood'};
  const cargo={id:30001,d:68,x:2,radius:.55,kind:'cargo'};
@@ -910,29 +910,33 @@ test('river advisory broad phase preserves exhaustive guidance and avoids distan
   if(W.berthStart-s.distance<45)return riverBerthHint(P,s);
   const c=P.riverChannel(s.distance),offset=s.x-c.centre;
   if(c.halfWidth-Math.abs(offset)<=1.2)return 'Bank close on '+(offset<0?'port':'starboard')+' · Steer toward channel centre.';
-  let driftwood=null,cargo=null;
+  let driftwood=null,cargo=null,astern=null;
+  const downstream=s.distance>0&&s.speed*Math.cos(s.heading)-c.current<-.05;
   for(const item of course){
    if(s.used.includes(item.id))continue;
    const p=P.riverObstaclePose(item,s.tick),ahead=p.d-s.distance;
+   if(downstream&&item.kind==='driftwood'&&ahead<0&&ahead>=-8&&(!astern||ahead>astern.ahead))astern={p,ahead};
    if(ahead<=0)continue;
    if(item.kind==='driftwood'&&ahead<=22&&(!driftwood||ahead<driftwood.ahead))driftwood={p,ahead};
    if(item.kind==='cargo'&&ahead<=12&&(!cargo||ahead<cargo.ahead))cargo={p,ahead};
   }
   const bearing=p=>Math.abs(p.x-s.x)<=1?'near your line':p.x<s.x?'to port':'to starboard';
+  if(astern)return 'Driftwood '+Math.ceil(-astern.ahead)+' m astern · '+bearing(astern.p)+'. Current is carrying you back; steer clear or regain upstream drive.';
   if(driftwood)return 'Driftwood '+Math.ceil(driftwood.ahead)+' m ahead · '+bearing(driftwood.p)+'. Keep clear.';
   if(cargo)return 'Cargo '+Math.ceil(cargo.ahead)+' m ahead · '+bearing(cargo.p)+'. Optional pickup.';
   return riverBerthHint(P,s);
  };
  let poses=0,fullPoses=0,checks=0;
  const observed={...P,riverObstaclePose(...args){poses++;return P.riverObstaclePose(...args);}};
- const compare=(s,course)=>{
+ const compare=(state,course)=>{for(const speed of [0,2]){
+  const s={...state,speed};
   const before=JSON.stringify(s);
   const c=P.riverChannel(s.distance);
   if(W.berthStart-s.distance>=45&&c.halfWidth-Math.abs(s.x-c.centre)>1.2)
    fullPoses+=course.filter(i=>!s.used.includes(i.id)).length;
   assert.equal(riverNavigationHint(observed,s,course),exhaustive(s,course));
   assert.equal(JSON.stringify(s),before);checks++;
- };
+ }};
  for(const seed of [0,1,29,4294967295]){
   const s=P.freshRiver(seed),course=P.riverObstacles(seed);
   for(const tick of [0,61,277,6000]){
@@ -942,7 +946,7 @@ test('river advisory broad phase preserves exhaustive guidance and avoids distan
    }
    for(const item of course){
     const p=P.riverObstaclePose(item,tick),range=item.kind==='driftwood'?22:12;
-    for(const ahead of [-.000001,0,.000001,range-.000001,range,range+.000001]){
+    for(const ahead of [-8.000001,-8,-7.999999,-.000001,0,.000001,range-.000001,range,range+.000001]){
      const distance=p.d-ahead;
      Object.assign(s,{tick,distance,x:P.riverChannel(distance).centre,used:[]});
      compare(s,course);
@@ -1388,4 +1392,53 @@ test('river helm distinguishes through-water speed from signed net drive and pre
  assert.match(riverNavigationHint(P,s,[{id:999,d:170,x:s.x,radius:.7,kind:'driftwood'}]),/^Driftwood /);
  Object.assign(s,{distance:715,x:W.berthX,speed:.2});
  assert.match(riverNavigationHint(P,s,[]),/Berth dwell/);
+});
+
+
+test('downstream drift warns about a real trailing obstacle before a preventable collision',()=>{
+ // Isolated physics fixtures, not an earned save or automated game feature.
+ // The same physical moving obstacle is used by both guidance and collision.
+ for(let seed=0;seed<32;seed++){
+  const item=P.riverObstacles(seed)[0],p=P.riverObstaclePose(item,0);
+  const initial={...P.freshRiver(seed),distance:p.d+3,x:p.x};
+  const s={...initial,used:[]},safe={...initial,used:[]},before=JSON.stringify(s);
+  assert.match(riverNavigationHint(P,s,[item]),/^Driftwood 3 m astern · near your line/);
+  assert.equal(JSON.stringify(s),before);
+  let firstHit=-1;
+  for(let i=0;i<600;i++){
+   P.stepRiver(s,{steer:0,throttle:0},[item]);
+   // A quarter-second response with the existing physical throttle.
+   P.stepRiver(safe,{steer:0,throttle:i<30?0:1},[item]);
+   if(firstHit<0&&s.hull<3)firstHit=i+1;
+  }
+  assert(firstHit>=120,'cue precedes the isolated collision by at least one second');
+  assert.equal(safe.hull,3);assert(!safe.used.includes(item.id));
+  assert(safe.distance>initial.distance);
+ }
+});
+
+test('astern guidance retains bank and docking priority and excludes spent or distant objects',()=>{
+ const s=P.freshRiver(29);
+ for(const seed of [0,1,2,29,42,4294967295])for(const item of P.riverObstacles(seed).filter(x=>x.kind==='driftwood'))for(const tick of [0,61,277,6000]){
+  const p=P.riverObstaclePose(item,tick);
+  Object.assign(s,{seed,tick,distance:p.d+6,x:P.riverChannel(p.d+6).centre,speed:0,used:[]});
+  const before=JSON.stringify(s),course=[item];
+  assert.match(riverNavigationHint(P,s,course),/^Driftwood [67] m astern/);
+  assert.equal(JSON.stringify(s),before);
+  s.speed=2;assert.doesNotMatch(riverNavigationHint(P,s,course),/astern/);
+  s.speed=0;s.used=[item.id];assert.doesNotMatch(riverNavigationHint(P,s,course),/astern/);
+  s.used=[];s.distance=p.d+8.001;assert.doesNotMatch(riverNavigationHint(P,s,course),/astern/);
+  s.distance=p.d+6;const c=P.riverChannel(s.distance);s.x=c.centre+c.halfWidth-.75;
+  assert.match(riverNavigationHint(P,s,course),/^Bank close/);
+ }
+ const wood={id:30000,d:65,x:0,radius:.7,kind:'driftwood'};
+ const farther={id:30002,d:62,x:2,radius:.7,kind:'driftwood'};
+ const ahead={id:30004,d:76,x:0,radius:.7,kind:'driftwood'};
+ Object.assign(s,{tick:0,distance:68,x:0,speed:0,used:[]});
+ const expected=riverNavigationHint(P,s,[wood]);
+ assert.match(expected,/astern/);
+ assert.equal(riverNavigationHint(P,s,[farther,ahead,wood]),expected);
+ assert.equal(riverNavigationHint(P,s,[wood,ahead,farther]),expected);
+ Object.assign(s,{distance:715,x:W.berthX,speed:.2});
+ assert.match(riverNavigationHint(P,s,[{...wood,d:713}]),/Berth dwell/);
 });

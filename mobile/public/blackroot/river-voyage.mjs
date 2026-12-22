@@ -68,7 +68,8 @@ export function riverBerthHint(physics,s){
  }
 }
 /** Local guidance uses the same seeded obstacle poses as the rendered course.
- * This is an advisory upstream-relative bearing, not a collision prediction or
+ * These are advisory upstream-relative bearings, including downstream drift
+ * warnings, not a collision prediction or
  * autopilot. Only nearby, still-present objects are described. Docking keeps
  * priority and cargo never takes priority over a nearby hazard. */
 export function riverNavigationHint(physics,s,course=[]){
@@ -86,18 +87,31 @@ export function riverNavigationHint(physics,s,course=[]){
   if(lateral*s.vx>0&&projected.halfWidth-Math.abs(lateral)<=1.2)
    return 'Drifting toward '+(lateral<0?'port':'starboard')+' bank · Steer toward channel centre.';
  }
- let driftwood=null,cargo=null;
+ // Current can carry a slow vessel back toward already-passed obstacles.
+ // Keep the normal upstream lookahead; additionally warn about nearby
+ // driftwood astern only while the signed drive is downstream. Reuse the
+ // physical pose envelope in reversed longitudinal coordinates.
+ const downstream=riverNetDrive(s,c.current)<-.05&&s.distance>0;
+ const asternRange=8;
+ let driftwood=null,cargo=null,astern=null;
  for(const item of course){
   // Cull only objects whose entire longitudinal motion envelope is outside
   // the advisory range. Exact poses below retain boundary/tie behavior.
   const range=item.kind==='driftwood'?22:item.kind==='cargo'?12:0;
-  if(!range||!physics.riverObstacleMayBeAhead(item,s.distance,range)||s.used.includes(item.id))continue;
+  if(!range||s.used.includes(item.id))continue;
+  const forward=physics.riverObstacleMayBeAhead(item,s.distance,range);
+  const reverse=downstream&&item.kind==='driftwood'&&
+   physics.riverObstacleMayBeAhead({kind:item.kind,d:-item.d},-s.distance,asternRange);
+  if(!forward&&!reverse)continue;
   const p=physics.riverObstaclePose(item,s.tick),ahead=p.d-s.distance;
+  if(reverse&&ahead<0&&-ahead<=asternRange&&(!astern||-ahead<astern.distance))
+   astern={p,distance:-ahead};
   if(ahead<=0)continue;
   if(item.kind==='driftwood'&&ahead<=22&&(!driftwood||ahead<driftwood.ahead))driftwood={p,ahead};
   if(item.kind==='cargo'&&ahead<=12&&(!cargo||ahead<cargo.ahead))cargo={p,ahead};
  }
  const bearing=p=>Math.abs(p.x-s.x)<=1?'near your line':p.x<s.x?'to port':'to starboard';
+ if(astern)return 'Driftwood '+Math.ceil(astern.distance)+' m astern · '+bearing(astern.p)+'. Current is carrying you back; steer clear or regain upstream drive.';
  if(driftwood)return 'Driftwood '+Math.ceil(driftwood.ahead)+' m ahead · '+bearing(driftwood.p)+'. Keep clear.';
  if(cargo)return 'Cargo '+Math.ceil(cargo.ahead)+' m ahead · '+bearing(cargo.p)+'. Optional pickup.';
  return riverBerthHint(physics,s);
