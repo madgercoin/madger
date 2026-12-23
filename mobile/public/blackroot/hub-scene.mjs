@@ -112,6 +112,17 @@ function buildGround(scene,m){
  }
  batch(scene,new T.BoxGeometry(1,1,1),m.stone,supports);batch(scene,new T.BoxGeometry(1,1,1),m.wood,[...posts,...rails]);
 }
+// Curved tapered foliage blade: center ridge and lifted tip, not a sphere.
+// Shared by all instanced leaves; the surface uses two sculpted quads per row.
+function gardenLeafGeometry(){
+ const g=new T.BufferGeometry(),p=[],uv=[],idx=[],widths=[.02,.55,.90,.70,.02];
+ for(let i=0;i<5;i++){
+  const t=i/4,x=t*2-1,y=.50*t*t-.13*Math.sin(t*Math.PI);
+  for(const side of [-1,0,1]){p.push(x,y+(side===0?.12*Math.sin(t*Math.PI):0),side*widths[i]);uv.push(t,(side+1)/2);}
+ }
+ for(let i=0;i<4;i++)for(let j=0;j<2;j++){const a=i*3+j;idx.push(a,a+3,a+1,a+1,a+3,a+4);}
+ g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();return g;
+}
 function buildTown(scene,m){
  const posts=[],windows=[],lights=[],plants=[],cliffs=[],trees=[];
  const {size,data}=marketCanvasWeave(),canvasWeave=new T.DataTexture(data,size,size,T.RGBAFormat);
@@ -160,17 +171,17 @@ function buildTown(scene,m){
      const nn=n-21+j*21,level=6+j*6;
      for(const side of [-1,1]){
       const xx=x+side*39;
-      box(scene,[m.paving,m.paving,m.gardenSoil,m.stone,m.paving,m.paving],xx,level/2,-nn,70,level,17);
+      box(scene,[m.retaining,m.retaining,m.gardenSoil,m.stone,m.retaining,m.retaining],xx,level/2,-nn,70,level,17);
       for(const edge of [-1,1])coping.push({p:[xx,level+.10,-nn+edge*8.25],s:[70,.20,.48]});
       for(const row of [-1,0,1]){
        beds.push({p:[xx,level+.08,-nn+row*4.8],s:[67,.16,2.8]});
        for(let i=0;i<28;i++){
         const px=xx-32.4+i*2.4,pz=-nn+row*4.8+(hash(i+j*71+row*83)-.5)*.55,k=i+j*37+row*109+side*211;
-        const ht=.36+hash(k+7)*.32;
+        const ht=.44+hash(k+7)*.45;
         stems.push({p:[px,level+.15+ht/2,pz],s:[.055,ht,.055]});
-        for(let a=0;a<5;a++){
-         const angle=a*2.399+hash(k+2)*6.28,rad=.27+hash(k+a)*.14;
-         leaves.push({p:[px+Math.cos(angle)*rad,level+.21+ht*.58+hash(k+a+1)*.19,pz+Math.sin(angle)*rad],s:[.42,.075,.16],rot:[0,-angle,(a%2?.30:-.30)],c:['#386845','#65943e','#477e52','#91a84f'][Math.abs(k+a)%4]});
+        for(let a=0;a<10;a++){
+         const angle=a*2.399+hash(k+2)*6.28,rad=.26+hash(k+a)*.30;
+         leaves.push({p:[px+Math.cos(angle)*rad,level+.21+ht*.58+hash(k+a+1)*.19,pz+Math.sin(angle)*rad],s:[.48+hash(k+a+3)*.17,.55,.20+hash(k+a+4)*.10],rot:[0,-angle,(a%2?.30:-.30)],c:['#2d5e3e','#61963e','#477e52','#8fa950'][Math.abs(k+a)%4]});
         }
         if((i+j+row)%4===0)flowers.push({p:[px,level+.19+ht,pz],s:[.135,.115,.135],c:['#e0b56f','#a95e65','#dd8e52'][Math.abs(k)%3]});
        }
@@ -180,7 +191,7 @@ function buildTown(scene,m){
     batch(scene,new T.BoxGeometry(1,1,1),m.gardenSoil,beds);
     batch(scene,new T.BoxGeometry(1,1,1),m.paving,coping);
     batch(scene,new T.CylinderGeometry(1,1,1,5),m.stem,stems);
-    batch(scene,new T.SphereGeometry(1,7,4),m.crop,leaves);
+    batch(scene,gardenLeafGeometry(),m.crop,leaves);
     batch(scene,new T.IcosahedronGeometry(1,0),m.crop,flowers);
     continue;
   }
@@ -402,6 +413,16 @@ export async function mountBurrowHub(host,options,signal){
  const paving=marketPavingTexture();
  const pavingMap=(data,color)=>{const t=new T.DataTexture(data,paving.size,paving.size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=aniso;if(color)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
  const pavingColor=pavingMap(paving.albedo,true),pavingRelief=pavingMap(paving.relief,false);
+ // An independent weathered retaining-wall finish, using periodic stone/moss
+ // mottling so the walls no longer read as the same pristine road texture.
+ const wallPixels=new Uint8Array(paving.albedo.length);
+ for(let y=0;y<paving.size;y++)for(let x=0;x<paving.size;x++){
+  const u=x/paving.size,v=y/paving.size,i=(y*paving.size+x)*4;
+  const cloud=.5+.23*Math.sin(6.283*(u*3+v*2))+.15*Math.sin(6.283*(u*7-v*5))+.12*Math.cos(6.283*(u*13+v*9));
+  const moss=Math.max(0,(cloud-.55)*.65),stone=paving.albedo[i]*(.63+cloud*.25);
+  wallPixels.set([Math.min(255,stone*(1.04-moss)),Math.min(255,stone*(1.01+moss*.22)),Math.min(255,stone*(.90-moss*.45)),255],i);
+ }
+ const wallColor=pavingMap(wallPixels,true);
  const tiles=roofTileTexture();
  const tileMap=(data,srgb)=>{const t=new T.DataTexture(data,tiles.size,tiles.size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=aniso;if(srgb)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
  const tileColor=tileMap(tiles.albedo,true),tileRelief=tileMap(tiles.relief,false);
@@ -418,7 +439,7 @@ export async function mountBurrowHub(host,options,signal){
   ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
-  gardenSoil:std({...ground,color:'#50412f',roughness:1}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
+  retaining:std({map:wallColor,bumpMap:pavingRelief,bumpScale:.09,color:'#c8c5b2',roughness:1}),gardenSoil:std({...ground,color:'#50412f',roughness:1}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
