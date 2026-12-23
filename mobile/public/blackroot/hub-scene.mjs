@@ -155,6 +155,19 @@ function gardenLeafGeometry(){
  for(let i=0;i<4;i++)for(let j=0;j<2;j++){const a=i*3+j;idx.push(a,a+3,a+1,a+1,a+3,a+4);}
  g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();return g;
 }
+// The surveyed landmark footprint includes its public approach, not just
+// the building shell. Keep opaque walls within the footprint and away from
+// the measured walk/cart lanes. These are presentation-only massing fits;
+// the registered anchors, route graph, collision rules and quests are unchanged.
+function buildingShellPlan(l){
+ const [x,n]=l.at,[w,d]=l.size;
+ const fit={
+  'BRW-07':[-5,-2.5,32,23], // workshop: clear the diagonal to the Waterhouse
+  'BRW-10':[-4,10.5,42,15], // storehouse north of the through trading lane
+  'BRW-11':[2,-3,24,16], // Care House behind its public approach
+ }[l.id];
+ return fit?{x:x+fit[0],n:n+fit[1],width:fit[2],depth:fit[3]}:{x,n,width:w*.82,depth:d*.79};
+}
 function buildTown(scene,m,terrainHeight){
  const posts=[],windows=[],lights=[],plants=[],cliffs=[[],[],[]],trees=[];
  const {size,data}=marketCanvasWeave(),canvasWeave=new T.DataTexture(data,size,size,T.RGBAFormat);
@@ -193,7 +206,7 @@ function buildTown(scene,m,terrainHeight){
  // The 16 fixed footprints are retained; non-public building shells are
  // provisional massing. Public approaches are open, not invented doors.
  for(const l of CANON.landmarks){
-  const [x,n,h]=l.at,[w,d]=l.size;
+  let [x,n,h]=l.at;const [w,d]=l.size;
   if(['BRW-01','BRW-12','BRW-13','BRW-14','BRW-15'].includes(l.id))continue;
   if(l.id==='BRW-04'){
    // Six independently culled crop blocks share the existing terrace envelope.
@@ -213,7 +226,8 @@ function buildTown(scene,m,terrainHeight){
    for(let i=0;i<5;i++){const bx=x-w/2+13+i*25,bn=n+15;box(scene,m.stone,bx,h/2,-bn,20,h,13);box(scene,m.plaster,bx,h+3,-bn,18,6,11);roof(scene,m,bx,h+6,-bn,20,13,2.3);}continue;
   }
   if(l.id==='BRW-08'){for(const side of [-1,1])box(scene,m.wood,x-6,1.1,-(n+side*(d/2-2)),w*.65,2.2,.24);continue;}
-  const width=w*.82,depth=d*.79,height=l.id==='BRW-06'?9:6.3;
+  const shell=buildingShellPlan(l);x=shell.x;n=shell.n;
+  const {width,depth}=shell,height=l.id==='BRW-06'?9:6.3;
   if(l.id==='BRW-02'){for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(width/2-1),h+height/2,-n+sz*(depth/2-1)],s:[.55,height,.55]});roof(scene,m,x,h+height,-n,width+2,depth+2,2.4);continue;}
   box(scene,m.stone,x,h+.58,-n,width,1.16,depth);box(scene,m.plaster,x,h+height/2+.4,-n,width,height,depth);roof(scene,m,x,h+height+.5,-n,width+1.5,depth+1.8,2.5);
   for(const side of [-1,1]){
@@ -221,6 +235,7 @@ function buildTown(scene,m,terrainHeight){
    posts.push({p:[x,h+4.65,-n+side*(depth/2+.10)],s:[width,.24,.22]});
   }
   if(['BRW-07','BRW-10'].includes(l.id))box(scene,m.wood,x+width/2+.12,h+1.2,-n,.18,2.4,2.1);
+  else if(l.id==='BRW-11')box(scene,m.wood,x,h+1.2,-n-depth/2-.12,2.1,2.4,.18);
   else box(scene,m.wood,x,h+1.2,-n+depth/2+.12,2.1,2.4,.18);
  }
  // The ordinary daytime gate is open. The public journey is still a
