@@ -109,3 +109,39 @@ export function retainingWallTexture(){
  }
  return {size,albedo,relief};
 }
+
+// Original weathered rock strata, applied only to the existing decorative
+// cliff mass. Radius never grows beyond the original unit sphere envelope.
+// Analytic surface normals (central differences in direction space) stay
+// continuous across duplicated UV vertices and preserve the PBR texture path.
+export function sculptCliffGeometry(g,variant=0){
+ const p=g.attributes.position,n=g.attributes.normal;
+ if(!p||!n||p.count!==n.count||!Number.isInteger(variant)||variant<0||variant>2)throw RangeError('Invalid cliff geometry');
+ const phase=variant*2.173;
+ const clamp01=v=>Math.max(0,Math.min(1,v));
+ const smooth=v=>{v=clamp01(v);return v*v*(3-2*v);};
+ const ridge=(x,y,z)=>.5+.5*Math.sin(18*(y+.13*x-.09*z)+.65*Math.sin(4*x+5*z+phase)+phase);
+ const radius=(x,y,z)=>{
+  const len=Math.hypot(x,y,z);x/=len;y/=len;z/=len;
+  const mass=.5+.5*Math.sin(3.8*x+2.7*y-2.1*z+phase)*Math.cos(3.2*z-1.7*y+phase);
+  const fracture=.5+.5*Math.sin(9*x-3*y+7*z+phase)*Math.cos(6*x+5*y-4*z);
+  const carved=.79+.105*mass+.055*fracture+.05*ridge(x,y,z)**2;
+  const foundation=smooth((-y-.52)/.40);
+  return carved+(1-carved)*foundation;
+ };
+ const color=new Float32Array(p.count*3),eps=.0005;
+ for(let i=0;i<p.count;i++){
+  let x=p.getX(i),y=p.getY(i),z=p.getZ(i);const l=Math.hypot(x,y,z);if(!(l>0&&Number.isFinite(l)))throw RangeError('Invalid cliff vertex');x/=l;y/=l;z/=l;
+  const r=radius(x,y,z),dx=(radius(x+eps,y,z)-radius(x-eps,y,z))/(2*eps),dy=(radius(x,y+eps,z)-radius(x,y-eps,z))/(2*eps),dz=(radius(x,y,z+eps)-radius(x,y,z-eps))/(2*eps);
+  const dot=dx*x+dy*y+dz*z,nx=x-(dx-dot*x)/r,ny=y-(dy-dot*y)/r,nz=z-(dz-dot*z)/r,nl=Math.hypot(nx,ny,nz);
+  p.setXYZ(i,x*r,y*r,z*r);n.setXYZ(i,nx/nl,ny/nl,nz/nl);
+  const band=ridge(x,y,z),mineral=.5+.5*Math.sin(6*x+4*y-5*z+phase),moss=smooth((-y-.10)/.65)*smooth((mineral-.38)*2.2);
+  const shade=.76+.17*band+.07*mineral;
+  color.set([shade*(1-.15*moss),shade*(.97+.03*moss),shade*(.91-.13*moss)],i*3);
+ }
+ p.needsUpdate=n.needsUpdate=true;
+ // Use the geometry's own attribute class so the helper works with the
+ // existing Three version and does not add a new import/export dependency.
+ g.setAttribute('color',new p.constructor(color,3));g.computeBoundingBox();g.computeBoundingSphere();g.boundingSphere.center.set(0,0,0);g.boundingSphere.radius=1.000001;
+ return g;
+}

@@ -11,7 +11,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture} from './burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
@@ -135,7 +135,7 @@ function gardenLeafGeometry(){
  g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();return g;
 }
 function buildTown(scene,m){
- const posts=[],windows=[],lights=[],plants=[],cliffs=[],trees=[];
+ const posts=[],windows=[],lights=[],plants=[],cliffs=[[],[],[]],trees=[];
  const {size,data}=marketCanvasWeave(),canvasWeave=new T.DataTexture(data,size,size,T.RGBAFormat);
  canvasWeave.wrapS=canvasWeave.wrapT=T.RepeatWrapping;canvasWeave.colorSpace=T.SRGBColorSpace;
  canvasWeave.magFilter=T.LinearFilter;canvasWeave.minFilter=T.LinearMipmapLinearFilter;canvasWeave.generateMipmaps=true;canvasWeave.needsUpdate=true;
@@ -217,8 +217,9 @@ function buildTown(scene,m){
  for(let i=0;i<100;i++){const a=i/100*Math.PI*2,j=hash(i),x=Math.cos(a)*(292-j*9),n=Math.sin(a)*(212-j*9),h=40+j*14;
   // Keep decorative rock out of the vestibule and its line of sight.
   if(x>265&&Math.abs(n)<24)continue;
-  cliffs.push({p:[x,h*.46,-n],s:[13+j*9,h*.58,11+j*7],rot:[j*.12,a,j*.18],c:['#b9b09a','#9eaa96','#8f9d8b'][i%3]});}
- batch(scene,new T.IcosahedronGeometry(1,2),m.cliff,cliffs);
+  cliffs[Math.floor(i*3/100)].push({p:[x,h*.46,-n],s:[13+j*9,h*.58,11+j*7],rot:[j*.12,a,j*.18],c:['#b9b09a','#9eaa96','#8f9d8b'][i%3]});}
+ // Three contiguous sectors preserve all placements while allowing independent frustum culling.
+ cliffs.forEach((sector,i)=>batch(scene,sculptCliffGeometry(new T.IcosahedronGeometry(1,2),i),m.cliff,sector));
  for(let i=0;i<260&&trees.length<24;i++){
   const x=(hash(i*3+1)-.5)*510,n=(hash(i*3+2)-.5)*360;
   if(x*x/65000+n*n/29000>1||Math.hypot(x,n)<48||waterAt(x,n).d<9||groundAt(x,n,0,0)!==null)continue;
@@ -452,7 +453,7 @@ export async function mountBurrowHub(host,options,signal){
  };
  const std=p=>new T.MeshStandardMaterial(p),m={
   ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),
-  stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
+  stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1,vertexColors:true}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
   retaining:std({map:wallColor,bumpMap:wallRelief,bumpScale:.09,color:'#e5dfd0',roughness:1}),gardenSoil:std({...ground,color:'#50412f',roughness:1}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})

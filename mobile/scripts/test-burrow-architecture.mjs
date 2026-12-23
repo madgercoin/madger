@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
@@ -68,4 +68,24 @@ test('retaining masonry has independent detailed relief, varied blocks, moss and
  }
  assert(low>30000&&high>150000&&green>5000&&tones.size>100);
  assert(sx/size<20&&sy/size<20);assert(cx/(size*3)<12&&cy/(size*3)<12);
+});
+
+test('sculpted cliff variants preserve triangle cost and original envelope with continuous outward normals',()=>{
+ const original=new T.IcosahedronGeometry(1,2),originalCount=original.attributes.position.count,variants=[];
+ for(let variant=0;variant<3;variant++){
+  const g=sculptCliffGeometry(original.clone(),variant),p=g.attributes.position,n=g.attributes.normal,c=g.attributes.color,seen=new Map(),radii=[];
+  assert.equal(p.count,originalCount);assert.equal(n.count,p.count);assert.equal(c.count,p.count);assert.deepEqual(g.attributes.uv.array,original.attributes.uv.array);
+  for(let i=0;i<p.count;i++){
+   const q=new T.Vector3().fromBufferAttribute(p,i),normal=new T.Vector3().fromBufferAttribute(n,i),r=q.length();radii.push(r);
+   assert(r>=.78999&&r<=1.000001);assert(Math.abs(normal.length()-1)<1e-6);assert(q.dot(normal)>0);
+   for(let j=0;j<3;j++)assert(c.array[i*3+j]>=.5&&c.array[i*3+j]<=1);
+   const key=q.toArray().map(x=>Math.round(x*1e6)).join(',');const old=seen.get(key);if(old)assert(normal.distanceTo(old)<1e-5);else seen.set(key,normal);
+  }
+  assert(Math.max(...radii)-Math.min(...radii)>.12);assert(g.boundingBox.min.y<-.89);assert.equal(g.boundingSphere.radius,1.000001);assert.equal(g.boundingSphere.center.length(),0);
+  assert.deepEqual(sculptCliffGeometry(original.clone(),variant).attributes.position.array,p.array);
+  variants.push(g);
+ }
+ for(let i=1;i<variants.length;i++)assert.notDeepEqual(variants[i].attributes.position.array,variants[0].attributes.position.array);
+ assert.throws(()=>sculptCliffGeometry(original.clone(),3),RangeError);
+ console.log('Cliff topology',originalCount/3,'triangles/instance; three variants, bounded unit envelope');
 });
