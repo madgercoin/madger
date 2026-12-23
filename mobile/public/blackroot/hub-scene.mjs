@@ -236,8 +236,8 @@ function refreshHubHud(view,state,stage,lastMap,terraceErrand=0,st=nearestStatio
 const objectives=['Meet the market steward','Take the requisition to the workshop','Deliver the receipt to Records House','Reach the East Gate for a journey'];
 export async function mountBurrowHub(host,options,signal){
  if(signal.aborted)throw Error('Hub loading cancelled');
- const scene=new T.Scene();scene.background=new T.Color('#acc7c8');scene.fog=new T.FogExp2('#acc7c8',.0065);
- const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.18;
+ const scene=new T.Scene();scene.background=new T.Color('#8faeb1');scene.fog=new T.FogExp2('#8faeb1',.0065);
+ const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.02;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18342b;touch-action:none;font-family:system-ui;color:'+CREAM);
  const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,frameLoop=null,pageHidden=false,resize=null,shadowLight=null;
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
@@ -265,7 +265,7 @@ export async function mountBurrowHub(host,options,signal){
  if(signal.aborted)throw Error('Hub loading cancelled');
  renderer.domElement.style.cssText='position:absolute;width:100%;height:100%;inset:0;touch-action:none;';renderer.domElement.setAttribute('aria-label','3D Burrow settlement');root.append(renderer.domElement);host.append(root);
  if(options.sound){audio.step=new Audio(ASSET+'audio/step.wav');audio.step.volume=.26;audio.pickup=new Audio(ASSET+'audio/pickup.wav');audio.pickup.volume=.36;audio.ambience=new Audio(ASSET+'audio/ambience.wav');audio.ambience.volume=.15;audio.ambience.loop=true;}
- const hemi=new T.HemisphereLight('#d9edf5','#5c6245',2.2),sun=new T.DirectionalLight('#ffe2ac',3.35);sun.position.set(-120,150,65);scene.add(hemi,sun,sun.target);
+ const hemi=new T.HemisphereLight('#dce9f1','#4d604a',1.55),sun=new T.DirectionalLight('#ffe3ba',2.65);sun.position.set(-120,150,65);scene.add(hemi,sun,sun.target);
  // One tightly bounded shadow camera; keep distant instanced scenery and the
  // terrain out of its caster pass. Renderer promotion follows measured headroom.
  shadowLight=sun;
@@ -287,11 +287,11 @@ export async function mountBurrowHub(host,options,signal){
  const [ground,stone,wood]=await loadAll(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>loadBurrowMaterialMaps(loader,n,textures,aniso)));
  if(lifetime.closed){textures.dispose();throw Error('Hub loading cancelled');}
  const std=p=>new T.MeshStandardMaterial(p),m={
-  ground:std({...ground,vertexColors:true,roughness:1,color:'#d4c9ad'}),paving:std({...stone,color:'#dfcba8',roughness:.96,normalScale:new T.Vector2(.62,.62)}),
-  stone:std({...stone,color:'#c8ba98',roughness:.91}),cliff:std({...stone,color:'#b4b09a',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
+  ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({...stone,color:'#c3c1b2',roughness:.96,normalScale:new T.Vector2(.62,.62)}),
+  stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({...wood,color:'#82543c',roughness:.91,side:T.DoubleSide}),
   cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
-  lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#317b81',roughness:.22,metalness:.35,side:T.DoubleSide}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
+  lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#245b63',roughness:.14,metalness:0,side:T.DoubleSide}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
  buildGround(scene,m);const town=buildTown(scene,m),npcs=STATIONS.map((st,i)=>resident(scene,st,i,m));
@@ -408,14 +408,15 @@ export async function mountBurrowHub(host,options,signal){
   if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;syncControls();return;}
   if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
   const pressure=hubRenderPressure(timing,raw);
-  if(pressure!==null){
-   if(shadowBudget.enabled||(!districtMap.isOpen()&&cinematic.status!=='playing')){
-    const nextShadow=hubShadowBudget(shadowBudget,pressure,Boolean(options.calm));
-    if(nextShadow.enabled!==shadowBudget.enabled){
-     renderer.shadowMap.enabled=nextShadow.enabled;sun.castShadow=nextShadow.enabled;
-    }
-    shadowBudget=nextShadow;
+  const shadowPressure=shadowBudget.enabled&&raw>95?raw:pressure;
+  if(shadowPressure!==null&&(shadowBudget.enabled||(!districtMap.isOpen()&&cinematic.status!=='playing'))){
+   const nextShadow=hubShadowBudget(shadowBudget,shadowPressure,Boolean(options.calm));
+   if(nextShadow.enabled!==shadowBudget.enabled){
+    renderer.shadowMap.enabled=nextShadow.enabled;sun.castShadow=nextShadow.enabled;
    }
+   shadowBudget=nextShadow;
+  }
+  if(pressure!==null){
    const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());
    if(next!==density){density=next;size();}
   }
