@@ -298,28 +298,41 @@ function createContactShading(scene,state,npcs,material){
 }
 // Original role-specific woodland villager study. All static parts are
 // merged by material; only the gesture arm remains articulated.
+// Four independently articulated, vertex-coloured meshes retain the original
+// sculpted parts and palette without a separate draw for every fabric/fur colour.
 function resident(scene,station,index,m){
  const group=new T.Group(),anchor=residentDisplayAnchor(station),[x,n,h]=anchor.at;
  group.position.set(x,h,-n);group.rotation.y=anchor.yaw;scene.add(group);
- const std=color=>new T.MeshStandardMaterial({color,roughness:.88});
+ const material=new T.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.88});
  const colors=['#426e63','#8d5340','#536582','#704d3f','#735878','#947047','#58774a','#5c7785','#745e42','#46635b','#544b48'];
- const fabric=std(colors[index%colors.length]),trim=std('#b9a17d'),fur=std(['#9d846c','#8b7765','#b49a7e'][index%3]),cream=std('#d4bc98'),leather=std('#49362b'),dark=std('#231f1b'),eyes=std('#e9d9b5'),brass=std('#bb9556');
- const parts=new Map();
- const collect=(mat,geom,p,scale=[1,1,1],rot=[0,0,0])=>{
-  const o=new T.Object3D();o.position.set(...p);o.scale.set(...scale);o.rotation.set(...rot);o.updateMatrix();geom.applyMatrix4(o.matrix);
-  if(!parts.has(mat))parts.set(mat,[]);parts.get(mat).push(geom);
+ const fabric=colors[index%colors.length],trim='#b9a17d',fur=['#9d846c','#8b7765','#b49a7e'][index%3],cream='#d4bc98',leather='#49362b',dark='#231f1b',eyes='#e9d9b5',brass='#bb9556';
+ const joint=(name,p)=>{const j=new T.Group();j.name=name;j.position.set(...p);group.add(j);return j;};
+ const body=joint('resident-body',[0,0,0]),head=joint('resident-head',[0,1.42,0]),leftArm=joint('resident-left-arm',[-.32,1.25,0]),arm=joint('resident-right-arm',[.32,1.25,0]);
+ const parts=new Map([body,head,leftArm,arm].map(j=>[j,[]]));let target=body;
+ const collect=(color,geom,p,scale=[1,1,1],rot=[0,0,0])=>{
+  const o=new T.Object3D();o.position.set(...p).sub(target.position);o.scale.set(...scale);o.rotation.set(...rot);o.updateMatrix();geom.applyMatrix4(o.matrix);
+  const c=new T.Color(color),values=new Float32Array(geom.attributes.position.count*3);
+  for(let i=0;i<values.length;i+=3){values[i]=c.r;values[i+1]=c.g;values[i+2]=c.b;}
+  geom.setAttribute('color',new T.BufferAttribute(values,3));parts.get(target).push(geom);
  };
  const ball=(mat,p,sz,rot)=>collect(mat,new T.SphereGeometry(1,12,8),p,sz,rot);
  const taper=(mat,p,r1,r2,height,rot)=>collect(mat,new T.CylinderGeometry(r1,r2,height,12),p,[1,1,1],rot);
  const cube=(mat,p,sz,rot)=>collect(mat,new T.BoxGeometry(1,1,1),p,sz,rot);
  const ring=(mat,p,r,t,scale,rot)=>collect(mat,new T.TorusGeometry(r,t,6,20),p,scale,rot);
- // Anatomical torso, fitted tunic, collar, cuffs and boot soles.
+ // The feet, tunic, collar and accessories keep their existing resting pose.
  ball(fabric,[0,1.02,0],[.32,.43,.23]);taper(fabric,[0,.78,0],.24,.35,.44);
  taper(leather,[0,.79,0],.315,.329,.105);cube(brass,[0,.79,.32],[.16,.105,.055]);
  taper(cream,[0,1.40,0],.18,.22,.12);ring(trim,[0,1.39,0],.18,.026,[1,1,1],[Math.PI/2,0,0]);
  for(const side of [-1,1]){
   ball(fabric,[side*.15,.52,0],[.13,.24,.13]);taper(leather,[side*.15,.24,0],.115,.12,.34);
   ball(leather,[side*.15,.10,.07],[.14,.115,.22]);cube(dark,[side*.15,.04,.07],[.26,.07,.38]);
+ }
+ cube(leather,[0,1.10,.235],[.055,.56,.042],[0,0,-.58]);
+ cube(trim,[-.16,.95,.233],[.13,.15,.036]);cube(leather,[-.16,.95,.26],[.107,.12,.025]);
+ if(station.id==='garden'){cube(fabric,[0,.87,.28],[.36,.52,.035]);cube(trim,[0,.68,.302],[.33,.035,.026]);}
+ // A neck pivot turns the ears, muzzle, eyes and hat as one coherent head.
+ target=head;
+ for(const side of [-1,1]){
   ball(fur,[side*.19,1.78,-.015],[.11,.16,.085],[0,0,-side*.26]);ball(cream,[side*.19,1.80,.035],[.055,.095,.035],[0,0,-side*.26]);
  }
  ball(fur,[0,1.60,0],[.27,.28,.23]);ball(cream,[0,1.51,.19],[.17,.12,.115]);
@@ -330,26 +343,40 @@ function resident(scene,station,index,m){
   ball(fur,[side*.11,1.736,.182],[.075,.025,.035],[0,0,side*.12]);
  }
  ball(dark,[0,1.473,.285],[.051,.012,.01]);ball(fur,[0,1.84,-.025],[.16,.095,.15]);
- // Practical workwear: shoulder strap, pocket and role accessory.
- cube(leather,[0,1.10,.235],[.055,.56,.042],[0,0,-.58]);
- cube(trim,[-.16,.95,.233],[.13,.15,.036]);cube(leather,[-.16,.95,.26],[.107,.12,.025]);
  if(station.id==='garden'){
   taper(trim,[0,1.87,-.02],.39,.39,.055);ball(trim,[0,1.92,-.02],[.23,.12,.22]);
   taper(leather,[0,1.91,-.02],.232,.238,.045);
-  cube(fabric,[0,.87,.28],[.36,.52,.035]);cube(trim,[0,.68,.302],[.33,.035,.026]);
- }else{
-  ball(fabric,[0,1.80,-.04],[.27,.12,.23]);cube(trim,[0,1.79,.22],[.22,.04,.05]);
- }
+ }else{ball(fabric,[0,1.80,-.04],[.27,.12,.23]);cube(trim,[0,1.79,.22],[.22,.04,.05]);}
+ target=leftArm;
  ball(fabric,[-.33,1.19,0],[.115,.17,.115]);taper(fabric,[-.34,.98,.025],.10,.08,.29,[.12,0,-.09]);ball(fur,[-.34,.81,.05],[.09,.10,.08]);
- for(const [mat,geoms] of parts){
+ target=arm;
+ taper(fabric,[.32,1.10,0],.115,.089,.30);taper(trim,[.32,.94,0],.09,.09,.055);
+ ball(fur,[.32,.85,.02],[.088,.088,.088]);
+ for(const [pivot,geoms] of parts){
   const g=mergeGeometries(geoms,false);geoms.forEach(g=>g.dispose());
-  const mesh=new T.Mesh(g,mat);mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
+  const mesh=new T.Mesh(g,material);mesh.castShadow=true;mesh.receiveShadow=true;pivot.add(mesh);
  }
- const arm=new T.Group();arm.position.set(.32,1.25,0);group.add(arm);
- cylinder(arm,fabric,0,-.15,0,.115,.089,.30,12);cylinder(arm,trim,0,-.31,0,.09,.09,.055,12);
- const hand=new T.Mesh(new T.SphereGeometry(.088,12,8),fur);hand.position.set(0,-.40,.02);arm.add(hand);
  const marker=new T.Mesh(new T.OctahedronGeometry(.17,0),m.lantern);marker.position.y=2.25;group.add(marker);
- return {arm,marker,index,group,anchor};
+ return {arm,leftArm,head,marker,index,group,anchor};
+}
+// Smooth local head tracking and independent resting arm motions. No root
+// translation, interaction target, collision or game-state mutation.
+function updateResidentRig(npc,player,dt,calm=false){
+ if(calm||!(dt>0)||!Number.isFinite(dt)||!Number.isFinite(player.clock))return;
+ npc.group.rotation.y=residentPresentationYaw(npc.anchor,npc.group.rotation.y,player,dt);
+ const dx=player.x-npc.anchor.at[0],dn=player.n-npc.anchor.at[1],d=Math.hypot(dx,dn);
+ const near=d>.65&&d<9&&Math.abs(player.h-npc.anchor.at[2])<.8;
+ const delta=Math.atan2(dx,-dn)-npc.group.rotation.y;
+ const aim=near?Math.max(-.35,Math.min(.35,Math.atan2(Math.sin(delta),Math.cos(delta)))):0;
+ const t=player.clock,phase=npc.index*1.73,blend=1-Math.exp(-Math.min(dt,.1)*6);
+ const ease=(rotation,axis,target)=>{rotation[axis]+=(target-rotation[axis])*blend;};
+ ease(npc.head.rotation,'y',aim);ease(npc.head.rotation,'x',.035*Math.sin(t*1.65+phase));
+ ease(npc.head.rotation,'z',.025*Math.sin(t*.82+phase));
+ ease(npc.arm.rotation,'x',.085*Math.sin(t*1.3+phase));
+ ease(npc.leftArm.rotation,'x',.065*Math.sin(t*1.13+phase+2.1));
+ ease(npc.arm.rotation,'z',.018*Math.sin(t*1.05+phase));
+ ease(npc.leftArm.rotation,'z',.018*Math.sin(t*.91+phase+1.5));
+ npc.marker.position.y=2.25+.12*Math.sin(t*2+npc.index);npc.marker.rotation.y=t*.9;
 }
 function drawMap(canvas,state,stage,terraceErrand,route,optionalRoute){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-18)/600,(h-12)/440),p=(x,n)=>[w/2+x*k,h/2-n*k];
@@ -631,7 +658,7 @@ export async function mountBurrowHub(host,options,signal){
   hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock,hubGaitDelta:dt,hubGaitSpeed:dt>0?Math.max(0,state.distance-before)/dt:0},state.clock,options.calm);
   hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);hero.shadow.visible=false;updateContacts(state,shadowBudget.enabled);
   const yawRate=dt>0?Math.atan2(Math.sin(state.heading-lastHeading),Math.cos(state.heading-lastHeading))/dt:0;lastHeading=state.heading;
-  if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.group.rotation.y=residentPresentationYaw(n.anchor,n.group.rotation.y,state,dt);n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}}
+  if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs)updateResidentRig(n,state,dt);}
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);
   // Shorten immediately when a wall enters the sightline; outward recovery

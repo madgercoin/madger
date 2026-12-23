@@ -156,3 +156,48 @@ test('static contacts batch once, dynamic contact retains buffers and fades unde
   assert.equal(dynamic.frustumCulled,false);assert.equal(staticPatch.frustumCulled,true);assert.equal(scene.children.length,2);
  }finally{scene.traverse(o=>o.geometry?.dispose());mat.dispose();}
 });
+
+// Exercise the mounted resident authoring code against the shipped Three
+// implementation. The marker is a separate objective affordance, not skin.
+function mountedResidentRig(){
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('function resident('),end=source.indexOf('\nfunction drawMap(',start);
+ assert(start>=0&&end>start);assert(source.includes('for(const n of npcs)updateResidentRig(n,state,dt);'));
+ return new Function('T','mergeGeometries','residentDisplayAnchor','residentPresentationYaw',source.slice(start,end)+'\nreturn {resident,updateResidentRig};')(T,mergeGeometries,residentDisplayAnchor,residentPresentationYaw);
+}
+test('resident articulation reduces skin submissions without adding triangles or changing measured standing anchors',()=>{
+ const {resident}=mountedResidentRig(),scene=new T.Scene(),m={lantern:new T.MeshStandardMaterial()};
+ try{
+  for(const [i,st] of STATIONS.entries()){
+   const npc=resident(scene,st,i,m),meshes=[];
+   npc.group.traverse(o=>{if(o.isMesh&&o!==npc.marker)meshes.push(o);});
+   assert.equal(meshes.length,4);assert.equal(new Set(meshes.map(o=>o.material)).size,1);
+   assert.equal(meshes.reduce((sum,o)=>sum+o.geometry.index.count/3,0),st.id==='garden'?5520:5412);
+   for(const o of meshes){
+    const {position,normal,color}=o.geometry.attributes;
+    assert(o.material.vertexColors&&o.castShadow&&o.receiveShadow);assert.equal(color.count,position.count);
+    assert(normal.array.every(Number.isFinite));assert(color.array.every(v=>Number.isFinite(v)&&v>=0&&v<=1));
+   }
+   assert.deepEqual(npc.anchor,residentDisplayAnchor(st));assert.equal(groundAt(...npc.anchor.at,.62),npc.anchor.at[2]);
+  }
+ }finally{const mats=new Set();scene.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material);});mats.forEach(mat=>mat.dispose());}
+});
+test('resident head and both arms animate independently, remain bounded and respect frozen or reduced-motion frames',()=>{
+ const {resident,updateResidentRig}=mountedResidentRig(),scene=new T.Scene(),m={lantern:new T.MeshStandardMaterial()};
+ const npc=resident(scene,STATIONS[0],0,m),a=npc.anchor.at,root=npc.group.position.toArray();
+ const pose=()=>[npc.group.rotation.y,...npc.head.rotation.toArray(),...npc.leftArm.rotation.toArray(),...npc.arm.rotation.toArray(),npc.marker.position.y,npc.marker.rotation.y];
+ try{
+  let yaw=0,left=0,right=0;
+  for(let i=0;i<240;i++){
+   const p={x:a[0]+4,n:a[1],h:a[2],clock:i/60},before=structuredClone(p);
+   updateResidentRig(npc,p,1/60);assert.deepEqual(p,before);assert.deepEqual(npc.group.position.toArray(),root);
+   yaw=Math.max(yaw,Math.abs(npc.head.rotation.y));left=Math.max(left,Math.abs(npc.leftArm.rotation.x));right=Math.max(right,Math.abs(npc.arm.rotation.x));
+  }
+  assert(yaw>.05&&yaw<=.350001);assert(left>.03&&left<=.065001);assert(right>.03&&right<=.085001);
+  const frozen=pose(),p={x:a[0]+4,n:a[1],h:a[2],clock:100};
+  for(const dt of [0,-1,NaN,Infinity]){updateResidentRig(npc,p,dt);assert.deepEqual(pose(),frozen);}
+  updateResidentRig(npc,p,.1,true);assert.deepEqual(pose(),frozen);
+  for(let i=0;i<120;i++)updateResidentRig(npc,{...p,h:a[2]+2,clock:4+i/60},1/60);
+  assert(Math.abs(npc.head.rotation.y)<1e-4,'wrong-floor player must not retain the local gaze');
+ }finally{const mats=new Set();scene.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material);});mats.forEach(mat=>mat.dispose());}
+});
