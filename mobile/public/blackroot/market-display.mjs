@@ -1,6 +1,6 @@
 // Decorative merchandise stays completely inside existing stall collision footprints.
 // No new shop inventory, purchases or canon assignments are implied.
-import {STALLS,groundAt,hubNavigationSegment} from './hub-layout.mjs';
+import {STALLS,groundAt,hubNavigationSegment,CANON,PUBLIC_COURTS} from './hub-layout.mjs';
 export function marketDisplayPlan(){
  const boxes=[],produce=[],pots=[],leaves=[];
  const jitter=(i,j)=>Math.sin((i+1)*29+(j+3)*41)*.035;
@@ -162,4 +162,57 @@ export function residentPresentationYaw(anchor,current,player,dt,calm=false){
  const target=distance>.65&&distance<9&&Math.abs(player.h-anchor.at[2])<.8?Math.atan2(dx,-dn):anchor.yaw;
  const delta=Math.atan2(Math.sin(target-current),Math.cos(target-current));
  return current+delta*(1-Math.exp(-Math.min(dt,.1)*5));
+}
+
+// Presentation-only contact shading, constrained to the rendered measured floor.
+// The top offsets mirror buildGround's road, court and bridge meshes.
+export function contactSurfaceHeight(x,n,h){
+ const floor=groundAt(x,n,h,0);
+ if(floor===null||Math.abs(floor-h)>.45)return null;
+ let top=-Infinity;
+ const offer=(y,offset)=>{if(Math.abs(y-floor)<.025)top=Math.max(top,y+offset);};
+ for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2&&Math.abs(n-c.n)<=c.d/2)offer(c.h,.065);
+ for(const [i,r] of CANON.routes.entries()){
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],length2=dx*dx+dn*dn;
+  if(!length2)continue;
+  const t=((x-a[0])*dx+(n-a[1])*dn)/length2;
+  if(t<0||t>1||Math.abs((x-a[0])*dn-(n-a[1])*dx)>r.width/2*Math.sqrt(length2))continue;
+  offer(a[2]+(b[2]-a[2])*t,.045+i*.0004);
+ }
+ for(const c of CANON.crossings){
+  const [cx,cn,y]=c.at,ns=c.id==='BRW-C02';
+  if(Math.abs(x-cx)<=(ns?c.width:c.span)/2&&Math.abs(n-cn)<=(ns?c.span:c.width)/2)offer(y,.09);
+ }
+ return Number.isFinite(top)?top+.006:null;
+}
+// A fixed 16-sector feathered patch, no texture or shadow-map pass. Unsupported
+// sectors collapse to transparent degenerate triangles instead of bridging a
+// void. Positions are world-space to simplify static batching and dynamic update.
+export function contactShadowPlan(x,n,h,radius=.72){
+ if(![x,n,h,radius].every(Number.isFinite)||radius<=0||radius>1)throw RangeError('Invalid contact patch');
+ const positions=[],colors=[],center=contactSurfaceHeight(x,n,h),count=16;
+ const sample=(r,i,alpha)=>{
+  const angle=2*Math.PI*i/count,px=x+Math.cos(angle)*r,pn=n+Math.sin(angle)*r;
+  return {x:px,n:pn,y:contactSurfaceHeight(px,pn,h),alpha};
+ };
+ const c={x,n,y:center,alpha:.33};
+ const inner=Array.from({length:count},(_,i)=>sample(radius*.48,i,.20));
+ const outer=Array.from({length:count},(_,i)=>sample(radius,i,0));
+ const triangle=(a,b,d)=>{
+  // A midpoint check also rejects triangles across a small gap or
+  // abrupt level transition even when their corner samples are valid.
+  const points=[a,b,d];let valid=points.every(p=>p.y!==null);
+  if(valid){
+   for(const [u,v] of [[a,b],[b,d],[d,a]]){
+    const y=contactSurfaceHeight((u.x+v.x)/2,(u.n+v.n)/2,h);
+    if(y===null||Math.abs(y-(u.y+v.y)/2)>.06){valid=false;break;}
+   }
+  }
+  for(const p of points){positions.push(valid?p.x:x,valid?p.y:h,-(valid?p.n:n));colors.push(.025,.035,.028,valid?p.alpha:0);}
+ };
+ for(let i=0;i<count;i++){
+  const j=(i+1)%count;
+  triangle(c,inner[i],inner[j]);triangle(inner[i],outer[i],outer[j]);triangle(inner[i],outer[j],inner[j]);
+ }
+ return {positions,colors};
 }
