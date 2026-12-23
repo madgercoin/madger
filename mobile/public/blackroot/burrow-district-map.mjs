@@ -1,5 +1,6 @@
 // Geographical map of the measured Burrow layout; advisory only, never moves a player.
-import {CANON,STATIONS,STALLS,PUBLIC_COURTS,groundAt} from './hub-layout.mjs';
+import {CANON,DAY_GATE,STATIONS,STALLS,PUBLIC_COURTS,groundAt} from './hub-layout.mjs';
+import {buildingShellPlan,hearthShellPlan,gardenTerracePlan} from './burrow-architecture.mjs';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function mapTransform(w,h,zoom=1,center=[0,0]){
  const k=Math.min(w/620,h/460)*clamp(zoom,1,6);
@@ -65,6 +66,31 @@ export function districtRasterSize(w,h,dpr){
  const ratio=Math.min(2,dpr,Math.sqrt(1200000/(w*h)));
  return [Math.max(1,Math.floor(w*ratio)),Math.max(1,Math.floor(h*ratio))];
 }
+// Distinguish surveyed district limits from the footprint of rendered walls.
+// A landmark's complete envelope is not a solid building or an access rule.
+export function districtStructurePlan(){
+ const outlines=CANON.landmarks.filter(l=>!['BRW-01','BRW-12','BRW-13'].includes(l.id)).map(l=>({id:l.id,x:l.at[0],n:l.at[1],width:l.size[0],depth:l.size[1]}));
+ const structures=[];
+ const add=(id,kind,x,n,width,depth)=>structures.push({id,kind,x,n,width,depth});
+ for(const l of CANON.landmarks){
+  const [x,n]=l.at,[w,d]=l.size;
+  if(['BRW-01','BRW-12','BRW-13','BRW-15'].includes(l.id))continue;
+  if(l.id==='BRW-03'){for(const p of hearthShellPlan(l))add(l.id,'solid',p.x,p.n,p.width,p.depth);continue;}
+  if(l.id==='BRW-04'){for(const p of gardenTerracePlan(x,n))add(l.id,'garden',p.x,p.n,p.width,p.depth);continue;}
+  if(l.id==='BRW-08'){for(const side of [-1,1])add(l.id,'wall',x-6,n+side*(d/2-2),w*.65,.24);continue;}
+  if(l.id==='BRW-14'){
+   for(const side of [-1,1])add(l.id,'wall',x,n+side*9,24,.65);
+   for(const p of DAY_GATE)add(l.id,'wall',p.at[0],-p.at[2],p.size[0],p.size[2]);
+   continue;
+  }
+  const p=buildingShellPlan(l);
+  if(l.id==='BRW-02'){
+   add(l.id,'canopy',p.x,p.n,p.width+2,p.depth+2);
+   for(const sx of [-1,1])for(const sn of [-1,1])add(l.id,'wall',p.x+sx*(p.width/2-1),p.n+sn*(p.depth/2-1),.55,.55);
+  }else add(l.id,'solid',p.x,p.n,p.width,p.depth);
+ }
+ return {outlines,structures};
+}
 export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const doc=parent.ownerDocument,win=doc.defaultView;
  const on=listen??((target,type,fn,options)=>target.addEventListener(type,fn,options));
@@ -83,6 +109,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  for(const s of [{id:'',name:'Select landmark'},...STATIONS]){const opt=el('option',s.name,'');opt.value=s.id;select.append(opt);}
  let open=false,zoom=1,center=[0,0],waypoint=null,drag=null,pinch=null,lastStatus='',invalid=false;
  const pointers=new Map();let firstType=null,viewW=1,viewH=1;
+ const {outlines,structures}=districtStructurePlan();
  const interactive=()=>open&&!doc.hidden&&win?.__madgerNativeActive!==false;
  const release=id=>{try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);}catch{}};
  const clearGesture=()=>{const owned=[...pointers.keys()];pointers.clear();drag=null;pinch=null;firstType=null;for(const id of owned)release(id);};
@@ -112,10 +139,19 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   g.fillStyle='#536c46';g.beginPath();g.ellipse(...p([0,0]),300*t.k,220*t.k,0,0,Math.PI*2);g.fill();
   const rect=(x,n,width,depth,color)=>{g.fillStyle=color;const [a,b]=p([x-width/2,n+depth/2]);g.fillRect(a,b,width*t.k,depth*t.k);};
   const line=(pts,color,width)=>{g.strokeStyle=color;g.lineWidth=Math.max(1,width*t.k);g.lineCap='round';g.lineJoin='round';g.beginPath();pts.forEach((q,i)=>i?g.lineTo(...p(q)):g.moveTo(...p(q)));g.stroke();};
+  const outline=(x,n,width,depth,color)=>{const [a,b]=p([x-width/2,n+depth/2]);g.strokeStyle=color;g.lineWidth=1;g.strokeRect(a,b,width*t.k,depth*t.k);};
+  g.save();g.setLineDash([3,3]);
+  for(const a of outlines)outline(a.x,a.n,a.width,a.depth,'#aab18c');
+  g.restore();
   line(CANON.water,'#5287a1',6);
   for(const c of PUBLIC_COURTS)rect(c.x,c.n,c.w,c.d,'#b7a47a');
   for(const r of CANON.routes)line([CANON.nodes[r.a],CANON.nodes[r.b]],r.mode==='stairs'?'#c1a77d':'#d5c6a2',r.width);
-  for(const l of CANON.landmarks){if(!['BRW-01','BRW-12','BRW-13'].includes(l.id))rect(l.at[0],l.at[1],...l.size,l.at[2]>0?'#A18C70':'#806d56');}
+  for(const a of structures){
+   if(a.kind==='canopy'){outline(a.x,a.n,a.width,a.depth,'#d7c19a');continue;}
+   rect(a.x,a.n,a.width,a.depth,a.kind==='garden'?'#748c4c':a.kind==='wall'?'#493e30':'#806d56');
+  }
+  g.fillStyle='#816e56';g.beginPath();g.arc(...p([0,0]),4.05*t.k,0,Math.PI*2);g.fill();
+  g.fillStyle='#5287a1';g.beginPath();g.arc(...p([0,0]),3.42*t.k,0,Math.PI*2);g.fill();
   for(const [x,n,a,b] of STALLS)rect(x,n,a,b,'#694b39');
   // Explicit bridge footprints reappear above the water.
   for(const c of CANON.crossings){const ns=c.id==='BRW-C02';rect(c.at[0],c.at[1],ns?c.width:c.span,ns?c.span:c.width,'#e2cfa6');}
@@ -133,7 +169,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   const [x,y]=p([s.x,s.n]);g.save();g.translate(x,y);g.rotate(-s.heading);g.fillStyle='#eaffff';g.strokeStyle='#174249';g.lineWidth=2;g.beginPath();g.moveTo(0,-9);g.lineTo(6,7);g.lineTo(0,4);g.lineTo(-6,7);g.closePath();g.fill();g.stroke();g.restore();
   g.textAlign='left';g.fillStyle='#fff4d5';g.fillText('N ↑',8,15);
   const scale=districtScale(t.k,w);g.fillRect(8,h-18,scale.pixels,2);g.fillText(scale.metres+' m',8,h-22);
-  const text=invalid?'That location is not accessible public ground. Your previous pin is unchanged.':waypoint?('Waypoint: '+Math.round(waypointDistance(s,waypoint))+' m direct distance · elevation '+Math.round(waypoint[2])+' m. Dashed line is a bearing, not a walkable route.'):'Tap accessible ground or choose a landmark. Tan paths are guidance; blue is water.';
+  const text=invalid?'That location is not accessible public ground. Your previous pin is unchanged.':waypoint?('Waypoint: '+Math.round(waypointDistance(s,waypoint))+' m direct distance · elevation '+Math.round(waypoint[2])+' m. Dashed line is a bearing, not a walkable route.'):'Tap public ground or choose a landmark. Tan: paths; brown: structures; green blocks: gardens; dashed outlines: districts.';
   if(text!==lastStatus){status.textContent=text;lastStatus=text;}
  }
  function choose(x,n,h){const pin=waypointAt(x,n,h);invalid=!pin;if(pin)waypoint=pin;render();}

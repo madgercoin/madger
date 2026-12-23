@@ -232,3 +232,24 @@ export function levelRoadCaps(a,b,width,crossings,waterAt){
  if(crossing)return null;
  return [a,b].map(([x,n])=>waterAt(x,n).d>3+width/2+.2);
 }
+
+// Shared rendered footprints for 3D and district cartography, not collision or access rules.
+export function buildingShellPlan(l){
+ const [x,n]=l.at,[w,d]=l.size;
+ const fit={
+  'BRW-07':[-5,-2.5,32,23], // workshop: clear the diagonal to the Waterhouse
+  'BRW-10':[-4,10.5,42,15], // storehouse north of the through trading lane
+  'BRW-11':[2,-3,24,16], // Care House behind its public approach
+ }[l.id];
+ return fit?{x:x+fit[0],n:n+fit[1],width:fit[2],depth:fit[3]}:{x,n,width:w*.82,depth:d*.79};
+}
+export function hearthShellPlan(l){
+ const [x,n,h]=l.at,[w]=l.size;
+ return Array.from({length:5},(_,i)=>({x:x-w/2+13+i*25,n:n+15,h,width:20,depth:13}));
+}
+export function gardenTerracePlan(x,n){
+ if(![x,n].every(Number.isFinite))throw RangeError('Invalid garden origin');
+ return Array.from({length:3},(_,levelIndex)=>[-1,1].map(side=>({
+  x:x+side*39,n:n-21+levelIndex*21,level:6+levelIndex*6,width:70,depth:17,levelIndex,side
+ }))).flat();
+}

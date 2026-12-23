@@ -11,7 +11,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps} from './burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
@@ -159,15 +159,6 @@ function gardenLeafGeometry(){
 // the building shell. Keep opaque walls within the footprint and away from
 // the measured walk/cart lanes. These are presentation-only massing fits;
 // the registered anchors, route graph, collision rules and quests are unchanged.
-function buildingShellPlan(l){
- const [x,n]=l.at,[w,d]=l.size;
- const fit={
-  'BRW-07':[-5,-2.5,32,23], // workshop: clear the diagonal to the Waterhouse
-  'BRW-10':[-4,10.5,42,15], // storehouse north of the through trading lane
-  'BRW-11':[2,-3,24,16], // Care House behind its public approach
- }[l.id];
- return fit?{x:x+fit[0],n:n+fit[1],width:fit[2],depth:fit[3]}:{x,n,width:w*.82,depth:d*.79};
-}
 function buildTown(scene,m,terrainHeight){
  const posts=[],windows=[],lights=[],plants=[],cliffs=[[],[],[]],trees=[];
  const {size,data}=marketCanvasWeave(),canvasWeave=new T.DataTexture(data,size,size,T.RGBAFormat);
@@ -223,7 +214,7 @@ function buildTown(scene,m,terrainHeight){
    continue;
   }
   if(l.id==='BRW-03'){
-   for(let i=0;i<5;i++){const bx=x-w/2+13+i*25,bn=n+15;box(scene,m.stone,bx,h/2,-bn,20,h,13);box(scene,m.plaster,bx,h+3,-bn,18,6,11);roof(scene,m,bx,h+6,-bn,20,13,2.3);}continue;
+   for(const {x:bx,n:bn,h:bh,width,depth} of hearthShellPlan(l)){box(scene,m.stone,bx,bh/2,-bn,width,bh,depth);box(scene,m.plaster,bx,bh+3,-bn,width-2,6,depth-2);roof(scene,m,bx,bh+6,-bn,width,depth,2.3);}continue;
   }
   if(l.id==='BRW-08'){for(const side of [-1,1])box(scene,m.wood,x-6,1.1,-(n+side*(d/2-2)),w*.65,2.2,.24);continue;}
   const shell=buildingShellPlan(l);x=shell.x;n=shell.n;

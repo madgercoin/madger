@@ -1,7 +1,7 @@
 // Decorative merchandise stays completely inside existing stall collision footprints.
 // No new shop inventory, purchases or canon assignments are implied.
 import {STALLS,groundAt,hubNavigationSegment,CANON,PUBLIC_COURTS,waterAt} from './hub-layout.mjs';
-import {levelRoadCaps} from './burrow-architecture.mjs';
+import {levelRoadCaps,gardenTerracePlan} from './burrow-architecture.mjs';
 export function marketDisplayPlan(){
  const boxes=[],produce=[],pots=[],leaves=[];
  const jitter=(i,j)=>Math.sin((i+1)*29+(j+3)*41)*.035;
@@ -105,8 +105,7 @@ export function gardenPlantingPlan(x,n){
  if(![x,n].every(Number.isFinite))throw RangeError('Invalid garden origin');
  const random=k=>{let v=Math.imul(k+113,1597334677);v=Math.imul(v^(v>>>16),2246822519);return ((v^(v>>>13))>>>0)/4294967296;};
  const blocks=[];
- for(let levelIndex=0;levelIndex<3;levelIndex++)for(const side of [-1,1]){
-  const xx=x+side*39,nn=n-21+levelIndex*21,level=6+levelIndex*6;
+ for(const {x:xx,n:nn,level,levelIndex,side} of gardenTerracePlan(x,n)){
   const block={x:xx,n:nn,level,beds:[],coping:[],stems:[],leaves:[],flowers:[]};
   for(const edge of [-1,1])block.coping.push({p:[xx,level+.10,-nn+edge*8.25],s:[70,.20,.48]});
   for(let row=-1;row<=1;row++){

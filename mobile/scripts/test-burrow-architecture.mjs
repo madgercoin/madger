@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON,PUBLIC_COURTS,waterAt,groundAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
@@ -172,10 +172,9 @@ test('actual plaza planar UV is in world coordinates and agrees with the road la
 test('mounted opaque shells leave the measured public approaches clear',()=>{
  // Exercise the actual mounted shell loop; the stand-ins only record geometry arguments.
  const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
- const planStart=source.indexOf('function buildingShellPlan('),planEnd=source.indexOf('function buildTown(',planStart);
  const start=source.indexOf('// The 16 fixed footprints'),end=source.indexOf('// The ordinary daytime gate',start);
- assert(planStart>=0&&planEnd>planStart&&start>=0&&end>start);
- const mount=new Function('CANON','scene','m','posts','windows','box','roof',source.slice(planStart,planEnd)+source.slice(start,end));
+ assert(start>=0&&end>start);
+ const mount=new Function('CANON','scene','m','posts','windows','box','roof','buildingShellPlan',source.slice(start,end));
  const ids=['BRW-07','BRW-10','BRW-11'];
  let samples=0,minimum=Infinity;
  // Exact planar distance between a finite route segment and an axis-aligned solid.
@@ -196,7 +195,7 @@ test('mounted opaque shells leave the measured public approaches clear',()=>{
   const boxes=[],roofs=[],posts=[],windows=[];
   mount({landmarks:[l]},null,new Proxy({}, {get:(_,key)=>key}),posts,windows,
    (_,mat,x,y,z,w,h,d)=>boxes.push({mat,x,y,n:-z,w,h,d}),
-   (_,m,x,y,z,w,d,r)=>roofs.push({x,n:-z,w,d,y,r}));
+   (_,m,x,y,z,w,d,r)=>roofs.push({x,n:-z,w,d,y,r}),buildingShellPlan);
   for(const a of [...posts,...windows])boxes.push({x:a.p[0],y:a.p[1],n:-a.p[2],w:a.s[0],h:a.s[1],d:a.s[2]});
   assert.equal(roofs.length,1);assert(boxes.length>=3);
   for(const b of [...boxes,...roofs]){

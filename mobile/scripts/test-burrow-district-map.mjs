@@ -116,3 +116,26 @@ test('third finger, cancellation, lost capture and retired map cannot create way
  f.send('pointerdown',1,p);f.send('lostpointercapture',1,p);f.send('pointerup',1,p);assert.equal(f.map.getWaypoint(),null);
  f.send('pointerdown',1,p);f.map.dispose();assert.equal(f.captures.size,0);f.send('pointerup',1,p);assert.equal(f.map.getWaypoint(),null);
 });
+
+import {districtStructurePlan} from '../public/blackroot/burrow-district-map.mjs';
+import {buildingShellPlan,hearthShellPlan,gardenTerracePlan} from '../public/blackroot/burrow-architecture.mjs';
+test('district cartography uses exact authored shells instead of solid landmark envelopes',()=>{
+ const {outlines,structures}=districtStructurePlan(),by=id=>structures.filter(p=>p.id===id);
+ const contains=(b,x,n)=>Math.abs(x-b.x)<b.width/2&&Math.abs(n-b.n)<b.depth/2;
+ for(const id of ['BRW-07','BRW-10','BRW-11']){
+  const l=CANON.landmarks.find(p=>p.id===id),p=buildingShellPlan(l),b=by(id);
+  assert.deepEqual(b,[{id,kind:'solid',...p}]);
+  const st=STATIONS.find(s=>({workshop:'BRW-07',store:'BRW-10',care:'BRW-11'})[s.id]===id);
+  assert.equal(contains(b[0],...st.at),false);
+  assert(groundAt(...st.at)!==null);
+  assert(outlines.some(a=>a.id===id));
+ }
+ const hearth=CANON.landmarks.find(p=>p.id==='BRW-03');
+ assert.deepEqual(by('BRW-03').map(({x,n,width,depth})=>({x,n,width,depth})),hearthShellPlan(hearth).map(({x,n,width,depth})=>({x,n,width,depth})));
+ const garden=CANON.landmarks.find(p=>p.id==='BRW-04');
+ assert.deepEqual(by('BRW-04').map(({x,n,width,depth})=>({x,n,width,depth})),gardenTerracePlan(...garden.at).map(({x,n,width,depth})=>({x,n,width,depth})));
+ assert.equal(by('BRW-04').some(b=>contains(b,0,135)),false);
+ assert(by('BRW-02').some(b=>b.kind==='canopy'));assert(!by('BRW-02').some(b=>b.kind==='solid'));
+ assert(by('BRW-14').length>=2);assert(!by('BRW-14').some(b=>contains(b,288,0)));
+ assert.deepEqual(districtStructurePlan(),{outlines,structures});
+});
