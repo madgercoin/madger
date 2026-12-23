@@ -100,3 +100,23 @@ test('resident facing is presentation-only, frame-consistent, bounded, and respe
  const nearWrap=residentPresentationYaw({at:[0,0,0],yaw:-Math.PI+.02},Math.PI-.02,{x:0,n:12,h:0},.016);
  assert(nearWrap>Math.PI-.02&&nearWrap<Math.PI);assert.deepEqual(p,before);
 });
+import {MadgerHero} from '../public/blackroot/madger-hero.mjs';
+import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
+test('actual resident and hero meshes do not overlap at the surveyed interaction centre',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const section=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i+1);assert(i>=0&&j>i);return source.slice(i,j);};
+ const resident=new Function('T','mergeGeometries','residentDisplayAnchor',section('function cylinder(','function roof(')+section('function resident(','function drawMap(')+'return resident;')(T,mergeGeometries,residentDisplayAnchor);
+ const scene=new T.Scene(),m={lantern:new T.MeshStandardMaterial()},hero=new MadgerHero(scene,()=>0,new T.Texture());
+ try{
+  for(const [i,st] of STATIONS.entries()){
+   const npc=resident(scene,st,i,m),[x,n,h]=st.at;
+   try{
+    hero.update({id:'hub',board:'overgrown',route:'main',mode:'ready',distance:0,x:0,vx:0,y:0,speed:0,slide:0,slideAge:0,time:0},0,false);
+    hero.root.position.set(x,h-.125,-n);hero.root.updateMatrixWorld(true);npc.group.updateMatrixWorld(true);
+    const hb=new T.Box3().setFromObject(hero.root,true),nb=new T.Box3().setFromObject(npc.group,true);
+    assert(!hb.intersectsBox(nb),st.id+' intersects station-centred hero');
+    assert(npc.group.position.toArray().every(Number.isFinite));assert.equal(groundAt(...npc.anchor.at,.62),npc.anchor.at[2]);assert(hubNavigationSegment(st.at,npc.anchor.at));
+   }finally{scene.remove(npc.group);const materials=new Set();npc.group.traverse(o=>{o.geometry?.dispose();if(o.material&&o.material!==m.lantern)materials.add(o.material);});materials.forEach(mat=>mat.dispose());}
+  }
+ }finally{hero.dispose();m.lantern.dispose();}
+});
