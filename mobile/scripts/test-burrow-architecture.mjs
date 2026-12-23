@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
@@ -138,4 +139,31 @@ test('all canonical level paths preserve crossing decks, bank clearance and gate
  }
  assert(rounded>20&&rectangular>10);
  for(const [a,b] of [['bridge_w','bridge_e'],['south_cross_w','south_cross_e'],['garden_lower','garden_cross'],['garden_cross','garden_base'],['garden_entry','garden_mid']])assert.equal(levelRoadCaps(CANON.nodes[a],CANON.nodes[b],4,CANON.crossings,waterAt),null);
+});
+
+ // Exercise the actual mounted geometry functions with the shipped Three
+ // module. No WebGL/device performance or visual acceptance is implied.
+const roadSource=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+const roadStart=roadSource.indexOf('function strip('),roadEnd=roadSource.indexOf('function waterMesh(',roadStart);
+assert(roadStart>=0&&roadEnd>roadStart,'Mounted road geometry boundary changed');
+const {strip,roadGeometry,pavingWorldUV}=new Function('T','CANON','waterAt','levelRoadRibbon','levelRoadCaps',roadSource.slice(roadStart,roadEnd)+'return {strip,roadGeometry,pavingWorldUV};')(T,CANON,waterAt,levelRoadRibbon,levelRoadCaps);
+test('actual Three road geometry renders outward, projected UVs and all rounded ends raycast; bridge and slope positions preserved',()=>{
+ const mat=new T.MeshStandardMaterial();let caps=0,bridge=0,preserved=0;
+ try{for(const [i,r] of CANON.routes.entries()){
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],offset=.045+i*.0004,wood=r.a==='bridge_w'&&r.b==='bridge_e',flags=wood?null:levelRoadCaps(a,b,r.width,CANON.crossings,waterAt);
+  const old=strip(a,b,r.width,offset),g=roadGeometry(a,b,r.width,offset,wood);const p=g.attributes.position,uv=g.attributes.uv,n=g.attributes.normal;
+  try{
+   assert([...p.array,...n.array,...uv.array].every(Number.isFinite));assert(n.array.every((v,i)=>i%3!==1||v>0));
+   if(!flags){assert.deepEqual(p.array,old.attributes.position.array);assert.deepEqual(g.index.array,old.index.array);preserved++;}
+   if(wood){assert.deepEqual(uv.array,old.attributes.uv.array);bridge++;}else for(let i=0;i<p.count;i++){assert(Math.abs(uv.getX(i)-p.getX(i)/4)<1e-5);assert(Math.abs(uv.getY(i)+p.getZ(i)/4)<1e-5);}
+   if(flags){const dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);const mesh=new T.Mesh(g,mat);mesh.updateMatrixWorld();for(let k=0;k<2;k++)if(flags[k]){
+    const c=k?b:a,sign=k?1:-1,x=c[0]+sign*dx/len*r.width*.43,north=c[1]+sign*dn/len*r.width*.43;
+    const ray=new T.Raycaster(new T.Vector3(x,c[2]+offset+5,-north),new T.Vector3(0,-1,0));assert(ray.intersectObject(mesh).length>0,r.a+'-'+r.b+' end '+k);caps++;
+   }}
+  }finally{g.dispose();old.dispose();}
+ }}finally{mat.dispose();}
+ assert.equal(caps,52);assert.equal(preserved,17);assert.equal(bridge,1);
+});
+test('actual plaza planar UV is in world coordinates and agrees with the road lattice',()=>{
+ for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);const p=g.attributes.position,uv=g.attributes.uv;for(let i=0;i<p.count;i++){assert.equal(uv.getX(i),(p.getX(i)+c.x)/4);assert.equal(uv.getY(i),(-p.getZ(i)+c.n)/4);}g.dispose();}
 });
