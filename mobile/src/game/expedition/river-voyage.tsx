@@ -26,14 +26,19 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
  const [session]=useState(()=>new RiverSession(journey.state.seed,journey.state));
  const [persistBoundary]=useState(()=>createRiverBoundary(store,journey.runId));
  const saved=useSyncExternalStore(store.subscribe,store.getSnapshot,store.getSnapshot);
- const [mode,setMode]=useState(session.mode),[ready,setReady]=useState(false),[error,setError]=useState(''),[initialSaved,setInitialSaved]=useState(false);
+ const [viewState,setViewState]=useState(()=>session.snapshot());
+ const mode=viewState.mode;
+ const [checkpointFailed,setCheckpointFailed]=useState(false);
+ const [ready,setReady]=useState(false),[error,setError]=useState(''),[initialSaved,setInitialSaved]=useState(false);
  const [attempt,setAttempt]=useState(0),[busy,setBusy]=useState(false),[boundaryError,setBoundaryError]=useState('');
  const owner=useRef<object|null>(null),locked=useRef(false),checkpointRejected=useRef(false),initialBoundary=useRef(false),handlers=useRef({onExit,onSettled});
  useEffect(()=>{handlers.current={onExit,onSettled};},[onExit,onSettled]);
  useEffect(()=>{
   // The keyed voyage can replay its effects while a durable write drains.
   // Only the current lifetime may navigate or release its UI lock.
-  const active={};owner.current=active;locked.current=false;setBusy(false);
+  const active={};owner.current=active;locked.current=false;
+  // A retired owner cannot clear the busy UI for a new boundary.
+  void Promise.resolve().then(()=>{if(owner.current===active&&!locked.current)setBusy(false);});
   return()=>{if(owner.current===active)owner.current=null;};
  },[]);
  // New atlas departures are not allowed to move before their initial intent
@@ -50,10 +55,10 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
    // An explicit boundary owns the final write; lifecycle disposal cannot
    // queue a later checkpoint behind it.
    if(controller.signal.aborted||locked.current)return;
-   setMode(state.mode);
+   setViewState(state);
    void store.saveRiverCheckpoint(journey.runId,state).then(written=>{
     if(!written&&!controller.signal.aborted&&!locked.current){
-     checkpointRejected.current=true;session.pause('user');setMode(session.mode);
+     checkpointRejected.current=true;setCheckpointFailed(true);session.pause('user');setViewState(session.snapshot());
      setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');
     }
    });
@@ -71,7 +76,7 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
   const active=owner.current;
   if(!active||locked.current||checkpointRejected.current||store.getSnapshot().error||
      (initialBoundary.current&&riverCheckpointRecoveryNeeded(store.getSnapshot(),journey.runId,session.snapshot())))return;
-  locked.current=true;setBusy(true);setBoundaryError('');session.pause('user');setMode(session.mode);
+  locked.current=true;setBusy(true);setBoundaryError('');session.pause('user');setViewState(session.snapshot());
   let done=false,confirmed=false;
   try{
    const state=session.snapshot();
@@ -85,11 +90,11 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
     // A rejected boundary can leave an older, structurally identical save in
     // memory. It is not a receipt for this attempt. Explicit recovery owns
     // the next write; neither Native Back nor a second arrival can bypass it.
-    if(!confirmed)checkpointRejected.current=true;
+    if(!confirmed){checkpointRejected.current=true;setCheckpointFailed(true);}
     setBoundaryError(confirmed?'Voyage saved. Leaving was interrupted. Try leaving again.':'The exact voyage save is not confirmed. Retry before leaving.');
    }
   }catch{done=false;if(owner.current===active){
-   if(!confirmed)checkpointRejected.current=true;
+   if(!confirmed){checkpointRejected.current=true;setCheckpointFailed(true);}
    setBoundaryError(confirmed?'Voyage saved. Leaving was interrupted. Try leaving again.':'Voyage save interrupted. Retry before leaving.');
   }}
   finally{if(!done&&owner.current===active){locked.current=false;setBusy(false);}}
@@ -104,7 +109,7 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
  const retry=async()=>{
   const active=owner.current;
   if(!active||locked.current)return;
-  locked.current=true;setBusy(true);session.pause('user');setMode(session.mode);
+  locked.current=true;setBusy(true);session.pause('user');setViewState(session.snapshot());
   try{
    const state=session.snapshot();
    // The terminal transaction may already have removed the journey in memory
@@ -114,19 +119,19 @@ export function RiverVoyage({journey,store,calm,saveError,onExit,onSettled}:{jou
    if(!retryTerminal)await store.flush();
    const snapshot=store.getSnapshot();
    if(owner.current===active&&written&&snapshot.ready&&!snapshot.saving&&!snapshot.error&&
-      (retryTerminal||riverCheckpointConfirmed(snapshot,journey.runId,state))){checkpointRejected.current=false;setBoundaryError('');}
-   else if(owner.current===active){checkpointRejected.current=true;setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');}
-  }catch{if(owner.current===active){checkpointRejected.current=true;setBoundaryError('Voyage save interrupted. Retry before leaving.');}}
+      (retryTerminal||riverCheckpointConfirmed(snapshot,journey.runId,state))){checkpointRejected.current=false;setCheckpointFailed(false);setBoundaryError('');}
+   else if(owner.current===active){checkpointRejected.current=true;setCheckpointFailed(true);setBoundaryError('The exact voyage save is not confirmed. Retry before leaving.');}
+  }catch{if(owner.current===active){checkpointRejected.current=true;setCheckpointFailed(true);setBoundaryError('Voyage save interrupted. Retry before leaving.');}}
   finally{if(owner.current===active){locked.current=false;setBusy(false);}}
  };
- const receiptMissing=initialSaved&&riverCheckpointRecoveryNeeded(saved,journey.runId,session.snapshot());
+ const receiptMissing=initialSaved&&riverCheckpointRecoveryNeeded(saved,journey.runId,viewState);
  // A confirmed checkpoint followed by a failed navigation is not a save failure.
- const recoveryNeeded=Boolean(saveError||saved.error||checkpointRejected.current||receiptMissing);
+ const recoveryNeeded=Boolean(saveError||saved.error||checkpointFailed||receiptMissing);
  return <View style={styles.root}>
   <View nativeID="madger-river-host" style={StyleSheet.absoluteFill}/>
   {mode==='paused'&&ready&&initialSaved&&!error&&!recoveryNeeded&&!boundaryError?<View pointerEvents="none" style={styles.saveStatus}>
    <Text accessibilityLiveRegion="polite" style={styles.body}>{saved.saving?'Saving voyage…':
-    !checkpointRejected.current&&!riverInputBlocked(saved,journey.runId,session.snapshot())?'Voyage saved':'Voyage save not confirmed'}</Text>
+    !checkpointFailed&&!riverInputBlocked(saved,journey.runId,viewState)?'Voyage saved':'Voyage save not confirmed'}</Text>
   </View>:null}
   {!ready||!initialSaved||error||terminal||recoveryNeeded||boundaryError||busy?<View style={styles.overlay}>
    <Text style={styles.title}>{recoveryNeeded?'Voyage save needs attention':boundaryError?'Voyage saved':terminal?(mode==='docked'?'Berth secured':'Voyage interrupted'):error?'River graphics unavailable':'Preparing the river'}</Text>

@@ -5,6 +5,8 @@ const source=fs.readFileSync(path.join(__dirname,'../src/app/expedition.tsx'),'u
 const parsed=ts.createSourceFile('expedition.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);
 const screen=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='ExpeditionScreen');
 assert(screen,'Expected the real Expedition screen');
+const identityDeclaration=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&&node.name?.text==='createRunIdentity');
+assert(identityDeclaration,'Expected actual run identity factory');
 const declares=(node,name)=>ts.isVariableStatement(node)&&node.declarationList.declarations.some(declaration=>declaration.name.getText(parsed)===name);
 const start=screen.body.statements.findIndex(node=>declares(node,'runRef'));
 const end=screen.body.statements.findIndex(node=>declares(node,'booted'));
@@ -223,7 +225,7 @@ for(const [label,scene,frameId,live,saveError=null,foregroundActive=true,focusAc
   const names=['command','startRun','continueRun','upgrade','fork','claimChamber','summon'];
   const declarations=names.map(name=>screen.body.statements.find(node=>declares(node,name)));
   assert(declarations.every(Boolean));
-  const code=ts.transpileModule(declarations.map(node=>node.getText(parsed)).join('\n')+
+  const code=ts.transpileModule(identityDeclaration.getText(parsed)+'\n'+declarations.map(node=>node.getText(parsed)).join('\n')+
    '\nexports.actions={'+names.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const calls=[],ref=current=>({current}),sentinel=Error('course construction');
   const env={exports:{},useCallback:fn=>fn,runRef:ref({mode:'paused'}),foreground:ref(foregroundActive),focused:ref(focusActive),
@@ -595,7 +597,7 @@ const liveRoadCode=ts.transpileModule(syncDeclaration.getText(parsed)+'\n'+
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
 }).outputText;
 const liveRoadActions=['command','startRun','continueRun','upgrade','fork','claimChamber','summon'];
-const liveRoadActionCode=ts.transpileModule(liveRoadActions.map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+
+const liveRoadActionCode=ts.transpileModule(identityDeclaration.getText(parsed)+'\n'+liveRoadActions.map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+
  '\nexports.actions={'+liveRoadActions.join(',')+'};',{
  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
 }).outputText;
@@ -691,7 +693,7 @@ for(const [index,name] of entryNames.entries()){
 
 /** A queued atlas input owns only the specific map opening and departure place. */
 const atlasNames=['setWorldMap','closeWorldMap','closeOwnedMap','forgetAtlasIntent','startRun'];
-const atlasCode=ts.transpileModule(atlasNames.map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+
+const atlasCode=ts.transpileModule(identityDeclaration.getText(parsed)+'\n'+atlasNames.map(name=>screen.body.statements.find(node=>declares(node,name)).getText(parsed)).join('\n')+
  '\nexports.actions={'+atlasNames.join(',')+'};',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
 for(const issue of ['closed','reopened','moved','no-receipt','burrow-atlas','burrow-gate','valid-road','valid-river','stale-river','stale-close']){
  test('atlas departure receipt: '+issue,()=>{

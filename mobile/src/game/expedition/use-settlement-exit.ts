@@ -17,7 +17,7 @@ export function useSettlementExit<M extends 'close'|'map'|'shop'>(store:Store,pl
  const requestExit=useCallback(async(mode:M)=>{
   const active=owner.current;
   if(!active||!owns()||locked.current||recovery.current||store.getSnapshot().error)return false;
-  locked.current=true;failure.current=false;setPending(true);setBoundaryError(false);
+  locked.current=true;failure.current=false;setPending(true);setBoundaryError(false);setRetrying(false);setRecoveryRequired(false);
   let done=false;
   try{
    const position=surface.current?.snapshot();
@@ -34,7 +34,7 @@ export function useSettlementExit<M extends 'close'|'map'|'shop'>(store:Store,pl
  const retrySave=useCallback(async()=>{
   const active=owner.current;
   if(!active||!owns()||locked.current)return false;
-  locked.current=true;recovery.current=true;setRecoveryRequired(true);setRetrying(true);let recovered=false;
+  locked.current=true;recovery.current=true;setPending(false);setRecoveryRequired(true);setRetrying(true);let recovered=false;
   try{
    await store.retry();await store.flush();
    const snapshot=store.getSnapshot();
@@ -47,7 +47,10 @@ export function useSettlementExit<M extends 'close'|'map'|'shop'>(store:Store,pl
   // An effect replay or replacement may overlap an older durable write.
   // Let that write finish, but never let it navigate or unlock this owner.
   const active={store,place};owner.current=active;
-  locked.current=false;failure.current=false;recovery.current=false;setRecoveryRequired(false);setPending(false);setBoundaryError(false);setRetrying(false);
+  locked.current=false;failure.current=false;recovery.current=false;
+  // Reset presentation only for the same idle owner. An immediately queued
+  // departure/retry owns its own flags and must not be cleared by the reset.
+  void Promise.resolve().then(()=>{if(owner.current===active&&!locked.current&&!failure.current&&!recovery.current){setRecoveryRequired(false);setPending(false);setBoundaryError(false);setRetrying(false);}});
   const back=()=>{if(owner.current===active)void requestExit('close' as M);};
   if(typeof window!=='undefined')window.addEventListener('madger-native-back',back);
   return()=>{if(owner.current===active)owner.current=null;if(typeof window!=='undefined')window.removeEventListener('madger-native-back',back);};

@@ -3,7 +3,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
 const source=fs.readFileSync(path.join(__dirname,'../src/app/expedition.tsx'),'utf8');
-const start=source.indexOf(' const [pan]=useState('),end=source.indexOf('\n\n const frame=',start);
+const start=source.indexOf('function createRoadPan('),end=source.indexOf('\n// Called only by a validated departure input',start);
 assert(start>=0&&end>start,'road gesture production block missing');
 const code=ts.transpileModule(source.slice(start,end),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
 const cases=[
@@ -30,10 +30,25 @@ const cases=[
 for(const [name,steps,want] of cases)test(name,()=>{
  const calls=[];
  vm.runInNewContext(code+`
+ const controller=createRoadPan();controller.bind(command);const pan=controller.responder;
  for(const [kind,dx,dy,count,n=count] of steps){
   const cb=pan['onPanResponder'+kind[0].toUpperCase()+kind.slice(1)];
   cb?.({nativeEvent:{touches:Array(n).fill({})}},{dx,dy,numberActiveTouches:count});
  }
- `,{steps,useState:fn=>[fn()],PanResponder:{create:x=>x},commandRef:{current:x=>calls.push(x)}},{timeout:1000});
+ `,{steps,PanResponder:{create:x=>x},command:x=>calls.push(x)},{timeout:1000});
  assert.deepEqual(calls,want);
+});
+
+test('retired and replaced input subscriptions cannot dispatch a queued release',()=>{
+ const calls=[];
+ vm.runInNewContext(code+String.raw`
+ const controller=createRoadPan(),pan=controller.responder;
+ const touch=(kind,dx,dy)=>pan['onPanResponder'+kind]({nativeEvent:{touches:[]}},{dx,dy,numberActiveTouches:1});
+ const retire=controller.bind(action=>calls.push('old:'+action));
+ touch('Grant',0,0);touch('Move',0,-40);const dispose=controller.bind(action=>calls.push('new:'+action));retire();
+ touch('Release',0,-40);
+ touch('Grant',0,0);touch('Release',0,-40);
+ dispose();touch('Grant',0,0);touch('Release',0,40);
+ `,{PanResponder:{create:x=>x},calls});
+ assert.deepEqual(calls,['new:jump']);
 });

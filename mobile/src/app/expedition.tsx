@@ -83,6 +83,46 @@ function IconButton({name,label,onPress,selected=false,disabled=false}:{name:Ico
  </Pressable>;
 }
 export function ErrorBoundary({retry}:ErrorBoundaryProps){return <View style={styles.errorScreen}><MaterialCommunityIcons name="image-broken-variant" size={48} color={THEME.gold}/><Text style={styles.dialogTitle}>The 3D view did not start.</Text><Text style={styles.body}>Your original game and saved scores have not been changed. Retry the scene, or return to the Burrow.</Text><Button label="Retry 3D view" onPress={retry}/></View>;}
+function createRoadPan(){let steps=0,steered=false,cancelled=true,axis:''|'x'|'y'='';
+  let command:(action:Command)=>void=()=>{};
+  const reset=()=>{steps=0;steered=false;cancelled=false;axis='';};
+  // A second contact can change the gesture centroid even after it is lifted.
+  // Never turn that mixed gesture into lane changes or a release-time jump.
+  const multiple=(e:GestureResponderEvent,g:PanResponderGestureState)=>g.numberActiveTouches>1||(e.nativeEvent.touches?.length??0)>1;
+  const invalid=(g:PanResponderGestureState)=>!Number.isFinite(g.dx)||!Number.isFinite(g.dy);
+  const responder=PanResponder.create({
+   onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>12||Math.abs(g.dy)>12,
+   onPanResponderGrant:(e,g)=>{reset();cancelled=multiple(e,g);},
+   onPanResponderStart:(e,g)=>{if(multiple(e,g))cancelled=true;},
+   onPanResponderMove:(e,g)=>{
+    if(multiple(e,g)||invalid(g))cancelled=true;
+    if(cancelled)return;
+    if(!axis&&Math.max(Math.abs(g.dx),Math.abs(g.dy))>18)axis=Math.abs(g.dx)>Math.abs(g.dy)?'x':'y';
+    if(axis!=='x')return;
+    const target=Math.max(-2,Math.min(2,Math.trunc(g.dx/36)));
+    while(steps!==target){const dir=target>steps?1:-1;command(dir>0?'right':'left');steps+=dir;steered=true;}
+   },
+   onPanResponderRelease:(e,g)=>{
+    if(!cancelled&&!multiple(e,g)&&!invalid(g)&&Math.max(Math.abs(g.dx),Math.abs(g.dy))>=24){
+     if(axis==='y'||(!axis&&Math.abs(g.dy)>Math.abs(g.dx)))command(g.dy<0?'jump':'burrow');
+     else if(!steered)command(g.dx<0?'left':'right');
+    }
+    reset();
+   },
+   onPanResponderTerminate:reset,
+  });
+  // Input is subscribed after render. Retiring/replacing a handler also
+  // invalidates an in-flight gesture: a late release cannot trigger a jump.
+  return {responder,bind(next:(action:Command)=>void){
+   const binding=(action:Command)=>next(action);command=binding;reset();cancelled=true;
+   return ()=>{if(command===binding){command=()=>{};reset();cancelled=true;}};
+  }};
+}
+// Called only by a validated departure input, never by the render path.
+function createRunIdentity(routeId?:RouteId){
+ const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
+ return {seed,id};
+}
 export default function ExpeditionScreen(){
  installNativeGameStorage();
  const router=useRouter(),insets=useSafeAreaInsets();
@@ -124,7 +164,8 @@ export default function ExpeditionScreen(){
  const needsDraw=useRef(true),lastDrawn=useRef<{id:string;mode:Expedition['mode']|null;calm:boolean;at:number}>({id:'',mode:null,calm:false,at:0});
  const lastDrawMs=useRef(0),rendererEvidence=useRef('');
  const renderedSnapshot=useRef<RenderedSnapshot|null>(null),renderedFrames=useRef(0),lastObservation=useRef(0),lastObservedAction=useRef('');
- const [ui,setUi]=useState(()=>snapshotRun(runRef.current));
+ const [ui,setUi]=useState(()=>snapshotRun(freshOvergrownExpedition(4242,'lobby')));
+ const [boundaryView,setBoundaryView]=useState<{state:Expedition|null;kind:'choice'|'support'|null}>({state:null,kind:null});
  const [ready3d,setReady3d]=useState(false),[renderError,setRenderError]=useState<string|null>(null),[contextKey,setContextKey]=useState(0),[journal,setJournal]=useState(false),[crew,setCrew]=useState(false),[shop,setShop]=useState(false);
  const [mapReceipt,setMapReceipt]=useState<AtlasReceipt|null>(null),mapOwner=useRef<AtlasReceipt|null>(null);
  const atlasIntent=useRef<AtlasTravelIntent|null>(null),mapSerial=useRef(0);
@@ -155,7 +196,12 @@ export default function ExpeditionScreen(){
  const [uiHint,setUiHint]=useState('');
  const [banner,setBanner]=useState<{text:string;kind:GameEvent['kind'];at:number}|null>(null);
  const bannerTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
- const publish=useCallback(()=>{if(mounted.current){setUi(snapshotRun(runRef.current));setUiHint(nearbyHint(runRef.current,courseRef.current));}},[]);
+ const publish=useCallback(()=>{if(mounted.current){const run=runRef.current;setUi(snapshotRun(run));setUiHint(nearbyHint(run,courseRef.current));
+  // Only stationary decision/recovery states need the exact full serialized sample.
+  // Event and simulation guards continue to check the authoritative live refs.
+  const state=['paused','fork','chamber','upgrade'].includes(run.mode)?JSON.parse(JSON.stringify(run)) as Expedition:null;
+  const kind=decisionReceipt.current?.kind??null;
+  setBoundaryView(previous=>state===null&&previous.state===null&&kind===previous.kind?previous:{state,kind});}},[]);
  const checkpoint=useCallback(()=>{const s=runRef.current;if(!s.finished&&s.mode!=='ready')return store.checkpoint(s);return Promise.resolve(true);},[store]);
  const onEvents=useCallback((events:GameEvent[])=>{
   if(!events.length)return;const s=runRef.current;
@@ -230,37 +276,9 @@ export default function ExpeditionScreen(){
   };
   window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
  },[command,riverActive,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,worldMap,journal,crew,shop]);
- const commandRef=useRef(command);useEffect(()=>{commandRef.current=command;},[command]);
- // Horizontal drags steer as the finger moves; the fixed-step simulation still
- // owns lateral acceleration and collision. Release never duplicates a move.
- const [pan]=useState(()=>{let steps=0,steered=false,cancelled=false,axis:''|'x'|'y'='';
-  const reset=()=>{steps=0;steered=false;cancelled=false;axis='';};
-  // A second contact can change the gesture centroid even after it is lifted.
-  // Never turn that mixed gesture into lane changes or a release-time jump.
-  const multiple=(e:GestureResponderEvent,g:PanResponderGestureState)=>g.numberActiveTouches>1||(e.nativeEvent.touches?.length??0)>1;
-  const invalid=(g:PanResponderGestureState)=>!Number.isFinite(g.dx)||!Number.isFinite(g.dy);
-  return PanResponder.create({
-   onMoveShouldSetPanResponder:(_,g)=>Math.abs(g.dx)>12||Math.abs(g.dy)>12,
-   onPanResponderGrant:(e,g)=>{reset();cancelled=multiple(e,g);},
-   onPanResponderStart:(e,g)=>{if(multiple(e,g))cancelled=true;},
-   onPanResponderMove:(e,g)=>{
-    if(multiple(e,g)||invalid(g))cancelled=true;
-    if(cancelled)return;
-    if(!axis&&Math.max(Math.abs(g.dx),Math.abs(g.dy))>18)axis=Math.abs(g.dx)>Math.abs(g.dy)?'x':'y';
-    if(axis!=='x')return;
-    const target=Math.max(-2,Math.min(2,Math.trunc(g.dx/36)));
-    while(steps!==target){const dir=target>steps?1:-1;commandRef.current(dir>0?'right':'left');steps+=dir;steered=true;}
-   },
-   onPanResponderRelease:(e,g)=>{
-    if(!cancelled&&!multiple(e,g)&&!invalid(g)&&Math.max(Math.abs(g.dx),Math.abs(g.dy))>=24){
-     if(axis==='y'||(!axis&&Math.abs(g.dy)>Math.abs(g.dx)))commandRef.current(g.dy<0?'jump':'burrow');
-     else if(!steered)commandRef.current(g.dx<0?'left':'right');
-    }
-    reset();
-   },
-   onPanResponderTerminate:reset,
-  });
- });
+ // The responder is a stable external input source; only effects subscribe.
+ const [pan]=useState(createRoadPan);
+ useEffect(()=>pan.bind(command),[pan,command]);
 
  const frame=useCallback(function tick(timestamp:number){
   if(!mounted.current||!sceneRef.current||!focused.current||!roadForegroundNow())return;
@@ -462,7 +480,7 @@ export default function ExpeditionScreen(){
     const from=saved.profile.world?.at??'burrow';
     if(!receipt||mapOwner.current!==receipt||receipt.from!==from||(from==='burrow'&&receipt.mode!=='gate'))return;
    }else if(mapOwner.current)return; // A queued lobby start cannot consume an open atlas.
-  const rawSeed=(Date.now()^Math.floor(Math.random()*0xffffffff))>>>0,seed=routeId?travelSeed(rawSeed,routeId):rawSeed,id=`expedition-${Date.now()}-${seed}`;
+  const {seed,id}=createRunIdentity(routeId);
   if(routeId==='WAY-03'){
    const current=store.getSnapshot(),s=runRef.current;
    if(Platform.OS!=='web'||!current.profile.world||!riverMapDeparture(current.profile.world)||
@@ -565,9 +583,9 @@ export default function ExpeditionScreen(){
  const buy=(id:MetaUpgrade)=>{const current=store.getSnapshot();if(current.ready&&!current.saving&&!current.error)void store.buy(id);};
  const settings=(change:Partial<ExpeditionProfile['settings']>)=>{if(!store.getSnapshot().error)void store.preferences(change);};
  const phase=ui.mode,active=['running','countdown'].includes(phase),finished=ui.finished,activityReady=roadActivityReady(saved,ui),readyToPlay=activityReady&&ready3d;
- const decisionSaving=decisionReceipt.current!==null;
- const recoveryConfirmed=phase==='paused'&&roadResumeReady(saved,runRef.current);
- const decisionConfirmed=(phase==='fork'||phase==='chamber'||phase==='upgrade')&&roadDecisionReady(saved,runRef.current,phase);
+ const decisionSaving=boundaryView.kind!==null;
+ const recoveryConfirmed=phase==='paused'&&boundaryView.state!==null&&roadResumeReady(saved,boundaryView.state);
+ const decisionConfirmed=(phase==='fork'||phase==='chamber'||phase==='upgrade')&&boundaryView.state!==null&&roadDecisionReady(saved,boundaryView.state,phase);
  const decisionSaveNotice=!decisionConfirmed&&!saved.error?<View><Text accessibilityLiveRegion="polite" style={styles.footnote}>{saved.saving?'Saving decision point…':'Decision point save not confirmed.'}</Text>{!saved.saving?<Button label="Retry decision save" secondary onPress={()=>{if(!store.getSnapshot().saving)void checkpoint();}}/>:null}</View>:null;
  const hint=active?uiHint:'';
  const transit=transitBoardPresentation(ui.transitBoard);
@@ -580,7 +598,7 @@ export default function ExpeditionScreen(){
  if(reedbankOpen)return <ReedbankKitchen store={store} progress={normalizeReedbank(saved.profile.world?.settlements?.reedbank)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={store.saveReedbankPosition} onInteract={store.interactReedbank} onExit={leaveReedbank} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error}/>;
  return <View style={styles.root}>
   <GLView key={contextKey} style={StyleSheet.absoluteFill} onContextCreate={context} onLayout={()=>{needsDraw.current=true;}} msaaSamples={0} {...WEB_GL_PROPS} {...(Platform.OS==='web'?{onContextLost:contextLost}:{})}/>
-  <View style={StyleSheet.absoluteFill} {...pan.panHandlers} accessible={false}/>
+  <View style={StyleSheet.absoluteFill} {...pan.responder.panHandlers} accessible={false}/>
   <LinearGradient pointerEvents="none" colors={['#061710E6','#06171000']} style={[styles.topShade,{height:insets.top+210}]}/>
   <View pointerEvents="box-none" style={[styles.hud,{top:Math.max(12,insets.top+6)}]}>
    <View style={styles.topRow}><View style={{flex:1}}><Text style={styles.brand}>{transit?.brand??'MADGER / EXPEDITION'}</Text>{saved.profile.world?.journey?<Text style={styles.mini}>{PLACES[saved.profile.world.journey.from].name} → {PLACES[saved.profile.world.journey.to].name}{transit?' · '+transit.km+' km / '+transit.days+' planning days':''}</Text>:null}<Text style={[styles.zone,compactHud&&{display:'none'}]}>{transit?transit.name:ui.board==='overgrown'?'THE OVERGROWN BURROW':ZONES[ui.zone].name}</Text></View><IconButton name={active?'pause':phase==='paused'?'play':'home-outline'} label={active?'Pause expedition':phase==='paused'?'Resume expedition':'Classic games'} disabled={phase==='paused'&&(!ready3d||!recoveryConfirmed)} onPress={()=>active||phase==='paused'?command('pause'):exit()}/></View>
@@ -593,7 +611,7 @@ export default function ExpeditionScreen(){
   {phase==='chamber'&&!renderError?(()=>{const chamber=CHAMBERS.find(c=>c.id===ui.chamber);return chamber?<View style={[styles.resultScrim,{backgroundColor:'#04100A55'}]}><ScrollView contentContainerStyle={[styles.modalScroll,{justifyContent:'flex-end',paddingBottom:Math.max(20,insets.bottom+14)}]}><View style={[styles.dialog,{borderColor:chamber.accent}]}><Text style={styles.eyebrow}>SECRET CHAMBER DISCOVERED</Text><Text style={styles.dialogTitle}>{chamber.name}</Text><Text style={styles.body}>{chamber.story}</Text><Text style={[styles.mini,{color:chamber.accent}]}>EITHER CHOICE: +8 COINS · +2 RELICS · +900 SCORE</Text><Button label={'Take '+COMPANIONS[chamber.hero].name+' fragment'} icon="diamond-stone" disabled={!ready3d||!decisionConfirmed} onPress={()=>claimChamber('fragment')}/><Button label="Take survival supplies" icon="medical-bag" secondary disabled={!ready3d||!decisionConfirmed} onPress={()=>claimChamber('supplies')}/><Text style={styles.footnote}>{chamber.supplies}. The world and support timers wait while you choose.</Text>{decisionSaveNotice}</View></ScrollView></View>:null;})():null}
   {phase==='fork'&&ui.board==='overgrown'&&!renderError?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>{ui.forkStage===1?'THE OVERGROWN BURROW':'THE PATH DIVIDES AGAIN'}</Text><Text style={styles.dialogTitle}>{ui.forkStage===1?'Choose your destiny.':'Where will you dig next?'}</Text><Text style={styles.body}>Each route is a real branch with its own hazards, collectible fragments, hidden rewards and risk. Your decision changes the course.</Text>{availableForks(ui).map(option=><Pressable key={option.id} accessibilityRole="button" disabled={!ready3d||!decisionConfirmed||(option.id==='ancient-vault'&&ui.keys<1)} accessibilityState={{disabled:!ready3d||!decisionConfirmed||(option.id==='ancient-vault'&&ui.keys<1)}} accessibilityLabel={'Choose '+option.name+', '+option.risk.toLowerCase()+' risk, '+option.reward} onPress={()=>fork(option.id)} style={({pressed})=>[styles.upgrade,pressed&&styles.pressed,{borderColor:option.accent,backgroundColor:'#0F2B25'}]}><LinearGradient pointerEvents="none" colors={['#4E8265','#1A4935','#0C281F']} start={{x:0,y:0}} end={{x:1,y:1}} style={[StyleSheet.absoluteFill,styles.buttonFace]}/><View style={{width:7,alignSelf:'stretch',borderRadius:5,backgroundColor:option.accent}}/><RaisedGlyph name={option.risk==='LOW'?'shield-check':option.risk==='MEDIUM'?'compass-outline':'alert-octagon'} size={28} color={option.accent}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{option.name}</Text><Text style={[styles.mini,{color:option.accent}]}>{option.risk} RISK  /  {option.reward.toUpperCase()}</Text><Text style={styles.body}>{option.description}{option.id==='ancient-vault'?(ui.keys>0?' · KEY READY':' · FIND A KEY IN DEEP BURROW'):''}</Text></View><RaisedGlyph name="chevron-right" size={25} color={option.accent}/></Pressable>)}<Text style={styles.footnote}>No timer. Choose deliberately. The world waits.</Text>{decisionSaveNotice}</View></ScrollView></View>:null}
   {phase==='ready'&&!renderError?<View pointerEvents="box-none" style={[styles.lobby,{paddingBottom:Math.max(15,insets.bottom+10)}]}><LinearGradient pointerEvents="none" colors={['#06171000','#061710E8','#061710']} locations={[0,.27,1]} style={StyleSheet.absoluteFill}/><ScrollView contentContainerStyle={styles.lobbyCopy} showsVerticalScrollIndicator={false}><Text style={styles.eyebrow}>A WORLD WORTH DISCOVERING</Text><Text style={styles.title}>DIG <Text style={{color:THEME.gold}}>DEEPER.</Text></Text><Text style={styles.subtitle}>One living world. Hidden trails above and below.{"\n"}Leap to high ground. Dig into secrets. Earn heroes.</Text><Button label={ready3d?'Start expedition':'Preparing 3D world…'} icon="play" onPress={start} disabled={!readyToPlay}/>{Platform.OS==='web'&&(saved.profile.world?.at??'burrow')==='burrow'?<Button label="Enter the 3D Burrow" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterHub}/>:null}{Platform.OS==='web'&&saved.profile.world?.at==='latchford'?<Button label="Enter Latchford" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterLatchford}/>:null}{Platform.OS==='web'&&saved.profile.world?.at==='reedbank'?<Button label="Enter Reedbank Kitchen" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterReedbank}/>:null}{Platform.OS==='web'&&millmereEligible(saved.profile)?<Button label="Enter Millmere Records House" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterMillmere}/>:null}<Button label="Explore the world map" icon="compass-outline" small secondary disabled={!saved.ready||!ready3d||Boolean(saved.profile.checkpoint||saved.profile.world?.journey||saved.profile.riverJourney)} onPress={openLobbyAtlas}/><Button label="Visit the Burrow Workshop" icon="hammer-wrench" small secondary onPress={()=>setShop(true)}/><Button label="Hero unlocks" icon="account-group" small secondary onPress={()=>setCrew(true)}/><View style={styles.lobbyMeta}><Text style={styles.meta}>BEST {saved.profile.best.toLocaleString()}</Text><Text style={styles.meta}>RELICS {saved.profile.gems}</Text><Text style={styles.meta}>COINS {saved.profile.coins}</Text><Pressable accessibilityRole="button" accessibilityLabel="Open discovery journal" onPress={()=>setJournal(true)} style={styles.journalLink}><Text style={styles.meta}>SECRETS {saved.profile.discoveries.length} ›</Text></Pressable></View><View style={styles.settingsRow}><IconButton name={saved.profile.settings.sound?'volume-high':'volume-off'} label={saved.profile.settings.sound?'Mute sound':'Enable sound'} onPress={()=>settings({sound:!saved.profile.settings.sound})}/><IconButton name={saved.profile.settings.music?'music':'music-off'} label={saved.profile.settings.music?'Mute music':'Enable music'} onPress={()=>settings({music:!saved.profile.settings.music})}/><IconButton name="motion-outline" label="Reduced effects mode" selected={saved.profile.settings.calm} onPress={()=>settings({calm:!saved.profile.settings.calm})}/><Text style={styles.controlsHint}>Swipe or use buttons.{"\n"}Jump high. Burrow below. Look for clues.</Text></View></ScrollView></View>:null}
-  {(active||phase==='paused')&&!renderError?<View pointerEvents="box-none" style={[styles.bottom,{bottom:Math.max(10,insets.bottom+6)}]}>{decisionSaving?<Text accessibilityLiveRegion="polite" style={styles.footnote}>{phase==='countdown'?'Saving departure…':decisionReceipt.current?.kind==='support'?'Saving companion support…':'Saving your choice…'}</Text>:null}{hint&&active&&!decisionSaving?<View pointerEvents="none" style={styles.hint}><MaterialCommunityIcons name="paw" size={15} color={THEME.gold}/><Text style={styles.hintText}>{hint}</Text></View>:null}<View style={styles.controls}>{([['left','chevron-left','LEFT'],['jump','arrow-up-bold','JUMP'],['burst','lightning-bolt','BURST'],['burrow','arrow-collapse-down','BURROW'],['right','chevron-right','RIGHT']] as const).map(([action,icon,label])=><Pressable key={action} accessibilityRole="button" accessibilityLabel={action==='burst'?`Activate burst, ${Math.round(ui.energy)} percent charged`:label} accessibilityState={{disabled:!active||decisionSaving||(action==='burst'&&ui.energy<100)}} disabled={!active||decisionSaving||(action==='burst'&&ui.energy<100)} onPress={Platform.OS==='web'?()=>command(action):undefined} onPressIn={Platform.OS!=='web'?()=>command(action):undefined} style={({pressed})=>[styles.control,action==='burst'&&ui.energy>=100&&styles.burstReady,pressed&&styles.controlPressed]}><LinearGradient pointerEvents="none" colors={action==='burst'&&ui.energy>=100?['#FFF4C4','#EDC16B','#9E641C']:['#62A997','#286354','#0A2422']} start={{x:0,y:0}} end={{x:1,y:1}} style={[StyleSheet.absoluteFill,styles.controlFace]}/>{action==='burst'?<View pointerEvents="none" style={[styles.chargeFill,{height:`${ui.energy}%`}]}/>:null}<RaisedGlyph name={icon} size={28} color={action==='burst'&&ui.energy>=100?THEME.ink:THEME.cream} depth={action==='burst'&&ui.energy>=100?'#A76C26':'#041812'}/><Text style={[styles.controlLabel,action==='burst'&&ui.energy>=100&&{color:THEME.ink},styles.embossedText]}>{action==='burst'&&ui.energy<100?'BURST '+Math.floor(ui.energy)+'%':label}</Text></Pressable>)}</View></View>:null}
+  {(active||phase==='paused')&&!renderError?<View pointerEvents="box-none" style={[styles.bottom,{bottom:Math.max(10,insets.bottom+6)}]}>{decisionSaving?<Text accessibilityLiveRegion="polite" style={styles.footnote}>{phase==='countdown'?'Saving departure…':boundaryView.kind==='support'?'Saving companion support…':'Saving your choice…'}</Text>:null}{hint&&active&&!decisionSaving?<View pointerEvents="none" style={styles.hint}><MaterialCommunityIcons name="paw" size={15} color={THEME.gold}/><Text style={styles.hintText}>{hint}</Text></View>:null}<View style={styles.controls}>{([['left','chevron-left','LEFT'],['jump','arrow-up-bold','JUMP'],['burst','lightning-bolt','BURST'],['burrow','arrow-collapse-down','BURROW'],['right','chevron-right','RIGHT']] as const).map(([action,icon,label])=><Pressable key={action} accessibilityRole="button" accessibilityLabel={action==='burst'?`Activate burst, ${Math.round(ui.energy)} percent charged`:label} accessibilityState={{disabled:!active||decisionSaving||(action==='burst'&&ui.energy<100)}} disabled={!active||decisionSaving||(action==='burst'&&ui.energy<100)} onPress={Platform.OS==='web'?()=>command(action):undefined} onPressIn={Platform.OS!=='web'?()=>command(action):undefined} style={({pressed})=>[styles.control,action==='burst'&&ui.energy>=100&&styles.burstReady,pressed&&styles.controlPressed]}><LinearGradient pointerEvents="none" colors={action==='burst'&&ui.energy>=100?['#FFF4C4','#EDC16B','#9E641C']:['#62A997','#286354','#0A2422']} start={{x:0,y:0}} end={{x:1,y:1}} style={[StyleSheet.absoluteFill,styles.controlFace]}/>{action==='burst'?<View pointerEvents="none" style={[styles.chargeFill,{height:`${ui.energy}%`}]}/>:null}<RaisedGlyph name={icon} size={28} color={action==='burst'&&ui.energy>=100?THEME.ink:THEME.cream} depth={action==='burst'&&ui.energy>=100?'#A76C26':'#041812'}/><Text style={[styles.controlLabel,action==='burst'&&ui.energy>=100&&{color:THEME.ink},styles.embossedText]}>{action==='burst'&&ui.energy<100?'BURST '+Math.floor(ui.energy)+'%':label}</Text></Pressable>)}</View></View>:null}
   {phase==='paused'&&!renderError?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>TAKE A BREATH</Text><Text style={styles.dialogTitle}>{recoveryConfirmed?'Your run is safe.':'Expedition paused.'}</Text><Text style={styles.body}>The course and every trap are paused. Resume when you are ready.</Text><Button label="Resume expedition" icon="play" disabled={!ready3d||!recoveryConfirmed} onPress={continueRun}/>{!recoveryConfirmed&&!saved.saving&&!saved.error?<Button label="Retry recovery save" secondary onPress={retryRoadSave}/>:null}<View style={styles.settingsRow}><IconButton name={saved.profile.settings.sound?'volume-high':'volume-off'} label="Toggle sound" onPress={()=>settings({sound:!saved.profile.settings.sound})}/><IconButton name={saved.profile.settings.music?'music':'music-off'} label="Toggle music" onPress={()=>settings({music:!saved.profile.settings.music})}/><IconButton name="motion-outline" label="Reduced effects mode" selected={saved.profile.settings.calm} onPress={()=>settings({calm:!saved.profile.settings.calm})}/></View><Button label="Return to the Burrow" secondary onPress={exit}/><Text style={styles.footnote}>{saved.saving?'Saving recovery point…':saved.error?'Save needs attention.':recoveryConfirmed?'Recovery point saved on this device.':'Recovery point not confirmed. Reopen the game to recover your last saved progress if this persists.'}</Text></View></ScrollView></View>:null}
   {phase==='upgrade'&&!renderError?<View style={styles.scrim}><ScrollView contentContainerStyle={styles.modalScroll}><View style={styles.dialog}><Text style={styles.eyebrow}>HIDDEN WORKSHOP DISCOVERED</Text><Text style={styles.dialogTitle}>Make the find count.</Text><Text style={styles.body}>Choose one upgrade for the rest of this expedition. The world waits while you decide.</Text>{decisionSaveNotice}{([['magnet','magnet','Long-range magnet','A longer magnetic field. Collect relics across every lane.'],['armor','shield-check','Reinforced shield','Two blocked hits and longer protection. Gaps still require a jump.'],['fortune','diamond-stone','Treasure finder','Double the points from every relic you collect.']] as const).map(([id,icon,title,description])=><Pressable accessibilityRole="button" accessibilityLabel={`${title}. ${description}`} key={id} disabled={!ready3d||!decisionConfirmed} accessibilityState={{disabled:!ready3d||!decisionConfirmed}} onPress={()=>upgrade(id)} style={({pressed})=>[styles.upgrade,pressed&&styles.pressed]}><RaisedGlyph name={icon} size={32} color={THEME.gold}/><View style={{flex:1,gap:4}}><Text style={styles.upgradeTitle}>{title}</Text><Text style={styles.body}>{description}</Text></View><RaisedGlyph name="chevron-right" size={24} color={THEME.gold}/></Pressable>)}</View></ScrollView></View>:null}
   {finished&&!renderError?<View style={styles.resultScrim}><ScrollView contentContainerStyle={[styles.modalScroll,{justifyContent:'flex-end',paddingBottom:Math.max(20,insets.bottom+14)}]}><View style={styles.dialog}><Text style={styles.eyebrow}>{phase==='won'?(transit?transit.arrival:'TREASURE SECURED'):'DUST OFF. DIG AGAIN.'}</Text><Text style={styles.dialogTitle}>{phase==='won'?'Expedition complete.':'Every run teaches you.'}</Text><Text style={styles.resultScore}>{ui.score.toLocaleString()}</Text><View style={styles.resultStats}><View><Text style={styles.resultValue}>{ui.gems}</Text><Text style={styles.mini}>{activityReady?'RELICS BANKED':'RELICS FOUND'}</Text></View><View><Text style={styles.resultValue}>{ui.secrets.length}</Text><Text style={styles.mini}>SECRETS FOUND</Text></View><View><Text style={styles.resultValue}>{Math.floor(ui.distance)} m</Text><Text style={styles.mini}>DISTANCE</Text></View></View><Text style={styles.footnote}>{COMPANION_IDS.reduce((total,id)=>total+ui.companions[id].actions,0)} TEAM ASSISTS · {ui.companions.snow.actions} ATTACKS / {ui.companions.gorilla.actions} SAVES / {ui.companions.bot.actions} HACKS</Text><Text style={styles.body}>{!activityReady?(saved.saving?'Saving this expedition’s rewards…':saved.error?'Rewards need a successful save before continuing.':'This result has not been confirmed. Reopen the game to recover your last saved progress if this persists.'):ui.board==='overgrown'?'Your coins and hero fragments are banked. Each route provides different unlock opportunities. Choose another path next time.':ui.secrets.length?'Your discoveries are recorded in the journal.':'Claw markings hide low entrances. Try burrowing through one.'}</Text><Button label={saved.saving?'Saving progress…':!activityReady?'Progress not confirmed':'Run another expedition'} icon="restart" disabled={!readyToPlay} onPress={start}/>{Platform.OS==='web'&&(saved.profile.world?.at??'burrow')==='burrow'?<Button label="Enter the 3D Burrow" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterHub}/>:null}{Platform.OS==='web'&&saved.profile.world?.at==='latchford'?<Button label="Enter Latchford" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterLatchford}/>:null}{Platform.OS==='web'&&saved.profile.world?.at==='reedbank'?<Button label="Enter Reedbank Kitchen" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterReedbank}/>:null}{Platform.OS==='web'&&millmereEligible(saved.profile)?<Button label="Enter Millmere Records House" icon="home-outline" small secondary disabled={!readyToPlay} onPress={enterMillmere}/>:null}<Button label="Explore the world map" icon="compass-outline" secondary disabled={!saved.ready||!ready3d||Boolean(saved.profile.checkpoint||saved.profile.world?.journey||saved.profile.riverJourney)} onPress={openLobbyAtlas}/><Button label="Open discovery journal" secondary onPress={()=>setJournal(true)}/><Button label="Return to the Burrow" secondary small onPress={exit}/></View></ScrollView></View>:null}
