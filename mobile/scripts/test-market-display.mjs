@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture} from '../public/blackroot/market-display.mjs';import {STALLS} from '../public/blackroot/hub-layout.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan} from '../public/blackroot/market-display.mjs';import {STALLS,CANON} from '../public/blackroot/hub-layout.mjs';
 test('merchandise is deterministic, varied and bounded by stall collision footprint',()=>{
  const a=marketDisplayPlan();assert.deepEqual(a,marketDisplayPlan());assert.ok(a.produce.length>100&&a.pots.length>0);
  for(const [kind,records] of Object.entries(a))for(const r of records){
@@ -49,4 +49,33 @@ test('stone paving has deterministic independent relief, broad stone faces and c
  let seam=0;
  for(let y=0;y<256;y++){const i=y*256*4;seam+=Math.abs(a.relief[i]-a.relief[i+255*4]);}
  assert.ok(seam/256<24,'Periodic horizontal stone seam must not introduce a broad discontinuity');
+});
+import {readFileSync} from 'node:fs';import * as T from '../public/blackroot/vendor/build/three.module.js';
+
+test('mixed decorative garden plan retains the six measured terrace blocks and reduces leaf submissions',()=>{
+ const [x,n]=CANON.landmarks.find(l=>l.id==='BRW-04').at,plan=gardenPlantingPlan(x,n);
+ assert.deepEqual(plan,gardenPlantingPlan(x,n));assert.equal(plan.length,6);assert.throws(()=>gardenPlantingPlan(NaN,n),RangeError);
+ let total=0,stems=0,flower=0;
+ for(const b of plan){
+  assert.equal(b.beds.length,3);assert.equal(b.coping.length,2);assert(b.flowers.length>0);assert(b.stems.length<84&&b.stems.length>55);
+  for(const r of [...b.leaves,...b.stems,...b.flowers]){
+   assert(r.p.every(Number.isFinite)&&r.s.every(v=>v>0));const radius=Math.hypot(...r.s)*1.5;
+   assert(Math.abs(r.p[0]-b.x)+radius<35);assert(Math.abs(r.p[2]+b.n)+radius<8.5);assert(r.p[1]>b.level&&r.p[1]<b.level+1.3);
+  }
+  total+=b.leaves.length;stems+=b.stems.length;flower+=b.flowers.length;
+ }
+ assert.deepEqual([total,stems,flower],[3872,450,115]);assert(total<5040);
+});
+test('production terrace branch creates six independently bounded foliage batches with real Three geometry',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const section=(a,b)=>{const i=source.indexOf(a),j=source.indexOf(b,i+1);assert(i>=0&&j>i);return source.slice(i,j);};
+ const box=section('function boxGeometry','function cylinder'),batch=section('function batch(','function buildGround('),leaf=section('function gardenLeafGeometry','function buildTown'),branch=section("  if(l.id==='BRW-04'){","  if(l.id==='BRW-03'){");
+ const scene=new T.Scene(),m=Object.fromEntries(['retaining','gardenSoil','stone','paving','stem','crop'].map(k=>[k,new T.MeshStandardMaterial()])),l=CANON.landmarks.find(l=>l.id==='BRW-04');
+ try{
+  new Function('T','scene','m','l','gardenPlantingPlan',box+batch+leaf+'\nfor(const [x,n] of [l.at]){'+branch+'}')(T,scene,m,l,gardenPlantingPlan);
+  assert.equal(scene.children.length,36);const groups=scene.children.filter(o=>o.isInstancedMesh);assert.equal(groups.length,30);
+  const plants=groups.filter(o=>o.material===m.crop&&o.count>100);assert.equal(plants.length,6);assert.equal(plants.reduce((sum,o)=>sum+o.count,0),3872);
+  for(const mesh of groups)assert(mesh.geometry.attributes.normal.array.every(Number.isFinite));
+  for(const mesh of plants){assert(mesh.boundingSphere.radius<36);assert.equal(mesh.geometry.index.count/3,16);}
+ }finally{scene.traverse(o=>{o.geometry?.dispose();o.isInstancedMesh&&o.dispose();});Object.values(m).forEach(mat=>mat.dispose());}
 });
