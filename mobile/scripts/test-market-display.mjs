@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactSurfaceHeight,contactShadowPlan} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
 test('merchandise is deterministic, varied and bounded by stall collision footprint',()=>{
  const a=marketDisplayPlan();assert.deepEqual(a,marketDisplayPlan());assert.ok(a.produce.length>100&&a.pots.length>0);
  for(const [kind,records] of Object.entries(a))for(const r of records){
@@ -119,4 +119,40 @@ test('actual resident and hero meshes do not overlap at the surveyed interaction
    }finally{scene.remove(npc.group);const materials=new Set();npc.group.traverse(o=>{o.geometry?.dispose();if(o.material&&o.material!==m.lantern)materials.add(o.material);});materials.forEach(mat=>mat.dispose());}
   }
  }finally{hero.dispose();m.lantern.dispose();}
+});
+
+test('contact shadows sit above actual market and crossing surfaces, reject fountain, stalls, water and wrong elevation',()=>{
+ assert(Math.abs(contactSurfaceHeight(12,-12,0)-.071)<1e-9);
+ assert(Math.abs(contactSurfaceHeight(170,0,0)-.096)<1e-9);
+ for(const p of [[0,0,0],[-29,20,0],[170,-40,0],[0,135,0],[294,0,0]])assert.equal(contactSurfaceHeight(...p),null);
+ for(const st of STATIONS)assert.notEqual(contactSurfaceHeight(...st.at),null,st.id);
+});
+test('fixed geometry has feathered alpha and positive winding on flat and sloping floors; invalid sectors collapse',()=>{
+ const samples=[[12,-12,0],[170,0,0],[0,135,12],[0,106,6.2],[0,0,0],[170,1.75,0]];
+ for(const [x,n,h] of samples){const p=contactShadowPlan(x,n,h);assert.equal(p.positions.length,432);assert.equal(p.colors.length,576);const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p.positions,3));g.setAttribute('color',new T.Float32BufferAttribute(p.colors,4));g.computeVertexNormals();
+  let drawn=0;
+  for(let i=0;i<144;i+=3){const active=p.colors[i*4+3]||p.colors[(i+1)*4+3]||p.colors[(i+2)*4+3];
+   if(active){drawn++;for(let j=i;j<i+3;j++){const [px,y,z]=p.positions.slice(j*3,j*3+3);assert.equal(y,contactSurfaceHeight(px,-z,h));assert(groundAt(px,-z,h,0)!==null);}assert(g.attributes.normal.getY(i)>0);}
+   else if(p.positions[i*3]===x&&p.positions[i*3+1]===h)assert.deepEqual(p.positions.slice(i*3,i*3+9),[x,h,-n,x,h,-n,x,h,-n]);
+  }
+  assert(g.attributes.normal.array.every(Number.isFinite));g.dispose();
+  if(x===0&&n===0)assert.equal(drawn,0);else assert(drawn>0,JSON.stringify([x,n,h]));
+ }
+ assert.throws(()=>contactShadowPlan(0,0,0,2),RangeError);
+});
+test('static contacts batch once, dynamic contact retains buffers and fades under sun shadow budget',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('function createContactShading('),end=source.indexOf('function resident(',start);
+ assert(start>=0&&end>start);
+ const make=new Function('T','contactShadowPlan',source.slice(start,end)+';return createContactShading;')(T,contactShadowPlan);
+ const scene=new T.Scene(),mat=new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,toneMapped:false}),s={x:12,n:-12,h:0};
+ const before=structuredClone(s),npcs=[{anchor:{at:[12,-12,0]}},{anchor:{at:[0,135,12]}}];
+ const update=make(scene,s,npcs,mat),[staticPatch,dynamic]=scene.children;
+ try{
+  assert.equal(scene.children.length,2);assert.equal(staticPatch.geometry.attributes.position.count,288);assert.equal(dynamic.geometry.attributes.color.itemSize,4);
+  const p=dynamic.geometry.attributes.position,c=dynamic.geometry.attributes.color,old=p.array.slice(),version=p.version;
+  update(s,true);assert.equal(mat.opacity,.42);assert.equal(p.version,version);assert.deepEqual(s,before);
+  update({...s,x:13},false);assert.equal(mat.opacity,1);assert.equal(dynamic.geometry.attributes.position,p);assert.equal(dynamic.geometry.attributes.color,c);assert(p.version>version);assert.notDeepEqual(p.array,old);
+  assert.equal(dynamic.frustumCulled,false);assert.equal(staticPatch.frustumCulled,true);assert.equal(scene.children.length,2);
+ }finally{scene.traverse(o=>o.geometry?.dispose());mat.dispose();}
 });
