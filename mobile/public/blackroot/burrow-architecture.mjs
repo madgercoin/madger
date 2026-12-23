@@ -62,3 +62,50 @@ export function raisedDeckPlan(a,b,width,offset=.045,depth=.42){
  face([A,B,D,C],width,slope); // underside
  return {positions,uv,indices};
 }
+
+// Original irregular dressed-stone masonry. The 6 m repeat uses unequal
+// courses and staggered blocks, recessed mortar, broken edges, stone grain
+// and damp/moss patches. The independent height map preserves surface relief
+// even when the albedo is dark. No added draw calls or collision geometry.
+export function retainingWallTexture(){
+ const size=512,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length),tau=2*Math.PI;
+ const wrap=v=>v-Math.floor(v),clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+ const smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
+ const hash=(x,y)=>{let n=Math.imul(x+17,374761393)^Math.imul(y+31,668265263);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295;};
+ const course=[0,.112,.247,.351,.488,.615,.728,.874,1];
+ // Every row closes exactly at one repeat; unequal spans avoid a paving grid.
+ const rows=course.slice(0,-1).map((_,r)=>{
+  const count=6+r%3,weights=Array.from({length:count},(_,c)=>.65+hash(c,r)*.85),sum=weights.reduce((a,b)=>a+b,0);
+  let t=0;return {edges:[0,...weights.map(w=>t+=w/sum)],shift:wrap(.083+r*.381966)};
+ });
+ const wave=(u,v,a,b)=>Math.sin(tau*(a*u+b*v));
+ // Periodic lattice noise gives the stone face continuous multiscale mineral
+ // variation, rather than independent pixel speckles or painted smooth tiles.
+ const noise=(u,v,k,salt)=>{
+  const x=u*k,y=v*k,ix=Math.floor(x),iy=Math.floor(y),a=smooth(x-ix),b=smooth(y-iy);
+  const at=(i,j)=>hash(((i%k+k)%k)+salt,((j%k+k)%k)+salt*3);
+  const p=at(ix,iy)*(1-a)+at(ix+1,iy)*a,q=at(ix,iy+1)*(1-a)+at(ix+1,iy+1)*a;
+  return p*(1-b)+q*b;
+ };
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const u=(x+.5)/size,v=(y+.5)/size;
+  const py=wrap(v+.006*wave(u,v,3,2)+.003*wave(u,v,7,-3));
+  let r=0;while(r<7&&py>=course[r+1])r++;
+  const {edges,shift}=rows[r],px=wrap(u+shift+.006*wave(u,v,2,5)+.003*wave(u,v,11,-7));
+  let c=0;while(c<edges.length-2&&px>=edges[c+1])c++;
+  const d=Math.min(py-course[r],course[r+1]-py,px-edges[c],edges[c+1]-px);
+  const chips=noise(u,v,96,13),face=smooth((d-.0025-.004*chips)/.007),rim=smooth(d/.014),seed=hash(c,r);
+  const strata=noise(u,v,14,31)-.5,stoneGrain=noise(u,v,64,71)-.5,micro=noise(u,v,192,43)-.5;
+  const grain=(hash(x,y)-.5)*7+strata*28+stoneGrain*22+micro*13,vein=wave(u,v,12,9)*3+wave(u,v,27,-17)*2;
+  const cloud=.5+.24*wave(u,v,2,3)+.16*wave(u,v,5,-4)+.10*wave(u,v,13,11);
+  const damp=smooth((cloud-.40)*2.0),moss=smooth((cloud-.66)*4)*(.24+.76*(1-rim));
+  const stone=113+seed*47+grain+vein-17*damp-8*(1-rim);
+  const mortar=66+grain*.55-9*damp,base=mortar+(stone-mortar)*face;
+  const pit=smooth((.27-chips)*5)*24;
+  const height=Math.round(clamp(28+face*(153+seed*28+strata*18+stoneGrain*28+micro*14-pit+vein*.6)-moss*7,0,255));
+  const i=(y*size+x)*4;
+  albedo.set([Math.round(clamp(base*(1.07-.26*moss),0,255)),Math.round(clamp(base*(1.01+.14*moss),0,255)),Math.round(clamp(base*(.92-.18*moss),0,255)),255],i);
+  relief.set([height,height,height,255],i);
+ }
+ return {size,albedo,relief};
+}

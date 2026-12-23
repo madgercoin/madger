@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
@@ -50,4 +50,22 @@ test('raised deck exactly matches measured strip, has outward faces and only add
 });
 test('invalid deck dimensions are rejected',()=>{
  for(const args of [[[0,0,0],[0,0,4],4],[[0,0,0],[1,0,4],0],[[0,0,0],[1,0,4],4,.045,-1],[[0,NaN,0],[1,0,4],4]])assert.throws(()=>raisedDeckPlan(...args),RangeError);
+});
+test('retaining masonry has independent detailed relief, varied blocks, moss and bounded repeat seams',()=>{
+ const a=retainingWallTexture();assert.deepEqual(a,retainingWallTexture());
+ const {size,albedo,relief}=a;assert.equal(size,512);
+ assert.equal(albedo.length,size*size*4);assert.equal(relief.length,albedo.length);assert.notDeepEqual(albedo,relief);
+ let low=0,high=0,green=0,sx=0,sy=0,cx=0,cy=0;const tones=new Set();
+ for(let i=0;i<relief.length;i+=4){
+  assert.equal(albedo[i+3],255);assert.equal(relief[i+3],255);
+  assert.equal(relief[i],relief[i+1]);assert.equal(relief[i],relief[i+2]);
+  low+=relief[i]<60;high+=relief[i]>165;green+=albedo[i+1]>albedo[i]+4;tones.add(albedo[i]);
+ }
+ for(let i=0;i<size;i++){
+  const p=i*size*4,q=p+(size-1)*4,r=i*4,s=r+(size-1)*size*4;
+  sx+=Math.abs(relief[p]-relief[q]);sy+=Math.abs(relief[r]-relief[s]);
+  for(let j=0;j<3;j++){cx+=Math.abs(albedo[p+j]-albedo[q+j]);cy+=Math.abs(albedo[r+j]-albedo[s+j]);}
+ }
+ assert(low>30000&&high>150000&&green>5000&&tones.size>100);
+ assert(sx/size<20&&sy/size<20);assert(cx/(size*3)<12&&cy/(size*3)<12);
 });
