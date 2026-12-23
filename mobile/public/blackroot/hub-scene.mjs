@@ -576,7 +576,7 @@ export async function mountBurrowHub(host,options,signal){
  const waypointBeam=new T.Mesh(new T.CylinderGeometry(.045,.045,3,8),new T.MeshBasicMaterial({color:0xffd36a,transparent:true,opacity:.7}));waypointBeam.position.y=1.5;
  waypointMarker.add(waypointRing,waypointBeam);waypointMarker.visible=false;scene.add(waypointMarker);
 
- const districtMap=mountDistrictMap(root,()=>state,()=>{keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();},()=>{keys.clear();mapButton.focus();syncControls();},listen);
+ const districtMap=mountDistrictMap(root,()=>state,()=>{keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;last=0;syncControls();},()=>{keys.clear();mapButton.focus();syncControls();},listen);
  listen(mapButton,'click',()=>{if(!pointerBlocked())districtMap.open();});
 
  listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e),true);listen(window,'focusin',e=>keys.focus(e),true);listen(interact,'click',doInteract);
@@ -636,6 +636,14 @@ export async function mountBurrowHub(host,options,signal){
  const tick=frameGuard.wrap(now=>{
   if(lifetime.closed||!active)return;if(document.hidden){syncActivity();return;}const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;
   if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;syncControls();return;}
+  // The district map is fully opaque and freezes locomotion. Keep the existing
+  // save retry cadence, but do not submit hidden 3D frames or count overlay
+  // time towards gameplay simulation, renderer adaptation or native receipts.
+  if(districtMap.isOpen()){
+   last=0;timing.length=0;
+   if(now-saveAt>10000){saveAt=now;save();}
+   return;
+  }
   if(raw>1500){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();}
   const pressure=hubRenderPressure(timing,raw);
   const shadowPressure=shadowBudget.enabled&&raw>95?raw:pressure;

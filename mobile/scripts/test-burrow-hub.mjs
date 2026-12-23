@@ -1756,3 +1756,29 @@ test('mounted camera uses actual town mesh bounds and clips after damping withou
  assert(start>=0&&end>start);assert(source.slice(start,end).includes('hubCameraClearance(look.toArray(),camera.position.toArray(),cameraSolids)'));
  assert(source.slice(start,end).includes('camera.position.lerp(look,1-clearance.fraction)'));
 });
+
+test('opaque district map retires hidden 3D submissions while preserving checkpoint cadence and fresh resume',()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const marker='const tick=frameGuard.wrap(now=>{',start=source.indexOf(marker),end=source.indexOf('const pressure=',start);
+ assert(start>=0&&end>start);
+ // Run the exact mounted frame prelude. Reaching its end would proceed to
+ // graphics adaptation and rendering; this fixture is not GPU performance proof.
+ const f=new Function(
+  'let active=true,last=100,timing=[16,17,18],saveAt=0,saves=0,open=true,blocked=false,clears=0;'+
+  'const state={vx:0,vn:0},lifetime={closed:false},document={hidden:false},options={isSaveBlocked:()=>blocked},districtMap={isOpen:()=>open},hubFrameSeconds=ms=>ms/1000,keys={clear(){clears++;}},clearJoy=()=>{},endDrag=()=>{},syncControls=()=>{},syncActivity=()=>{},save=()=>saves++;'+
+  'const tick=now=>{'+source.slice(start+marker.length,end)+'return {raw,dt};};'+
+  'return {tick,setOpen:v=>open=v,setBlocked:v=>blocked=v,read:()=>({last,timing:[...timing],saveAt,saves,clears})};'
+ )();
+ assert.equal(f.tick(116),undefined);
+ assert.equal(f.read().last,0);assert.deepEqual(f.read().timing,[]);
+ for(let now=132;now<60000;now+=16)assert.equal(f.tick(now),undefined,'No hidden frame submission');
+ assert.equal(f.read().saves,5,'Keep periodic checkpoint attempts while the map is open');
+ f.setOpen(false);
+ assert.deepEqual(f.tick(60000),{raw:0,dt:0});
+ assert.deepEqual(f.tick(60016),{raw:16,dt:.016});
+ f.setOpen(true);f.setBlocked(true);
+ assert.equal(f.tick(60032),undefined);
+ assert.equal(f.read().clears,1,'Save failure guard retains precedence');
+ assert.equal(f.read().saves,5);
+ assert(source.includes('state.vx=0;state.vn=0;last=0;syncControls();'),'Opening and closing between animation frames also retires elapsed time');
+});
