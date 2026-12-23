@@ -2,9 +2,12 @@
 const assert=require('node:assert/strict');
 const {boundedDiagnostic}=require('./hub-input-observation.cjs');
 async function verifyHubActionInput(page){
- const buttons=page.locator('#madger-burrow-hub-host button'),interact=buttons.nth(0),run=buttons.nth(1),leave=buttons.nth(2);
+ const buttons=page.locator('#madger-burrow-hub-host div:has(> button[aria-label^="Interact with "]) > button'),interact=buttons.nth(0),run=buttons.nth(1),leave=buttons.nth(2);
  assert.equal(await buttons.count(),3,'Expected the three semantic hub action buttons');
  const evidence={initial:await buttons.evaluateAll(elements=>elements.map(e=>({text:e.textContent,type:e.type,disabled:e.disabled,label:e.getAttribute('aria-label'),pressed:e.getAttribute('aria-pressed'),userSelect:getComputedStyle(e).userSelect})))};
+ assert.match(evidence.initial[0].label,/^Interact with /,'The first action must be the resident interaction');
+ assert.equal(evidence.initial[1].text,'SPRINT','Fresh hub must begin in walking mode');
+ assert.equal(evidence.initial[2].text,'LEAVE HUB','The third action must leave the hub');
  assert(evidence.initial.every(button=>button.type==='button'),'Hub actions must retain semantic button behavior');
  assert(evidence.initial.every(button=>button.userSelect==='none'),'Hub action text must remain nonselectable in the effective styles');
  const bounded={timeout:5000};
@@ -12,13 +15,13 @@ async function verifyHubActionInput(page){
  const pressed=()=>run.getAttribute('aria-pressed',bounded);
  const tapRun=async()=>{
   const before=await pressed(),p=await center(run);await page.touchscreen.tap(p.x,p.y);
-  await page.waitForFunction(expected=>document.querySelectorAll('#madger-burrow-hub-host button')[1]?.getAttribute('aria-pressed')===expected,before==='true'?'false':'true',{timeout:5000});
+  await page.waitForFunction(expected=>document.querySelectorAll('#madger-burrow-hub-host div:has(> button[aria-label^="Interact with "]) > button')[1]?.getAttribute('aria-pressed')===expected,before==='true'?'false':'true',{timeout:5000});
  };
  const session=await page.context().newCDPSession(page);let held=false,actionFailed=false,actionError;
  try{
   await page.evaluate(()=>{
    const events=[],listener=event=>{
-    const button=event.target.closest?.('#madger-burrow-hub-host button');if(!button)return;
+    const button=event.target.closest?.('#madger-burrow-hub-host div:has(> button[aria-label^="Interact with "]) > button');if(!button)return;
     events.push({type:event.type,label:button.textContent,trusted:event.isTrusted,prevented:event.defaultPrevented,disabled:button.disabled});
    };
    window.__madgerHubActionProbe={events,listener};
@@ -32,7 +35,7 @@ async function verifyHubActionInput(page){
   for(const [index,label] of menuLabels.entries()){
    const result=await boundedDiagnostic('right mouse input',async()=>{
     const point=await page.evaluate(({index,label})=>{
-     const elements=document.querySelectorAll('#madger-burrow-hub-host button');
+     const elements=document.querySelectorAll('#madger-burrow-hub-host div:has(> button[aria-label^="Interact with "]) > button');
      const e=elements[index+1];
      if(elements.length!==3||!e||e.textContent!==label||e.disabled)return null;
      const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;
@@ -62,9 +65,9 @@ async function verifyHubActionInput(page){
   for(let i=0;i<6&&!await run.evaluate(e=>document.activeElement===e,undefined,bounded);i++)await page.keyboard.press('Tab');
   assert(await run.evaluate(e=>document.activeElement===e,undefined,bounded),'Hub action must remain keyboard focusable');
   const beforeKey=await pressed();await page.keyboard.press('Enter');
-  await page.waitForFunction(expected=>document.querySelectorAll('#madger-burrow-hub-host button')[1]?.getAttribute('aria-pressed')===expected,beforeKey==='true'?'false':'true',{timeout:5000});
+  await page.waitForFunction(expected=>document.querySelectorAll('#madger-burrow-hub-host div:has(> button[aria-label^="Interact with "]) > button')[1]?.getAttribute('aria-pressed')===expected,beforeKey==='true'?'false':'true',{timeout:5000});
   await page.keyboard.press('Space');
-  await page.waitForFunction(expected=>document.querySelectorAll('#madger-burrow-hub-host button')[1]?.getAttribute('aria-pressed')===expected,beforeKey,{timeout:5000});
+  await page.waitForFunction(expected=>document.querySelectorAll('#madger-burrow-hub-host div:has(> button[aria-label^="Interact with "]) > button')[1]?.getAttribute('aria-pressed')===expected,beforeKey,{timeout:5000});
   assert.equal(await pressed(),beforeKey,'Enter and Space must preserve keyboard activation');
   evidence.keyboardActivation=true;
   assert(await interact.isDisabled(bounded),'Unavailable interaction must remain disabled');
