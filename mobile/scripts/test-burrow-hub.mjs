@@ -371,7 +371,7 @@ function settlementLifecycleFixture(source){
   "const target=()=>({addEventListener(n,f){listeners.set(n,f);captured.set(n,f);},removeEventListener(n,f){if(listeners.get(n)===f)listeners.delete(n);}});"+
   "const window=target(),document=Object.assign(target(),{hidden:false}),frameLoop={setActive:v=>{frameStates.push(v);if(faultSite==='frame')throw Error('controlled lifecycle frame');},dispose:()=>cleanup.push('frame')},resize={disconnect:()=>cleanup.push('resize')},state={vx:1,vn:1},s=state,keys=new Set(['w']),audio={ambience:null};"+
   "let active=true,last=100,timing=[],pressureHistory=[],current=[0,0,0],dead=false,exiting=false,pageHidden=false,hero=null,staticCulling=null;"+
-  "const nativeHubSession='hub',sessionId='settlement',scene={},meshResources={add(){},dispose:()=>cleanup.push('meshes')},renderer={dispose:()=>cleanup.push('renderer'),forceContextLoss:()=>cleanup.push('context')},root={remove:()=>cleanup.push('root')};"+
+  "const nativeHubSession='hub',sessionId='settlement',scene={},meshResources={add(){},dispose:()=>cleanup.push('meshes')},shadowLight={shadow:{dispose:()=>cleanup.push('shadow')}},renderer={dispose:()=>cleanup.push('renderer'),forceContextLoss:()=>cleanup.push('context')},root={remove:()=>cleanup.push('root')};"+
   "const options={onPosition:p=>{writes.push(p.slice());if(faultSite==='save')throw Error('controlled lifecycle save');return true;},onError:m=>errors.push(m)},pos=()=>current,latchfordPosition=pos,reedbankPosition=pos,position=pos,clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();state.vx=0;state.vn=0;};"+
   source.slice(saveStart,lifetimeEnd+'const {listen,dispose}=lifetime;'.length)+
   // The separate control tests exercise UI availability; this fixture owns checkpoint/lifetime only.
@@ -399,10 +399,10 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
   assert.equal(f.listenerCount(),6);
   const p=[.01,.01,1.2];f.move(p);f.dispose();
   assert.equal(f.active(),false);assert.deepEqual(f.writes,[p]);assert.equal(f.listenerCount(),0);
-  assert.deepEqual(f.cleanup,['frame','resize','meshes','renderer','context','root']);
+  assert.deepEqual(f.cleanup,name==='hub-scene'?['frame','resize','meshes','shadow','renderer','context','root']:['frame','resize','meshes','renderer','context','root']);
   f.move([2,3,1.2]);f.stale('focus');f.stale('pageshow');f.stale('madger-native-lifecycle',{detail:{active:true}});f.stale('blur');
   f.dispose();assert.equal(f.active(),false);assert.deepEqual(f.writes,[p]);assert.deepEqual(f.frameStates,[]);
-  assert.deepEqual(f.cleanup,['frame','resize','meshes','renderer','context','root']);
+  assert.deepEqual(f.cleanup,name==='hub-scene'?['frame','resize','meshes','shadow','renderer','context','root']:['frame','resize','meshes','renderer','context','root']);
  });
 }
 
@@ -1457,7 +1457,7 @@ test('all settlement lifecycle event faults checkpoint and retire the failed sur
     event(f,phase==='resume'?resume:suspend,phase==='resume');
     assert.equal(f.active(),false,label);
     assert.equal(f.listenerCount(),0,label);
-    assert.deepEqual(f.cleanup,['frame','resize','meshes','renderer','context','root'],label);
+    assert.deepEqual(f.cleanup,name==='hub-scene'?['frame','resize','meshes','shadow','renderer','context','root']:['frame','resize','meshes','renderer','context','root'],label);
     assert.equal(f.errors.length,1,label);
     assert.match(f.errors[0],new RegExp('controlled lifecycle '+site));
     assert.match(f.errors[0],/Check save status/);
