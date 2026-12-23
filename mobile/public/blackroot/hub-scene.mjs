@@ -10,7 +10,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
-import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture} from './market-display.mjs';
+import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan} from './market-display.mjs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
@@ -175,36 +175,18 @@ function buildTown(scene,m){
   const [x,n,h]=l.at,[w,d]=l.size;
   if(['BRW-01','BRW-12','BRW-13','BRW-14','BRW-15'].includes(l.id))continue;
   if(l.id==='BRW-04'){
-   // Preserve the surveyed terrace envelope. Laid-stone walls, dark growing beds,
-    // three planted bands and individual foliage replace the flat ochre blocks.
-    const beds=[],stems=[],leaves=[],flowers=[],coping=[];
-    for(let j=0;j<3;j++){
-     const nn=n-21+j*21,level=6+j*6;
-     for(const side of [-1,1]){
-      const xx=x+side*39;
-      box(scene,[m.retaining,m.retaining,m.gardenSoil,m.stone,m.retaining,m.retaining],xx,level/2,-nn,70,level,17);
-      for(const edge of [-1,1])coping.push({p:[xx,level+.10,-nn+edge*8.25],s:[70,.20,.48]});
-      for(const row of [-1,0,1]){
-       beds.push({p:[xx,level+.08,-nn+row*4.8],s:[67,.16,2.8]});
-       for(let i=0;i<28;i++){
-        const px=xx-32.4+i*2.4,pz=-nn+row*4.8+(hash(i+j*71+row*83)-.5)*.55,k=i+j*37+row*109+side*211;
-        const ht=.44+hash(k+7)*.45;
-        stems.push({p:[px,level+.15+ht/2,pz],s:[.055,ht,.055]});
-        for(let a=0;a<10;a++){
-         const angle=a*2.399+hash(k+2)*6.28,rad=.26+hash(k+a)*.30;
-         leaves.push({p:[px+Math.cos(angle)*rad,level+.21+ht*.58+hash(k+a+1)*.19,pz+Math.sin(angle)*rad],s:[.48+hash(k+a+3)*.17,.55,.20+hash(k+a+4)*.10],rot:[0,-angle,(a%2?.30:-.30)],c:['#2d5e3e','#61963e','#477e52','#8fa950'][Math.abs(k+a)%4]});
-        }
-        if((i+j+row)%4===0)flowers.push({p:[px,level+.19+ht,pz],s:[.135,.115,.135],c:['#e0b56f','#a95e65','#dd8e52'][Math.abs(k)%3]});
-       }
-      }
-     }
-    }
+   // Six independently culled crop blocks share the existing terrace envelope.
+   // Mixed planting and flowering rows are decorative, never new quest objects.
+   for(const block of gardenPlantingPlan(x,n)){
+    const {x:xx,n:nn,level,beds,coping,stems,leaves,flowers}=block;
+    box(scene,[m.retaining,m.retaining,m.gardenSoil,m.stone,m.retaining,m.retaining],xx,level/2,-nn,70,level,17);
     batch(scene,new T.BoxGeometry(1,1,1),m.gardenSoil,beds);
     batch(scene,new T.BoxGeometry(1,1,1),m.paving,coping);
     batch(scene,new T.CylinderGeometry(1,1,1,5),m.stem,stems);
     batch(scene,gardenLeafGeometry(),m.crop,leaves);
     batch(scene,new T.IcosahedronGeometry(1,0),m.crop,flowers);
-    continue;
+   }
+   continue;
   }
   if(l.id==='BRW-03'){
    for(let i=0;i<5;i++){const bx=x-w/2+13+i*25,bn=n+15;box(scene,m.stone,bx,h/2,-bn,20,h,13);box(scene,m.plaster,bx,h+3,-bn,18,6,11);roof(scene,m,bx,h+6,-bn,20,13,2.3);}continue;
