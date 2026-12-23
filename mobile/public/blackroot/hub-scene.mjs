@@ -11,7 +11,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry} from './burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
@@ -19,7 +19,6 @@ import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,ground
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
-const ease=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
 const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssText=style;if(text)e.textContent=text;return e;};
 function button(label,style=''){
  const e=el('button','font:800 13px system-ui;color:'+CREAM+';background:linear-gradient(#345b4a,#142f26);border:1px solid #a39c73;border-bottom:3px solid #071b15;border-radius:12px;min-height:46px;padding:9px 13px;touch-action:none;-webkit-user-select:none;user-select:none;cursor:pointer;pointer-events:auto;'+style,label);e.type='button';return e;
@@ -86,12 +85,14 @@ function buildGround(scene,m){
  // Continuous landscape with the canonical open water race recessed below
  // the paths. Strip meshes reproduce the registered widths and elevations.
  const g=new T.PlaneGeometry(600,440,200,146);g.rotateX(-Math.PI/2);
- const p=g.attributes.position,uv=g.attributes.uv,colors=new Float32Array(p.count*3),c=new T.Color(),dark=new T.Color('#829073'),light=new T.Color('#d6c6a3');
+ const p=g.attributes.position,uv=g.attributes.uv,colors=new Float32Array(p.count*3),c=new T.Color();
+ const field=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt),grass=new T.Color('#879575'),loam=new T.Color('#c0aa86'),wet=new T.Color('#596f56'),ridge=new T.Color('#8b9372');
  for(let i=0;i<p.count;i++){
-  const x=p.getX(i),n=-p.getZ(i),river=waterAt(x,n),bank=ease((river.d-2.1)/3.0);
-  p.setY(i,(river.h-.65)*(1-bank)+(-.26+.16*Math.sin(x*.05)*Math.cos(n*.055))*bank);
+  const x=p.getX(i),n=-p.getZ(i),sample=field(x,n);
+  p.setY(i,sample.height);
   uv.setXY(i,(x+300)/6,(n+220)/6);
-  c.copy(dark).lerp(light,(Math.sin(x*.039+n*.021)+1)*.325);colors.set([c.r,c.g,c.b],i*3);
+  c.copy(grass).lerp(loam,sample.soil*.65).lerp(wet,sample.damp*.58).lerp(ridge,sample.relief*.25);
+  colors.set([c.r,c.g,c.b],i*3);
  }
  g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();const terrainMesh=new T.Mesh(g,m.ground);terrainMesh.receiveShadow=true;scene.add(terrainMesh);
  const supports=[],rails=[],posts=[],deckEdges=[],pierCaps=[];
@@ -122,6 +123,7 @@ function buildGround(scene,m){
  }
  if(deckEdges.length){const edges=mergeGeometries(deckEdges,false);deckEdges.forEach(g=>g.dispose());const deck=new T.Mesh(edges,m.retaining);deck.receiveShadow=true;scene.add(deck);}
  batch(scene,new T.BoxGeometry(1,1,1),m.stone,supports);batch(scene,new T.BoxGeometry(1,1,1),m.retaining,pierCaps);batch(scene,new T.BoxGeometry(1,1,1),m.wood,[...posts,...rails]);
+ return burrowTerrainHeightSampler(g);
 }
 // Curved tapered foliage blade: center ridge and lifted tip, not a sphere.
 // Shared by all instanced leaves; the surface uses two sculpted quads per row.
@@ -134,7 +136,7 @@ function gardenLeafGeometry(){
  for(let i=0;i<4;i++)for(let j=0;j<2;j++){const a=i*3+j;idx.push(a,a+3,a+1,a+1,a+3,a+4);}
  g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();return g;
 }
-function buildTown(scene,m){
+function buildTown(scene,m,terrainHeight){
  const posts=[],windows=[],lights=[],plants=[],cliffs=[[],[],[]],trees=[];
  const {size,data}=marketCanvasWeave(),canvasWeave=new T.DataTexture(data,size,size,T.RGBAFormat);
  canvasWeave.wrapS=canvasWeave.wrapT=T.RepeatWrapping;canvasWeave.colorSpace=T.SRGBColorSpace;
@@ -224,7 +226,7 @@ function buildTown(scene,m){
   const x=(hash(i*3+1)-.5)*510,n=(hash(i*3+2)-.5)*360;
   if(x*x/65000+n*n/29000>1||Math.hypot(x,n)<48||waterAt(x,n).d<9||groundAt(x,n,0,0)!==null)continue;
   if(CANON.landmarks.some(l=>Math.abs(x-l.at[0])<l.size[0]/2+7&&Math.abs(n-l.at[1])<l.size[1]/2+7))continue;
-  trees.push({p:[x,-.2,-n],angle:hash(i+29)*6.28,height:9+hash(i+51)*8});
+  trees.push({p:[x,terrainHeight(x,n)-.03,-n],angle:hash(i+29)*6.28,height:9+hash(i+51)*8});
  }
  return {trees};
 }
@@ -459,7 +461,7 @@ export async function mountBurrowHub(host,options,signal){
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
- buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m);
+ const terrainHeight=buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m,terrainHeight);
  // Bound the camera against actual static solid architecture, not the map's
  // larger schematic footprints, nor batched foliage/props. No per-frame mesh
  // raycast, geometry mutation or allocation of GPU resources.
@@ -476,8 +478,8 @@ export async function mountBurrowHub(host,options,signal){
   scanMeshes=scannedTrees(scene,gltf.scene,town.trees);
  }catch(e){
   if(lifetime.closed)throw e;console.warn('MADGER_HUB_SCAN_FALLBACK',String(e));
-  batch(scene,new T.CylinderGeometry(1,1,1,10),m.wood,town.trees.map(t=>({p:[t.p[0],t.height*.32,t.p[2]],s:[.55,t.height*.64,.55]})));
-  batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,town.trees.map(t=>({p:[t.p[0],t.height*.76,t.p[2]],s:[t.height*.25,t.height*.31,t.height*.24]})));
+  batch(scene,new T.CylinderGeometry(1,1,1,10),m.wood,town.trees.map(t=>({p:[t.p[0],t.p[1]+t.height*.32,t.p[2]],s:[.55,t.height*.64,.55]})));
+  batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,town.trees.map(t=>({p:[t.p[0],t.p[1]+t.height*.76,t.p[2]],s:[t.height*.25,t.height*.31,t.height*.24]})));
  }
  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(lifetime.closed){hdr.dispose();throw Error('Hub loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.62;textures.add(hdr);}catch(e){if(lifetime.closed)throw e;console.warn('MADGER_HUB_HDR_FALLBACK',String(e));}
  hero=new MadgerHero(scene,()=>0,null,()=>0);

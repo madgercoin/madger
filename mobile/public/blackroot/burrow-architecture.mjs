@@ -145,3 +145,48 @@ export function sculptCliffGeometry(g,variant=0){
  g.setAttribute('color',new p.constructor(color,3));g.computeBoundingBox();g.computeBoundingSphere();g.boundingSphere.center.set(0,0,0);g.boundingSphere.radius=1.000001;
  return g;
 }
+
+// Decorative relief on the existing terrain grid. Canonical circulation,
+// structures, banks and camera approaches retain the original surface.
+// This does not define traversable terrain or modify saved player positions.
+export function createBurrowTerrainField(canon,courts,waterAt){
+ const routes=canon.routes.map(r=>{
+  const a=canon.nodes[r.a],b=canon.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1];
+  return {a,dx,dn,len2:dx*dx+dn*dn,width:r.width};
+ });
+ const footprints=[...canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),...courts];
+ const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
+ return (x,n)=>{
+  const river=waterAt(x,n),bank=smooth((river.d-2.1)/3),base=(river.h-.65)*(1-bank)+(-.26+.16*Math.sin(x*.05)*Math.cos(n*.055))*bank;
+  let clearance=river.d-8;
+  for(const r of routes){
+   const t=clamp(((x-r.a[0])*r.dx+(n-r.a[1])*r.dn)/(r.len2||1));
+   clearance=Math.min(clearance,Math.hypot(x-r.a[0]-r.dx*t,n-r.a[1]-r.dn*t)-r.width/2);
+  }
+  for(const b of footprints)clearance=Math.min(clearance,Math.hypot(Math.max(0,Math.abs(x-b.x)-b.w/2),Math.max(0,Math.abs(n-b.n)-b.d/2)));
+  // The 22m untouched buffer exceeds the maximum 17m orbit and the
+  // 4.3m grid-cell diagonal, so raised scenery cannot cut through public decks.
+  const envelope=smooth((clearance-22)/24);
+  const broad=.5+.5*Math.sin(.029*x+.018*n+.7)*Math.cos(.022*n-.014*x);
+  const detail=.5+.5*Math.sin(.11*x+.036*n)*Math.cos(.083*n-.029*x);
+  const height=base+envelope*(4.2*broad*broad+.8*detail);
+  const damp=1-smooth((river.d-3)/24),soil=.5+.5*Math.sin(.043*x-.071*n+1.6*Math.sin(.022*n));
+  return {height,damp,soil,relief:envelope};
+ };
+}
+
+// Sample the actual PlaneGeometry triangles, not a continuous approximation
+// of the field. Row zero is north; the diagonal joins SW and NE vertices.
+// Trees stay grounded even where the underlying grid is coarse.
+export function burrowTerrainHeightSampler(g){
+ const p=g.attributes.position,{width, height, widthSegments, heightSegments}=g.parameters;
+ const cols=widthSegments,rows=heightSegments,stride=cols+1;
+ if(!(width>0&&height>0&&cols>0&&rows>0&&p.count===stride*(rows+1)))throw RangeError('Invalid Burrow terrain grid');
+ return (x,n)=>{
+  if(!Number.isFinite(x)||!Number.isFinite(n)||Math.abs(x)>width/2||Math.abs(n)>height/2)return null;
+  const u=(x+width/2)*cols/width,v=(height/2-n)*rows/height;
+  const i=Math.min(cols-1,Math.floor(u)),j=Math.min(rows-1,Math.floor(v)),fx=u-i,fy=v-j,k=j*stride+i;
+  const a=p.getY(k),b=p.getY(k+stride),c=p.getY(k+stride+1),d=p.getY(k+1);
+  return fx+fy<=1?a*(1-fx-fy)+d*fx+b*fy:c*(fx+fy-1)+b*(1-fx)+d*(1-fy);
+ };
+}

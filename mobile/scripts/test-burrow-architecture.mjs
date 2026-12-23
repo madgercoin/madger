@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry} from '../public/blackroot/burrow-architecture.mjs';
-import {CANON} from '../public/blackroot/hub-layout.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler} from '../public/blackroot/burrow-architecture.mjs';
+import {CANON,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
 test('roof has unchanged shell bounds, hard face seams, two material batches and outward triangles',()=>{
@@ -88,4 +88,29 @@ test('sculpted cliff variants preserve triangle cost and original envelope with 
  for(let i=1;i<variants.length;i++)assert.notDeepEqual(variants[i].attributes.position.array,variants[0].attributes.position.array);
  assert.throws(()=>sculptCliffGeometry(original.clone(),3),RangeError);
  console.log('Cliff topology',originalCount/3,'triangles/instance; three variants, bounded unit envelope');
+});
+
+test('terrain relief is bounded and protects measured water, courts and routes',()=>{
+ const field=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt);
+ const original=(x,n)=>{const r=waterAt(x,n),t=Math.max(0,Math.min(1,(r.d-2.1)/3)),b=t*t*(3-2*t);return (r.h-.65)*(1-b)+(-.26+.16*Math.sin(x*.05)*Math.cos(n*.055))*b;};
+ let max=0,changed=0;
+ for(let x=-300;x<=300;x+=3)for(let n=-220;n<=220;n+=3){const s=field(x,n),h=original(x,n),d=s.height-h;assert(d>=-1e-10&&d<=5.000001);assert(s.soil>=0&&s.soil<=1&&s.damp>=0&&s.damp<=1);if(waterAt(x,n).d<=30)assert.equal(s.height,h);max=Math.max(max,d);changed+=d>.1;}
+ assert(max>3&&changed>1000);
+ for(const r of CANON.routes){const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);for(let t=0;t<=1.00001;t+=.05)for(const offset of [-r.width/2-17,0,r.width/2+17]){const x=a[0]+dx*t-dn/len*offset,n=a[1]+dn*t+dx/len*offset;assert.equal(field(x,n).height,original(x,n));}}
+ for(const q of [...PUBLIC_COURTS,...CANON.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]}))])for(const x of [q.x-q.w/2-10,q.x,q.x+q.w/2+10])for(const n of [q.n-q.d/2-10,q.n,q.n+q.d/2+10])assert.equal(field(x,n).height,original(x,n));
+ console.log({maxRelief:max,changedGridSamples:changed});
+});
+test('tree grounding matches the actual render triangles, including both diagonals and edge vertices',()=>{
+ const g=new T.PlaneGeometry(600,440,200,146);g.rotateX(-Math.PI/2);
+ const p=g.attributes.position,field=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt);
+ for(let i=0;i<p.count;i++)p.setY(i,field(p.getX(i),-p.getZ(i)).height);
+ g.computeVertexNormals();assert(g.attributes.normal.array.every(Number.isFinite));assert.equal(g.index.count/3,58400);
+ const ground=new T.Mesh(g,new T.MeshBasicMaterial()),height=burrowTerrainHeightSampler(g),ray=new T.Raycaster();
+ for(let i=0;i<60;i++){
+  const x=-299.7+((i*.61803398875)%1)*599.4,n=-219.5+((i*.41421356237)%1)*439;
+  ray.set(new T.Vector3(x,30,-n),new T.Vector3(0,-1,0));const hit=ray.intersectObject(ground,false)[0];assert(hit);assert(Math.abs(hit.point.y-height(x,n))<1e-5);
+ }
+ for(const [x,n] of [[-300,220],[300,-220],[-300,-220],[300,220]])assert(Number.isFinite(height(x,n)));
+ assert.equal(height(301,0),null);assert.equal(height(NaN,0),null);
+ g.dispose();ground.material.dispose();
 });
