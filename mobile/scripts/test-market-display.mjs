@@ -162,7 +162,7 @@ test('static contacts batch once, dynamic contact retains buffers and fades unde
 function mountedResidentRig(){
  const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
  const start=source.indexOf('function resident('),end=source.indexOf('\nfunction drawMap(',start);
- assert(start>=0&&end>start);assert(source.includes('for(const n of npcs)updateResidentRig(n,state,dt);'));
+ assert(start>=0&&end>start);assert(source.includes('animateResidents(dt);')&&source.includes('for(const n of npcs)updateResidentRig(n,state,dt,false,residentClock,trackPlayer);'));
  return new Function('T','mergeGeometries','residentDisplayAnchor','residentPresentationYaw',source.slice(start,end)+'\nreturn {resident,updateResidentRig};')(T,mergeGeometries,residentDisplayAnchor,residentPresentationYaw);
 }
 test('resident articulation reduces skin submissions without adding triangles or changing measured standing anchors',()=>{

@@ -367,14 +367,16 @@ function resident(scene,station,index,m){
 }
 // Smooth local head tracking and independent resting arm motions. No root
 // translation, interaction target, collision or game-state mutation.
-function updateResidentRig(npc,player,dt,calm=false){
- if(calm||!(dt>0)||!Number.isFinite(dt)||!Number.isFinite(player.clock))return;
- npc.group.rotation.y=residentPresentationYaw(npc.anchor,npc.group.rotation.y,player,dt);
+function updateResidentRig(npc,player,dt,calm=false,clock=player.clock,trackPlayer=true){
+ if(calm||!(dt>0)||!Number.isFinite(dt)||!Number.isFinite(clock))return;
+ // Establishing shots retain the resident's authored facing, not the remote hero's gaze.
+ const subject=trackPlayer?player:{x:npc.anchor.at[0],n:npc.anchor.at[1],h:npc.anchor.at[2]};
+ npc.group.rotation.y=residentPresentationYaw(npc.anchor,npc.group.rotation.y,subject,dt);
  const dx=player.x-npc.anchor.at[0],dn=player.n-npc.anchor.at[1],d=Math.hypot(dx,dn);
- const near=d>.65&&d<9&&Math.abs(player.h-npc.anchor.at[2])<.8;
+ const near=trackPlayer&&d>.65&&d<9&&Math.abs(player.h-npc.anchor.at[2])<.8;
  const delta=Math.atan2(dx,-dn)-npc.group.rotation.y;
  const aim=near?Math.max(-.35,Math.min(.35,Math.atan2(Math.sin(delta),Math.cos(delta)))):0;
- const t=player.clock,phase=npc.index*1.73,blend=1-Math.exp(-Math.min(dt,.1)*6);
+ const t=clock,phase=npc.index*1.73,blend=1-Math.exp(-Math.min(dt,.1)*6);
  const ease=(rotation,axis,target)=>{rotation[axis]+=(target-rotation[axis])*blend;};
  ease(npc.head.rotation,'y',aim);ease(npc.head.rotation,'x',.035*Math.sin(t*1.65+phase));
  ease(npc.head.rotation,'z',.025*Math.sin(t*.82+phase));
@@ -478,11 +480,11 @@ export async function mountBurrowHub(host,options,signal){
  bounds.left=-28;bounds.right=28;bounds.top=28;bounds.bottom=-28;bounds.near=1;bounds.far=280;bounds.updateProjectionMatrix();
  sun.shadow.bias=-.00025;sun.shadow.normalBias=.045;
  let shadowBudget={enabled:false,fast:0,slow:0,retired:Boolean(options.calm)};
- const updateShadowCamera=()=>{
+ const updateShadowCamera=(focusX=state.x,focusY=state.h,focusZ=-state.n)=>{
   if(!shadowBudget.enabled)return;
   // Snap the light's centre to its texel grid to reduce crawling shadow edges.
-  const step=56/1024,x=Math.round(state.x/step)*step,z=Math.round(-state.n/step)*step;
-  sun.position.set(x-120,state.h+150,z+65);sun.target.position.set(x,state.h,z);
+  const step=56/1024,x=Math.round(focusX/step)*step,z=Math.round(focusZ/step)*step;
+  sun.position.set(x-120,focusY+150,z+65);sun.target.position.set(x,focusY,z);
  };
  const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy());
  const [ground,stone,wood]=await loadAll(['forest_ground_04','aerial_grass_rock','bark_brown_02'].map(n=>loadBurrowMaterialMaps(loader,n,textures,aniso)));
@@ -522,6 +524,13 @@ export async function mountBurrowHub(host,options,signal){
   const b=new T.Box3().setFromObject(o);return {min:b.min.toArray(),max:b.max.toArray()};
  }).filter(b=>[...b.min,...b.max].every(Number.isFinite));
  const npcs=STATIONS.map((st,i)=>resident(scene,st,i,m));
+ // Presentation time remains continuous across films without advancing the game clock.
+ let residentClock=state.clock;
+ const animateResidents=(dt,trackPlayer=true)=>{
+  if(options.calm||!(dt>0))return;
+  residentClock+=dt;
+  for(const n of npcs)updateResidentRig(n,state,dt,false,residentClock,trackPlayer);
+ };
  let scanMeshes=0;
  try{
   const gltf=await new GLTFLoader().loadAsync(ASSET+'island_tree_02/island_tree_02_mobile.glb');
@@ -621,13 +630,16 @@ export async function mountBurrowHub(host,options,signal){
  const gameHud=[top,joystick,actions,keyboardHint];
  const finishFilm=()=>{
   if(!cameraBeforeFilm)return;
-  cinematic.skip();camera.position.copy(cameraBeforeFilm.eye);look.copy(cameraBeforeFilm.look);camera.fov=cameraBeforeFilm.fov;camera.updateProjectionMatrix();camera.lookAt(look);cameraBeforeFilm=null;
+  cinematic.skip();camera.position.copy(cameraBeforeFilm.eye);look.copy(cameraBeforeFilm.look);camera.fov=cameraBeforeFilm.fov;camera.updateProjectionMatrix();camera.lookAt(look);
+   npcs.forEach((n,i)=>{n.marker.visible=cameraBeforeFilm.markerVisibility[i];});cameraBeforeFilm=null;last=0;timing.length=0;
   film.style.display='none';for(const h of gameHud)h.style.visibility='';
   keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();cinematicButton.focus();
  };
  listen(cinematicButton,'click',()=>{
   if(pointerBlocked()||!cinematic.start())return;
-  cameraBeforeFilm={eye:camera.position.clone(),look:look.clone(),fov:camera.fov};
+  cameraBeforeFilm={eye:camera.position.clone(),look:look.clone(),fov:camera.fov,markerVisibility:npcs.map(n=>n.marker.visible)};
+   for(const n of npcs)n.marker.visible=false;
+   last=0;timing.length=0;
   keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();for(const h of gameHud)h.style.visibility='hidden';
   fade.style.opacity='1';film.style.display='block';skipFilm.focus();
  });
@@ -661,7 +673,7 @@ export async function mountBurrowHub(host,options,signal){
   if(cinematic.status==='playing'){
    const shot=cinematic.advance(dt);if(shot){
     camera.position.set(...shot.eye);camera.fov=shot.fov;camera.updateProjectionMatrix();camera.lookAt(...shot.target);fade.style.opacity=String(shot.blackout);
-    waypointMarker.visible=false;updateContacts(state,shadowBudget.enabled);animateWater(dt);renderer.render(scene,camera);
+    waypointMarker.visible=false;animateResidents(dt,false);updateContacts(state,shadowBudget.enabled);animateWater(dt);updateShadowCamera(...shot.target);renderer.render(scene,camera);
     if(shot.done)finishFilm();
    }
    return; // A cinematic frame is not evidence of real gameplay input.
@@ -672,7 +684,7 @@ export async function mountBurrowHub(host,options,signal){
   hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock,hubGaitDelta:dt,hubGaitSpeed:dt>0?Math.max(0,state.distance-before)/dt:0},state.clock,options.calm);
   hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);hero.shadow.visible=false;updateContacts(state,shadowBudget.enabled);
   const yawRate=dt>0?Math.atan2(Math.sin(state.heading-lastHeading),Math.cos(state.heading-lastHeading))/dt:0;lastHeading=state.heading;
-  if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs)updateResidentRig(n,state,dt);}
+  if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;animateResidents(dt);}
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);
   // Shorten immediately when a wall enters the sightline; outward recovery
