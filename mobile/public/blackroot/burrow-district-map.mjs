@@ -23,6 +23,41 @@ export function waypointAt(x,n,preferredHeight=0){
  return null;
 }
 export function waypointDistance(state,p){return Math.hypot(state.x-p[0],state.n-p[1],state.h-p[2]);}
+// Cartographic labels share the measured geometry but never change it. Keep
+// them inside the viewport and clear of the player, waypoint and scale bar.
+const overviewIds=['BRW-01','BRW-04','BRW-07','BRW-09','BRW-14','BRW-13'];
+const stationLandmarks={market:'BRW-01',workshop:'BRW-07',records:'BRW-09',training:'BRW-08',care:'BRW-11',tables:'BRW-02',garden:'BRW-04',store:'BRW-10',makers:'BRW-16',arrival:'BRW-13',gate:'BRW-14'};
+const shortNames={'BRW-02':'Common House','BRW-07':'GW Workshop','BRW-10':'Trading Court','BRW-13':'Arrival Court','BRW-15':'Gate Relay','BRW-16':'Makers & Archive'};
+const overlaps=(a,b)=>a[0]<b[2]+3&&a[2]+3>b[0]&&a[1]<b[3]+3&&a[3]+3>b[1];
+export function districtScale(k,w){
+ const metres=[10,20,50,100,200,500].filter(m=>m*k<=Math.min(100,w*.32)).at(-1)??10;
+ return {metres,pixels:metres*k};
+}
+export function districtLabelLayout(w,h,zoom,project,measure,{player=null,waypoint=null,selected=''}={}){
+ const occupied=[[3,2,34,22],[3,h-36,Math.max(44,districtScale(project([1,0])[0]-project([0,0])[0],w).pixels+13),h-7]];
+ for(const pin of [player,waypoint])if(pin){const [x,y]=project(pin);occupied.push([x-11,y-12,x+11,y+12]);}
+ const chosen=stationLandmarks[selected];
+ const priority=id=>id===chosen?-2:id==='BRW-01'?-1:overviewIds.includes(id)?overviewIds.indexOf(id):20;
+ const candidates=CANON.landmarks.filter(l=>zoom>=1.5||overviewIds.includes(l.id)||l.id===chosen).sort((a,b)=>priority(a.id)-priority(b.id));
+ const labels=[];
+ for(const l of candidates){
+  const [x,y]=project(l.at);if(x<0||x>w||y<0||y>h)continue;
+  const label=shortNames[l.id]??l.name;
+  const width=Math.ceil(measure(label))+8,height=18;
+  if(!Number.isFinite(width)||width>w-8||h<height+8)continue;
+  const offsets=[[0,-19],[0,19],[18,0],[-18,0],[18,-19],[-18,-19],[18,19],[-18,19],[0,-40],[0,40],[0,-61],[0,61]];
+  let placed=null;
+  for(const [dx,dy] of offsets){
+   const left=clamp(x+dx-width/2+(dx>0?width/2:dx<0?-width/2:0),4,w-width-4);
+   const top=clamp(y+dy-height/2,4,h-height-4);
+   const bounds=[left,top,left+width,top+height];
+   if(occupied.some(b=>overlaps(bounds,b)))continue;
+   placed={id:l.id,label,x:left+4,y:top+height/2,anchor:[x,y],bounds,selected:l.id===chosen};break;
+  }
+  if(placed){labels.push(placed);occupied.push(placed.bounds);}
+ }
+ return labels;
+}
 export function mountDistrictMap(parent,readState,onOpen,onClose){
  const doc=parent.ownerDocument;
  const el=(tag,text,style)=>{const e=doc.createElement(tag);e.textContent=text;e.style.cssText=style;return e;};
@@ -63,12 +98,20 @@ export function mountDistrictMap(parent,readState,onOpen,onClose){
   for(const [x,n,a,b] of STALLS)rect(x,n,a,b,'#694b39');
   // Explicit bridge footprints reappear above the water.
   for(const c of CANON.crossings){const ns=c.id==='BRW-C02';rect(c.at[0],c.at[1],ns?c.width:c.span,ns?c.span:c.width,'#e2cfa6');}
-  g.font='600 11px system-ui';g.textAlign='center';g.lineWidth=3;g.strokeStyle='#22372a';g.fillStyle='#f6ecd4';
-  for(const l of CANON.landmarks){const [x,y]=p(l.at);const label=l.name.replace(' & Tables','').replace(' & Trading Court','');if(zoom<1.5&&!['BRW-01','BRW-04','BRW-07','BRW-09','BRW-13','BRW-14'].includes(l.id))continue;g.strokeText(label,x,y-7);g.fillText(label,x,y-7);}
+  g.font='600 11px system-ui';g.textAlign='left';g.textBaseline='middle';
+  const labels=districtLabelLayout(w,h,zoom,p,label=>g.measureText(label).width,{player:[s.x,s.n],waypoint,selected:select.value});
+  for(const label of labels){
+   const [x,y]=label.anchor,[left,top,right,bottom]=label.bounds;
+   const tx=clamp(x,left,right),ty=clamp(y,top,bottom);
+   g.strokeStyle=label.selected?'#ffdf74':'#d5c6a2';g.lineWidth=1;g.beginPath();g.moveTo(x,y);g.lineTo(tx,ty);g.stroke();
+   g.fillStyle=label.selected?'#51462b':'#20392f';g.fillRect(left,top,right-left,bottom-top);
+   g.fillStyle=label.selected?'#ffdf74':'#f6ecd4';g.fillText(label.label,label.x,label.y);
+  }
+  g.textBaseline='alphabetic';
   if(waypoint){g.save();g.setLineDash([4,5]);line([[s.x,s.n],waypoint],'#f8d16b',1);g.restore();const [x,y]=p(waypoint);g.fillStyle='#ffdf74';g.beginPath();g.moveTo(x,y-9);g.lineTo(x+7,y);g.lineTo(x,y+9);g.lineTo(x-7,y);g.closePath();g.fill();}
   const [x,y]=p([s.x,s.n]);g.save();g.translate(x,y);g.rotate(-s.heading);g.fillStyle='#eaffff';g.strokeStyle='#174249';g.lineWidth=2;g.beginPath();g.moveTo(0,-9);g.lineTo(6,7);g.lineTo(0,4);g.lineTo(-6,7);g.closePath();g.fill();g.stroke();g.restore();
   g.textAlign='left';g.fillStyle='#fff4d5';g.fillText('N ↑',8,15);
-  const scale=50*t.k;g.fillRect(8,h-18,scale,2);g.fillText('50 m',8,h-22);
+  const scale=districtScale(t.k,w);g.fillRect(8,h-18,scale.pixels,2);g.fillText(scale.metres+' m',8,h-22);
   const text=invalid?'That location is not accessible public ground. Your previous pin is unchanged.':waypoint?('Waypoint: '+Math.round(waypointDistance(s,waypoint))+' m direct distance · elevation '+Math.round(waypoint[2])+' m. Dashed line is a bearing, not a walkable route.'):'Tap accessible ground or choose a landmark. Tan paths are guidance; blue is water.';
   if(text!==lastStatus){status.textContent=text;lastStatus=text;}
  }
