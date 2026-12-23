@@ -7,7 +7,7 @@ import path from 'node:path';
 import {createRequire} from 'node:module';
 const {PNG}=createRequire(import.meta.url)('pngjs');
 import * as THREE from '../public/blackroot/vendor/build/three.module.js';
-import {MadgerHero,sampleFootGait,creamCoatAt,batchRigidParts} from '../public/blackroot/madger-hero.mjs';
+import {MadgerHero,sampleFootGait,creamCoatAt,batchRigidParts,settlementGaitBlend} from '../public/blackroot/madger-hero.mjs';
 
 const mobile=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const source=readFileSync(path.join(mobile,'assets/images/madger-mascot.webp'));
@@ -352,4 +352,41 @@ test('hero constructor rolls back incomplete rig publication and orphan mesh att
    prototypes.forEach((p,i)=>p.dispose=disposers[i]);
   }
  }
+});
+
+test('settlement gait blend is bounded, frame-rate stable and settles at rest',()=>{
+ const simulate=hz=>{let w=0;for(let i=0;i<hz/4;i++)w=settlementGaitBlend(w,1,1/hz);return w;};
+ assert(Math.abs(simulate(60)-simulate(120))<1e-12);
+ assert(simulate(60)>.96&&simulate(60)<1);
+ assert.equal(settlementGaitBlend(.4,9,0),.4);
+ assert.equal(settlementGaitBlend(.4,9,NaN),.4);
+ assert.equal(settlementGaitBlend(NaN,NaN,.1),0);
+ let w=1;for(let i=0;i<60;i++){const next=settlementGaitBlend(w,0,1/60);assert(next<=w&&next>=0);w=next;}
+ assert.equal(w,0);
+ assert(settlementGaitBlend(0,.05,.25)<.01);
+});
+
+test('real hero rig blends settlement start and stop without changing saved state or transit poses',()=>{
+ const hero=new MadgerHero(new THREE.Scene(),()=>0);
+ const state={id:'hub',board:'overgrown',route:'main',mode:'running',distance:0,x:0,vx:0,y:0,speed:0,slide:0,slideAge:0,time:0,hubGaitDelta:1/60,hubGaitSpeed:0};
+ const pose=()=>[hero.body.position.y,hero.body.rotation.x,...hero.arms.map(a=>a.rotation.x),...hero.feet.flatMap(f=>f.getWorldPosition(new THREE.Vector3()).toArray())];
+ const update=()=>{const before=structuredClone(state);hero.update(state,state.time);hero.root.position.set(0,-.125,0);hero.root.rotation.y=0;hero.root.updateMatrixWorld(true);assert.deepEqual(state,before);assert(pose().every(Number.isFinite));};
+ try{
+  update();assert.equal(hero.hubGaitWeight,0);
+  for(let i=0;i<90;i++){state.time+=1/60;state.distance+=.9/60;state.hubGaitSpeed=.9;update();}
+  assert.equal(hero.hubGaitWeight,1);
+  assert.deepEqual(hero.lastPose.footContacts,[0,.5].map(phase=>sampleFootGait(state.distance,phase).contact));
+  const before=pose();state.mode='ready';state.hubGaitSpeed=0;state.hubGaitDelta=0;update();
+  assert.deepEqual(pose(),before,'zero-time frame cannot snap the limbs');
+  state.hubGaitDelta=1/60;state.time+=1/60;update();
+  assert(hero.hubGaitWeight>.7&&hero.hubGaitWeight<1);
+  assert(Math.abs(hero.arms[0].rotation.x-before[2])<.16);
+  for(let i=0;i<60;i++){state.time+=1/60;update();}
+  assert.equal(hero.hubGaitWeight,0);assert.equal(hero.arms[0].rotation.x,-.08);
+  assert.equal(hero.body.rotation.x,0);assert(hero.lastPose.footContacts.every(c=>!c));
+  const legacy={...state,id:'legacy',mode:'running',distance:5,time:10};delete legacy.hubGaitDelta;delete legacy.hubGaitSpeed;
+  hero.update(legacy,10);assert.equal(hero.hubGaitWeight,undefined);
+  assert.equal(hero.arms[0].rotation.x,-.50*Math.sin(legacy.distance/2.8*Math.PI*2));
+  assert(hero.root.getObjectByName('smirk-fang'));
+ }finally{hero.dispose();}
 });

@@ -609,7 +609,7 @@ export async function mountBurrowHub(host,options,signal){
   const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
   if(dt>0&&!districtMap.isOpen())stepHub(state,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt);
   const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn);
-  hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);
+  hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock,hubGaitDelta:dt,hubGaitSpeed:dt>0?Math.max(0,state.distance-before)/dt:0},state.clock,options.calm);
   hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);hero.shadow.visible=false;updateContacts(state,shadowBudget.enabled);
   const yawRate=dt>0?Math.atan2(Math.sin(state.heading-lastHeading),Math.cos(state.heading-lastHeading))/dt:0;lastHeading=state.heading;
   if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.group.rotation.y=residentPresentationYaw(n.anchor,n.group.rotation.y,state,dt);n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}}

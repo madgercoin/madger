@@ -201,6 +201,15 @@ export function sampleFootGait(distance,phase=0){
  if(p<stance)return {z:-reach+p*period,lift:0,contact:true};
  const swing=(p-stance)/(1-stance);return {z:reach-2*reach*smooth(swing),lift:.18*Math.sin(swing*Math.PI),contact:false};
 }
+// Settlement-only blend from actual distance travelled, not commanded input.
+// Transit poses keep their existing deterministic gait and contact semantics.
+export function settlementGaitBlend(previous,speed,dt){
+ const weight=Number.isFinite(previous)?clamp(previous):0;
+ if(!Number.isFinite(dt)||dt<=0)return weight;
+ const target=smooth((Number.isFinite(speed)?Math.max(0,speed):0)/.9);
+ const next=target+(weight-target)*Math.exp(-Math.min(dt,.25)*(target>weight?14:18));
+ return Math.abs(next-target)<.001?target:next;
+}
 export function batchRigidParts(group){
  group.updateMatrixWorld(true);const inverse=group.matrixWorld.clone().invert(),byMaterial=new Map();
  const temporary=new Set(),combinedGeometries=new Set(),batches=[],sources=[];
@@ -351,29 +360,34 @@ export class MadgerHero {
     const burrow=run.slide>0?smooth((run.slideAge||0)/.10)*smooth(run.slide/.16)*(1-smooth(airHeight/.18))*emergence:0;
     const walking=run.mode==='running'&&distance>0;
     const lobby=run.mode==='ready';
+    const settlement=run.id==='hub'&&Number.isFinite(run.hubGaitDelta);
+    if(settlement)this.hubGaitWeight=settlementGaitBlend(this.hubGaitWeight,run.hubGaitSpeed,run.hubGaitDelta);
+    else this.hubGaitWeight=undefined;
+    const weight=settlement?this.hubGaitWeight:Number(walking);
+    const idleWeight=settlement?1-weight:Number(lobby);
     const stride=distance/2.8*Math.PI*2;
     const grounded=airHeight<.04;
-    const bob=walking&&grounded&&!burrow?.025*Math.sin(stride*2):0;
+    const bob=grounded&&!burrow?.025*Math.sin(stride*2)*weight:0;
     this.root.position.set(bx,floor+y-burrow*2.15,0);
     this.motion=locomotionPose(this.motion,run,t,this.pathX);
     const turn=this.motion.yaw,lean=this.motion.lean;
     this.root.rotation.y=lobby?Math.PI+.09*Math.sin(t*.65):turn;
     this.root.rotation.z=0;
     this.body.position.y=.94+bob;
-    this.body.rotation.x=burrow*(-.47)+(walking&&!burrow?.045:0);
+    this.body.rotation.x=burrow*(-.47)+(!burrow?.045*weight:0);
     this.body.scale.set(1,1-.17*burrow,1+.06*burrow);
-    this.head.rotation.x=-.16*burrow+(lobby?.012*Math.sin(t*1.8):-.025);
-    this.head.rotation.y=(!lobby&&run.mode==='chamber'?.13*Math.sin(t):walking?turn*.22:0);
-    this.head.rotation.z=walking&&!burrow?lean*.65:0;
-    this.tail.rotation.x=-.05+.09*Math.sin(stride)*(walking&&!calm?1:.2)-.18*burrow;
+    this.head.rotation.x=-.16*burrow+.012*Math.sin(t*1.8)*idleWeight-.025*(1-idleWeight);
+    this.head.rotation.y=(!lobby&&run.mode==='chamber'?.13*Math.sin(t):turn*.22*weight);
+    this.head.rotation.z=!burrow?lean*.65*weight:0;
+    this.tail.rotation.x=-.05+.09*Math.sin(stride)*(.2+(!calm?.8*weight:0))-.18*burrow;
     this.tail.rotation.y=-.58-turn*.56+.07*Math.sin(t*2.3);
-    this.tail.rotation.z=.32+.05*Math.sin(walking?stride:t*1.9);
+    this.tail.rotation.z=.32+.05*(Math.sin(stride)*weight+Math.sin(t*1.9)*(1-weight));
     const contacts=[];
     for(let i=0;i<2;i++){
       const gait=sampleFootGait(distance,i*.5),phase=stride+i*Math.PI;
       const air=smooth(airHeight/.26);
-      const lift=(walking?gait.lift:0)*(1-air)+.17*air;
-      const z=(walking?gait.z:0)*(1-air)+(i===0?-.20:.16)*air;
+      const lift=gait.lift*weight*(1-air)+.17*air;
+      const z=gait.z*weight*(1-air)+(i===0?-.20:.16)*air;
       // Two-bone IK: each planted paw remains horizontal at the trail surface,
       // rather than orbiting the hip with a rigid pendulum leg.
       const targetY=.125+lift-(this.body.position.y-.33);
@@ -382,10 +396,10 @@ export class MadgerHero {
       this.legs[i].rotation.x=hip-this.body.rotation.x;
       this.knees[i].rotation.x=-2*bend;
       this.feet[i].rotation.x=-(hip-2*bend);
-      this.arms[i].rotation.x=walking?-.50*Math.sin(phase)*(1-burrow):-.08;
+      this.arms[i].rotation.x=-.50*Math.sin(phase)*(1-burrow)*weight-.08*(1-weight);
       this.arms[i].rotation.x+=burrow*(-.8+.28*Math.sin(t*17+i*Math.PI));
-      this.arms[i].rotation.z=(i===0?.08:-.08)*burrow+(walking?lean*(1-burrow):0);
-      contacts.push(walking&&grounded&&gait.contact&&!burrow);
+      this.arms[i].rotation.z=(i===0?.08:-.08)*burrow+lean*(1-burrow)*weight;
+      contacts.push(walking&&weight===1&&grounded&&gait.contact&&!burrow);
     }
     const hurt=run.lastHurt!==undefined&&run.time!==undefined
       &&run.time-run.lastHurt>=0&&run.time-run.lastHurt<.34;
