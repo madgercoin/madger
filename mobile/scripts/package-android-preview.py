@@ -17,7 +17,7 @@ sdk_tool_command = run_path(str(Path(__file__).with_name('android_build_tools.py
 OFFLINE_PREFIX = 'assets/expedition/'
 HUB_FILES = {
     'expedition.html', 'blackroot/hub-layout.mjs', 'blackroot/hub-scene.mjs',
-    'blackroot/hub-navigation.mjs', 'blackroot/hub-navigation-data.mjs', 'blackroot/burrow-district-map.mjs', 'blackroot/market-display.mjs', 'blackroot/burrow-water.mjs', 'blackroot/cinematic-timeline.mjs',
+    'blackroot/hub-navigation.mjs', 'blackroot/hub-navigation-data.mjs', 'blackroot/burrow-district-map.mjs', 'blackroot/market-display.mjs', 'blackroot/burrow-water.mjs', 'blackroot/burrow-architecture.mjs', 'blackroot/cinematic-timeline.mjs',
     'blackroot/canal-road-environment.mjs', 'blackroot/canal-road-channel.mjs',
     'blackroot/canon/latchford-3.0.json',
     'blackroot/latchford-layout.mjs', 'blackroot/latchford-scene.mjs',
