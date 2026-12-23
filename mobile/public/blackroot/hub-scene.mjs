@@ -11,7 +11,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler} from './burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
@@ -38,6 +38,24 @@ function strip(a,b,width,offset=.045){
  const p=[a[0]+dx,a[2]+offset,-a[1]-dn,a[0]-dx,a[2]+offset,-a[1]+dn,b[0]+dx,b[2]+offset,-b[1]-dn,b[0]-dx,b[2]+offset,-b[1]+dn];
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute([0,0,width/4,0,0,len/4,width/4,len/4],2));g.setIndex([0,2,1,1,2,3]);g.computeVertexNormals();
  if(g.attributes.normal.getY(0)<0){g.setIndex([0,1,2,1,3,2]);g.computeVertexNormals();}return g;
+}
+// Shared world-space paving projection, including plaza and crossing
+// geometry. Wood grain and animated water keep their separate mappings.
+function pavingWorldUV(g,x=0,n=0){
+ const p=g.attributes.position,uv=g.attributes.uv;
+ for(let i=0;i<p.count;i++)uv.setXY(i,(p.getX(i)+x)/4,(-p.getZ(i)+n)/4);
+ uv.needsUpdate=true;return g;
+}
+function roadGeometry(a,b,width,offset,wood){
+ const caps=wood?null:levelRoadCaps(a,b,width,CANON.crossings,waterAt);
+ if(caps){
+  const p=levelRoadRibbon(a,b,width,offset,...caps),g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(p.positions,3));
+  g.setAttribute('uv',new T.Float32BufferAttribute(p.uv,2));
+  g.setIndex(p.indices);g.computeVertexNormals();return g;
+ }
+ const g=strip(a,b,width,offset);
+ return wood?g:pavingWorldUV(g);
 }
 function waterMesh(g,m,x=0,y=0,z=0){
  const p=g.attributes.position,uv=g.attributes.uv;
@@ -97,7 +115,8 @@ function buildGround(scene,m){
  g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();const terrainMesh=new T.Mesh(g,m.ground);terrainMesh.receiveShadow=true;scene.add(terrainMesh);
  const supports=[],rails=[],posts=[],deckEdges=[],pierCaps=[];
  CANON.routes.forEach((r,i)=>{
-  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],road=new T.Mesh(strip(a,b,r.width,.045+i*.0004),r.a==='bridge_w'&&r.b==='bridge_e'?m.wood:m.paving);
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],wood=r.a==='bridge_w'&&r.b==='bridge_e';
+  const road=new T.Mesh(roadGeometry(a,b,r.width,.045+i*.0004,wood),wood?m.wood:m.paving);
   road.receiveShadow=true;scene.add(road);
   if(a[2]>1||b[2]>1){
    const plan=raisedDeckPlan(a,b,r.width,.045+i*.0004),edge=new T.BufferGeometry();
@@ -111,11 +130,11 @@ function buildGround(scene,m){
    }
   }
  });
- for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);const uv=g.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*c.w/4,uv.getY(i)*c.d/4);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
+ for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
  for(let i=1;i<CANON.water.length;i++)scene.add(waterMesh(strip(CANON.water[i-1],CANON.water[i],6,.01),m.water));
  for(const c of CANON.crossings){
   const [x,n,h]=c.at,ns=c.id==='BRW-C02',a=ns?[x,n-c.span/2,h]:[x-c.span/2,n,h],b=ns?[x,n+c.span/2,h]:[x+c.span/2,n,h];
-  scene.add(new T.Mesh(strip(a,b,c.width,.09),c.id==='BRW-C01'?m.wood:m.paving));
+  const wood=c.id==='BRW-C01',deck=strip(a,b,c.width,.09);scene.add(new T.Mesh(wood?deck:pavingWorldUV(deck),wood?m.wood:m.paving));
   for(const side of [-1,1]){
    for(let q=-c.span/2;q<=c.span/2;q+=2)posts.push({p:[ns?x+side*c.width/2:x+q,h+.58,-(ns?n+q:n+side*c.width/2)],s:[.15,1.16,.15]});
    rails.push({p:[ns?x+side*c.width/2:x,h+1.03,-(ns?n:n+side*c.width/2)],s:ns?[.14,.16,c.span]:[c.span,.16,.14]});

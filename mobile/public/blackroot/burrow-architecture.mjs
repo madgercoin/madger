@@ -190,3 +190,45 @@ export function burrowTerrainHeightSampler(g){
   return fx+fy<=1?a*(1-fx-fy)+d*fx+b*fy:c*(fx+fy-1)+b*(1-fx)+d*(1-fy);
  };
 }
+
+// Flat road ribbon with optional collision-capsule ends. World-space paving
+// coordinates keep adjacent road and plaza textures aligned. Bridges and
+// water-adjacent endpoints retain their exact rectangular deck geometry.
+export function levelRoadRibbon(a,b,width,offset=.045,capA=false,capB=false){
+ if(!Array.isArray(a)||!Array.isArray(b)||a.length!==3||b.length!==3||![...a,...b,width,offset].every(Number.isFinite)||width<=0||a[2]!==b[2])throw RangeError('Invalid level road');
+ const dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+ if(!(len>0))throw RangeError('Invalid road length');
+ const tx=dx/len,tn=dn/len,r=width/2,px=-tn,pn=tx;
+ const positions=[],uv=[],indices=[];
+ const vertex=(x,n)=>{positions.push(x,a[2]+offset,-n);uv.push(x/4,n/4);return positions.length/3-1;};
+ vertex(a[0]+px*r,a[1]+pn*r);vertex(a[0]-px*r,a[1]-pn*r);
+ vertex(b[0]+px*r,b[1]+pn*r);vertex(b[0]-px*r,b[1]-pn*r);
+ indices.push(0,1,2,1,3,2);
+ // Reuse the edge vertices; each cap is an inscribed semicircle, never
+ // beyond the measured route capsule. Eight segments at each end.
+ function cap(center,first,last,sign){
+  const c=vertex(center[0],center[1]);let prev=first;
+  for(let k=1;k<=8;k++){
+   const t=k*Math.PI/8,side=Math.cos(t),along=Math.sin(t)*sign;
+   const i=k===8?last:vertex(center[0]+r*(px*side+tx*along),center[1]+r*(pn*side+tn*along));
+   if(sign<0)indices.push(c,prev,i);else indices.push(c,i,prev);
+   prev=i;
+  }
+ }
+ if(capA)cap(a,0,1,-1);if(capB)cap(b,2,3,1);
+ return {positions,uv,indices};
+}
+
+// Do not round an elevated deck, stair, or a registered water crossing.
+// The dry-bank clearance uses the full visual radius, not the actor margin.
+export function levelRoadCaps(a,b,width,crossings,waterAt){
+ if(a[2]!==0||b[2]!==0)return null;
+ const dx=b[0]-a[0],dn=b[1]-a[1],len2=dx*dx+dn*dn;
+ if(!(len2>0))return null;
+ const crossing=crossings.some(({at:[x,n,h]})=>{
+  const t=((x-a[0])*dx+(n-a[1])*dn)/len2;
+  return h===0&&t>=0&&t<=1&&Math.hypot(x-a[0]-t*dx,n-a[1]-t*dn)<.01;
+ });
+ if(crossing)return null;
+ return [a,b].map(([x,n])=>waterAt(x,n).d>3+width/2+.2);
+}

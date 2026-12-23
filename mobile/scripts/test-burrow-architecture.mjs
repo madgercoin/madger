@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
@@ -113,4 +113,29 @@ test('tree grounding matches the actual render triangles, including both diagona
  for(const [x,n] of [[-300,220],[300,-220],[-300,-220],[300,220]])assert(Number.isFinite(height(x,n)));
  assert.equal(height(301,0),null);assert.equal(height(NaN,0),null);
  g.dispose();ground.material.dispose();
+});
+
+test('ribbon lies in measured capsule; no degenerate or inward triangles; continuous world UV',()=>{
+ for(const angle of [0,.3,1.57,2.2,3.14,4.7,5.9])for(const width of [3,4,4.5])for(const capA of [false,true])for(const capB of [false,true]){
+  const a=[-14,9,6],b=[a[0]+17*Math.cos(angle),a[1]+17*Math.sin(angle),6],p=levelRoadRibbon(a,b,width,.052,capA,capB),vertices=Array.from({length:p.positions.length/3},(_,i)=>p.positions.slice(i*3,i*3+3));
+  assert.equal(p.indices.length/3,2+8*Number(capA)+8*Number(capB));assert.equal(p.uv.length,vertices.length*2);
+  const dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(const [i,[x,y,z]] of vertices.entries()){
+   const t=((x-a[0])*dx+(-z-a[1])*dn)/len**2,clamp=Math.max(0,Math.min(1,t));
+   assert(Math.hypot(x-a[0]-dx*clamp,-z-a[1]-dn*clamp)<=width/2+1e-9);assert.equal(y,6.052);assert.deepEqual(p.uv.slice(i*2,i*2+2),[x/4,-z/4]);
+   if(!capA)assert(t>=-1e-9);if(!capB)assert(t<=1+1e-9);
+  }
+  for(let i=0;i<p.indices.length;i+=3){const [u,v,w]=p.indices.slice(i,i+3).map(j=>vertices[j]);const ny=(v[2]-u[2])*(w[0]-u[0])-(v[0]-u[0])*(w[2]-u[2]);assert(ny>0,`triangle ${i/3}, angle ${angle}, normal ${ny}`);}
+ }
+});
+test('invalid level road input fails closed',()=>{for(const args of [[[0,0,0],[0,0,0],4],[[0,0,0],[1,0,1],4],[[0,0,0],[1,0,0],0],[[0,0,0],[Infinity,0,0],4]])assert.throws(()=>levelRoadRibbon(...args),RangeError);});
+test('all canonical level paths preserve crossing decks, bank clearance and gate envelope',()=>{
+ let rounded=0,rectangular=0;
+ for(const r of CANON.routes){const a=CANON.nodes[r.a],b=CANON.nodes[r.b],flags=levelRoadCaps(a,b,r.width,CANON.crossings,waterAt);
+  if(!flags){rectangular++;continue;}
+  rounded++;const p=levelRoadRibbon(a,b,r.width,.045,...flags);
+  for(let i=4;i<p.positions.length/3;i++){const x=p.positions[3*i],n=-p.positions[3*i+2];assert(waterAt(x,n).d>3.19);assert(x<=292.7);}
+ }
+ assert(rounded>20&&rectangular>10);
+ for(const [a,b] of [['bridge_w','bridge_e'],['south_cross_w','south_cross_e'],['garden_lower','garden_cross'],['garden_cross','garden_base'],['garden_entry','garden_mid']])assert.equal(levelRoadCaps(CANON.nodes[a],CANON.nodes[b],4,CANON.crossings,waterAt),null);
 });
