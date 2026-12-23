@@ -61,5 +61,27 @@ const server=http.createServer((req,res)=>{try{let p=decodeURIComponent(new URL(
  await page.waitForFunction(p=>{const d=window.madgerHubDiagnostics;return d&&Math.hypot(d.position[0]-p[0],d.position[1]-p[1])>.2&&Math.hypot(...d.velocity)<.12;},completed.position,{timeout:20000});
  report.final=await diag();assert.equal(report.final.stage,initial.stage);await shot('vertical-04-returned-movement');
  report.checks.push('Trusted touch joystick moves real character after cinematic completion and releases to rest');
+ // Navigate by actual trusted joystick events to the existing southeast
+ // market stall, then tilt the orbit through its solid awning. No position
+ // setter, seeded save, quest grant, or test-only renderer hook is used.
+ const drive=async(dx,dy,until)=>{
+  await s.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:x+dx,y:y+dy}]});
+  try{await page.waitForFunction(until,undefined,{timeout:25000});}
+  finally{await s.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+  await page.waitForFunction(()=>window.madgerHubDiagnostics.velocity.every(v=>v===0)&&window.madgerHubDiagnostics.input.every(v=>v===0),undefined,{timeout:15000});
+ };
+ await drive(42,0,()=>window.madgerHubDiagnostics.position[0]>26.8);
+ await drive(0,42,()=>window.madgerHubDiagnostics.position[1]<-15);
+ const nearStall=await diag();
+ assert(nearStall.position[0]>24.5&&nearStall.position[0]<31.5&&nearStall.position[1]<-14&&nearStall.position[1]>-18,JSON.stringify(nearStall.position));
+ const cameraCanvas=await page.getByLabel('3D Burrow settlement',{exact:true}).boundingBox();
+ const dragX=cameraCanvas.x+cameraCanvas.width*.52,dragY=cameraCanvas.y+cameraCanvas.height*.35;
+ await s.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:dragX,y:dragY,id:7}]});
+ try{for(let i=1;i<=8;i++){await s.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:dragX,y:dragY+i*18,id:7}]});await page.waitForTimeout(35);}}
+ finally{await s.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});}
+ await page.waitForFunction(()=>window.madgerHubDiagnostics.cameraClearance<.99&&window.madgerHubDiagnostics.cameraTargetOverlap===0,undefined,{timeout:15000});
+ const clipped=await diag();assert.deepEqual(clipped.position,nearStall.position);assert.equal(clipped.stage,initial.stage);
+ report.cameraObstruction={nearStall,clipped};await shot('vertical-05-camera-occlusion');
+ report.checks.push('Trusted joystick approaches market stall and trusted camera orbit clips against mounted architecture without moving player or quest');write();
  assert.deepEqual(report.errors,[]);assert.deepEqual(report.badRequests,[]);report.status='PASS';
  }catch(e){report.failure=String(e.stack||e);if(page)try{await page.screenshot({path:path.join(out,'vertical-failure.png')});}catch{}process.exitCode=1;}finally{write();if(browser)await browser.close();server.close();console.log(JSON.stringify(report,null,2));}})();
