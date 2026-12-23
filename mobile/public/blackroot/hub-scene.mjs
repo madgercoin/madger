@@ -9,7 +9,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
-import {marketDisplayPlan} from './market-display.mjs';
+import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave} from './market-display.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
@@ -89,7 +89,11 @@ function buildGround(scene,m){
  batch(scene,new T.BoxGeometry(1,1,1),m.stone,supports);batch(scene,new T.BoxGeometry(1,1,1),m.wood,[...posts,...rails]);
 }
 function buildTown(scene,m){
- const posts=[],windows=[],lights=[],plants=[],cliffs=[],trees=[],awnings=[];
+ const posts=[],windows=[],lights=[],plants=[],cliffs=[],trees=[];
+ const {size,data}=marketCanvasWeave(),canvasWeave=new T.DataTexture(data,size,size,T.RGBAFormat);
+ canvasWeave.wrapS=canvasWeave.wrapT=T.RepeatWrapping;canvasWeave.colorSpace=T.SRGBColorSpace;
+ canvasWeave.magFilter=T.LinearFilter;canvasWeave.minFilter=T.LinearMipmapLinearFilter;canvasWeave.generateMipmaps=true;canvasWeave.needsUpdate=true;
+ const canopyGeometries=new Map();
  cylinder(scene,m.stone,0,.36,0,3.95,4.05,.72,48);cylinder(scene,m.water,0,.75,0,3.42,3.42,.035,48);
  const rim=new T.Mesh(new T.TorusGeometry(3.64,.24,12,80),m.stone);rim.rotation.x=-Math.PI/2;rim.position.y=.94;scene.add(rim);
  cylinder(scene,m.stone,0,1.05,0,.58,.86,2.1);cylinder(scene,m.water,0,2.1,0,.80,.80,.06);
@@ -97,7 +101,19 @@ function buildTown(scene,m){
   box(scene,m.wood,x,.55,-n,w,1.1,d);
   for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(w/2-.25),1.85,-n+sz*(d/2-.25)],s:[.16,3.7,.16]});
   const mat=m.cloth.clone();mat.color.set(['#b97951','#4a836c','#c9ad66','#6f8e9d'][i%4]);
-  awnings.push(box(scene,mat,x,3.6,-n,w+.28,.13,d+.6));
+  mat.map=canvasWeave;mat.vertexColors=true;mat.side=T.DoubleSide;mat.roughness=.94;
+  const key=w+':'+d;
+  if(!canopyGeometries.has(key)){
+   const plan=marketCanopyPlan(w,d),g=new T.BufferGeometry();
+   g.setAttribute('position',new T.Float32BufferAttribute(plan.positions,3));
+   g.setAttribute('uv',new T.Float32BufferAttribute(plan.uv,2));
+   g.setAttribute('color',new T.Float32BufferAttribute(plan.shade,3));
+   g.setIndex(plan.indices);g.computeVertexNormals();g.computeBoundingSphere();canopyGeometries.set(key,g);
+  }
+  // Crossbars remain within the counter's existing collision footprint.
+  for(const side of [-1,1])posts.push({p:[x,3.67,-n+side*(d/2-.25)],s:[w-.34,.15,.15]});
+  const canopy=new T.Mesh(canopyGeometries.get(key),mat);canopy.position.set(x,0,-n);
+  canopy.castShadow=true;canopy.receiveShadow=true;scene.add(canopy);
 
  });
  // Instanced merchandise on existing counter tops: four batches, no new
@@ -148,7 +164,7 @@ function buildTown(scene,m){
   if(CANON.landmarks.some(l=>Math.abs(x-l.at[0])<l.size[0]/2+7&&Math.abs(n-l.at[1])<l.size[1]/2+7))continue;
   trees.push({p:[x,-.2,-n],angle:hash(i+29)*6.28,height:9+hash(i+51)*8});
  }
- return {trees,awnings};
+ return {trees};
 }
 function scannedTrees(scene,asset,placements){
  asset.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(asset),size=bounds.getSize(new T.Vector3()),center=bounds.getCenter(new T.Vector3()),base=new T.Matrix4().makeTranslation(-center.x,-bounds.min.y,-center.z),o=new T.Object3D();
@@ -442,7 +458,7 @@ export async function mountBurrowHub(host,options,signal){
   hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);
   hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);
   const yawRate=dt>0?Math.atan2(Math.sin(state.heading-lastHeading),Math.cos(state.heading-lastHeading))/dt:0;lastHeading=state.heading;
-  if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}town.awnings.forEach((m,i)=>m.position.y=3.6+.018*Math.sin(state.clock*2.7+i));}
+  if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}}
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);
   // Shorten immediately when a wall enters the sightline; outward recovery
