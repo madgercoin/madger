@@ -10,7 +10,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture} from './market-display.mjs';
-import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture} from './burrow-water.mjs';
+import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
@@ -47,6 +47,14 @@ function waterMesh(g,m,x=0,y=0,z=0){
 function waterDisc(scene,m,y,r){
  const g=new T.CircleGeometry(r,48);g.rotateX(-Math.PI/2);
  scene.add(waterMesh(g,m,0,y,0));
+}
+function sunwellMasonry(scene,m,profile){
+ const segments=64,g=new T.LatheGeometry(profile.map(p=>new T.Vector2(...p)),segments);
+ const uv=g.attributes.uv,arc=[0];
+ for(let j=1;j<profile.length;j++)arc.push(arc[j-1]+Math.hypot(profile[j][0]-profile[j-1][0],profile[j][1]-profile[j-1][1]));
+ const repeat=Math.max(1,Math.round(Math.PI*2*Math.max(...profile.map(p=>p[0]))/4));
+ for(let i=0;i<=segments;i++)for(let j=0;j<profile.length;j++)uv.setXY(i*profile.length+j,i/segments*repeat,arc[j]/4);
+ const mesh=new T.Mesh(g,m);mesh.castShadow=true;mesh.receiveShadow=true;scene.add(mesh);
 }
 function boxGeometry(w,h,d){
  const g=new T.BoxGeometry(w,h,d),uv=g.attributes.uv,s=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
@@ -105,9 +113,9 @@ function buildTown(scene,m){
  canvasWeave.wrapS=canvasWeave.wrapT=T.RepeatWrapping;canvasWeave.colorSpace=T.SRGBColorSpace;
  canvasWeave.magFilter=T.LinearFilter;canvasWeave.minFilter=T.LinearMipmapLinearFilter;canvasWeave.generateMipmaps=true;canvasWeave.needsUpdate=true;
  const canopyGeometries=new Map();
- cylinder(scene,m.stone,0,.36,0,3.95,4.05,.72,48);waterDisc(scene,m.water,.7675,3.42);
- const rim=new T.Mesh(new T.TorusGeometry(3.64,.24,12,80),m.stone);rim.rotation.x=-Math.PI/2;rim.position.y=.94;scene.add(rim);
- cylinder(scene,m.stone,0,1.05,0,.58,.86,2.1);waterDisc(scene,m.water,2.13,.80);
+ const sunwell=sunwellMasonryProfiles();
+ sunwellMasonry(scene,m.paving,sunwell.basin);waterDisc(scene,m.water,.7675,3.42);
+ sunwellMasonry(scene,m.paving,sunwell.pedestal);waterDisc(scene,m.water,2.13,.80);
  STALLS.forEach(([x,n,w,d],i)=>{
   box(scene,m.wood,x,.55,-n,w,1.1,d);
   for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(w/2-.25),1.85,-n+sz*(d/2-.25)],s:[.16,3.7,.16]});
@@ -330,7 +338,7 @@ export async function mountBurrowHub(host,options,signal){
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({...wood,color:'#82543c',roughness:.91,side:T.DoubleSide}),
   cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
-  lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#367981',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
+  lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
  buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m);

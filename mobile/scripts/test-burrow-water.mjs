@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture} from '../public/blackroot/burrow-water.mjs';
+import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from '../public/blackroot/burrow-water.mjs';
 test('water world projection has stable repeat scale across independent surface pieces',()=>{
  assert.deepEqual(waterSurfaceUV(0,0),[0,0]);
  assert.deepEqual(waterSurfaceUV(3,-6),[1,-2]);
@@ -31,4 +31,14 @@ test('original ripple maps are compact, deterministic, seamless and physically v
  }
  assert.ok(maxSeam<35,'Wave derivative must not jump across tile edges');
  assert.ok(tones.size>20&&nx.size>30);
+});
+test('sculpted fountain sections retain original surveyed footprint, water levels and supported bowls',()=>{
+ const {basin,pedestal}=sunwellMasonryProfiles();
+ for(const [profile,limit] of [[basin,4.05],[pedestal,.86]]){
+  assert.equal(profile[0][0],0);assert.equal(profile.at(-1)[0],0);
+  assert.ok(profile.every(([r,y])=>Number.isFinite(r)&&Number.isFinite(y)&&r>=0&&r<=limit&&y>=0&&y<=2.16));
+  for(let i=1;i<profile.length;i++)assert.ok(Math.hypot(profile[i][0]-profile[i-1][0],profile[i][1]-profile[i-1][1])>0);
+ }
+ assert.ok(basin.some(([r,y])=>r===3.42&&y<.7675)&&basin.some(([r,y])=>r===3.42&&y>.7675));
+ assert.ok(pedestal.some(([r,y])=>r===.80&&y>2.13)&&pedestal.some(([r,y])=>r<.80&&y<2.13));
 });
