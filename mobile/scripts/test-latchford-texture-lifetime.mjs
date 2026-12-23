@@ -2,6 +2,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
+import {createSettlementCameraDamping,createSettlementPositionCheckpoint} from '../public/blackroot/hub-layout.mjs';
 // Import actual production loading/ownership functions without constructing a
 // DOM, renderer or game session. The temporary window only accepts registration.
 const previousWindow=globalThis.window;globalThis.window={};
@@ -188,7 +189,7 @@ function millmereStartupFixture(kind){
   WebGLRenderer:class{constructor(){calls.push('renderer');this.domElement=node();if(kind==='renderer')throw primary;}dispose(){calls.push('dispose');throw secondary;}forceContextLoss(){calls.push('context');}}};
  const document={hidden:false,createElement(){if(kind==='root')throw primary;return node();}};
  const layout={spawnAt(){return{x:0,n:0,h:1.2};},roomAt(){return'public';},nearestStation(){}};
- const deps={createTextureLifetime,createSettlementMeshLifetime,createSettlementSurfaceLifetime,T,window,document,
+ const deps={createTextureLifetime,createSettlementMeshLifetime,createSettlementSurfaceLifetime,createSettlementCameraDamping,createSettlementPositionCheckpoint,T,window,document,
   fetch:async()=>{calls.push('fetch');return{ok:true,json:async()=>({})};},F:1.2,createMillmereLayout:()=>layout,createMillmereObjectiveGuide:()=>()=>null,
   createSettlementGuideCache:x=>x,createSettlementStationCache:x=>x,createSettlementKeyboardState:()=>({}),createNativeWorldReceipt:()=>()=>{},
   createMillmereMaterials:(r,m,t)=>{const tex={isTexture:true,dispose(){calls.push('texture');throw secondary;}},mat={map:tex,dispose(){calls.push('material');}},geo={dispose(){calls.push('geometry');}};t.add(tex);m.add(mat);resource={geometry:geo,material:mat};throw primary;}};

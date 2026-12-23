@@ -87,8 +87,27 @@ test('all 3,504 static instances retain original geometry/matrix/color bytes and
  // Pin the full reviewed layout, then reverse only the approved navigation,
  // collision fast path and exact-rest/idle optimizations to the frozen geometry baseline.
  const layoutBytes=fs.readFileSync(new URL('latchford-layout.mjs',publicRoot));
- const layoutText=layoutBytes.toString('utf8');
- assert.equal(digest(layoutBytes),'0f6db96e0ea9b1e0e3dd6a6a985eb58f89e41a31458353e9dfc3c0ee56ddfa14');
+ assert.equal(digest(layoutBytes),'fd8156785a1cec9aa90180ca23b2f7ff0fb4e6854c033e8f161519ba0b32cad4');
+ // Reviewed e4204c2, 95df96a, da37b78 and e61c7ac: indexed exterior footprints,
+ // zero-length waypoint elimination, ordered route checks and held-touch gain.
+ // Undo their exact byte deltas before the original historical hash checks.
+ const reviewedDeltas=[
+  {"at":8,"added":["// Narrow Accord door approaches require slower advisory velocity for held","// touch input; the physical locomotion and collision model stay unchanged.","export const LATCHFORD_GUIDE_INTERMEDIATE_GAIN=.25;"],"removed":[]},
+  {"at":84,"added":["// The private exterior footprint boxes are fixed for the lifetime of a","// layout. Index their expanded bounds once; walls and movable gameplay","// furnishings still use the original live checks. Larger radii or unusual","// source dimensions fall back to the exhaustive footprint list.","function indexFootprints(boxes){"," const cell=32,padding=2,cells=new Map(),empty=[];"," for(const box of boxes){","  const [x,n,w,d]=box;","  const loX=Math.floor((x-w/2-padding)/cell),hiX=Math.floor((x+w/2+padding)/cell),","   loN=Math.floor((n-d/2-padding)/cell),hiN=Math.floor((n+d/2+padding)/cell);","  if(!box.every(Number.isFinite)||![loX,hiX,loN,hiN].every(Number.isSafeInteger)||","   (hiX-loX+1)*(hiN-loN+1)>64)return ()=>boxes;","  for(let i=loX;i<=hiX;i++)for(let j=loN;j<=hiN;j++){","   const key=i+','+j;","   if(!cells.has(key))cells.set(key,[]);","   cells.get(key).push(box);","  }"," }"," return (x,n,r)=>r>padding?boxes:cells.get(Math.floor(x/cell)+','+Math.floor(n/cell))??empty;","}"],"removed":[]},
+  {"at":116,"added":[" const wallSegments=accordWalls(accord),footprints=buildings.filter(b=>b.id!==accord.id).map(b=>[b.center_m[0],b.center_m[1],b.width_m,b.depth_m]),","  candidates=indexFootprints(footprints),furnishings=LATCHFORD_FURNISHINGS.map(f=>f.box);"],"removed":[" const wallSegments=accordWalls(accord),solids=[...buildings.filter(b=>b.id!==accord.id).map(b=>[b.center_m[0],b.center_m[1],b.width_m,b.depth_m]),...LATCHFORD_FURNISHINGS.map(f=>f.box)];"]},
+  {"at":123,"added":["  if(candidates(x,n,radius).some(box=>overlapsCircle(x,n,radius,box))||furnishings.some(box=>overlapsCircle(x,n,radius,box))||wallSegments.some(wall=>overlapsCircle(x,n,radius,wall.box)))return null;"],"removed":["  if(solids.some(box=>overlapsCircle(x,n,radius,box))||wallSegments.some(wall=>overlapsCircle(x,n,radius,wall.box)))return null;"]},
+  {"at":271,"added":["  // Cheapest complete walking distance first. Preserve graph-index tie order","  // while avoiding expensive clearance checks on routes we cannot select.","  const candidates=[];"],"removed":[]},
+  {"at":276,"added":["   if(Number.isFinite(cost))candidates.push({i,cost});"],"removed":["   if(cost<total&&clear(position,nodes[i])){total=cost;best=i;}"]},
+  {"at":278,"added":["  candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i);","  for(const {i,cost} of candidates)if(clear(position,nodes[i])){best=i;total=cost;break;}"],"removed":[]},
+  {"at":281,"added":["  const points=[[...position]];","  // A live replan can begin exactly on a graph node. Do not advertise a","  // zero-length next waypoint: the walking direction would stay at rest.","  for(let i=best;i!==-1;i=paths.next[i]){","   if(nodes[i].some((value,axis)=>value!==points[points.length-1][axis]))points.push([...nodes[i]]);","  }"],"removed":["  const points=[[...position]];for(let i=best;i!==-1;i=paths.next[i])points.push([...nodes[i]]);"]}
+ ];
+ const reviewedLines=layoutBytes.toString('utf8').split('\n');
+ for(const h of [...reviewedDeltas].reverse()){
+  assert.deepEqual(reviewedLines.slice(h.at,h.at+h.added.length),h.added);
+  reviewedLines.splice(h.at,h.added.length,...h.removed);
+ }
+ const layoutText=reviewedLines.join('\n');
+ assert.equal(digest(Buffer.from(layoutText)),'0f6db96e0ea9b1e0e3dd6a6a985eb58f89e41a31458353e9dfc3c0ee56ddfa14');
  const reverse=(source,from,to)=>{assert.equal(source.split(from).length,2,'Expected exactly one reviewed layout delta');return source.replace(from,to);};
  const guideBoundary='\n/** Advisory arrival route: measured walls, furniture and other footprints\n';
  assert.equal(layoutText.split(guideBoundary).length,2);
@@ -173,7 +192,7 @@ test('invalid projection fails open and disposal leaves GPU resource ownership w
 test('production compacts only settlement static batches after the current camera pose and before its actual draw',()=>{
  assert(source.includes('staticCulling:createLatchfordStaticCulling(scene.children.filter(o=>o.isInstancedMesh))'));
  const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{');assert(tickStart>=0);const tick=source.slice(tickStart);const poseAt=tick.indexOf('camera.lookAt(look)'),cullAt=tick.indexOf('staticCulling.update(camera)'),drawAt=tick.indexOf('renderer.render(scene,camera)');assert(poseAt>=0&&poseAt<cullAt&&cullAt<drawAt);
- assert(source.includes('staticCulling?.dispose();staticCulling=null;'));assert(source.indexOf('staticCulling?.dispose()')<source.indexOf('for(const g of geometries)g.dispose()'));
+ const retire=source.indexOf('const owned=staticCulling;staticCulling=null;owned?.dispose();'),drain=source.indexOf('()=>meshResources.dispose()');assert(retire>=0&&drain>retire);
 });
 
 // Exercise the pinned Three upload implementation with a byte-copying GL sink.

@@ -244,8 +244,17 @@ test('WAY04 optional companion guidance is mirrored, action-specific, bounded an
    s.distance=item.d;assert(!G.nearbyHint(s,[item]).startsWith('OPTIONAL'));
    s.distance=item.d-12;s.used=[item.id];assert(!G.nearbyHint(s,[item]).startsWith('OPTIONAL'));
    s.used=[];const hazard={id:99999,d:s.distance+8,lane:item.lane,route:'main',kind:'roots',phase:0};
-   assert.equal(G.nearbyHint(s,[hazard,...items]),'LOW ROOT CANOPY · BURROW · 8m');
-   for(const transitBoard of [undefined,{id:'way02-raised-causeway',revision:1},{id:'way04-canal-service-road',revision:2}]){
+   const open=['LEFT','CENTRE','RIGHT'].filter((_,index)=>index!==item.lane+1).join('/')+' OPEN';
+   const hazardPrefix='LOW ROOT CANOPY · BURROW · 8m';
+   assert.equal(G.nearbyHint(s,[hazard]),hazardPrefix+' · '+open);
+   const full=G.nearbyHint(s,[hazard,...items]);
+   assert.ok(full.startsWith(hazardPrefix));
+   assert.equal(full,G.nearbyHint(s,[hazard,...items.filter(i=>!i.requiredAction&&!i.secret)]),'Optional loot must not change hazard advice');
+   // Both reviewed outward road boards now expose the same optional-fragment
+   // hint contract; unsupported revisions and legacy courses still must not.
+   s.transitBoard={id:'way02-raised-causeway',revision:1};
+   assert.equal(G.nearbyHint(s,[item]),G.nearbyHint({...s,transitBoard:descriptor()},[item]));
+   for(const transitBoard of [undefined,{id:'way02-raised-causeway',revision:2},{id:'way04-canal-service-road',revision:2}]){
     s.transitBoard=transitBoard;assert(!G.nearbyHint(s,[item]).startsWith('OPTIONAL'));
    }
    s.transitBoard=descriptor();

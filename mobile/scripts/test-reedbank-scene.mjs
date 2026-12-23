@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createSettlementPositionCheckpoint} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {createReedbankLayout,reedbankRadius} from '../public/blackroot/reedbank-layout.mjs';
 // These imports exercise the real geometry without a DOM, WebGL renderer,
@@ -39,8 +40,21 @@ test('new interior draw inventory remains bounded and every mesh is owned by the
 });
 test('host source hands off one scene and real exits preserve the latest physical pose',()=>{
  const app=fs.readFileSync(new URL('../src/app/expedition.tsx',import.meta.url),'utf8'),scene=fs.readFileSync(new URL('../public/blackroot/reedbank-scene.mjs',import.meta.url),'utf8'),host=fs.readFileSync(new URL('../src/game/expedition/reedbank-kitchen.tsx',import.meta.url),'utf8');
- const enter=app.slice(app.indexOf(' const enterReedbank='),app.indexOf(' const leaveReedbank='));assert.match(enter,/world\?\.at!=='reedbank'\|\|world\.journey/);assert.match(enter,/snapshot\.profile\.checkpoint/);assert(enter.indexOf('sceneRef.current?.dispose()')<enter.indexOf('setReedbankOpen(true)'));assert.match(app,/if\(reedbankOpen\)return <ReedbankKitchen/);assert.match(host,/controller\.signal\.aborted\)\{next\.dispose\(\);return;/);
- assert.match(scene,/listen\(window,'pagehide',\(\)=>\{pageHidden=true;syncActivity\(\);\}\)/);assert.match(scene,/listen\(window,'pageshow',\(\)=>\{pageHidden=false;syncActivity\(\);\}\)/);assert.match(scene,/dispose:\(\)=>dispose\(true\)/);assert(scene.indexOf('renderer.render(scene,camera);rendered++')<scene.indexOf('window.madgerSettlementDiagnostics='));assert.match(scene,/place:'reedbank',space:'kitchen'/);assert.match(scene,/carrying:reedbankCarry\(stage\)/);assert.match(scene,/hero\.root\.position\.set\(state\.x,F-\.125,-state\.n\)/);assert.match(scene,/meshResources\.addMaterial\(material\)/);assert.match(host,/try\{session\?\.dispose\(\);\}finally\{surface\.current=null;controller\.abort\(\);\}/);
+ const enter=app.slice(app.indexOf(' const enterReedbank='),app.indexOf(' const leaveReedbank='));
+ // The shared durable-activity guard owns pending checkpoints, journeys and
+ // save failures; the shared mount owner handles stale async scenes.
+ assert.match(enter,/!settlementEntryReady\(\)\|\|!roadActivityReady\(snapshot,s\)\|\|world\?\.at!=='reedbank'/);
+ const dispose=enter.indexOf('sceneRef.current?.dispose()'),open=enter.indexOf("setSettlement('reedbank')");assert(dispose>=0&&open>dispose);
+ const profile=fs.readFileSync(new URL('../src/game/expedition/profile.ts',import.meta.url),'utf8');
+ const activity=profile.slice(profile.indexOf('export function roadActivityReady('),profile.indexOf('export function roadResumeReady('));
+ for(const guard of ['!saved.ready','saved.saving','saved.error','saved.profile.checkpoint','saved.profile.riverJourney','saved.profile.world?.journey'])assert(activity.includes(guard));
+ assert.match(app,/if\(reedbankOpen\)return <ReedbankKitchen/);
+ assert.match(host,/createSettlementMount\(surface\)/);assert.match(host,/if\(mount\.attach\(next\)\)setReady\(true\)/);
+ assert.match(scene,/listen\(window,'pagehide',\(\)=>\{pageHidden=true;guardedActivity\(\);\}\)/);assert.match(scene,/listen\(window,'pageshow',\(\)=>\{pageHidden=false;guardedActivity\(\);\}\)/);assert.match(scene,/dispose:\(\)=>dispose\(true\)/);assert(scene.indexOf('renderer.render(scene,camera);rendered++')<scene.indexOf('window.madgerSettlementDiagnostics='));assert.match(scene,/place:'reedbank',space:'kitchen'/);assert.match(scene,/carrying:reedbankCarry\(stage\)/);assert.match(scene,/hero\.root\.position\.set\(state\.x,F-\.125,-state\.n\)/);assert.match(scene,/meshResources\.addMaterial\(material\)/);assert.match(scene,/const guardedActivity=\(\)=>frameGuard\.wrap\(syncActivity\)\(\)/);
+ assert.match(host,/return mount\.dispose;/);assert.match(host,/mount\.canSavePosition\(\)&&!locked\.current/);
+ const mount=fs.readFileSync(new URL('../src/game/expedition/settlement-mount.ts',import.meta.url),'utf8');
+ assert.match(mount,/if\(!live\(\)\)\{next\.dispose\(\);return false;\}/);
+ assert.match(mount,/try\{session\?\.dispose\(\);\}[\s\S]*?finally\{[\s\S]*?if\(session!==null&&surface\.current===session\)surface\.current=null;[\s\S]*?controller\.abort\(\);/);
 });
 
 
@@ -60,7 +74,7 @@ function reedbankStartupFixture(source,ownership,faultSite){
  let audioCount=0;
  class Audio{constructor(){const index=++audioCount;if(faultSite==='audio'&&index===2)throw fault;calls.push('audio '+index);this.pause=()=>{calls.push('audio pause '+index);throw Error('secondary audio cleanup');};this.removeAttribute=()=>calls.push('audio detach '+index);this.load=()=>calls.push('audio load '+index);}}
  const layout={setStage(){},spawnAt:()=>({x:0,n:0,h:2.4}),nearestStation:()=>null,roomAt:()=> 'Passage'};
- const deps={...ownership,T,window,Audio,fetch:async()=>{calls.push('fetch');return {ok:true,json:async()=>({})};},
+ const deps={...ownership,createSettlementPositionCheckpoint,T,window,Audio,fetch:async()=>{calls.push('fetch');return {ok:true,json:async()=>({})};},
   el:()=>{if(faultSite==='root')throw fault;return root;},createReedbankLayout:()=>layout,createSettlementGuideCache:x=>x,createReedbankObjectiveGuide:()=>()=>null,
   createSettlementStationCache:x=>x,createSettlementKeyboardState:()=>({}),createNativeWorldReceipt:()=>()=>{},reedbankPosition:s=>[s.x,s.n,s.h],ASSET:'/blackroot/assets/',CREAM:'cream',F:2.4,
   materialMaps:(_loader,name,textures)=>new Promise((resolve,reject)=>requests.push({name,resolve:t=>{textures.add(t);resolve({map:t});},reject}))};

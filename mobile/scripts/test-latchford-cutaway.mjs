@@ -177,8 +177,8 @@ test('cutaway retains source bytes, exact geometry and UVs, collision, meshes, m
 });
 
 test('production visibility uses the eased camera before the unchanged static culler and draw',()=>{
- const tick=source.slice(source.indexOf('const tick=now=>{'));
- assert(tick.indexOf('camera.lookAt(look)')<tick.indexOf('cutaway.update(camera,state,dt)'));
+ const start=source.indexOf('const tick=frameGuard.wrap(now=>{');assert(start>=0);const tick=source.slice(start);
+ const pose=tick.indexOf('camera.lookAt(look)'),cutaway=tick.indexOf('cutaway.update(camera,state,dt)');assert(pose>=0&&cutaway>pose);
  assert(tick.indexOf('cutaway.update(camera,state,dt)')<tick.indexOf('staticCulling.update(camera)'));
  assert(tick.indexOf('staticCulling.update(camera)')<tick.indexOf('renderer.render(scene,camera)'));
  assert(source.includes('createLatchfordCutaway(layout,town.upper,town.accordRoof)'));
