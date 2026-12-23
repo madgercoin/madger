@@ -10,7 +10,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
-import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw} from './market-display.mjs';
+import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
@@ -245,6 +245,31 @@ function scannedTrees(scene,asset,placements){
   }
  });return count;
 }
+// Keep character contact readable even after the expensive sun-shadow pass
+// retires. The resident patches share one geometry; the hero owns one bounded
+// dynamic buffer and only resamples after an actual pose change.
+function createContactShading(scene,state,npcs,material){
+ const meshFor=(plan,dynamic=false)=>{
+  const g=new T.BufferGeometry(),p=new T.Float32BufferAttribute(plan.positions,3),c=new T.Float32BufferAttribute(plan.colors,4);
+  if(dynamic){p.setUsage(T.DynamicDrawUsage);c.setUsage(T.DynamicDrawUsage);}
+  g.setAttribute('position',p);g.setAttribute('color',c);
+  const mesh=new T.Mesh(g,material);mesh.frustumCulled=!dynamic;scene.add(mesh);return mesh;
+ };
+ const residents={positions:[],colors:[]};
+ for(const npc of npcs){const p=contactShadowPlan(...npc.anchor.at,.58);residents.positions.push(...p.positions);residents.colors.push(...p.colors);}
+ if(npcs.length)meshFor(residents);
+ const player=meshFor(contactShadowPlan(state.x,state.n,state.h),true);
+ let x=state.x,n=state.n,h=state.h;
+ return (s,realShadows)=>{
+  const opacity=realShadows?.42:1;
+  if(material.opacity!==opacity)material.opacity=opacity;
+  if(s.x===x&&s.n===n&&s.h===h)return;
+  const p=contactShadowPlan(s.x,s.n,s.h),g=player.geometry;
+  g.attributes.position.array.set(p.positions);g.attributes.color.array.set(p.colors);
+  g.attributes.position.needsUpdate=true;g.attributes.color.needsUpdate=true;
+  x=s.x;n=s.n;h=s.h;
+ };
+}
 // Original role-specific woodland villager study. All static parts are
 // merged by material; only the gesture arm remains articulated.
 function resident(scene,station,index,m){
@@ -451,6 +476,9 @@ export async function mountBurrowHub(host,options,signal){
  }
  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(lifetime.closed){hdr.dispose();throw Error('Hub loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.62;textures.add(hdr);}catch(e){if(lifetime.closed)throw e;console.warn('MADGER_HUB_HDR_FALLBACK',String(e));}
  hero=new MadgerHero(scene,()=>0,null,()=>0);
+ hero.shadow.visible=false;
+ const contactMaterial=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,depthWrite:false,toneMapped:false});meshResources.addMaterial(contactMaterial);
+ const updateContacts=createContactShading(scene,state,npcs,contactMaterial);
  hero.root.traverse(object=>{
   if(object.isMesh&&object.material&&!Array.isArray(object.material)&&!object.material.transparent){
    object.castShadow=true;object.receiveShadow=true;
@@ -566,7 +594,7 @@ export async function mountBurrowHub(host,options,signal){
   if(cinematic.status==='playing'){
    const shot=cinematic.advance(dt);if(shot){
     camera.position.set(...shot.eye);camera.fov=shot.fov;camera.updateProjectionMatrix();camera.lookAt(...shot.target);fade.style.opacity=String(shot.blackout);
-    waypointMarker.visible=false;animateWater(dt);renderer.render(scene,camera);
+    waypointMarker.visible=false;updateContacts(state,shadowBudget.enabled);animateWater(dt);renderer.render(scene,camera);
     if(shot.done)finishFilm();
    }
    return; // A cinematic frame is not evidence of real gameplay input.
@@ -575,7 +603,7 @@ export async function mountBurrowHub(host,options,signal){
   if(dt>0&&!districtMap.isOpen())stepHub(state,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt);
   const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn);
   hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);
-  hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);
+  hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);hero.shadow.visible=false;updateContacts(state,shadowBudget.enabled);
   const yawRate=dt>0?Math.atan2(Math.sin(state.heading-lastHeading),Math.cos(state.heading-lastHeading))/dt:0;lastHeading=state.heading;
   if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.group.rotation.y=residentPresentationYaw(n.anchor,n.group.rotation.y,state,dt);n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}}
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
