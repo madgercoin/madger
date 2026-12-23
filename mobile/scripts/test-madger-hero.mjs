@@ -164,11 +164,29 @@ test('arm skins and directional fur have outward triangle winding',()=>{
 });
 
 
-test('approved minecart reference uses restrained almond eyes and no signature fang',()=>{
+test('front smirk keeps restrained almond eyes and one small fang at viewer right',()=>{
  const hero=new MadgerHero(new THREE.Scene(),()=>0);
  try{
    assert.equal(hero.root.userData.reference,'MADGER_Approved_Likeness.png');
    assert.equal(hero.root.getObjectByName('small-inset-signature-tooth'),undefined);
+   const fangs=hero.head.children.filter(o=>o.name==='smirk-fang');
+   assert.equal(fangs.length,1);
+   const fang=fangs[0];
+   assert(fang.userData.batchedSource && !fang.visible,'no duplicate draw after batching');
+   hero.root.updateMatrixWorld(true);
+   const box=new THREE.Box3().setFromObject(fang).getSize(new THREE.Vector3());
+   assert(box.y>.035 && box.y<.065 && box.x<.045);
+   const camera=new THREE.PerspectiveCamera(35,1,.01,10);
+   camera.position.set(0,0,-2);camera.lookAt(0,0,0);camera.updateMatrixWorld(true);
+   assert(fang.position.clone().project(camera).x>0,'front view must not be mirrored');
+   const face=hero.head.children.filter(o=>o.visible && o.isMesh);
+   function visibleAt(x){
+     const origin=hero.head.localToWorld(new THREE.Vector3(x,-.326,-2));
+     const ray=new THREE.Raycaster(origin,new THREE.Vector3(0,0,1));
+     return ray.intersectObjects(face,false)[0]?.object.material;
+   }
+   assert.equal(visibleAt(-.153),hero.mats.eyeWhite,'smirk detail is visible on the batched mesh');
+   assert.notEqual(visibleAt(.153),hero.mats.eyeWhite,'no mirrored tooth');
    for(const side of ['left','right']){
      const eye=hero.root.getObjectByName(side+'-sclera');
      assert(eye.scale.y<eye.scale.x,'neutral eyes must not return to tall surprised circles');

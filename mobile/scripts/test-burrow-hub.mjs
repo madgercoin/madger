@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createCinematicPlayback,sunwellEstablishing} from '../public/blackroot/cinematic-timeline.mjs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {createSettlementPositionCheckpoint,CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {createSettlementPositionCheckpoint,CANON,DAY_GATE,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -11,6 +11,31 @@ import {LATCHFORD_STATIONS,latchfordObjective,createLatchfordLayout,stepLatchfor
 import {REEDBANK_STATIONS,reedbankObjective,createReedbankLayout,stepReedbank} from '../public/blackroot/reedbank-layout.mjs';
 import {MILLMERE_STATIONS,createMillmereLayout,stepMillmere} from '../public/blackroot/millmere-layout.mjs';
 
+test('Burrow geometry agrees with the shared public subset of the Bible',()=>{
+ const b=JSON.parse(fs.readFileSync(new URL('../docs/world-bible.json',import.meta.url),'utf8'));
+ assert.deepEqual(CANON.nodes,b.nodes);
+ assert.deepEqual(CANON.landmarks,b.landmarks);
+ assert.deepEqual(CANON.crossings,b.crossings);
+ assert.deepEqual(CANON.routes,b.paths);
+});
+test('East Bridge keeps the four-metre lane inside the wider timber deck',()=>{
+ for(const side of [-1,1]){
+  assert.equal(groundAt(170,side*1.99,0,0),0);
+  assert.equal(groundAt(170,side*2.01,0,0),null);
+  assert(bridgeAt(170,side*2.24));
+  assert(!bridgeAt(170,side*2.26));
+ }
+});
+test('daylight leaves and stowed bar clear the aisle without creating a free route',()=>{
+ const leaves=DAY_GATE.filter(p=>p.part==='leaf');
+ assert.equal(leaves.length,2);
+ assert.equal(DAY_GATE.filter(p=>p.part==='bar').length,1);
+ assert(leaves[0].at[2]*leaves[1].at[2]<0);
+ for(const leaf of leaves)assert.equal(leaf.at[0]+leaf.size[0]/2,294);
+ for(const part of DAY_GATE)assert(Math.abs(part.at[2])-part.size[2]/2>7);
+ assert.equal(groundAt(288,0,0),0);
+ assert.equal(groundAt(294,0,0),null);
+});
 test('canonical anchors, thresholds, elevations and three crossings retained',()=>{
  assert.equal(CANON.landmarks.length,16);
  assert.deepEqual(CANON.nodes.gate_inner,[288,0,0]);

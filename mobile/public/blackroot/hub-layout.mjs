@@ -449,7 +449,7 @@ export const CANON={
   {
    "a": "bridge_w",
    "b": "bridge_e",
-   "width": 4.5,
+   "width": 4,
    "mode": "walk_cart"
   },
   {
@@ -772,6 +772,16 @@ export const CANON={
   }
  ]
 };
+// BRW-14 in ordinary daylight. Hinge plane x=294. Both leaves rest
+// against the vestibule sides. Staff stow the bar along the north wall.
+// The physical threshold is separate from the regional journey selector.
+export const DAY_GATE=[
+ ...[-1,1].flatMap(side=>[
+  {part:'leaf',material:'wood',at:[289.75,2.8,side*8.25],size:[8.5,5.6,.65]},
+  {part:'band',material:'metal',at:[289.75,2.85,side*7.84],size:[8.4,.32,.18]},
+ ]),
+ {part:'bar',material:'metal',at:[279.25,1.2,-7.43],size:[17.5,.42,.45]},
+];
 export const STATIONS=[
  {id:'market',name:'Sunwell Market',role:'Market steward',at:[10,0,0]},
  {id:'workshop',name:'Gorilla White’s Workshop',role:'Workshop artisan',at:CANON.nodes.workshop},
