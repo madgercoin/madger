@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactSurfaceHeight,contactShadowPlan} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactSurfaceHeight,contactShadowPlan} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
 test('merchandise is deterministic, varied and bounded by stall collision footprint',()=>{
  const a=marketDisplayPlan();assert.deepEqual(a,marketDisplayPlan());assert.ok(a.produce.length>100&&a.pots.length>0);
  for(const [kind,records] of Object.entries(a))for(const r of records){
@@ -200,4 +200,66 @@ test('resident head and both arms animate independently, remain bounded and resp
   for(let i=0;i<120;i++)updateResidentRig(npc,{...p,h:a[2]+2,clock:4+i/60},1/60);
   assert(Math.abs(npc.head.rotation.y)<1e-4,'wrong-floor player must not retain the local gaze');
  }finally{const mats=new Set();scene.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material);});mats.forEach(mat=>mat.dispose());}
+});
+
+import {levelRoadCaps,levelRoadRibbon} from '../public/blackroot/burrow-architecture.mjs';
+test('contact shading agrees with rendered paving at all 52 dry caps and measured routes',()=>{
+// Independent projection of the actual authored paving triangles. Check the
+// complete rendered support (including overlapping courts and crossings).
+const roads=CANON.routes.map((r,i)=>{
+ const a=CANON.nodes[r.a],b=CANON.nodes[r.b],offset=.045+i*.0004,wood=r.a==='bridge_w'&&r.b==='bridge_e';
+ const caps=wood?null:levelRoadCaps(a,b,r.width,CANON.crossings,waterAt);
+ if(caps)return levelRoadRibbon(a,b,r.width,offset,...caps);
+ const len=Math.hypot(b[0]-a[0],b[1]-a[1]),dx=-(b[1]-a[1])/len*r.width/2,dn=(b[0]-a[0])/len*r.width/2;
+ return {positions:[a[0]+dx,a[2]+offset,-a[1]-dn,a[0]-dx,a[2]+offset,-a[1]+dn,b[0]+dx,b[2]+offset,-b[1]-dn,b[0]-dx,b[2]+offset,-b[1]+dn],indices:[0,2,1,1,2,3]};
+});
+const triangles=roads.flatMap(({positions,indices},i)=>{
+ const offset=.045+i*.0004,triangles=[];
+ for(let j=0;j<indices.length;j+=3){
+  const v=indices.slice(j,j+3).map(k=>positions.slice(3*k,3*k+3));
+  triangles.push({v,offset,minX:Math.min(...v.map(p=>p[0])),maxX:Math.max(...v.map(p=>p[0])),minN:Math.min(...v.map(p=>-p[2])),maxN:Math.max(...v.map(p=>-p[2]))});
+ }
+ return triangles;
+});
+function expected(x,n,h){
+ const floor=groundAt(x,n,h,0);
+ if(floor===null||Math.abs(floor-h)>.45)return null;
+ let top=-Infinity;
+ const offer=(y,offset)=>{if(Math.abs(y-offset-floor)<.025)top=Math.max(top,y);};
+ for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2&&Math.abs(n-c.n)<=c.d/2)offer(c.h+.065,.065);
+ for(const c of CANON.crossings){
+  const [cx,cn,y]=c.at,ns=c.id==='BRW-C02';
+  if(Math.abs(x-cx)<=(ns?c.width:c.span)/2&&Math.abs(n-cn)<=(ns?c.span:c.width)/2)offer(y+.09,.09);
+ }
+ for(const {v:[a,b,c],offset,minX,maxX,minN,maxN} of triangles){
+  if(x<minX-1e-9||x>maxX+1e-9||n<minN-1e-9||n>maxN+1e-9)continue;
+  const u=[b[0]-a[0],a[2]-b[2]],v=[c[0]-a[0],a[2]-c[2]],p=[x-a[0],n+a[2]],det=u[0]*v[1]-u[1]*v[0];
+  const s=(p[0]*v[1]-p[1]*v[0])/det,t=(u[0]*p[1]-u[1]*p[0])/det;
+  if(s>=-1e-9&&t>=-1e-9&&s+t<=1+1e-9)offer(a[1]+s*(b[1]-a[1])+t*(c[1]-a[1]),offset);
+ }
+ return Number.isFinite(top)?top+.006:null;
+}
+let samples=0,caps=0;
+for(const r of CANON.routes){
+ const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn),half=r.width/2;
+ const cap=levelRoadCaps(a,b,r.width,CANON.crossings,waterAt);
+ for(const [j,p] of [a,b].entries()){
+  if(cap?.[j])caps++;
+  for(let k=0;k<32;k++)for(const radius of [.4,.8,.96,.99,1.01,1.1]){
+   const angle=(k+.37)*Math.PI/16,x=p[0]+Math.cos(angle)*half*radius,n=p[1]+Math.sin(angle)*half*radius;
+   const want=expected(x,n,p[2]),got=contactSurfaceHeight(x,n,p[2]);
+   if(want===null?got!==null:got===null||Math.abs(got-want)>1e-8)throw Error('Contact differs from rendered paving '+JSON.stringify({x,n,h:p[2],want,got}));
+   samples++;
+  }
+ }
+ for(const t of [.125,.5,.875])for(const side of [-.8,0,.8]){
+  const x=a[0]+dx*t-dn/len*half*side,n=a[1]+dn*t+dx/len*half*side,h=a[2]+(b[2]-a[2])*t;
+  const want=expected(x,n,h),got=contactSurfaceHeight(x,n,h);
+  if(want===null?got!==null:got===null||Math.abs(got-want)>1e-8)throw Error('Contact differs from rendered road '+JSON.stringify({x,n,h,want,got}));
+  samples++;
+ }
+}
+if(caps!==52||samples!==43*(2*32*6+9))throw Error('Unexpected coverage '+samples+'/'+caps);
+assert.equal(samples,16899);assert.equal(caps,52);
+
 });
