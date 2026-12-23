@@ -11,6 +11,32 @@ for(const f of ['atlas-plan','river','river-session','river-journey','river-boun
  writeFileSync(join(dir,f+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 }
 const P=require(join(dir,'profile.js')),A=require(join(dir,'atlas-plan.js'));
+const bible=JSON.parse(readFileSync(new URL('../docs/world-bible.json',import.meta.url),'utf8'));
+test('Atlas coordinates, local-only sites and all scheduled outward legs match the Bible',()=>{
+ const places=Object.fromEntries(Object.entries(bible.communities).map(([key,{id,...place}])=>[key,place]));
+ assert.equal(Object.keys(places).length,15);
+ assert.deepEqual(P.PLACES,places);
+ assert.equal(bible.routes.length,16);
+ const routes=P.WORLD_ROUTES.map(({id,from,to,km,days,mode})=>({id,from,to,km,days,mode}));
+ assert.deepEqual(routes,bible.routes);
+ assert.equal(P.freshWorld().at,'burrow');
+});
+test('companion display names and gameplay functions match the shared cast',()=>{
+ const {COMPANIONS}=require(join(dir,'companions.js'));
+ for(const id of ['snow','bot','gorilla']){
+  assert.equal(COMPANIONS[id].name,bible.heroes[id].name);
+  assert.equal(COMPANIONS[id].role,bible.heroes[id].role);
+ }
+});
+test('day gate directs the player to the map without advancing time or creating a journey',()=>{
+ const profile={...P.emptyExpeditionProfile(),world:P.freshWorld()};
+ const {profile:next,reply}=P.hubInteraction(profile,'gate',[288,0,0]);
+ assert.equal(reply.open,'map');
+ assert.equal(next.world.gameDays,0);
+ assert.equal(next.world.at,'burrow');
+ assert.equal(next.world.journey,null);
+ assert.deepEqual(next.world.completed,[]);
+});
 const ids=plan=>plan.legs.map(leg=>leg.routeId);
 const reedbank=()=>({...P.freshWorld(),at:'reedbank',visited:['burrow','latchford','reedbank'],completed:['WAY-01','WAY-02'],gameDays:5});
 test('initial itinerary prefers the shorter supported road and does not mutate the save',()=>{

@@ -15,7 +15,7 @@ import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture} from
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
+import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
@@ -202,18 +202,22 @@ function buildTown(scene,m){
   if(['BRW-07','BRW-10'].includes(l.id))box(scene,m.wood,x+width/2+.12,h+1.2,-n,.18,2.4,2.1);
   else box(scene,m.wood,x,h+1.2,-n+depth/2+.12,2.1,2.4,.18);
  }
- // East gate leaf plane remains physically closed at x=294; the public
- // journey is a deliberate interaction at x=288, not a magical tunnel.
+ // The ordinary daytime gate is open. The public journey is still a
+ // deliberate interaction at x=288. No collision or save boundary moves.
  for(const n of [-9,9])box(scene,m.stone,282,3,-n,24,6,.65);
  box(scene,m.stone,282,6.4,0,24,.75,18.7);
- for(const side of [-1,1]){box(scene,m.wood,294,2.8,side*4.3,.65,5.6,8.5);box(scene,m.metal,293.52,2.85,side*4.3,.18,.32,8.4);}
- box(scene,m.metal,293.28,2.5,0,.45,.42,17.5);
+ for(const part of DAY_GATE)box(scene,m[part.material],...part.at,...part.size);
+ // Extend the paving beyond the hinge as scenery only.
+ box(scene,m.paving,294,0,0,12,.08,6);
  for(const r of CANON.routes){
   const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
   for(let d=9;d<len-7;d+=25){const t=d/len,x=a[0]+t*dx-dn/len*(r.width/2+.5),n=a[1]+t*dn+dx/len*(r.width/2+.5),h=a[2]+t*(b[2]-a[2]);if(groundAt(x,n,h,.1)!==null||waterAt(x,n).d<4)continue;posts.push({p:[x,h+1.45,-n],s:[.15,2.9,.15]});lights.push({p:[x,h+2.8,-n],s:[.31,.38,.31]});}
  }
  batch(scene,new T.BoxGeometry(1,1,1),m.wood,posts);batch(scene,new T.BoxGeometry(1,1,1),m.window,windows);batch(scene,new T.SphereGeometry(1,12,8),m.lantern,lights);batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,plants);
- for(let i=0;i<100;i++){const a=i/100*Math.PI*2,j=hash(i),x=Math.cos(a)*(292-j*9),n=Math.sin(a)*(212-j*9),h=40+j*14;cliffs.push({p:[x,h*.46,-n],s:[13+j*9,h*.58,11+j*7],rot:[j*.12,a,j*.18],c:['#b9b09a','#9eaa96','#8f9d8b'][i%3]});}
+ for(let i=0;i<100;i++){const a=i/100*Math.PI*2,j=hash(i),x=Math.cos(a)*(292-j*9),n=Math.sin(a)*(212-j*9),h=40+j*14;
+  // Keep decorative rock out of the vestibule and its line of sight.
+  if(x>265&&Math.abs(n)<24)continue;
+  cliffs.push({p:[x,h*.46,-n],s:[13+j*9,h*.58,11+j*7],rot:[j*.12,a,j*.18],c:['#b9b09a','#9eaa96','#8f9d8b'][i%3]});}
  batch(scene,new T.IcosahedronGeometry(1,2),m.cliff,cliffs);
  for(let i=0;i<260&&trees.length<24;i++){
   const x=(hash(i*3+1)-.5)*510,n=(hash(i*3+2)-.5)*360;

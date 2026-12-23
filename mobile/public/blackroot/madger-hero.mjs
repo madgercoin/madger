@@ -288,8 +288,16 @@ export class MadgerHero {
   const np=nose.geometry.attributes.position;
   for(let i=0;i<np.count;i++)np.setX(i,np.getX(i)*(.65+.35*(np.getY(i)+1)*.5));nose.geometry.computeVertexNormals();
   tube(this.head,'nose-to-smile',[[0,-.25,-.681],[0,-.286,-.651],[0,-.321,-.624]],.005,this.mats.black);
-  // The approved normal-tooth smile has no projecting signature fang.
-  // Closed lips conceal the teeth in the neutral gameplay expression.
+  // Pose card, front smirk. The nose faces -Z, so the viewer's right is
+  // local -X. Seat a single small fang in the smile, tapering to the lower
+  // lip. Keep it in head space so the muzzle occludes it as the hero turns.
+  const fang=mesh(this.head,'smirk-fang',new T.LatheGeometry([
+   new T.Vector2(0,-.049),new T.Vector2(.005,-.045),
+   new T.Vector2(.016,-.017),new T.Vector2(.017,0),
+   new T.Vector2(.010,.005),new T.Vector2(0,.006)
+  ],12),this.mats.eyeWhite);
+  fang.scale.z=.67;fang.position.set(-.153,-.310,-.605);
+  fang.rotation.z=-.09;
   this.arms=[];this.legs=[];this.knees=[];this.feet=[];this.clawCount={hands:[5,5],feet:[5,5]};
   for(const side of [-1,1]){
    const arm=new T.Group();arm.name=(side<0?'left':'right')+'-continuous-arm';arm.position.set(side*.385,.34,-.015);this.body.add(arm);

@@ -588,14 +588,14 @@ export function hubInteraction(profile:ExpeditionProfile,station:HubStation,posi
    else {message='The workshop is open for earned equipment upgrades.';open='shop';}break;
   case 'records':
    if(next.stage===2){next.stage=3;reward=18;message='SUPPLY RUN COMPLETE. Earned 18 gameplay coins. The East Gate is your next objective.';}
-   else message='Records House compares physical receipts and local records.';break;
+   else message='A stamped receipt tells us a message arrived. We still check who came through the gate.';break;
   case 'training':message='Practice route timing in Expedition. Steer early, leap onto raised trails, and burrow only through open soil.';break;
   case 'care':
    if(next.terraceErrand===0){next.terraceErrand=1;message='TERRACE PROVISIONS: Collect the prepared bundle from the Garden Terraces, then bring it here. Follow the blue optional objective across the north footbridge and up the public terrace path.';}
    else if(next.terraceErrand===1)message='The garden bundle is waiting on the middle terrace, 12 m above the Sunwell. Stay on the public paths; the spring inspection is closed.';
    else if(next.terraceErrand===2){next.terraceErrand=3;reward=12;message='TERRACE PROVISIONS COMPLETE. The Care House has its supplies. Earned 12 gameplay coins.';}
    else message='Your terrace delivery is recorded. Thank you for helping our travelers and neighbors.';break;
-  case 'tables':message='The Common House shares meals with visitors.';break;
+  case 'tables':message='Pull up the short bench. The bridge crew always leaves room for one more.';break;
   case 'garden':
    if(next.terraceErrand===1){next.terraceErrand=2;message='BUNDLE COLLECTED. Bring the terrace provisions to the Care House. The supplies will stay with you if you leave and return.';}
    else if(next.terraceErrand===2)message='You already have the prepared bundle. Return it to the Care House.';
@@ -603,7 +603,7 @@ export function hubInteraction(profile:ExpeditionProfile,station:HubStation,posi
   case 'store':message='Supplies and earned coins support travel. Equipment upgrades are available at the workshop.';break;
   case 'makers':message='The archive preserves discoveries and credited work.';break;
   case 'arrival':message='The east vestibule is ahead. Only the public gate leads to the regional journeys.';break;
-  case 'gate':message='Choose a registered journey. The closed gate does not create an uncharted path.';open='map';break;
+  case 'gate':message='The East Gate is open. Choose a registered journey before last entry.';open='map';break;
  }
  return {profile:{...profile,coins:Math.min(1000000,profile.coins+reward),world:{...world,hub:next}},reply:{message,stage:next.stage,terraceErrand:next.terraceErrand,...(open?{open}:{})}};
 }
