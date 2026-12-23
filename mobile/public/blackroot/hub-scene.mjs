@@ -12,7 +12,7 @@ import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.
 import {marketDisplayPlan} from './market-display.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
-import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
+import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
@@ -294,7 +294,15 @@ export async function mountBurrowHub(host,options,signal){
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#245b63',roughness:.14,metalness:0,side:T.DoubleSide}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
- buildGround(scene,m);const town=buildTown(scene,m),npcs=STATIONS.map((st,i)=>resident(scene,st,i,m));
+ buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m);
+ // Bound the camera against actual static solid architecture, not the map's
+ // larger schematic footprints, nor batched foliage/props. No per-frame mesh
+ // raycast, geometry mutation or allocation of GPU resources.
+ scene.updateMatrixWorld(true);
+ const cameraSolids=scene.children.slice(townStart).filter(o=>o.isMesh&&!o.isInstancedMesh&&o.material!==m.water&&o.geometry?.type!=='TorusGeometry').map(o=>{
+  const b=new T.Box3().setFromObject(o);return {min:b.min.toArray(),max:b.max.toArray()};
+ }).filter(b=>[...b.min,...b.max].every(Number.isFinite));
+ const npcs=STATIONS.map((st,i)=>resident(scene,st,i,m));
  let scanMeshes=0;
  try{
   const gltf=await new GLTFLoader().loadAsync(ASSET+'island_tree_02/island_tree_02_mobile.glb');
@@ -436,7 +444,12 @@ export async function mountBurrowHub(host,options,signal){
   const yawRate=dt>0?Math.atan2(Math.sin(state.heading-lastHeading),Math.cos(state.heading-lastHeading))/dt:0;lastHeading=state.heading;
   if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}town.awnings.forEach((m,i)=>m.position.y=3.6+.018*Math.sin(state.clock*2.7+i));}
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
-  const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);camera.lookAt(look);
+  const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);
+  // Shorten immediately when a wall enters the sightline; outward recovery
+  // uses the existing damped camera, rather than jumping to the full radius.
+  const clearance=hubCameraClearance(look.toArray(),camera.position.toArray(),cameraSolids);
+  if(clearance.fraction<1)camera.position.lerp(look,1-clearance.fraction);
+  camera.lookAt(look);
   const pin=districtMap.getWaypoint();waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);
   updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   const sensed=nearestStation(state)??null;
@@ -450,7 +463,7 @@ export async function mountBurrowHub(host,options,signal){
   projectGuide(burrowGuideSample(lastMap,stage,station),camera.position,look,orbit,sprint||keys.has('shift'));
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
   const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
-  window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio(),localSunShadows:shadowBudget.enabled,shadowFallbackRetired:shadowBudget.retired};
+  window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio(),localSunShadows:shadowBudget.enabled,shadowFallbackRetired:shadowBudget.retired,cameraClearance:clearance.fraction,cameraTargetOverlap:clearance.inside};
   // Emit only completed, active draws; diagnostic sink failure must not end gameplay.
   if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
   if(now-saveAt>10000){saveAt=now;save();}

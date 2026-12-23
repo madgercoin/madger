@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createCinematicPlayback,sunwellEstablishing} from '../public/blackroot/cinematic-timeline.mjs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {createSettlementPositionCheckpoint,CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {createSettlementPositionCheckpoint,CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -1709,4 +1709,25 @@ test('calm effects disable local shadows and severe pressure immediately restore
  assert.equal(hubShadowBudget(enabled,18,true).enabled,false);
  assert.equal(hubShadowBudget(enabled,100).retired,true);
  assert.equal(hubShadowBudget(enabled,NaN),enabled);
+});
+test('camera clips before solid architecture, preserves free sightlines and reports embedded targets',()=>{
+ const box={min:[2,0,-1],max:[4,4,1]},target=[0,2,0],eye=[10,2,0];
+ const hit=hubCameraClearance(target,eye,[box]);
+ assert(hit.fraction>0.17&&hit.fraction<0.18);assert.equal(hit.inside,0);
+ assert.equal(hubCameraClearance([0,6,0],[10,6,0],[box]).fraction,1);
+ assert.equal(hubCameraClearance(target,[-10,2,0],[box]).fraction,1);
+ assert.equal(hubCameraClearance(target,[1,2,0],[box]).fraction,1);
+ assert.deepEqual(hubCameraClearance([3,2,0],[10,2,0],[box]),{fraction:1,inside:1});
+ assert(hubCameraClearance([10,2,0],target,[box]).fraction<.58);
+ const closer={min:[1,0,-1],max:[1.5,4,1]};
+ assert.deepEqual(hubCameraClearance(target,eye,[box,closer]),hubCameraClearance(target,eye,[closer,box]));
+ assert.deepEqual(target,[0,2,0]);assert.deepEqual(eye,[10,2,0]);
+});
+test('mounted camera uses actual town mesh bounds and clips after damping without changing locomotion',()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ assert.match(source,/cameraSolids=scene\.children\.slice\(townStart\).*?isMesh/);
+ assert.match(source,/new T\.Box3\(\)\.setFromObject\(o\)/);
+ const start=source.indexOf('camera.position.lerp(desired,f);look.lerp(target,f);'),end=source.indexOf('camera.lookAt(look);',start);
+ assert(start>=0&&end>start);assert(source.slice(start,end).includes('hubCameraClearance(look.toArray(),camera.position.toArray(),cameraSolids)'));
+ assert(source.slice(start,end).includes('camera.position.lerp(look,1-clearance.fraction)'));
 });
