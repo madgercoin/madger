@@ -10,6 +10,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture} from './market-display.mjs';
+import {gabledRoofPlan,roofTileTexture} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
@@ -67,9 +68,12 @@ function cylinder(parent,m,x,y,z,r1,r2,h,seg=24){
  const mesh=new T.Mesh(new T.CylinderGeometry(r1,r2,h,seg),m);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
 }
 function roof(parent,m,x,y,z,w,d,rise){
- const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([-w/2,0,-d/2,w/2,0,-d/2,-w/2,0,d/2,w/2,0,d/2,0,rise,-d/2,0,rise,d/2],3));
- g.setAttribute('uv',new T.Float32BufferAttribute([0,0,w/4,0,0,d/4,w/4,d/4,w/8,0,w/8,d/4],2));g.setIndex([0,4,5,0,5,2,4,1,3,4,3,5,0,1,4,2,5,3]);g.computeVertexNormals();
- const mesh=new T.Mesh(g,m);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
+ const plan=gabledRoofPlan(w,d,rise),g=new T.BufferGeometry();
+ g.setAttribute('position',new T.Float32BufferAttribute(plan.positions,3));
+ g.setAttribute('uv',new T.Float32BufferAttribute(plan.uv,2));g.setIndex(plan.indices);
+ for(const group of plan.groups)g.addGroup(group.start,group.count,group.materialIndex);
+ g.computeVertexNormals();g.computeBoundingSphere();
+ const mesh=new T.Mesh(g,[m.roof,m.plaster]);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
 }
 function batch(parent,g,m,records){
  if(!records.length){g.dispose();return;}
@@ -151,12 +155,12 @@ function buildTown(scene,m){
    for(let j=0;j<3;j++){const nn=n-21+j*21,level=6+j*6;for(const side of [-1,1]){box(scene,m.stone,x+side*39,level/2,-nn,70,level,17);for(let i=0;i<11;i++)plants.push({p:[x+side*(7+i*6),level+.5,-nn],s:[1.25,.7,1.25],c:i%2?'#91a660':'#5f875a'});}}continue;
   }
   if(l.id==='BRW-03'){
-   for(let i=0;i<5;i++){const bx=x-w/2+13+i*25,bn=n+15;box(scene,m.stone,bx,h/2,-bn,20,h,13);box(scene,m.plaster,bx,h+3,-bn,18,6,11);roof(scene,m.roof,bx,h+6,-bn,20,13,2.3);}continue;
+   for(let i=0;i<5;i++){const bx=x-w/2+13+i*25,bn=n+15;box(scene,m.stone,bx,h/2,-bn,20,h,13);box(scene,m.plaster,bx,h+3,-bn,18,6,11);roof(scene,m,bx,h+6,-bn,20,13,2.3);}continue;
   }
   if(l.id==='BRW-08'){for(const side of [-1,1])box(scene,m.wood,x-6,1.1,-(n+side*(d/2-2)),w*.65,2.2,.24);continue;}
   const width=w*.82,depth=d*.79,height=l.id==='BRW-06'?9:6.3;
-  if(l.id==='BRW-02'){for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(width/2-1),h+height/2,-n+sz*(depth/2-1)],s:[.55,height,.55]});roof(scene,m.roof,x,h+height,-n,width+2,depth+2,2.4);continue;}
-  box(scene,m.stone,x,h+.58,-n,width,1.16,depth);box(scene,m.plaster,x,h+height/2+.4,-n,width,height,depth);roof(scene,m.roof,x,h+height+.5,-n,width+1.5,depth+1.8,2.5);
+  if(l.id==='BRW-02'){for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(width/2-1),h+height/2,-n+sz*(depth/2-1)],s:[.55,height,.55]});roof(scene,m,x,h+height,-n,width+2,depth+2,2.4);continue;}
+  box(scene,m.stone,x,h+.58,-n,width,1.16,depth);box(scene,m.plaster,x,h+height/2+.4,-n,width,height,depth);roof(scene,m,x,h+height+.5,-n,width+1.5,depth+1.8,2.5);
   for(const side of [-1,1]){
    for(let i=0;i<4;i++){const xx=x-width*.38+i*width*.25;posts.push({p:[xx,h+height/2+.4,-n+side*(depth/2+.06)],s:[.26,height,.18]});if(i!==1)windows.push({p:[xx+.75,h+3.25,-n+side*(depth/2+.12)],s:[1.35,1.6,.08]});}
    posts.push({p:[x,h+4.65,-n+side*(depth/2+.10)],s:[width,.24,.22]});
@@ -324,6 +328,9 @@ export async function mountBurrowHub(host,options,signal){
  const paving=marketPavingTexture();
  const pavingMap=(data,color)=>{const t=new T.DataTexture(data,paving.size,paving.size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=aniso;if(color)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
  const pavingColor=pavingMap(paving.albedo,true),pavingRelief=pavingMap(paving.relief,false);
+ const tiles=roofTileTexture();
+ const tileMap=(data,srgb)=>{const t=new T.DataTexture(data,tiles.size,tiles.size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=aniso;if(srgb)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
+ const tileColor=tileMap(tiles.albedo,true),tileRelief=tileMap(tiles.relief,false);
  const ripples=waterRippleTexture();
  const rippleMap=(data,srgb)=>{const t=new T.DataTexture(data,ripples.size,ripples.size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;if(srgb)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
  const waterNormal=rippleMap(ripples.normal,false),waterColor=rippleMap(ripples.color,true);
@@ -336,7 +343,7 @@ export async function mountBurrowHub(host,options,signal){
  const std=p=>new T.MeshStandardMaterial(p),m={
   ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
-  plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({...wood,color:'#82543c',roughness:.91,side:T.DoubleSide}),
+  plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
   cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };

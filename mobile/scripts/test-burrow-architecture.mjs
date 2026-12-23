@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {gabledRoofPlan,roofTileTexture} from '../public/blackroot/burrow-architecture.mjs';
+test('roof has unchanged shell bounds, hard face seams, two material batches and outward triangles',()=>{
+ for(const [w,d,r] of [[20,13,2.3],[24,19,2.5],[8,5,2.4]]){
+  const p=gabledRoofPlan(w,d,r),v=Array.from({length:p.positions.length/3},(_,i)=>p.positions.slice(i*3,i*3+3));
+  assert.equal(v.length,14);assert.equal(p.uv.length,28);assert.equal(p.indices.length,18);
+  assert.deepEqual(p.groups,[{start:0,count:12,materialIndex:0},{start:12,count:6,materialIndex:1}]);
+  for(const [axis,min,max] of [[0,-w/2,w/2],[1,0,r],[2,-d/2,d/2]]){
+   assert.equal(Math.min(...v.map(q=>q[axis])),min);assert.equal(Math.max(...v.map(q=>q[axis])),max);
+  }
+  for(let i=0;i<18;i+=3){
+   const [a,b,c]=p.indices.slice(i,i+3).map(k=>v[k]),u=b.map((x,j)=>x-a[j]),z=c.map((x,j)=>x-a[j]);
+   const n=[u[1]*z[2]-u[2]*z[1],u[2]*z[0]-u[0]*z[2],u[0]*z[1]-u[1]*z[0]];
+   if(i<12)assert(n[1]>0);else if(i===12)assert(n[2]<0);else assert(n[2]>0);
+  }
+  assert.equal(p.uv[2],d/3);assert.equal(p.uv[5],Math.hypot(w/2,r)/3);
+ }
+ for(const dims of [[0,1,1],[1,NaN,1],[1,1,-1]])assert.throws(()=>gabledRoofPlan(...dims),RangeError);
+});
+test('original repeat tile has independent colour and relief, opaque texels, stagger and visible depth',()=>{
+ const {size,albedo,relief}=roofTileTexture();assert.equal(size,256);assert.equal(albedo.length,size*size*4);assert.equal(relief.length,albedo.length);
+ assert.deepEqual(roofTileTexture().albedo,albedo);assert.notDeepEqual(albedo,relief);
+ const at=(x,y)=>relief[(y*size+x)*4];
+ assert(at(16,16)>at(0,16)+50);assert(at(0,48)>at(16,48)+50);
+ for(let i=0;i<albedo.length;i+=4){
+  assert.equal(albedo[i+3],255);assert.equal(relief[i+3],255);assert(albedo[i]>=albedo[i+1]&&albedo[i+1]>=albedo[i+2]);
+  assert.equal(relief[i],relief[i+1]);assert.equal(relief[i],relief[i+2]);
+ }
+});
