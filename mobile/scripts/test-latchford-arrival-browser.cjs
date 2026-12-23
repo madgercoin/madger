@@ -58,14 +58,17 @@ test('actual released-joystick physics settles before acceptance without changin
  const {createLatchfordLayout,stepLatchford,latchfordPosition}=await import('../public/blackroot/latchford-layout.mjs');
  const layout=createLatchfordLayout(JSON.parse(fs.readFileSync(path.join(__dirname,'../public/blackroot/canon/latchford-3.0.json'),'utf8')));
  const state=layout.spawnAt([-125.92391019295161,-3.0482943705788776,0]);state.vx=-.08;
- const observe=createStationaryObserver('latchford-a'),released=latchfordPosition(state);let proof=null,frame=20;
+ const observe=createStationaryObserver('latchford-a'),released=latchfordPosition(state);let proof=null,frame=20,firstZero=null;
  for(;frame<200;frame++){
   stepLatchford(state,{x:0,n:0},1/60,layout);
+  if(firstZero===null&&state.vx===0&&state.vn===0)firstZero=frame;
   proof=observe(restSample(frame,1000+(frame-20)*1000/60,{position:latchfordPosition(state),velocity:[state.vx,state.vn]}));
+  if(firstZero===null)assert.equal(proof,null,"Nonzero braking velocity is not rest");
   if(proof)break;
  }
  assert(proof,'The unchanged production physics must reach an observed resting pose');
- assert(frame>80,'The earlier low-velocity waypoint must not count as stationary');
+ assert(firstZero!==null&&firstZero>20,'Braking must be simulated before rest');
+ assert(frame-firstZero>=15&&proof.spanMs>=250,'Rest requires a full 250 ms after actual velocity reaches zero');
  assert(Math.abs(released[0]-state.x)>.0027,'The real braking tail must remain physically simulated');
  const resting=latchfordPosition(state);for(let i=0;i<600;i++)stepLatchford(state,{x:0,n:0},1/60,layout);
  assert.deepEqual(latchfordPosition(state),resting,'The observed resting pose must remain exactly stable through later idle frames');

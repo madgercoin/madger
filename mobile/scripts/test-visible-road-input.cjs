@@ -331,7 +331,7 @@ test('WAY02 records a failed pre-departure observer install without a travel inp
  page.evaluate=async()=>saved;page.getByText=()=>({waitFor:async()=>{}});
  page.evaluateHandle=async()=>{installs++;page.emit('framenavigated',page.mainFrame());throw original;};
  await assert.rejects(W.verifyWay02Journey({page,report,record(){},click:async label=>{clicks.push(label);},shot:async name=>{screenshots.push(name);},runId:prior,assertHealthy(){}}),error=>error===original);
- assert.deepEqual(clicks,['Explore the world map']);assert.deepEqual(screenshots,['16-way02-earned-latchford-departure']);assert.equal(installs,1);
+ assert.deepEqual(clicks,[],'Install fails before any atlas or departure input');assert.deepEqual(screenshots,[]);assert.equal(installs,1);
  assert.equal(report.way02.status,'FAIL');assert.equal(Object.hasOwn(report.way02,'departureInput'),false);assert.equal(report.way02.lastObservation,null);
  const operation=report.way02.observerTelemetry.operations[0];assert.equal(operation.label,'way02.journey-observer.install');assert.equal(operation.timeoutMs,2000);assert.equal(operation.outcome,'rejected');
  assert.equal(report.way02.observerTelemetry.lifecycle[0].activeOperationId,operation.id);assert.equal(page.eventNames().length,0);

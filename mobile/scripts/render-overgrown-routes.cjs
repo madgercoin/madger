@@ -28,7 +28,12 @@ const server=http.createServer((req,res)=>{
    const s=G.freshOvergrownExpedition(19,'interior-'+meta.id);
    const major=meta.route==='root-arch'?'rootway':meta.route==='gearworks'?'ridge':'deep';
    Object.assign(s,{mode:'running',forkStage:2,majorPath:major,subPath:meta.route,route:meta.route,routeStart:455,routeEnd:900,routeSide:G.SUB_FORKS[major].find(o=>o.id===meta.route).side,distance:meta.d-.7,x:meta.lane*G.LANE_WIDTH,lane:meta.lane});
-   if(meta.action==='burrow')G.burrow(s,[]);else{s.y=1;s.vy=0;}
+   if(meta.action==='burrow')G.burrow(s,[]);else{
+    // The chamber now requires actual recent jump input, not injected altitude.
+    s.distance=meta.d-3.5;G.jump(s,[]);
+    for(let i=0;i<60&&s.distance<meta.d-.7;i++)G.fixedStep(s,[],[]);
+    assert(G.actionSatisfied(s,'jump'),'Fixture must earn the jump approach');
+   }
    const course=G.buildOvergrownCourse(s.seed);for(let i=0;i<8&&s.mode==='running';i++)G.fixedStep(s,course,[]);
    assert.equal(s.mode,'chamber');fixtures.push(s);
   }
