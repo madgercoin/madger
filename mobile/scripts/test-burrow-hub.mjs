@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import {createCinematicPlayback,sunwellEstablishing} from '../public/blackroot/cinematic-timeline.mjs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import {createSettlementPositionCheckpoint,CANON,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
@@ -213,12 +214,17 @@ test('all four settlement mounts use independent shared pointer bindings',()=>{
 
 // Execute the mounted controls and frame prelude with controlled DOM/storage
 // fixtures, including failures arriving before a React rerender.
+const presentationFixture=(createCinematicPlayback,sunwellEstablishing)=>{
+ const element=()=>({style:{},focus(){},append(){},setAttribute(){},addEventListener(){},removeEventListener(){}});
+ let open=false;
+ return {el:element,title:element(),mapButton:element(),scene:{add(){}},T:{Group:class{add(){}},Mesh:class{rotation={};position={};},TorusGeometry:class{},CylinderGeometry:class{},MeshBasicMaterial:class{}},GOLD:'#ffd37f',mountDistrictMap:(root,read,onOpen,onClose)=>({isOpen:()=>open,open(){open=true;onOpen();},close(){open=false;onClose();},render(){},getWaypoint:()=>null}),root:element(),createCinematicPlayback,sunwellEstablishing};
+};
 function settlementSaveFixture(source){
  const start=source.indexOf('const doInteract=()=>{'),end=source.indexOf('const setActive=',start);
  const tickStart=source.indexOf('const tick=frameGuard.wrap(now=>{'),tickEnd=source.indexOf('const pressure=',tickStart);
  assert(start>=0&&end>start&&tickStart>=0&&tickEnd>tickStart,'Expected actual control/frame boundaries');
  const body=source.slice(start,end),prelude=source.slice(tickStart+'const tick=frameGuard.wrap(now=>{'.length,tickEnd);
- return new Function('bindSettlementPointer','createSettlementKeyboardState','bindSettlementWheel','SETTLEMENT_GUIDE_RADIUS','createSettlementControlSync', 'const lifetime={closed:false};const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({disabled:false,capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},setActive:v=>{active=v;},retire:()=>{dead=true;lifetime.closed=true;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({isTrusted:true,preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,createSettlementControlSync);
+ return new Function('bindSettlementPointer','createSettlementKeyboardState','bindSettlementWheel','SETTLEMENT_GUIDE_RADIUS','createSettlementControlSync','presentation', 'const {el,title,mapButton,scene,T,GOLD,mountDistrictMap,root,createCinematicPlayback,sunwellEstablishing}=presentation;const lifetime={closed:false};const handlers=new Map();let failed=false,active=true,dead=false,last=10,raf=0,stage=0,terraceErrand=0,lastInteract=-100,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=10;const state={vx:2,vn:3,clock:20};const keys=createSettlementKeyboardState();const calls={interact:0,save:0,exit:0,wake:0};const target=()=>({disabled:false,capture:null,setPointerCapture(id){this.capture=id;},hasPointerCapture(id){return this.capture===id;},releasePointerCapture(){this.capture=null;},getBoundingClientRect(){return {left:0,top:0,width:96,height:96};},setAttribute(){},style:{}});const document={hidden:false},window=target(),joystick=target(),renderer={domElement:target()},knob=target(),interact=target(),run=target(),exit=target();const listen=(t,n,f)=>{if(!handlers.has(t))handlers.set(t,new Map());handlers.get(t).set(n,f);};const nearestStation=()=>({id:"station"}),layout={nearestStation},pos=()=>[0,0,0],latchfordPosition=pos,reedbankPosition=pos,clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),wake=()=>calls.wake++,save=()=>calls.save++,options={isSaveBlocked:()=>failed,onInteract:()=>{calls.interact++;return null;},onExit:()=>calls.exit++};const hubFrameSeconds=ms=>ms/1000,requestAnimationFrame=()=>1;'+body+'const tick=now=>{'+prelude+'return true;};return {state,keys,calls,joystick,renderer,knob,run,exit,interact,window,tick,setFailed:v=>{failed=v;},setActive:v=>{active=v;},retire:()=>{dead=true;lifetime.closed=true;},read:()=>({last,joy,sprint,lastInteract}),fire:(t,n,e={})=>handlers.get(t).get(n)({isTrusted:true,preventDefault(){},...e})};')(bindSettlementPointer,createSettlementKeyboardState,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,createSettlementControlSync,presentationFixture(createCinematicPlayback,sunwellEstablishing));
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene']){
  test(name+' stops held movement and actions on a failed save, then resumes on fresh input',()=>{
@@ -242,8 +248,14 @@ test('settlement hosts read live storage error, show retry, and block known fail
   assert(host.includes('props.saveError||retrying||recoveryRequired?'));assert(host.includes('Retry settlement save'));assert(host.includes('if(mount.attach(next))setReady(true)'));assert(host.includes('if(mount.live())void requestExit(mode)'));assert(host.includes('onPosition:p=>mount.canSavePosition()&&!locked.current?handlers.current.onPosition(p):Promise.resolve(false)'));assert(host.includes('void retrySave()'));
   const row=screen.split('\n').find(line=>line.includes('<'+component+' '));assert(row?.includes('isSaveBlocked={()=>Boolean(store.getSnapshot().error)}'));
   assert(row?.includes('store={store}'));assert(row?.includes('saveError={saved.error}'));assert(host.includes("useSettlementExit(props.store,"));assert(host.includes('createSettlementMount(surface)'));
-  const callback=screen.slice(screen.indexOf('const leave'+leave+'=useCallback'),screen.indexOf('},[closeWorldMap,store]);',screen.indexOf('const leave'+leave+'=useCallback')));
-  assert(callback.includes('if(store.getSnapshot().error)return;'));
+  const start=screen.indexOf('const leave'+leave+'=useCallback'),end=screen.indexOf('},[acceptSettlementExit,',start);
+  assert(start>=0&&end>start);
+  const callback=screen.slice(start,end);
+  const place={Hub:'burrow',Latchford:'latchford',Reedbank:'reedbank'}[leave];
+  assert(callback.includes("if(!acceptSettlementExit(settlementReceipt,'"+place+"'))return false;"));
+  const gate=screen.slice(screen.indexOf('const acceptSettlementExit='),screen.indexOf('},[store,setSettlement]);',screen.indexOf('const acceptSettlementExit=')));
+  assert(gate.includes('!snapshot.ready||snapshot.error||snapshot.saving'));
+  assert(gate.indexOf('snapshot.error')<gate.indexOf('setSettlement(null)'));
  }
 });
 
@@ -655,7 +667,7 @@ function exerciseSettlementResize(source,fault,initialFault=false){
  const camera={aspect:1,updateProjectionMatrix(){projectionCount++;if(failure==='projection')throw Error('projection fault');}};
  const guard=createSettlementFrameGuard({isDead:()=>dead,pause:()=>{active=false;events.push('pause');},checkpoint:()=>{assert.equal(active,false);saveCount++;events.push('save:exact-pose');},dispose:()=>{dead=true;events.push('dispose');},onError:message=>{errors.push(message);events.push('error');}});
  class Observer{constructor(fn){callback=fn;}observe(target){assert.equal(target,host);}}
- new Function('T','host','window','renderer','camera','frameGuard','ResizeObserver','lifetime','let dead=false,resize=null,density=1.5;'+body)(T,host,win,renderer,camera,guard,Observer,{get closed(){return dead;}});
+ new Function('T','host','window','renderer','camera','frameGuard','ResizeObserver','lifetime','let dead=false,resize=null,density=1.5;const districtMap={render(){}};'+body)(T,host,win,renderer,camera,guard,Observer,{get closed(){return dead;}});
  assert.deepEqual(sizes,[[480,960,1]]);
  for(let i=0;i<100;i++)callback([]);
  assert.equal(bufferAttempts,1);assert.equal(projectionCount,1);assert.equal(saveCount,0);
@@ -971,15 +983,15 @@ test('every settlement reduces actual capped framebuffer quality on the first mo
  const close=(a,b)=>assert(Math.abs(a-b)<1e-9,`expected ${b}, received ${a}`);
  for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
   const source=fs.readFileSync(new URL('../public/blackroot/'+file,import.meta.url),'utf8');
-  const start=source.indexOf('const pressure=hubRenderPressure('),finish=source.indexOf('const ix=',start);
+  const start=source.indexOf('const pressure=hubRenderPressure('),finish=source.indexOf(file==='hub-scene.mjs'?"if(cinematic.status==='playing'){":'const ix=',start);
   assert(start>=0&&finish>start,'production pressure block missing');
-  const make=new Function('hubRenderPressure','hubRenderDensity','cap','initial',
+  const make=new Function('hubRenderPressure','hubRenderDensity','hubShadowBudget','cap','initial',
    'let density=initial,ratio=Math.min(cap,density),allocations=0,timing=[],pressureHistory=[];'+
-   'const renderer={getPixelRatio:()=>ratio},size=()=>{const next=Math.min(cap,density);if(next!==ratio){ratio=next;allocations++;}};'+
+   'let shadowBudget={enabled:false,fast:0,slow:0,retired:false};const districtMap={isOpen:()=>false},cinematic={status:"idle"},options={calm:false},sun={castShadow:false};const renderer={shadowMap:{enabled:false},getPixelRatio:()=>ratio},size=()=>{const next=Math.min(cap,density);if(next!==ratio){ratio=next;allocations++;}};'+
    'return {frame:raw=>{'+source.slice(start,finish)+'return {density,ratio,allocations};},resize:newCap=>{cap=newCap;size();}};');
   const sample=(run,ms,count=12)=>{let receipt;for(let i=0;i<count;i++)receipt=run.frame(ms);return receipt;};
   for(const cap of [1,.8,1.2,1.7]){
-   const run=make(hubRenderPressure,hubRenderDensity,cap,1.5),base=Math.min(cap,1.5);
+   const run=make(hubRenderPressure,hubRenderDensity,hubShadowBudget,cap,1.5),base=Math.min(cap,1.5);
    const waiting=sample(run,60,11);close(waiting.ratio,base);assert.equal(waiting.allocations,0);
    const first=run.frame(60),reduced=Math.max(.55,base-.12);
    close(first.density,reduced);close(first.ratio,reduced);assert.equal(first.allocations,1);
@@ -995,7 +1007,7 @@ test('every settlement reduces actual capped framebuffer quality on the first mo
   }
   // A viewport whose area cap is already below the configured quality floor
   // cannot allocate additional pixels until the viewport or DPR changes.
-  const limited=make(hubRenderPressure,hubRenderDensity,.45,1.5);
+  const limited=make(hubRenderPressure,hubRenderDensity,hubShadowBudget,.45,1.5);
   const first=sample(limited,60);close(first.density,.55);close(first.ratio,.45);assert.equal(first.allocations,0);
   const stable=sample(limited,60);close(stable.ratio,.45);assert.equal(stable.allocations,0);
   limited.resize(1.5);close(limited.frame(30).ratio,.55);
@@ -1062,7 +1074,7 @@ test('settlement movement follows the displayed camera while a new orbit is stil
 test('all four settlement movement call sites use the previous displayed bearing',()=>{
  for(const file of ['hub-scene.mjs','latchford-scene.mjs','reedbank-scene.mjs','millmere-visit.mjs']){
   const source=fs.readFileSync(new URL('../public/blackroot/'+file,import.meta.url),'utf8');
-  const line=source.split('\n').find(line=>/if\(dt>0\)step(Hub|Latchford|Reedbank|Millmere)\(/.test(line));
+  const line=source.split('\n').find(line=>/if\(dt>0(?:&&!districtMap\.isOpen\(\))?\)step(Hub|Latchford|Reedbank|Millmere)\(/.test(line));
   assert(line,file);
   const match=line.match(/step(?:Hub|Latchford|Reedbank|Millmere)\((?:state|s),(.+),dt(?:,layout)?\);/);
   assert(match,file);
@@ -1310,11 +1322,11 @@ test('Burrow live action gates reject inactive or retired departure and refresh 
 
 test('Burrow shares drawn station with live HUD, forcing quest changes without per-frame route refresh',()=>{
  const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
- const start=source.indexOf('const updateHud=createSettlementHudCadence('),end=source.indexOf('\n const tick=',start);
+ const start=source.indexOf('const updateHud=createSettlementHudCadence('),end=source.indexOf('\n // Optional authoring preview;',start);
  const sampleStart=source.indexOf('const sensed=nearestStation(state)??null;'),sampleEnd=source.indexOf('\n  // Reproject',sampleStart);
  assert(start>=0&&end>start&&sampleStart>=0&&sampleEnd>sampleStart);
  const run=new Function('createSettlementHudCadence','createSettlementControlSync',
- 'let stage=0,terraceErrand=0,lastMap=null,state={},hud={},sample=null,reads=0,refreshes=0;const interact={disabled:true},sprint={disabled:false},exit={disabled:false};const syncControls=createSettlementControlSync(interact,sprint,exit,()=>false);const nearestStation=()=>{reads++;return sample;};const refreshHubHud=(h,s,stage,map,terraceErrand,st)=>{refreshes++;return {stage,terraceErrand,station:st?.id??null};};'+source.slice(start,end)+'return (now,st,main=stage,optional=terraceErrand)=>{sample=st;stage=main;terraceErrand=optional;'+source.slice(sampleStart,sampleEnd)+'return {station,visible:lastMap.station,disabled:interact.disabled,reads,refreshes};};')(createSettlementHudCadence,createSettlementControlSync);
+ 'let stage=0,terraceErrand=0,lastMap=null,state={},hud={},sample=null,reads=0,refreshes=0;const pin=null,pinStatus={textContent:""};const interact={disabled:true},sprint={disabled:false},exit={disabled:false};const syncControls=createSettlementControlSync(interact,sprint,exit,()=>false);const nearestStation=()=>{reads++;return sample;};const refreshHubHud=(h,s,stage,map,terraceErrand,st)=>{refreshes++;return {stage,terraceErrand,station:st?.id??null};};'+source.slice(start,end)+'return (now,st,main=stage,optional=terraceErrand)=>{sample=st;stage=main;terraceErrand=optional;'+source.slice(sampleStart,sampleEnd)+'return {station,visible:lastMap.station,disabled:interact.disabled,reads,refreshes};};')(createSettlementHudCadence,createSettlementControlSync);
  const market={id:'market'};let receipt=run(0,null);assert.equal(receipt.visible,null);assert.equal(receipt.disabled,true);
  receipt=run(16,market);assert.equal(receipt.visible,'market');assert.equal(receipt.disabled,false);
  receipt=run(32,market);assert.equal(receipt.refreshes,2);
@@ -1337,7 +1349,7 @@ function settlementVisibilityRaceFixture(source){
  assert(gate&&lifecycleStart>=0&&lifecycleEnd>lifecycleStart&&frameStart>=0&&frameEnd>frameStart);
  const definition=gate[0],name=gate[1];
  return new Function(
-  'const document={hidden:false},window={__madgerNativeActive:true},lifetime={closed:false};'+
+  'const document={hidden:false},window={__madgerNativeActive:true},lifetime={closed:false},cinematic={status:"idle"},districtMap={isOpen:()=>false};'+
   'let active=true,dead=false,exiting=false,pageHidden=false,last=100,timing=[],pressureHistory=[],saves=0,clears=0,frames=[],syncs=0;'+
   'const state={vx:2,vn:3},s=state,options={isSaveBlocked:()=>false},keys={clear(){clears++;}},clearJoy=()=>{},endDrag=()=>{},clearInput=()=>{keys.clear();s.vx=s.vn=0;},audio={ambience:{pause(){}}},save=()=>saves++,frameLoop={setActive:v=>frames.push(v)},syncControls=()=>syncs++,hubFrameSeconds=ms=>ms/1000;'+
   definition+source.slice(lifecycleStart,lifecycleEnd)+
@@ -1576,8 +1588,8 @@ function settlementInputFailureFixture(source,kind,createLifetime=createSettleme
  assert(start>=0&&end>start);
  const body=source.slice(start,end);
  const millmere=kind==='millmere-visit';
- return new Function('createSettlementSurfaceLifetime','createSettlementFrameGuard','createSettlementKeyboardState','bindSettlementPointer','bindSettlementWheel','createSettlementControlSync','SETTLEMENT_GUIDE_RADIUS','MILLMERE_STICK_RADIUS',
-  "let active=true,dead=false,site=null,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=8;const keys=createSettlementKeyboardState(),events=[];"+
+ return new Function('createSettlementSurfaceLifetime','createSettlementFrameGuard','createSettlementKeyboardState','bindSettlementPointer','bindSettlementWheel','createSettlementControlSync','SETTLEMENT_GUIDE_RADIUS','MILLMERE_STICK_RADIUS','presentation',
+  "const {el,title,mapButton,scene,T,GOLD,mountDistrictMap,root,createCinematicPlayback,sunwellEstablishing}=presentation;let active=true,dead=false,site=null,sprint=false,joy={x:0,n:0},dragX=0,dragY=0,orbit=0,pitch=5,zoom=8;const keys=createSettlementKeyboardState(),events=[];"+
   "const fault=name=>{if(site===name)throw Error('controlled input '+name);};"+
   "const target=()=>({handlers:new Map(),capture:new Set(),style:{},disabled:false,clientHeight:740,addEventListener(n,f,opt){this.handlers.set(n,{f,opt});},removeEventListener(n,f,opt){const entry=this.handlers.get(n);if(entry?.f!==f||entry?.opt!==opt)throw Error('listener identity changed');this.handlers.delete(n);},setPointerCapture(id){this.capture.add(id);},hasPointerCapture(id){return this.capture.has(id);},releasePointerCapture(id){this.capture.delete(id);},getBoundingClientRect(){fault('bounds');return {left:0,top:0,width:96,height:96};},setAttribute(){fault('sprint');}});"+
   "const window=target(),document={hidden:false},joystick=target(),renderer={domElement:target()},knob=target(),run=target(),interact=target(),exit=target();"+
@@ -1589,7 +1601,7 @@ function settlementInputFailureFixture(source,kind,createLifetime=createSettleme
   (source.includes('lifetime.setEventErrorHandler(frameGuard.fail);')?"lifetime.setEventErrorHandler(frameGuard.fail);":"")+
   "const fire=(target,name,extra={})=>{const event={isTrusted:true,key:'w',pointerId:1,pointerType:'touch',button:0,buttons:1,clientX:60,clientY:48,deltaMode:0,deltaX:0,deltaY:30,cancelable:true,preventDefault(){fault('prevent');}};Object.defineProperties(event,Object.getOwnPropertyDescriptors(extra));return target.handlers.get(name)?.f.call(target,event);};"+
   "return {events,window,joystick,renderer,run,exit,fire,keys,closed:()=>lifetime.closed,active:()=>active,fault:name=>{site=name;}};"
- )(createLifetime,createSettlementFrameGuard,createSettlementKeyboardState,bindSettlementPointer,bindSettlementWheel,createSettlementControlSync,SETTLEMENT_GUIDE_RADIUS,SETTLEMENT_GUIDE_RADIUS);
+ )(createLifetime,createSettlementFrameGuard,createSettlementKeyboardState,bindSettlementPointer,bindSettlementWheel,createSettlementControlSync,SETTLEMENT_GUIDE_RADIUS,SETTLEMENT_GUIDE_RADIUS,presentationFixture(createCinematicPlayback,sunwellEstablishing));
 }
 for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
  const cases=['blocked','keydown','keyup','focusin','joystick-start','joystick-move','camera-move','wheel','sprint',...(name==='millmere-visit'?[]:['save','exit'])];
