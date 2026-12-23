@@ -3,6 +3,7 @@
  * external resources. Building interiors and story NPC likenesses are pending.
  */
 import * as T from './vendor/build/three.module.js';
+import { mergeGeometries } from './vendor/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from './vendor/examples/jsm/loaders/GLTFLoader.js';
 import { RGBELoader } from './vendor/examples/jsm/loaders/RGBELoader.js';
 import { MadgerHero } from './madger-hero.mjs';
@@ -152,7 +153,36 @@ function buildTown(scene,m){
   const [x,n,h]=l.at,[w,d]=l.size;
   if(['BRW-01','BRW-12','BRW-13','BRW-14','BRW-15'].includes(l.id))continue;
   if(l.id==='BRW-04'){
-   for(let j=0;j<3;j++){const nn=n-21+j*21,level=6+j*6;for(const side of [-1,1]){box(scene,m.stone,x+side*39,level/2,-nn,70,level,17);for(let i=0;i<11;i++)plants.push({p:[x+side*(7+i*6),level+.5,-nn],s:[1.25,.7,1.25],c:i%2?'#91a660':'#5f875a'});}}continue;
+   // Preserve the surveyed terrace envelope. Laid-stone walls, dark growing beds,
+    // three planted bands and individual foliage replace the flat ochre blocks.
+    const beds=[],stems=[],leaves=[],flowers=[],coping=[];
+    for(let j=0;j<3;j++){
+     const nn=n-21+j*21,level=6+j*6;
+     for(const side of [-1,1]){
+      const xx=x+side*39;
+      box(scene,[m.paving,m.paving,m.gardenSoil,m.stone,m.paving,m.paving],xx,level/2,-nn,70,level,17);
+      for(const edge of [-1,1])coping.push({p:[xx,level+.10,-nn+edge*8.25],s:[70,.20,.48]});
+      for(const row of [-1,0,1]){
+       beds.push({p:[xx,level+.08,-nn+row*4.8],s:[67,.16,2.8]});
+       for(let i=0;i<28;i++){
+        const px=xx-32.4+i*2.4,pz=-nn+row*4.8+(hash(i+j*71+row*83)-.5)*.55,k=i+j*37+row*109+side*211;
+        const ht=.36+hash(k+7)*.32;
+        stems.push({p:[px,level+.15+ht/2,pz],s:[.055,ht,.055]});
+        for(let a=0;a<5;a++){
+         const angle=a*2.399+hash(k+2)*6.28,rad=.27+hash(k+a)*.14;
+         leaves.push({p:[px+Math.cos(angle)*rad,level+.21+ht*.58+hash(k+a+1)*.19,pz+Math.sin(angle)*rad],s:[.42,.075,.16],rot:[0,-angle,(a%2?.30:-.30)],c:['#386845','#65943e','#477e52','#91a84f'][Math.abs(k+a)%4]});
+        }
+        if((i+j+row)%4===0)flowers.push({p:[px,level+.19+ht,pz],s:[.135,.115,.135],c:['#e0b56f','#a95e65','#dd8e52'][Math.abs(k)%3]});
+       }
+      }
+     }
+    }
+    batch(scene,new T.BoxGeometry(1,1,1),m.gardenSoil,beds);
+    batch(scene,new T.BoxGeometry(1,1,1),m.paving,coping);
+    batch(scene,new T.CylinderGeometry(1,1,1,5),m.stem,stems);
+    batch(scene,new T.SphereGeometry(1,7,4),m.crop,leaves);
+    batch(scene,new T.IcosahedronGeometry(1,0),m.crop,flowers);
+    continue;
   }
   if(l.id==='BRW-03'){
    for(let i=0;i<5;i++){const bx=x-w/2+13+i*25,bn=n+15;box(scene,m.stone,bx,h/2,-bn,20,h,13);box(scene,m.plaster,bx,h+3,-bn,18,6,11);roof(scene,m,bx,h+6,-bn,20,13,2.3);}continue;
@@ -211,15 +241,59 @@ function scannedTrees(scene,asset,placements){
   }
  });return count;
 }
+// Original role-specific woodland villager study. All static parts are
+// merged by material; only the gesture arm remains articulated.
 function resident(scene,station,index,m){
- const group=new T.Group(),[x,n,h]=station.at;group.position.set(x+.75,h,-n);group.rotation.y=index*.9;scene.add(group);
- const tunic=m.cloth.clone();tunic.color.set(['#7d9e84','#b48f5e','#a27d9b','#6e91ad'][index%4]);
- cylinder(group,tunic,0,.92,0,.28,.40,.86,16);
- for(const side of [-1,1])cylinder(group,m.wood,side*.15,.28,0,.11,.12,.55,12);
- const face=new T.Mesh(new T.SphereGeometry(.255,20,14),m.citizen);face.position.y=1.57;group.add(face);
- const cap=new T.Mesh(new T.SphereGeometry(.27,18,12,0,Math.PI*2,0,Math.PI*.57),tunic);cap.position.y=1.62;group.add(cap);
- const arm=new T.Group();arm.position.set(.32,1.25,0);cylinder(arm,tunic,0,-.18,0,.10,.13,.48,12);group.add(arm);cylinder(group,tunic,-.32,1.04,0,.10,.13,.48,12);
- const marker=new T.Mesh(new T.OctahedronGeometry(.24,0),m.lantern);marker.position.y=2.25;group.add(marker);
+ const group=new T.Group(),[x,n,h]=station.at;
+ group.position.set(x+.75,h,-n);group.rotation.y=index*.9;scene.add(group);
+ const std=color=>new T.MeshStandardMaterial({color,roughness:.88});
+ const colors=['#426e63','#8d5340','#536582','#704d3f','#735878','#947047','#58774a','#5c7785','#745e42','#46635b','#544b48'];
+ const fabric=std(colors[index%colors.length]),trim=std('#b9a17d'),fur=std(['#9d846c','#8b7765','#b49a7e'][index%3]),cream=std('#d4bc98'),leather=std('#49362b'),dark=std('#231f1b'),eyes=std('#e9d9b5'),brass=std('#bb9556');
+ const parts=new Map();
+ const collect=(mat,geom,p,scale=[1,1,1],rot=[0,0,0])=>{
+  const o=new T.Object3D();o.position.set(...p);o.scale.set(...scale);o.rotation.set(...rot);o.updateMatrix();geom.applyMatrix4(o.matrix);
+  if(!parts.has(mat))parts.set(mat,[]);parts.get(mat).push(geom);
+ };
+ const ball=(mat,p,sz,rot)=>collect(mat,new T.SphereGeometry(1,12,8),p,sz,rot);
+ const taper=(mat,p,r1,r2,height,rot)=>collect(mat,new T.CylinderGeometry(r1,r2,height,12),p,[1,1,1],rot);
+ const cube=(mat,p,sz,rot)=>collect(mat,new T.BoxGeometry(1,1,1),p,sz,rot);
+ const ring=(mat,p,r,t,scale,rot)=>collect(mat,new T.TorusGeometry(r,t,6,20),p,scale,rot);
+ // Anatomical torso, fitted tunic, collar, cuffs and boot soles.
+ ball(fabric,[0,1.02,0],[.32,.43,.23]);taper(fabric,[0,.78,0],.24,.35,.44);
+ taper(leather,[0,.79,0],.315,.329,.105);cube(brass,[0,.79,.32],[.16,.105,.055]);
+ taper(cream,[0,1.40,0],.18,.22,.12);ring(trim,[0,1.39,0],.18,.026,[1,1,1],[Math.PI/2,0,0]);
+ for(const side of [-1,1]){
+  ball(fabric,[side*.15,.52,0],[.13,.24,.13]);taper(leather,[side*.15,.24,0],.115,.12,.34);
+  ball(leather,[side*.15,.10,.07],[.14,.115,.22]);cube(dark,[side*.15,.04,.07],[.26,.07,.38]);
+  ball(fur,[side*.19,1.78,-.015],[.11,.16,.085],[0,0,-side*.26]);ball(cream,[side*.19,1.80,.035],[.055,.095,.035],[0,0,-side*.26]);
+ }
+ ball(fur,[0,1.60,0],[.27,.28,.23]);ball(cream,[0,1.51,.19],[.17,.12,.115]);
+ ball(dark,[0,1.57,.29],[.065,.047,.04]);
+ for(const side of [-1,1]){
+  ball(dark,[side*.107,1.67,.196],[.063,.048,.03]);ball(eyes,[side*.107,1.67,.217],[.042,.032,.014]);
+  ball(dark,[side*.102,1.667,.229],[.022,.028,.009]);ball(eyes,[side*.095,1.678,.235],[.008,.008,.005]);
+  ball(fur,[side*.11,1.736,.182],[.075,.025,.035],[0,0,side*.12]);
+ }
+ ball(dark,[0,1.473,.285],[.051,.012,.01]);ball(fur,[0,1.84,-.025],[.16,.095,.15]);
+ // Practical workwear: shoulder strap, pocket and role accessory.
+ cube(leather,[0,1.10,.235],[.055,.56,.042],[0,0,-.58]);
+ cube(trim,[-.16,.95,.233],[.13,.15,.036]);cube(leather,[-.16,.95,.26],[.107,.12,.025]);
+ if(station.id==='garden'){
+  taper(trim,[0,1.87,-.02],.39,.39,.055);ball(trim,[0,1.92,-.02],[.23,.12,.22]);
+  taper(leather,[0,1.91,-.02],.232,.238,.045);
+  cube(fabric,[0,.87,.28],[.36,.52,.035]);cube(trim,[0,.68,.302],[.33,.035,.026]);
+ }else{
+  ball(fabric,[0,1.80,-.04],[.27,.12,.23]);cube(trim,[0,1.79,.22],[.22,.04,.05]);
+ }
+ ball(fabric,[-.33,1.19,0],[.115,.17,.115]);taper(fabric,[-.34,.98,.025],.10,.08,.29,[.12,0,-.09]);ball(fur,[-.34,.81,.05],[.09,.10,.08]);
+ for(const [mat,geoms] of parts){
+  const g=mergeGeometries(geoms,false);geoms.forEach(g=>g.dispose());
+  const mesh=new T.Mesh(g,mat);mesh.castShadow=true;mesh.receiveShadow=true;group.add(mesh);
+ }
+ const arm=new T.Group();arm.position.set(.32,1.25,0);group.add(arm);
+ cylinder(arm,fabric,0,-.15,0,.115,.089,.30,12);cylinder(arm,trim,0,-.31,0,.09,.09,.055,12);
+ const hand=new T.Mesh(new T.SphereGeometry(.088,12,8),fur);hand.position.set(0,-.40,.02);arm.add(hand);
+ const marker=new T.Mesh(new T.OctahedronGeometry(.17,0),m.lantern);marker.position.y=2.25;group.add(marker);
  return {arm,marker,index};
 }
 function drawMap(canvas,state,stage,terraceErrand,route,optionalRoute){
@@ -344,7 +418,7 @@ export async function mountBurrowHub(host,options,signal){
   ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
-  cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
+  gardenSoil:std({...ground,color:'#50412f',roughness:1}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
