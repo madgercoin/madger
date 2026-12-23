@@ -71,3 +71,28 @@ export function marketCanvasWeave(){
  }
  return {size,data};
 }
+// Tileable original weathered stone setts. Albedo and relief are independent,
+// so the public circulation reads as laid masonry instead of grassy terrain.
+// One 4 m repeat is shared by plaza and road UVs; no geometric trip hazards.
+export function marketPavingTexture(){
+ const size=256,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length);
+ const wrap=(n,m)=>((n%m)+m)%m;
+ const hash=(a,b)=>{let v=Math.imul(a+13,374761393)^Math.imul(b+19,668265263);v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967295;};
+ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  // Periodic deviations keep the mortar continuous across texture boundaries.
+  const u=(x+.5)/size,v=(y+.5)/size;
+  const py=v*8+.035*Math.sin(2*Math.PI*u*4),row=Math.floor(py),fy=wrap(py,1);
+  const px=u*6+(wrap(row,2)? .5:0)+.035*Math.sin(2*Math.PI*v*8),col=Math.floor(px),fx=wrap(px,1);
+  const r=wrap(row,8),c=wrap(col,6),stone=hash(c,r);
+  const edge=Math.min(fx,1-fx,fy,1-fy);
+  const noise=hash(x,y),grain=(noise-.5)*18;
+  const face=clamp((edge-.028)/.045,0,1),bevel=face*face*(3-2*face);
+  const light=125+stone*35+grain+5*Math.sin((u*19+v*13)*Math.PI*2);
+  const mortar=77+grain*.6,base=mortar+(light-mortar)*bevel;
+  const i=(y*size+x)*4;
+  albedo.set([clamp(Math.round(base*1.06),0,255),clamp(Math.round(base*1.02),0,255),clamp(Math.round(base*.94),0,255),255],i);
+  const h=Math.round(28+bevel*(176+noise*20));relief.set([h,h,h,255],i);
+ }
+ return {size,albedo,relief};
+}

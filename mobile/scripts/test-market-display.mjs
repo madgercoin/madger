@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave} from '../public/blackroot/market-display.mjs';import {STALLS} from '../public/blackroot/hub-layout.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture} from '../public/blackroot/market-display.mjs';import {STALLS} from '../public/blackroot/hub-layout.mjs';
 test('merchandise is deterministic, varied and bounded by stall collision footprint',()=>{
  const a=marketDisplayPlan();assert.deepEqual(a,marketDisplayPlan());assert.ok(a.produce.length>100&&a.pots.length>0);
  for(const [kind,records] of Object.entries(a))for(const r of records){
@@ -35,4 +35,18 @@ test('original canvas weave is deterministic, opaque, mipmap friendly and bounde
  assert.deepEqual(data,marketCanvasWeave().data);
  const tones=new Set();for(let i=0;i<data.length;i+=4){assert.equal(data[i+3],255);assert.equal(data[i],data[i+1]);assert.equal(data[i],data[i+2]);tones.add(data[i]);}
  assert.equal(tones.size,4);
+});
+test('stone paving has deterministic independent relief, broad stone faces and continuous periodic grout',()=>{
+ const a=marketPavingTexture(),b=marketPavingTexture();assert.equal(a.size,256);
+ assert.deepEqual(a,b);assert.equal(a.albedo.length,256*256*4);assert.equal(a.relief.length,a.albedo.length);
+ let low=0,high=0;const tone=new Set();
+ for(let i=0;i<a.relief.length;i+=4){
+  assert.equal(a.albedo[i+3],255);assert.equal(a.relief[i+3],255);
+  assert.equal(a.relief[i],a.relief[i+1]);assert.equal(a.relief[i],a.relief[i+2]);
+  if(a.relief[i]<70)low++;if(a.relief[i]>170)high++;tone.add(a.albedo[i]);
+ }
+ assert.ok(low>2000&&high>30000&&tone.size>60);
+ let seam=0;
+ for(let y=0;y<256;y++){const i=y*256*4;seam+=Math.abs(a.relief[i]-a.relief[i+255*4]);}
+ assert.ok(seam/256<24,'Periodic horizontal stone seam must not introduce a broad discontinuity');
 });
