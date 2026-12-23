@@ -1,7 +1,7 @@
 # MADGER social performance
 
-Generated: 2026-12-22T16:01:50.059Z
-Previous snapshot: 2026-12-21T18:04:39.606Z
+Generated: 2026-12-23T15:55:26.800Z
+Previous snapshot: 2026-12-22T16:01:50.059Z
 
 ## 30-day channel rollup
 
