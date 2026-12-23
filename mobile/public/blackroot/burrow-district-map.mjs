@@ -58,10 +58,18 @@ export function districtLabelLayout(w,h,zoom,project,measure,{player=null,waypoi
  }
  return labels;
 }
-export function mountDistrictMap(parent,readState,onOpen,onClose){
- const doc=parent.ownerDocument;
+// Keep the map's layout and input in CSS pixels, independent of the
+// backing-store resolution. Limit the allocation on high-DPI tablets.
+export function districtRasterSize(w,h,dpr){
+ if(!Number.isFinite(dpr)||dpr<=0)dpr=1;
+ const ratio=Math.min(2,dpr,Math.sqrt(1200000/(w*h)));
+ return [Math.max(1,Math.floor(w*ratio)),Math.max(1,Math.floor(h*ratio))];
+}
+export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
+ const doc=parent.ownerDocument,win=doc.defaultView;
+ const on=listen??((target,type,fn,options)=>target.addEventListener(type,fn,options));
  const el=(tag,text,style)=>{const e=doc.createElement(tag);e.textContent=text;e.style.cssText=style;return e;};
- const control=(text,fn)=>{const b=el('button',text,'min-height:44px;min-width:44px;background:#214439;color:#f8eed0;border:1px solid #9bb49b;border-radius:8px;font-weight:700;padding:8px;');b.type='button';b.addEventListener('click',fn);return b;};
+ const control=(text,fn)=>{const b=el('button',text,'min-height:44px;min-width:44px;background:#214439;color:#f8eed0;border:1px solid #9bb49b;border-radius:8px;font-weight:700;padding:8px;');b.type='button';on(b,'click',fn);return b;};
  const panel=el('section','','position:absolute;inset:0;z-index:30;background:#142c25;color:#f8eed0;display:none;flex-direction:column;padding:12px;gap:8px;box-sizing:border-box;touch-action:none;');
  panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Burrow district map');panel.setAttribute('aria-modal','true');
  const header=el('div','','display:flex;align-items:center;justify-content:space-between;gap:8px;');
@@ -74,10 +82,19 @@ export function mountDistrictMap(parent,readState,onOpen,onClose){
  select.setAttribute('aria-label','Choose waypoint landmark');
  for(const s of [{id:'',name:'Select landmark'},...STATIONS]){const opt=el('option',s.name,'');opt.value=s.id;select.append(opt);}
  let open=false,zoom=1,center=[0,0],waypoint=null,drag=null,pinch=null,lastStatus='',invalid=false;
- const pointers=new Map();
- const clearGesture=()=>{pointers.clear();drag=null;pinch=null;};
- const close=()=>{if(!open)return;clearGesture();open=false;panel.style.display='none';onClose();};
- const openMap=()=>{if(open)return;open=true;panel.style.display='flex';onOpen();render();closeButton.focus();};
+ const pointers=new Map();let firstType=null,viewW=1,viewH=1;
+ const interactive=()=>open&&!doc.hidden&&win?.__madgerNativeActive!==false;
+ const release=id=>{try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);}catch{}};
+ const clearGesture=()=>{const owned=[...pointers.keys()];pointers.clear();drag=null;pinch=null;firstType=null;for(const id of owned)release(id);};
+ // The host lifetime owns the external listeners. An interruption discards
+ // contact identity; a later pointerup cannot create a new waypoint.
+ if(listen&&win){
+  on(win,'blur',clearGesture);on(win,'pagehide',clearGesture);
+  on(doc,'visibilitychange',clearGesture);
+  on(win,'madger-native-lifecycle',e=>{if(!e.detail?.active)clearGesture();});
+ }
+ const close=()=>{if(!open)return;open=false;clearGesture();panel.style.display='none';onClose();};
+ const openMap=()=>{if(open)return;clearGesture();open=true;panel.style.display='flex';onOpen();render();closeButton.focus();};
  const closeButton=control('Return to world',close);header.append(title,closeButton);
  const zoomBy=f=>{zoom=clamp(zoom*f,1,6);render();};
  controls.append(control('−',()=>zoomBy(1/1.5)),control('+',()=>zoomBy(1.5)),control('Center player',()=>{const s=readState();center=[s.x,s.n];render();}),control('Clear pin',()=>{waypoint=null;invalid=false;select.value='';render();}));
@@ -85,8 +102,12 @@ export function mountDistrictMap(parent,readState,onOpen,onClose){
  function render(){
   if(!open)return;
   const w=Math.max(1,Math.round(canvas.clientWidth)),h=Math.max(1,Math.round(canvas.clientHeight));
-  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  if(viewW!==w||viewH!==h){clearGesture();viewW=w;viewH=h;}
+  const [pixelW,pixelH]=districtRasterSize(w,h,win?.devicePixelRatio);
+  if(canvas.width!==pixelW||canvas.height!==pixelH){canvas.width=pixelW;canvas.height=pixelH;}
   const g=canvas.getContext('2d'),s=readState(),t=mapTransform(w,h,zoom,center),p=t.toPixel;
+  if(!g){status.textContent='Map graphics unavailable. Choose a landmark to set a waypoint.';return;}
+  g.setTransform(pixelW/w,0,0,pixelH/h,0,0);
   g.fillStyle='#1a342a';g.fillRect(0,0,w,h);
   g.fillStyle='#536c46';g.beginPath();g.ellipse(...p([0,0]),300*t.k,220*t.k,0,0,Math.PI*2);g.fill();
   const rect=(x,n,width,depth,color)=>{g.fillStyle=color;const [a,b]=p([x-width/2,n+depth/2]);g.fillRect(a,b,width*t.k,depth*t.k);};
@@ -116,45 +137,54 @@ export function mountDistrictMap(parent,readState,onOpen,onClose){
   if(text!==lastStatus){status.textContent=text;lastStatus=text;}
  }
  function choose(x,n,h){const pin=waypointAt(x,n,h);invalid=!pin;if(pin)waypoint=pin;render();}
- select.addEventListener('change',()=>{const st=STATIONS.find(s=>s.id===select.value);if(st)choose(...st.at);});
+ on(select,'change',()=>{if(!interactive())return;const st=STATIONS.find(s=>s.id===select.value);if(st)choose(...st.at);});
  // Pointer coordinates are mapped into canvas pixels, including CSS borders.
  const local=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left-canvas.clientLeft,e.clientY-r.top-canvas.clientTop];};
  const pair=()=>{const [a,b]=pointers.values();return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],span:Math.hypot(a[0]-b[0],a[1]-b[1])};};
- canvas.addEventListener('pointerdown',e=>{
-  if(e.pointerType==='mouse'&&e.button!==0)return;
-  canvas.setPointerCapture(e.pointerId);const p=local(e);pointers.set(e.pointerId,p);
-  if(pointers.size===1)drag={id:e.pointerId,p,center:[...center],moved:false};
-  else{drag=null;pinch=pointers.size===2?pair():null;}
+ on(canvas,'pointerdown',e=>{
+  if(!interactive()||!e.isTrusted||e.defaultPrevented||e.button!==0||pointers.has(e.pointerId)||pointers.size>=2)return;
+  if(pointers.size&&(firstType!=='touch'||e.pointerType!=='touch'))return;
+  const p=local(e);if(!p.every(Number.isFinite))return;
+  try{canvas.setPointerCapture(e.pointerId);if(!canvas.hasPointerCapture(e.pointerId))return;}catch{release(e.pointerId);return;}
+  pointers.set(e.pointerId,p);
+  if(pointers.size===1){firstType=e.pointerType;drag={id:e.pointerId,p,center:[...center],moved:false};}
+  else{drag=null;pinch=pair();}
  });
- canvas.addEventListener('pointermove',e=>{
-  if(!pointers.has(e.pointerId))return;
-  const p=local(e);pointers.set(e.pointerId,p);
+ const finish=(e,tap)=>{
+  if(!e.isTrusted||!pointers.has(e.pointerId))return;
+  const d=drag,single=pointers.size===1;
+  pointers.delete(e.pointerId);drag=null;pinch=null;if(!pointers.size)firstType=null;
+  release(e.pointerId);
+  // Pinches, cancellations and interrupted contacts can never become taps.
+  if(tap&&interactive()&&single&&d?.id===e.pointerId&&!d.moved){
+   const p=local(e);if(p.every(Number.isFinite)&&Math.hypot(p[0]-d.p[0],p[1]-d.p[1])<=5){
+    const [x,n]=mapTransform(viewW,viewH,zoom,center).toWorld(p);select.value='';choose(x,n,readState().h);
+   }
+  }
+ };
+ on(canvas,'pointermove',e=>{
+  if(!e.isTrusted||!pointers.has(e.pointerId))return;
+  if(!interactive()){clearGesture();return;}
+  if(firstType!=='touch'&&!(e.buttons&1)){finish(e,false);return;}
+  const p=local(e);if(!p.every(Number.isFinite)){finish(e,false);return;}pointers.set(e.pointerId,p);
   if(pointers.size===2){
    const next=pair();
-   if(pinch&&pinch.span>1&&next.span>1){const v=pinchMap(canvas.width,canvas.height,zoom,center,pinch.mid,next.mid,next.span/pinch.span);zoom=v.zoom;center=v.center;render();}
+   if(pinch&&pinch.span>1&&next.span>1){const v=pinchMap(viewW,viewH,zoom,center,pinch.mid,next.mid,next.span/pinch.span);zoom=v.zoom;center=v.center;render();}
    pinch=next;return;
   }
   if(drag?.id!==e.pointerId)return;
   const dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];
   if(Math.hypot(dx,dy)>5)drag.moved=true;
-  if(drag.moved){const k=mapTransform(canvas.width,canvas.height,zoom,center).k;center=[clamp(drag.center[0]-dx/k,-300,300),clamp(drag.center[1]+dy/k,-220,220)];render();}
+  if(drag.moved){const k=mapTransform(viewW,viewH,zoom,center).k;center=[clamp(drag.center[0]-dx/k,-300,300),clamp(drag.center[1]+dy/k,-220,220)];render();}
  });
- const finish=(e,tap)=>{
-  if(!pointers.has(e.pointerId))return;
-  const d=drag;const single=pointers.size===1;
-  pointers.delete(e.pointerId);drag=null;pinch=null;
-  if(pointers.size===2)pinch=pair();
-  // A pinch or cancelled pointer can never become a waypoint tap on release.
-  if(tap&&single&&d?.id===e.pointerId&&!d.moved){const p=local(e);if(Math.hypot(p[0]-d.p[0],p[1]-d.p[1])<=5){const [x,n]=mapTransform(canvas.width,canvas.height,zoom,center).toWorld(p);select.value='';choose(x,n,readState().h);}}
- };
- canvas.addEventListener('pointerup',e=>finish(e,true));
- for(const type of ['pointercancel','lostpointercapture'])canvas.addEventListener(type,e=>finish(e,false));
- canvas.addEventListener('wheel',e=>{e.preventDefault();zoomBy(e.deltaY<0?1.25:.8);},{passive:false});
- panel.addEventListener('keydown',e=>{
+ on(canvas,'pointerup',e=>finish(e,true));
+ for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>finish(e,false));
+ on(canvas,'wheel',e=>{if(!interactive()||!e.isTrusted||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||!Number.isFinite(e.deltaY)||!e.deltaY)return;e.preventDefault();zoomBy(e.deltaY<0?1.25:.8);},{passive:false});
+ on(panel,'keydown',e=>{
   if(e.key==='Escape'){e.preventDefault();close();}
   if(e.key==='Tab'){const items=[...panel.querySelectorAll('button,select,canvas')];const i=items.indexOf(doc.activeElement);if((e.shiftKey&&i===0)||(!e.shiftKey&&i===items.length-1)){e.preventDefault();items[e.shiftKey?items.length-1:0].focus();}}
   if(e.target===canvas&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();const amount=30/zoom;center=[clamp(center[0]+(e.key==='ArrowRight'?amount:e.key==='ArrowLeft'?-amount:0),-300,300),clamp(center[1]+(e.key==='ArrowUp'?amount:e.key==='ArrowDown'?-amount:0),-220,220)];render();}
   e.stopPropagation();
  });
- return {open:openMap,close,render,isOpen:()=>open,getWaypoint:()=>waypoint&&[...waypoint],dispose:()=>panel.remove()};
+ return {open:openMap,close,render,isOpen:()=>open,getWaypoint:()=>waypoint&&[...waypoint],dispose:()=>{open=false;clearGesture();panel.remove();}};
 }

@@ -45,3 +45,74 @@ test('overview and selected station remain legible even when projected landmarks
   assert.equal(labels[0]?.id,id);assert.equal(labels[0]?.selected,true);assert.deepEqual(options,before);
  }
 });
+
+import {mountDistrictMap,districtRasterSize} from '../public/blackroot/burrow-district-map.mjs';
+
+// Execute the actual mounted map with a recording canvas and controlled
+// pointer-capture/lifecycle I/O. These are not browser or Android input proof.
+function mountedMap(dpr=2){
+ const nodes=[],transforms=[],released=[],failCapture=new Set(),captures=new Set();
+ let doc;
+ const ctx=new Proxy({}, {get(o,k){if(k in o)return o[k];if(k==='measureText')return s=>({width:s.length*7});if(k==='setTransform')return (...a)=>transforms.push(a);return ()=>{};}});
+ const eventTarget=()=>({handlers:new Map(),addEventListener(n,f){this.handlers.set(n,f);},emit(n,e={}){return this.handlers.get(n)?.(e);}});
+ const win=Object.assign(eventTarget(),{devicePixelRatio:dpr,__madgerNativeActive:true});
+ const element=tag=>{
+  const e=Object.assign(eventTarget(),{tag,ownerDocument:doc,style:{},children:[],clientWidth:320,clientHeight:450,clientLeft:1,clientTop:1,width:300,height:150,
+   append(...items){this.children.push(...items);},setAttribute(){},focus(){doc.activeElement=this;},remove(){this.removed=true;},
+   getBoundingClientRect(){return {left:10,top:20};},getContext(){return ctx;},
+   setPointerCapture(id){if(failCapture.has(id))throw Error('expired capture');captures.add(id);},
+   hasPointerCapture:id=>captures.has(id),releasePointerCapture(id){captures.delete(id);released.push(id);this.emit('lostpointercapture',{pointerId:id,isTrusted:true});}
+  });nodes.push(e);return e;
+ };
+ doc=Object.assign(eventTarget(),{hidden:false,defaultView:win,createElement:element});
+ const root=element('root'),state=spawnAt(),before=structuredClone(state);
+ let opened=0,closed=0;
+ const map=mountDistrictMap(root,()=>state,()=>opened++,()=>closed++,(t,n,f,o)=>t.addEventListener(n,f,o));
+ const canvas=nodes.find(e=>e.tag==='canvas');
+ const send=(type,id,p,extra={})=>canvas.emit(type,{isTrusted:true,pointerType:'touch',button:0,buttons:1,pointerId:id,clientX:p[0]+11,clientY:p[1]+21,...extra});
+ const tap=(p,id=1)=>{send('pointerdown',id,p);send('pointerup',id,p);};
+ const checkPin=(p)=>{const actual=map.getWaypoint();assert(actual);assert(Math.hypot(actual[0]-p[0],actual[1]-p[1],actual[2]-p[2])<1e-8);assert.deepEqual(state,before);};
+ return {map,canvas,win,doc,captures,released,failCapture,transforms,send,tap,checkPin,counts:()=>[opened,closed]};
+}
+test('mounted district map renders high-DPI without changing touch-to-world coordinates',()=>{
+ for(const dpr of [1,1.25,2,3]){
+  const f=mountedMap(dpr);f.map.open();
+  const [w,h]=districtRasterSize(320,450,dpr);
+  assert.deepEqual([f.canvas.width,f.canvas.height],[w,h]);
+  assert.deepEqual(f.transforms.at(-1),[w/320,0,0,h/450,0,0]);
+  f.tap(mapTransform(320,450).toPixel([12,-12]));f.checkPin([12,-12,0]);
+  assert.equal(f.captures.size,0);
+  // Two-finger zoom remains centred on the CSS midpoint even on Retina.
+  f.send('pointerdown',2,[120,225]);f.send('pointerdown',3,[200,225]);
+  f.send('pointermove',2,[80,225]);f.send('pointermove',3,[240,225]);
+  f.send('pointerup',2,[80,225]);f.send('pointerup',3,[240,225]);
+  f.checkPin([12,-12,0]);assert.equal(f.captures.size,0);
+  f.tap(mapTransform(320,450,2).toPixel([-12,-12]));f.checkPin([-12,-12,0]);
+  f.map.close();assert.deepEqual(f.counts(),[1,1]);
+ }
+ const [w,h]=districtRasterSize(1600,1000,4);assert(w*h<=1200000);
+});
+test('district contacts fail closed on capture failure, foreign input and lifecycle boundaries',()=>{
+ const f=mountedMap();f.map.open();const p=mapTransform(320,450).toPixel([12,-12]);
+ f.failCapture.add(1);f.tap(p);assert.equal(f.map.getWaypoint(),null);
+ f.failCapture.delete(1);f.send('pointerdown',1,p,{isTrusted:false});f.send('pointerup',1,p);assert.equal(f.map.getWaypoint(),null);
+ for(const boundary of ['blur','pagehide','visibilitychange','native','resize','close']){
+  f.send('pointerdown',1,p);assert.equal(f.captures.size,1);
+  if(boundary==='visibilitychange'){f.doc.hidden=true;f.doc.emit('visibilitychange');f.doc.hidden=false;}
+  else if(boundary==='native'){f.win.__madgerNativeActive=false;f.win.emit('madger-native-lifecycle',{detail:{active:false}});f.tap(p,8);assert.equal(f.captures.size,0);f.win.__madgerNativeActive=true;}
+  else if(boundary==='resize'){f.canvas.clientWidth=321;f.map.render();f.canvas.clientWidth=320;f.map.render();}
+  else if(boundary==='close'){f.map.close();f.map.open();}
+  else f.win.emit(boundary);
+  assert.equal(f.captures.size,0,boundary);f.send('pointerup',1,p);assert.equal(f.map.getWaypoint(),null,boundary);
+ }
+ f.tap(p);f.checkPin([12,-12,0]);
+});
+test('third finger, cancellation, lost capture and retired map cannot create waypoint taps',()=>{
+ const f=mountedMap();f.map.open();const p=mapTransform(320,450).toPixel([12,-12]);
+ f.send('pointerdown',1,p);f.send('pointerdown',2,[220,200]);f.send('pointerdown',3,[240,200]);
+ assert.equal(f.captures.size,2);
+ f.send('pointerup',3,p);f.send('pointercancel',2,p);f.send('pointerup',1,p);
+ assert.equal(f.captures.size,0);assert.equal(f.map.getWaypoint(),null);
+ f.send('pointerdown',1,p);f.send('lostpointercapture',1,p);f.send('pointerup',1,p);assert.equal(f.map.getWaypoint(),null);
+ f.send('pointerdown',1,p);f.map.dispose();assert.equal(f.captures.size,0);f.send('pointerup',1,p);assert.equal(f.map.getWaypoint(),null);
+});

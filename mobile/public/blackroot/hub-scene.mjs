@@ -585,7 +585,7 @@ export async function mountBurrowHub(host,options,signal){
  const waypointBeam=new T.Mesh(new T.CylinderGeometry(.045,.045,3,8),new T.MeshBasicMaterial({color:0xffd36a,transparent:true,opacity:.7}));waypointBeam.position.y=1.5;
  waypointMarker.add(waypointRing,waypointBeam);waypointMarker.visible=false;scene.add(waypointMarker);
 
- const districtMap=mountDistrictMap(root,()=>state,()=>{keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();},()=>{keys.clear();mapButton.focus();syncControls();});
+ const districtMap=mountDistrictMap(root,()=>state,()=>{keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();},()=>{keys.clear();mapButton.focus();syncControls();},listen);
  listen(mapButton,'click',()=>{if(!pointerBlocked())districtMap.open();});
 
  listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e),true);listen(window,'focusin',e=>keys.focus(e),true);listen(interact,'click',doInteract);
