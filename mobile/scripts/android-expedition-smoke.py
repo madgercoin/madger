@@ -680,13 +680,15 @@ class Smoke:
                 raise AssertionError(f"{context} lacks a post-boundary frame within 2 seconds")
             time.sleep(.06)
 
-    def capture_running_window(self, name, frame_names, quiet_waits, targeted=False):
+    def capture_running_window(self, name, frame_names, quiet_waits, targeted=False, decode=True):
         """Bracket untouched gameplay with explicit phase/HUD observations.
 
         No UI input, hierarchy scans, or PNG decoding occur between endpoints.
         Paused runs cannot resume themselves, so either non-running endpoint
         rejects the entire window. A later phase never labels an earlier PNG.
         Raw ADB captures may still add graphics load; they are not free probes.
+        A caller preparing a live checkpoint may defer PNG decoding, but the
+        original capture bytes, endpoint checks and pixel review remain mandatory.
         """
         from PIL import Image
         if not frame_names or len(frame_names) != len(quiet_waits):
@@ -728,6 +730,8 @@ class Smoke:
         if progress <= 0:
             raise AssertionError(f"Motion window {name} did not advance distance: {window['before']} -> {window['after']}")
         window["phase_and_progress_passed"] = True
+        if not decode:
+            return [png for _, png in raw_frames]
         return [Image.open(io.BytesIO(png)).convert("RGB") for _, png in raw_frames]
 
     def startup_diagnostic(self, original_error):
@@ -1258,16 +1262,29 @@ class Smoke:
             time.sleep(.06)
         else:
             raise AssertionError("Deep did not reach the reference distance through real gameplay")
-        frames = self.capture_running_window("deep-reference", ["12-deep-reference-353m"], [0], targeted=True)
+        frames = self.capture_running_window("deep-reference", ["12-deep-reference-353m"], [0], targeted=True, decode=False)
         window = self.report["motion_windows"]["deep-reference"]
+        return self.complete_deep_reference(frames, window)
+
+    def complete_deep_reference(self, frames, window):
+        """Keep live hazard handling ahead of CPU-heavy pixel review.
+
+        CI Build 40 observed a lost Deep run at 379m after the reference
+        capture. Do not spend the live approach decoding and quantizing its
+        pixels. Still require the same running window, exact reference bounds,
+        later live checkpoint and nonblank image before accepting this scope.
+        """
+        from PIL import Image
+        if not window["phase_and_progress_passed"] or len(frames) != 1:
+            raise AssertionError("Deep reference requires the verified running capture")
         for endpoint in ("before", "after"):
             state = window[endpoint]["hud"]
             if state["route"] != "deep" or not 353 <= state["distance_m"] <= 380:
                 raise AssertionError(f"Deep screenshot not near the user's 353 m scene: {state}")
-        self.rendered("12-deep-reference-353m", frames[0])
         self.prepare_lifecycle_checkpoint(window["after"]["run_id"])
         self.tap("Pause expedition")
         paused = self.paused_state("13-deep-reference-paused")
+        self.rendered("12-deep-reference-353m", Image.open(io.BytesIO(frames[0])).convert("RGB"))
         self.mark("Real-input Deep reference captured; visible hazards cleared before the later lifecycle checkpoint",
                   reference_window=window, lifecycle_checkpoint=paused)
         return paused
@@ -1642,16 +1659,20 @@ def self_test_frame_observer():
     # still validates real visible control bounds before captures; it must not
     # traverse the accessibility hierarchy after captures during live play.
     import types
-    fake_pil = types.SimpleNamespace(Image=types.SimpleNamespace(
-        open=lambda _: types.SimpleNamespace(convert=lambda _: "decoded-test-frame")))
+    decoded = []
+    def decode_test_png(stream):
+        decoded.append(stream.read())
+        return types.SimpleNamespace(convert=lambda _: "decoded-test-frame")
+    fake_pil = types.SimpleNamespace(Image=types.SimpleNamespace(open=decode_test_png))
     previous_out = OUT
     try:
         with tempfile.TemporaryDirectory() as directory, patch.dict(sys.modules, {"PIL": fake_pil}), patch.object(time, "sleep"), patch.object(time, "monotonic", return_value=0):
             OUT = Path(directory)
-            for case in ("valid", "targeted", "paused-before", "paused-after",
+            for case in ("valid", "targeted", "targeted-raw", "paused-before", "paused-after",
                          "changed-run", "missing-run", "no-progress", "stale-after"):
                 smoke = Smoke()
                 events = []
+                decoded.clear()
                 smoke.clock_calibration = {"android_ms": 100000, "host_mid_s": 0, "rtt_ms": 0}
                 before = {"phase": "running", "run_id": "observed-run",
                           "proof": {"rendered": {"at": 100000}},
@@ -1679,14 +1700,17 @@ def self_test_frame_observer():
                     return b"unit-test PNG bytes"
                 with patch.object(smoke, "hud", side_effect=observe), patch.object(smoke, "tree", side_effect=visible_controls), patch.object(smoke, "capture_adb_png", side_effect=raw_capture), patch.object(smoke, "tap", side_effect=AssertionError("No input allowed in a motion window")):
                     try:
-                        images = smoke.capture_running_window(case, [case + "-a", case + "-b"], [0, .1], targeted=(case == "targeted"))
+                        images = smoke.capture_running_window(case, [case + "-a", case + "-b"], [0, .1], targeted=case.startswith("targeted"), decode=case != "targeted-raw")
                     except AssertionError as error:
-                        assert case not in ("valid", "targeted"), (case, error)
+                        assert case not in ("valid", "targeted", "targeted-raw"), (case, error)
                         if case == "stale-after": assert str(error) == "stale native frame"
                         assert not smoke.report["motion_windows"][case]["phase_and_progress_passed"]
                     else:
-                        assert case in ("valid", "targeted"), case
-                        assert images == ["decoded-test-frame", "decoded-test-frame"]
+                        assert case in ("valid", "targeted", "targeted-raw"), case
+                        if case == "targeted-raw":
+                            assert images == [b"unit-test PNG bytes"] * 2 and not decoded
+                        else:
+                            assert images == ["decoded-test-frame", "decoded-test-frame"] and len(decoded) == 2
                         assert smoke.report["motion_windows"][case]["distance_delta_m"] == 6
                         assert (OUT / (case + "-after.json")).exists()
                     if "capture:" + case + "-a" in events:
@@ -1695,11 +1719,59 @@ def self_test_frame_observer():
                     if case == "valid":
                         assert events == ["tree", "hud", "capture:valid-a", "capture:valid-b", "hud"]
                         assert smoke.control_bounds == {"LEFT": (10, 20, 30, 40)}
-                    if case == "targeted": assert "tree" not in events
+                    if case.startswith("targeted"): assert "tree" not in events
                     checks += 1
     finally:
         OUT = previous_out
 
+
+    # Exact production handoff: no reference pixel work before a confirmed
+    # pause, no successful scope on loss/invalid reference/blank image.
+    for case in ("valid", "unverified", "wrong-route", "outside", "lost", "blank"):
+        smoke = Smoke()
+        events = []
+        before = {"phase": "running", "run_id": "same-run", "hud": {"route": "deep", "distance_m": 353}}
+        after = copy.deepcopy(before)
+        after["hud"]["distance_m"] = 360
+        window = {"before": before, "after": after, "phase_and_progress_passed": True}
+        if case == "unverified": window["phase_and_progress_passed"] = False
+        if case == "wrong-route": after["hud"]["route"] = "ridge"
+        if case == "outside": after["hud"]["distance_m"] = 381
+        def prepare(run_id):
+            assert run_id == "same-run"
+            events.append("live-checkpoint")
+            if case == "lost": raise AssertionError("run lost")
+        def pause(label):
+            assert label == "Pause expedition"
+            events.append("pause-input")
+        def paused(name):
+            assert name == "13-deep-reference-paused"
+            events.append("paused-proof")
+            return {"distance_m": 365}
+        def decode(stream):
+            assert events == ["live-checkpoint", "pause-input", "paused-proof"]
+            assert stream.read() == b"reference PNG"
+            events.append("decode")
+            return types.SimpleNamespace(convert=lambda _: "reference")
+        def review(name, image):
+            assert name == "12-deep-reference-353m" and image == "reference"
+            events.append("pixel-review")
+            if case == "blank": raise AssertionError("blank reference")
+        fake = types.SimpleNamespace(Image=types.SimpleNamespace(open=decode))
+        with patch.dict(sys.modules, {"PIL": fake}), patch.object(smoke, "prepare_lifecycle_checkpoint", side_effect=prepare), patch.object(smoke, "tap", side_effect=pause), patch.object(smoke, "paused_state", side_effect=paused), patch.object(smoke, "rendered", side_effect=review), patch.object(smoke, "mark", side_effect=lambda *a, **kw: events.append("accepted")):
+            try:
+                result = smoke.complete_deep_reference([b"reference PNG"], window)
+            except AssertionError:
+                assert case != "valid"
+                assert "accepted" not in events
+                if case in ("unverified", "wrong-route", "outside"): assert not events
+                if case == "lost": assert events == ["live-checkpoint"]
+                if case == "blank": assert events[-1] == "pixel-review"
+            else:
+                assert case == "valid"
+                assert result == {"distance_m": 365}
+                assert events == ["live-checkpoint", "pause-input", "paused-proof", "decode", "pixel-review", "accepted"]
+            checks += 1
 
     # A fresh, progressed same-run proof can still predate the last capture.
     # Never accept it merely because it is younger than the freshness limit.
