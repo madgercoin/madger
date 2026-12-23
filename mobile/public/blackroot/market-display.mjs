@@ -1,6 +1,7 @@
 // Decorative merchandise stays completely inside existing stall collision footprints.
 // No new shop inventory, purchases or canon assignments are implied.
-import {STALLS,groundAt,hubNavigationSegment,CANON,PUBLIC_COURTS} from './hub-layout.mjs';
+import {STALLS,groundAt,hubNavigationSegment,CANON,PUBLIC_COURTS,waterAt} from './hub-layout.mjs';
+import {levelRoadCaps} from './burrow-architecture.mjs';
 export function marketDisplayPlan(){
  const boxes=[],produce=[],pots=[],leaves=[];
  const jitter=(i,j)=>Math.sin((i+1)*29+(j+3)*41)*.035;
@@ -166,18 +167,39 @@ export function residentPresentationYaw(anchor,current,player,dt,calm=false){
 
 // Presentation-only contact shading, constrained to the rendered measured floor.
 // The top offsets mirror buildGround's road, court and bridge meshes.
+// Immutable measured route projection: cache direction, bounds and the same
+// dry-bank cap decisions used by the mounted paving meshes. Contact sampling
+// is frequent; do not recalculate road directions or water clearance per ray.
+const CONTACT_ROADS=CANON.routes.map((r,i)=>{
+ const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn),half=r.width/2;
+ const wood=r.a==='bridge_w'&&r.b==='bridge_e';
+ const caps=wood?null:levelRoadCaps(a,b,r.width,CANON.crossings,waterAt);
+ return {a,b,len,half,ux:dx/len,un:dn/len,caps,offset:.045+i*.0004,
+  minX:Math.min(a[0],b[0])-half,maxX:Math.max(a[0],b[0])+half,
+  minN:Math.min(a[1],b[1])-half,maxN:Math.max(a[1],b[1])+half};
+});
+// The mounted cap is an eight-segment inscribed semicircle, not a disc.
+// Use its chord radius so an alpha patch cannot float over the clipped edge.
+function contactCapContains(out,side,half){
+ const sector=Math.PI/8,angle=Math.atan2(out,side);
+ const mid=(Math.min(7,Math.floor(angle/sector))+.5)*sector;
+ return Math.hypot(out,side)<=half*Math.cos(sector/2)/Math.cos(angle-mid)+1e-9;
+}
 export function contactSurfaceHeight(x,n,h){
  const floor=groundAt(x,n,h,0);
  if(floor===null||Math.abs(floor-h)>.45)return null;
  let top=-Infinity;
  const offer=(y,offset)=>{if(Math.abs(y-floor)<.025)top=Math.max(top,y+offset);};
  for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2&&Math.abs(n-c.n)<=c.d/2)offer(c.h,.065);
- for(const [i,r] of CANON.routes.entries()){
-  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],length2=dx*dx+dn*dn;
-  if(!length2)continue;
-  const t=((x-a[0])*dx+(n-a[1])*dn)/length2;
-  if(t<0||t>1||Math.abs((x-a[0])*dn-(n-a[1])*dx)>r.width/2*Math.sqrt(length2))continue;
-  offer(a[2]+(b[2]-a[2])*t,.045+i*.0004);
+ for(const road of CONTACT_ROADS){
+  const {a,b,len,half,ux,un,caps,offset,minX,maxX,minN,maxN}=road;
+  if(!len||x<minX||x>maxX||n<minN||n>maxN)continue;
+  const dx=x-a[0],dn=n-a[1],along=dx*ux+dn*un,side=dn*ux-dx*un;
+  if(along<0||along>len){
+   const first=along<0;
+   if(!caps?.[first?0:1]||!contactCapContains(first?-along:along-len,side,half))continue;
+   offer(first?a[2]:b[2],offset);
+  }else if(Math.abs(side)<=half+1e-9)offer(a[2]+(b[2]-a[2])*along/len,offset);
  }
  for(const c of CANON.crossings){
   const [cx,cn,y]=c.at,ns=c.id==='BRW-C02';
