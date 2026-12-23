@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps} from '../public/blackroot/burrow-architecture.mjs';
-import {CANON,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
+import {CANON,PUBLIC_COURTS,waterAt,groundAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
 test('roof has unchanged shell bounds, hard face seams, two material batches and outward triangles',()=>{
@@ -166,4 +166,62 @@ test('actual Three road geometry renders outward, projected UVs and all rounded 
 });
 test('actual plaza planar UV is in world coordinates and agrees with the road lattice',()=>{
  for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);const p=g.attributes.position,uv=g.attributes.uv;for(let i=0;i<p.count;i++){assert.equal(uv.getX(i),(p.getX(i)+c.x)/4);assert.equal(uv.getY(i),(-p.getZ(i)+c.n)/4);}g.dispose();}
+});
+
+
+test('mounted opaque shells leave the measured public approaches clear',()=>{
+ // Exercise the actual mounted shell loop; the stand-ins only record geometry arguments.
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const planStart=source.indexOf('function buildingShellPlan('),planEnd=source.indexOf('function buildTown(',planStart);
+ const start=source.indexOf('// The 16 fixed footprints'),end=source.indexOf('// The ordinary daytime gate',start);
+ assert(planStart>=0&&planEnd>planStart&&start>=0&&end>start);
+ const mount=new Function('CANON','scene','m','posts','windows','box','roof',source.slice(planStart,planEnd)+source.slice(start,end));
+ const ids=['BRW-07','BRW-10','BRW-11'];
+ let samples=0,minimum=Infinity;
+ // Exact planar distance between a finite route segment and an axis-aligned solid.
+ function separation(a,b,solid){
+  const {x,n,w,d}=solid,L=x-w/2,R=x+w/2,B=n-d/2,T=n+d/2,dx=b[0]-a[0],dn=b[1]-a[1];
+  let lo=0,hi=1;
+  for(const [p,q,min,max] of [[a[0],dx,L,R],[a[1],dn,B,T]]){
+   if(Math.abs(q)<1e-9){if(p<min||p>max){lo=2;break;}}
+   else{const u=(min-p)/q,v=(max-p)/q;lo=Math.max(lo,Math.min(u,v));hi=Math.min(hi,Math.max(u,v));}
+  }
+  if(lo<=hi)return 0;
+  const point=p=>Math.hypot(Math.max(L-p[0],0,p[0]-R),Math.max(B-p[1],0,p[1]-T));
+  const corner=(u,v)=>{const t=Math.max(0,Math.min(1,((u-a[0])*dx+(v-a[1])*dn)/(dx*dx+dn*dn||1)));return Math.hypot(u-a[0]-t*dx,v-a[1]-t*dn);};
+  return Math.min(point(a),point(b),corner(L,B),corner(L,T),corner(R,B),corner(R,T));
+ }
+ for(const id of ids){
+  const l=CANON.landmarks.find(l=>l.id===id),[x,n,h]=l.at,[w,d]=l.size;
+  const boxes=[],roofs=[],posts=[],windows=[];
+  mount({landmarks:[l]},null,new Proxy({}, {get:(_,key)=>key}),posts,windows,
+   (_,mat,x,y,z,w,h,d)=>boxes.push({mat,x,y,n:-z,w,h,d}),
+   (_,m,x,y,z,w,d,r)=>roofs.push({x,n:-z,w,d,y,r}));
+  for(const a of [...posts,...windows])boxes.push({x:a.p[0],y:a.p[1],n:-a.p[2],w:a.s[0],h:a.s[1],d:a.s[2]});
+  assert.equal(roofs.length,1);assert(boxes.length>=3);
+  for(const b of [...boxes,...roofs]){
+   assert(Math.abs(b.x-x)+b.w/2<=w/2+1e-8&&Math.abs(b.n-n)+b.d/2<=d/2+1e-8,id+' leaves surveyed footprint');
+  }
+  for(const b of boxes){
+   if(b.y-b.h/2>h+2.6||b.y+b.h/2<h)continue;
+   for(const r of CANON.routes){
+    const a=CANON.nodes[r.a],z=CANON.nodes[r.b];
+    if(Math.min(a[2],z[2])>h+2.6||Math.max(a[2],z[2])<h-1)continue;
+    const gap=separation(a,z,b)-r.width/2;
+    minimum=Math.min(minimum,gap);
+    assert(gap>=.37,id+' solid clips '+r.a+'→'+r.b+' by '+gap+' m');
+   }
+   for(let px=b.x-b.w/2-.37;px<=b.x+b.w/2+.37+1e-8;px+=.2)
+    for(let pn=b.n-b.d/2-.37;pn<=b.n+b.d/2+.37+1e-8;pn+=.2){
+     samples++;
+     assert.equal(groundAt(px,pn,h,0),null,id+' opaque shell on measured public floor '+[px,pn,h]);
+    }
+  }
+  if(id==='BRW-11'){
+   const door=boxes.find(b=>b.mat==='wood');
+   assert(door&&door.n>roofs[0].n,'Care House door faces its surveyed public approach');
+  }
+ }
+ assert(samples>90000);assert(minimum>=.37);
+ console.log('Burrow shell clearance:',JSON.stringify({samples,minimum}));
 });
