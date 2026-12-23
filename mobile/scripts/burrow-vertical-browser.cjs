@@ -26,6 +26,10 @@ const server=http.createServer((req,res)=>{try{let p=decodeURIComponent(new URL(
  await page.waitForFunction(()=>window.madgerHubDiagnostics?.renderedFrames>=2,undefined,{timeout:90000});
  const initial=await diag();report.initial=initial;report.graphics=await page.getByLabel('3D Burrow settlement',{exact:true}).evaluate(c=>{const gl=c.getContext('webgl2')||c.getContext('webgl'),ext=gl?.getExtension('WEBGL_debug_renderer_info');return {renderer:gl?.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:gl.RENDERER),vendor:gl?.getParameter(ext?ext.UNMASKED_VENDOR_WEBGL:gl.VENDOR)};});assert(initial.scanMeshes>0&&initial.triangles>0&&initial.drawCalls>0);await shot('vertical-01-market');
  report.checks.push('Actual 3D market first draw');write();
+ await page.waitForFunction(phase=>window.madgerHubDiagnostics?.waterPhase>phase+.005,initial.waterPhase,{timeout:15000});
+ const waterLater=await diag();stationary(initial,waterLater);await shot('vertical-01b-water');
+ report.water={first:initial.waterPhase,later:waterLater.waterPhase};
+ report.checks.push('Rendered water animation advances independently of stationary player and quest');write();
  await tap('DISTRICT MAP');const map=page.getByRole('dialog',{name:'Burrow district map'});await map.waitFor({state:'visible'});
  await tap('+');await tap('+');await tap('+');await tap('+');
  const canvas=map.getByLabel('Geographical map: tap public ground to set waypoint; drag to pan');

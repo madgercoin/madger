@@ -76,7 +76,7 @@ class PackagedOfflineGameTests(unittest.TestCase):
 
     def test_partial_burrow_vertical_slice_fails_even_with_consistent_manifest(self):
         for name in ('blackroot/hub-navigation.mjs', 'blackroot/hub-navigation-data.mjs',
-                     'blackroot/burrow-district-map.mjs', 'blackroot/market-display.mjs',
+                     'blackroot/burrow-district-map.mjs', 'blackroot/market-display.mjs', 'blackroot/burrow-water.mjs',
                      'blackroot/cinematic-timeline.mjs', 'blackroot/canal-road-environment.mjs',
                      'blackroot/canal-road-channel.mjs'):
             with self.subTest(resource=name):

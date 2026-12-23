@@ -10,6 +10,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture} from './market-display.mjs';
+import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
@@ -36,6 +37,16 @@ function strip(a,b,width,offset=.045){
  const p=[a[0]+dx,a[2]+offset,-a[1]-dn,a[0]-dx,a[2]+offset,-a[1]+dn,b[0]+dx,b[2]+offset,-b[1]-dn,b[0]-dx,b[2]+offset,-b[1]+dn];
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute([0,0,width/4,0,0,len/4,width/4,len/4],2));g.setIndex([0,2,1,1,2,3]);g.computeVertexNormals();
  if(g.attributes.normal.getY(0)<0){g.setIndex([0,1,2,1,3,2]);g.computeVertexNormals();}return g;
+}
+function waterMesh(g,m,x=0,y=0,z=0){
+ const p=g.attributes.position,uv=g.attributes.uv;
+ for(let i=0;i<p.count;i++)uv.setXY(i,...waterSurfaceUV(p.getX(i)+x,p.getZ(i)+z));
+ uv.needsUpdate=true;
+ const mesh=new T.Mesh(g,m);mesh.position.set(x,y,z);mesh.receiveShadow=true;return mesh;
+}
+function waterDisc(scene,m,y,r){
+ const g=new T.CircleGeometry(r,48);g.rotateX(-Math.PI/2);
+ scene.add(waterMesh(g,m,0,y,0));
 }
 function boxGeometry(w,h,d){
  const g=new T.BoxGeometry(w,h,d),uv=g.attributes.uv,s=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
@@ -77,7 +88,7 @@ function buildGround(scene,m){
   if(a[2]>1||b[2]>1){const len=Math.hypot(b[0]-a[0],b[1]-a[1]);for(let d=4;d<len;d+=8){const t=d/len,h=a[2]+t*(b[2]-a[2]);if(h>.4)supports.push({p:[a[0]+t*(b[0]-a[0]),h/2,-a[1]-t*(b[1]-a[1])],s:[.8,h,.8]});}}
  });
  for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);const uv=g.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*c.w/4,uv.getY(i)*c.d/4);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
- for(let i=1;i<CANON.water.length;i++)scene.add(new T.Mesh(strip(CANON.water[i-1],CANON.water[i],6,.01),m.water));
+ for(let i=1;i<CANON.water.length;i++)scene.add(waterMesh(strip(CANON.water[i-1],CANON.water[i],6,.01),m.water));
  for(const c of CANON.crossings){
   const [x,n,h]=c.at,ns=c.id==='BRW-C02',a=ns?[x,n-c.span/2,h]:[x-c.span/2,n,h],b=ns?[x,n+c.span/2,h]:[x+c.span/2,n,h];
   scene.add(new T.Mesh(strip(a,b,c.width,.09),c.id==='BRW-C01'?m.wood:m.paving));
@@ -94,9 +105,9 @@ function buildTown(scene,m){
  canvasWeave.wrapS=canvasWeave.wrapT=T.RepeatWrapping;canvasWeave.colorSpace=T.SRGBColorSpace;
  canvasWeave.magFilter=T.LinearFilter;canvasWeave.minFilter=T.LinearMipmapLinearFilter;canvasWeave.generateMipmaps=true;canvasWeave.needsUpdate=true;
  const canopyGeometries=new Map();
- cylinder(scene,m.stone,0,.36,0,3.95,4.05,.72,48);cylinder(scene,m.water,0,.75,0,3.42,3.42,.035,48);
+ cylinder(scene,m.stone,0,.36,0,3.95,4.05,.72,48);waterDisc(scene,m.water,.7675,3.42);
  const rim=new T.Mesh(new T.TorusGeometry(3.64,.24,12,80),m.stone);rim.rotation.x=-Math.PI/2;rim.position.y=.94;scene.add(rim);
- cylinder(scene,m.stone,0,1.05,0,.58,.86,2.1);cylinder(scene,m.water,0,2.1,0,.80,.80,.06);
+ cylinder(scene,m.stone,0,1.05,0,.58,.86,2.1);waterDisc(scene,m.water,2.13,.80);
  STALLS.forEach(([x,n,w,d],i)=>{
   box(scene,m.wood,x,.55,-n,w,1.1,d);
   for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(w/2-.25),1.85,-n+sz*(d/2-.25)],s:[.16,3.7,.16]});
@@ -305,12 +316,21 @@ export async function mountBurrowHub(host,options,signal){
  const paving=marketPavingTexture();
  const pavingMap=(data,color)=>{const t=new T.DataTexture(data,paving.size,paving.size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=aniso;if(color)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
  const pavingColor=pavingMap(paving.albedo,true),pavingRelief=pavingMap(paving.relief,false);
+ const ripples=waterRippleTexture();
+ const rippleMap=(data,srgb)=>{const t=new T.DataTexture(data,ripples.size,ripples.size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;if(srgb)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
+ const waterNormal=rippleMap(ripples.normal,false),waterColor=rippleMap(ripples.color,true);
+ let ripplePhase=0;
+ const animateWater=dt=>{
+  ripplePhase=waterPhase(ripplePhase,dt,Boolean(options.calm));
+  const offsets=waterOffsets(ripplePhase);
+  waterNormal.offset.set(...offsets.normal);waterColor.offset.set(...offsets.color);
+ };
  const std=p=>new T.MeshStandardMaterial(p),m={
   ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({...wood,color:'#82543c',roughness:.91,side:T.DoubleSide}),
   cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
-  lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#245b63',roughness:.14,metalness:0,side:T.DoubleSide}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
+  lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#367981',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
  buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m);
@@ -450,7 +470,7 @@ export async function mountBurrowHub(host,options,signal){
   if(cinematic.status==='playing'){
    const shot=cinematic.advance(dt);if(shot){
     camera.position.set(...shot.eye);camera.fov=shot.fov;camera.updateProjectionMatrix();camera.lookAt(...shot.target);fade.style.opacity=String(shot.blackout);
-    waypointMarker.visible=false;renderer.render(scene,camera);
+    waypointMarker.visible=false;animateWater(dt);renderer.render(scene,camera);
     if(shot.done)finishFilm();
    }
    return; // A cinematic frame is not evidence of real gameplay input.
@@ -470,7 +490,7 @@ export async function mountBurrowHub(host,options,signal){
   if(clearance.fraction<1)camera.position.lerp(look,1-clearance.fraction);
   camera.lookAt(look);
   const pin=districtMap.getWaypoint();waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);
-  updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
+  animateWater(dt);updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   const sensed=nearestStation(state)??null;
   updateHud(now,sensed,lastMap?.stage!==stage||lastMap?.terraceErrand!==terraceErrand);syncControls(sensed);
   const pinText=pin?'Custom pin · '+Math.round(waypointDistance(state,pin))+' m direct':'';
@@ -482,7 +502,7 @@ export async function mountBurrowHub(host,options,signal){
   projectGuide(burrowGuideSample(lastMap,stage,station),camera.position,look,orbit,sprint||keys.has('shift'));
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
   const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
-  window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio(),localSunShadows:shadowBudget.enabled,shadowFallbackRetired:shadowBudget.retired,cameraClearance:clearance.fraction,cameraTargetOverlap:clearance.inside};
+  window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio(),localSunShadows:shadowBudget.enabled,shadowFallbackRetired:shadowBudget.retired,cameraClearance:clearance.fraction,cameraTargetOverlap:clearance.inside,waterPhase:ripplePhase};
   // Emit only completed, active draws; diagnostic sink failure must not end gameplay.
   if(window.MadgerNative)nativeReceipt(now,renderedAt,Date.now(),snapshot,moving||Math.hypot(ix,yn)>.01);
   if(now-saveAt>10000){saveAt=now;save();}
