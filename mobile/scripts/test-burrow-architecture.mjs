@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {gabledRoofPlan,roofTileTexture} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan} from '../public/blackroot/burrow-architecture.mjs';
+import {CANON} from '../public/blackroot/hub-layout.mjs';
+import * as T from '../public/blackroot/vendor/build/three.module.js';
+import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
 test('roof has unchanged shell bounds, hard face seams, two material batches and outward triangles',()=>{
  for(const [w,d,r] of [[20,13,2.3],[24,19,2.5],[8,5,2.4]]){
   const p=gabledRoofPlan(w,d,r),v=Array.from({length:p.positions.length/3},(_,i)=>p.positions.slice(i*3,i*3+3));
@@ -27,4 +30,24 @@ test('original repeat tile has independent colour and relief, opaque texels, sta
   assert.equal(albedo[i+3],255);assert.equal(relief[i+3],255);assert(albedo[i]>=albedo[i+1]&&albedo[i+1]>=albedo[i+2]);
   assert.equal(relief[i],relief[i+1]);assert.equal(relief[i],relief[i+2]);
  }
+});
+test('raised deck exactly matches measured strip, has outward faces and only adds geometry below the walk surface',()=>{
+ const geometries=[];
+ for(const [i,r] of CANON.routes.entries()){
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b];if(Math.max(a[2],b[2])<=1)continue;
+  const offset=.045+i*.0004,depth=.42,p=raisedDeckPlan(a,b,r.width,offset,depth);
+  assert.equal(p.positions.length,60);assert.equal(p.indices.length,30);assert.equal(p.uv.length,40);
+  const dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn),x=-dn/len*r.width/2,z=-dx/len*r.width/2;
+  const top=[[a[0]+x,a[2]+offset,-a[1]+z],[a[0]-x,a[2]+offset,-a[1]-z],[b[0]+x,b[2]+offset,-b[1]+z],[b[0]-x,b[2]+offset,-b[1]-z]];
+  const points=Array.from({length:20},(_,j)=>p.positions.slice(j*3,j*3+3));
+  for(const point of points)assert(top.some(t=>point[0]===t[0]&&point[2]===t[2]&&(point[1]===t[1]||point[1]===t[1]-depth)));
+  for(const t of top)assert(points.some(p=>p.every((v,j)=>v===t[j])));
+  const outward=[[x,0,z],[-x,0,-z],[-dx,0,dn],[dx,0,-dn],[0,-1,0]];
+  for(let k=0;k<30;k+=3){const [A,B,C]=p.indices.slice(k,k+3).map(j=>new T.Vector3(...points[j]));const normal=B.sub(A).cross(C.sub(A));assert(normal.dot(new T.Vector3(...outward[Math.floor(k/6)]))>0,r.a+' '+k);}
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p.positions,3));g.setAttribute('uv',new T.Float32BufferAttribute(p.uv,2));g.setIndex(p.indices);g.computeVertexNormals();geometries.push(g);
+ }
+ assert.equal(geometries.length,13);const merged=mergeGeometries(geometries,false);assert.equal(merged.index.count,390);assert(merged.attributes.normal.array.every(Number.isFinite));for(const g of geometries)g.dispose();merged.dispose();
+});
+test('invalid deck dimensions are rejected',()=>{
+ for(const args of [[[0,0,0],[0,0,4],4],[[0,0,0],[1,0,4],0],[[0,0,0],[1,0,4],4,.045,-1],[[0,NaN,0],[1,0,4],4]])assert.throws(()=>raisedDeckPlan(...args),RangeError);
 });

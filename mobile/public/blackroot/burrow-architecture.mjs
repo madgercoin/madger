@@ -42,3 +42,23 @@ export function roofTileTexture(){
  }
  return {size,albedo,relief};
 }
+// Render-only masonry deck under a measured raised public path. The top
+// remains the existing walkable strip; no new collider or route is created.
+// Hard face normals and metric UVs prevent the edge from reading as paper.
+export function raisedDeckPlan(a,b,width,offset=.045,depth=.42){
+ if(!Array.isArray(a)||!Array.isArray(b)||a.length!==3||b.length!==3||![...a,...b,width,offset,depth].every(Number.isFinite)||width<=0||depth<=0)throw RangeError('Invalid raised deck');
+ const dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+ if(len<=0)throw RangeError('Degenerate raised deck');
+ const x=-dn/len*width/2,z=-dx/len*width/2;
+ const al=[a[0]+x,a[2]+offset,-a[1]+z],ar=[a[0]-x,a[2]+offset,-a[1]-z],bl=[b[0]+x,b[2]+offset,-b[1]+z],br=[b[0]-x,b[2]+offset,-b[1]-z];
+ const down=p=>[p[0],p[1]-depth,p[2]],A=down(al),B=down(ar),C=down(bl),D=down(br);
+ const positions=[],uv=[],indices=[];
+ const face=(p,u,v)=>{const i=positions.length/3;positions.push(...p.flat());uv.push(0,0,u/3,0,u/3,v/3,0,v/3);indices.push(i,i+2,i+1,i,i+3,i+2);};
+ const slope=Math.hypot(len,b[2]-a[2]);
+ face([A,C,bl,al],slope,depth); // left
+ face([D,B,ar,br],slope,depth); // right
+ face([B,A,al,ar],width,depth); // start cap
+ face([C,D,br,bl],width,depth); // end cap
+ face([A,B,D,C],width,slope); // underside
+ return {positions,uv,indices};
+}

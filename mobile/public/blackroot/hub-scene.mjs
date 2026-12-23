@@ -11,7 +11,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture} from './market-display.mjs';
-import {gabledRoofPlan,roofTileTexture} from './burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,raisedDeckPlan} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
@@ -94,11 +94,21 @@ function buildGround(scene,m){
   c.copy(dark).lerp(light,(Math.sin(x*.039+n*.021)+1)*.325);colors.set([c.r,c.g,c.b],i*3);
  }
  g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();const terrainMesh=new T.Mesh(g,m.ground);terrainMesh.receiveShadow=true;scene.add(terrainMesh);
- const supports=[],rails=[],posts=[];
+ const supports=[],rails=[],posts=[],deckEdges=[],pierCaps=[];
  CANON.routes.forEach((r,i)=>{
   const a=CANON.nodes[r.a],b=CANON.nodes[r.b],road=new T.Mesh(strip(a,b,r.width,.045+i*.0004),r.a==='bridge_w'&&r.b==='bridge_e'?m.wood:m.paving);
   road.receiveShadow=true;scene.add(road);
-  if(a[2]>1||b[2]>1){const len=Math.hypot(b[0]-a[0],b[1]-a[1]);for(let d=4;d<len;d+=8){const t=d/len,h=a[2]+t*(b[2]-a[2]);if(h>.4)supports.push({p:[a[0]+t*(b[0]-a[0]),h/2,-a[1]-t*(b[1]-a[1])],s:[.8,h,.8]});}}
+  if(a[2]>1||b[2]>1){
+   const plan=raisedDeckPlan(a,b,r.width,.045+i*.0004),edge=new T.BufferGeometry();
+   edge.setAttribute('position',new T.Float32BufferAttribute(plan.positions,3));edge.setAttribute('uv',new T.Float32BufferAttribute(plan.uv,2));edge.setIndex(plan.indices);edge.computeVertexNormals();deckEdges.push(edge);
+   const len=Math.hypot(b[0]-a[0],b[1]-a[1]);
+   for(let d=4;d<len;d+=8){
+    const t=d/len,h=a[2]+t*(b[2]-a[2]),x=a[0]+t*(b[0]-a[0]),z=-a[1]-t*(b[1]-a[1]);
+    // Existing pier spacing retained. Shorter piers near ground need no cap.
+    const underside=h+.045+i*.0004-.42;
+    if(underside>.4){const cap=.28,shaft=underside-cap;supports.push({p:[x,shaft/2,z],s:[.8,shaft,.8]});pierCaps.push({p:[x,underside-cap/2,z],s:[1.55,cap,1.55]});}
+   }
+  }
  });
  for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);const uv=g.attributes.uv;for(let i=0;i<uv.count;i++)uv.setXY(i,uv.getX(i)*c.w/4,uv.getY(i)*c.d/4);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
  for(let i=1;i<CANON.water.length;i++)scene.add(waterMesh(strip(CANON.water[i-1],CANON.water[i],6,.01),m.water));
@@ -110,7 +120,8 @@ function buildGround(scene,m){
    rails.push({p:[ns?x+side*c.width/2:x,h+1.03,-(ns?n:n+side*c.width/2)],s:ns?[.14,.16,c.span]:[c.span,.16,.14]});
   }
  }
- batch(scene,new T.BoxGeometry(1,1,1),m.stone,supports);batch(scene,new T.BoxGeometry(1,1,1),m.wood,[...posts,...rails]);
+ if(deckEdges.length){const edges=mergeGeometries(deckEdges,false);deckEdges.forEach(g=>g.dispose());const deck=new T.Mesh(edges,m.retaining);deck.receiveShadow=true;scene.add(deck);}
+ batch(scene,new T.BoxGeometry(1,1,1),m.stone,supports);batch(scene,new T.BoxGeometry(1,1,1),m.retaining,pierCaps);batch(scene,new T.BoxGeometry(1,1,1),m.wood,[...posts,...rails]);
 }
 // Curved tapered foliage blade: center ridge and lifted tip, not a sphere.
 // Shared by all instanced leaves; the surface uses two sculpted quads per row.
