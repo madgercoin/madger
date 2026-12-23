@@ -1,6 +1,6 @@
 // Decorative merchandise stays completely inside existing stall collision footprints.
 // No new shop inventory, purchases or canon assignments are implied.
-import {STALLS} from './hub-layout.mjs';
+import {STALLS,groundAt,hubNavigationSegment} from './hub-layout.mjs';
 export function marketDisplayPlan(){
  const boxes=[],produce=[],pots=[],leaves=[];
  const jitter=(i,j)=>Math.sin((i+1)*29+(j+3)*41)*.035;
@@ -136,4 +136,30 @@ export function gardenPlantingPlan(x,n){
   blocks.push(block);
  }
  return blocks;
+}
+
+// Keep the interaction anchor and navigation data exactly where surveyed.
+// Select a separate, flat, measured standing location for the visual resident.
+// This is presentation only: it does not add collision, an access grant or a
+// quest target. The resident faces the existing interaction point at rest.
+export function residentDisplayAnchor(station){
+ const [x,n,h]=station.at;
+ for(const radius of [2.8,2.4,2]){
+  for(let i=0;i<32;i++){
+   const angle=i*Math.PI/16,px=x+Math.cos(angle)*radius,pn=n+Math.sin(angle)*radius;
+   const height=groundAt(px,pn,h,.62);
+   if(height===null||Math.abs(height-h)>.12||!hubNavigationSegment(station.at,[px,pn,height]))continue;
+   return {at:[px,pn,height],yaw:Math.atan2(x-px,pn-n)};
+  }
+ }
+ return {at:[...station.at],yaw:0};
+}
+// Near residents turn toward the player without sliding, snapping or reading
+// the quest state. Outside conversation range they return to their idle pose.
+export function residentPresentationYaw(anchor,current,player,dt,calm=false){
+ if(calm||!(dt>0)||!Number.isFinite(dt))return current;
+ const dx=player.x-anchor.at[0],dn=player.n-anchor.at[1],distance=Math.hypot(dx,dn);
+ const target=distance>.65&&distance<9&&Math.abs(player.h-anchor.at[2])<.8?Math.atan2(dx,-dn):anchor.yaw;
+ const delta=Math.atan2(Math.sin(target-current),Math.cos(target-current));
+ return current+delta*(1-Math.exp(-Math.min(dt,.1)*5));
 }

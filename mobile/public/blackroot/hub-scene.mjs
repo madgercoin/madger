@@ -10,7 +10,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
-import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan} from './market-display.mjs';
+import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw} from './market-display.mjs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
@@ -248,8 +248,8 @@ function scannedTrees(scene,asset,placements){
 // Original role-specific woodland villager study. All static parts are
 // merged by material; only the gesture arm remains articulated.
 function resident(scene,station,index,m){
- const group=new T.Group(),[x,n,h]=station.at;
- group.position.set(x+.75,h,-n);group.rotation.y=index*.9;scene.add(group);
+ const group=new T.Group(),anchor=residentDisplayAnchor(station),[x,n,h]=anchor.at;
+ group.position.set(x,h,-n);group.rotation.y=anchor.yaw;scene.add(group);
  const std=color=>new T.MeshStandardMaterial({color,roughness:.88});
  const colors=['#426e63','#8d5340','#536582','#704d3f','#735878','#947047','#58774a','#5c7785','#745e42','#46635b','#544b48'];
  const fabric=std(colors[index%colors.length]),trim=std('#b9a17d'),fur=std(['#9d846c','#8b7765','#b49a7e'][index%3]),cream=std('#d4bc98'),leather=std('#49362b'),dark=std('#231f1b'),eyes=std('#e9d9b5'),brass=std('#bb9556');
@@ -298,7 +298,7 @@ function resident(scene,station,index,m){
  cylinder(arm,fabric,0,-.15,0,.115,.089,.30,12);cylinder(arm,trim,0,-.31,0,.09,.09,.055,12);
  const hand=new T.Mesh(new T.SphereGeometry(.088,12,8),fur);hand.position.set(0,-.40,.02);arm.add(hand);
  const marker=new T.Mesh(new T.OctahedronGeometry(.17,0),m.lantern);marker.position.y=2.25;group.add(marker);
- return {arm,marker,index};
+ return {arm,marker,index,group,anchor};
 }
 function drawMap(canvas,state,stage,terraceErrand,route,optionalRoute){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-18)/600,(h-12)/440),p=(x,n)=>[w/2+x*k,h/2-n*k];
@@ -577,7 +577,7 @@ export async function mountBurrowHub(host,options,signal){
   hero.update({id:'hub',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);
   hero.root.position.set(state.x,state.h-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,state.h+.025,-state.n);
   const yawRate=dt>0?Math.atan2(Math.sin(state.heading-lastHeading),Math.cos(state.heading-lastHeading))/dt:0;lastHeading=state.heading;
-  if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}}
+  if(!options.calm){hero.head.rotation.z=clamp(yawRate*.017,-.10,.10);hero.tail.rotation.y=-.58-clamp(yawRate*.035,-.25,.25)+Math.sin(state.clock*2.1)*.055;for(const n of npcs){n.group.rotation.y=residentPresentationYaw(n.anchor,n.group.rotation.y,state,dt);n.arm.rotation.x=.10*Math.sin(state.clock*1.3+n.index);n.marker.position.y=2.25+.12*Math.sin(state.clock*2+n.index);n.marker.rotation.y=state.clock*.9;}}
   if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}
   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);
   // Shorten immediately when a wall enters the sightline; outward recovery

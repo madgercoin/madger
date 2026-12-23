@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan} from '../public/blackroot/market-display.mjs';import {STALLS,CANON} from '../public/blackroot/hub-layout.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
 test('merchandise is deterministic, varied and bounded by stall collision footprint',()=>{
  const a=marketDisplayPlan();assert.deepEqual(a,marketDisplayPlan());assert.ok(a.produce.length>100&&a.pots.length>0);
  for(const [kind,records] of Object.entries(a))for(const r of records){
@@ -78,4 +78,25 @@ test('production terrace branch creates six independently bounded foliage batche
   for(const mesh of groups)assert(mesh.geometry.attributes.normal.array.every(Number.isFinite));
   for(const mesh of plants){assert(mesh.boundingSphere.radius<36);assert.equal(mesh.geometry.index.count/3,16);}
  }finally{scene.traverse(o=>{o.geometry?.dispose();o.isInstancedMesh&&o.dispose();});Object.values(m).forEach(mat=>mat.dispose());}
+});
+test('resident standing locations leave the surveyed interaction centre clear without changing the station or its floor',()=>{
+ const before=structuredClone(STATIONS);
+ for(const st of STATIONS){
+  const a=residentDisplayAnchor(st),[x,n,h]=a.at;
+  assert.deepEqual(a,residentDisplayAnchor(st));
+  assert(Math.hypot(x-st.at[0],n-st.at[1])>=1.99);
+  assert.equal(groundAt(x,n,h,.62),h);
+  assert(hubNavigationSegment(st.at,a.at));assert(Math.abs(h-st.at[2])<=.12);
+  assert(Math.cos(a.yaw)*(-(st.at[1]-n))+Math.sin(a.yaw)*(st.at[0]-x)>1.99);
+ }
+ assert.deepEqual(STATIONS,before);
+});
+test('resident facing is presentation-only, frame-consistent, bounded, and respects reduced motion',()=>{
+ const anchor={at:[0,0,0],yaw:0},p={x:3,n:0,h:0},before=structuredClone(p);
+ const run=(hz,player=p)=>{let y=0;for(let i=0;i<hz;i++)y=residentPresentationYaw(anchor,y,player,1/hz);return y;};
+ const y=run(120);assert(Math.abs(y-Math.PI/2)<.02);assert(Math.abs(run(30)-y)<1e-10);
+ assert.equal(run(60,{...p,h:2}),0);assert.equal(run(60,{...p,x:12}),0);
+ assert.equal(residentPresentationYaw(anchor,y,p,.1,true),y);assert.equal(residentPresentationYaw(anchor,y,p,0),y);
+ const nearWrap=residentPresentationYaw({at:[0,0,0],yaw:-Math.PI+.02},Math.PI-.02,{x:0,n:12,h:0},.016);
+ assert(nearWrap>Math.PI-.02&&nearWrap<Math.PI);assert.deepEqual(p,before);
 });
