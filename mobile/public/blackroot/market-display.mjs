@@ -96,3 +96,44 @@ export function marketPavingTexture(){
  }
  return {size,albedo,relief};
 }
+
+// Decorative garden crops: alternating rosettes, upright herbs and flowering
+// rows, with deterministic variation and fallow gaps. Each terrace block is
+// a separate culling unit. No changes to paths, quest state or collision.
+export function gardenPlantingPlan(x,n){
+ if(![x,n].every(Number.isFinite))throw RangeError('Invalid garden origin');
+ const random=k=>{let v=Math.imul(k+113,1597334677);v=Math.imul(v^(v>>>16),2246822519);return ((v^(v>>>13))>>>0)/4294967296;};
+ const blocks=[];
+ for(let levelIndex=0;levelIndex<3;levelIndex++)for(const side of [-1,1]){
+  const xx=x+side*39,nn=n-21+levelIndex*21,level=6+levelIndex*6;
+  const block={x:xx,n:nn,level,beds:[],coping:[],stems:[],leaves:[],flowers:[]};
+  for(const edge of [-1,1])block.coping.push({p:[xx,level+.10,-nn+edge*8.25],s:[70,.20,.48]});
+  for(let row=-1;row<=1;row++){
+   const z=-nn+row*4.8,kind=(row+1+levelIndex+(side===1?1:0))%3;
+   block.beds.push({p:[xx,level+.08,z],s:[67,.16,2.8]});
+   for(let i=0;i<28;i++){
+    const k=levelIndex*1000+(side===1?500:0)+(row+1)*100+i;
+    if(random(k*31+1)<.12)continue;
+    const px=xx-32.4+i*2.4+(random(k*31+2)-.5)*.45,pz=z+(random(k*31+3)-.5)*.30;
+    const ht=[.27,.82,.54][kind]*(.75+random(k*31+4)*.5),phase=random(k*31+5)*Math.PI*2;
+    block.stems.push({p:[px,level+.16+ht/2,pz],s:[kind===1?.045:.065,ht,kind===1?.045:.065]});
+    const count=[9,6,7][kind],palette=[['#355e37','#65934a','#8fa65a'],['#527f51','#42704e','#779d71'],['#315c44','#588d57','#749f58']][kind];
+    for(let a=0;a<count;a++){
+     const angle=phase+a*2.399963,reach=[.29,.19,.24][kind]*(.7+.5*random(k*31+6+a)),r=random(k*31+19+a);
+     const lift=kind===1?.18+ht*(a+1)/(count+1):.16+ht*.52+r*.13;
+     block.leaves.push({p:[px+Math.cos(angle)*reach,level+lift,pz+Math.sin(angle)*reach],s:[[.34,.23,.30][kind]*(.8+r*.35),.35,[.25,.10,.17][kind]*(.8+r*.35)],rot:[0,-angle,kind===1?.68:.12+r*.24],c:palette[(a+k)%3]});
+    }
+    if(kind===2&&random(k*31+30)>.28){
+     const tone=['#dfb66e','#c77982','#e4d6a5'][k%3],y=level+.16+ht;
+     block.flowers.push({p:[px,y+.02,pz],s:[.075,.06,.075],c:'#ba843d'});
+     for(let a=0;a<5;a++){
+      const angle=phase+a*Math.PI*2/5;
+      block.leaves.push({p:[px+Math.cos(angle)*.105,y,pz+Math.sin(angle)*.105],s:[.11,.07,.06],rot:[0,-angle,.12],c:tone});
+     }
+    }
+   }
+  }
+  blocks.push(block);
+ }
+ return blocks;
+}
