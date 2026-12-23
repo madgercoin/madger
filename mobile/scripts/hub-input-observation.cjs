@@ -45,7 +45,7 @@ async function observeHubInput(page,evidence,persist,action){
   const installed=await boundedDiagnostic('input observer installation',()=>page.evaluate(({key,prefix})=>{
    const state={stopped:false,raf:0,rafFrames:0,rafAt:null,sequence:0,bindings:[]};
    const snapshot=()=>{
-    const hub=window.madgerHubDiagnostics,buttons=document.querySelectorAll('#madger-burrow-hub-host button');
+    const hub=window.madgerHubDiagnostics,buttons=document.querySelectorAll('#madger-burrow-hub-host div:has(> button[aria-label^="Interact with "]) > button');
     return {at:performance.now(),hasFocus:document.hasFocus(),visibility:document.visibilityState,
      rafFrames:state.rafFrames,rafAt:state.rafAt,observedEvents:state.sequence,
      buttonCount:buttons.length,pressed:buttons[1]?.getAttribute('aria-pressed')??null,
@@ -55,7 +55,7 @@ async function observeHubInput(page,evidence,persist,action){
    };
    const emit=(event,phase)=>{
     if(state.stopped)return;
-    const target=event.target,button=target?.closest?.('#madger-burrow-hub-host button');
+    const target=event.target,button=target?.closest?.('#madger-burrow-hub-host div:has(> button[aria-label^="Interact with "]) > button');
     state.sequence++;
     const row={...snapshot(),sequence:state.sequence,type:event.type,phase,
      trusted:event.isTrusted,prevented:event.defaultPrevented,eventAt:event.timeStamp,
