@@ -25,7 +25,7 @@ Use an isolated profile. Establish progress through gameplay. Verify the startin
 | 03 | Reedbank → Millmere | Earn the causeway first. Dock to unlock the Records House. Check the berth after restart. Do not offer a reverse river trip. |
 | 04 | Latchford → Millmere | Use the custom canal road. Road-only arrival must not grant the river receipt. |
 | 05 | Burrow → Stonewake | Verify the shared Expedition course and road return. Check Cairn Crossing, falling stones, undo and all three boards. |
-| 06 | Latchford → Willowmere | Verify the shared Expedition course and road return. Check Lantern Grove and its three puzzles. Preserve the guide requirement for continuation. |
+| 06 | Latchford → Willowmere | Verify the shared Expedition course and road return. Check the three Lantern Grove puzzles and the 3D Walking Root Crossing practice. On Android test rotation of the camera at bends, gusts, anchor retry, brace, all eight seals and Back to map. No onward journey is earned. |
 
 The current road returns use the shared course and provisional day estimates. Only outward 02 and 04 select versioned road-specific courses. The similarly named Broken Causeway fork inside Overgrown is a different route.
 

@@ -53,7 +53,7 @@ function fixture(t) {
   writeFileSync(join(root, 'app.json'), JSON.stringify({ expo: { name: 'MADGER fixture', slug, version: '1.0.0' } }) + '\n');
   writeFileSync(join(root, 'app.config.js'), 'module.exports=({config})=>({...config,extra:{buildRevision:process.env.MADGER_BUILD_REVISION||"local-development"}});\n');
   writeFileSync(join(root, 'tsconfig.json'), '{}\n');
-  const required = ['expedition.html', 'blackroot/renderer.mjs', 'blackroot/canal-road-environment.mjs', 'blackroot/canal-road-channel.mjs', 'blackroot/forest.pack', 'blackroot/madger-hero.mjs',
+  const required = ['expedition.html', 'blackroot/renderer.mjs', 'blackroot/canal-road-environment.mjs', 'blackroot/canal-road-channel.mjs', 'blackroot/root-ravine.mjs', 'blackroot/guided-crossing.mjs', 'blackroot/forest.pack', 'blackroot/madger-hero.mjs',
     'blackroot/river-scene.mjs', 'blackroot/river-voyage.mjs', 'blackroot/native-world-receipt.mjs',
     'blackroot/hub-scene.mjs', 'blackroot/hub-layout.mjs', 'blackroot/hub-navigation.mjs', 'blackroot/hub-navigation-data.mjs', 'blackroot/burrow-district-map.mjs', 'blackroot/market-display.mjs', 'blackroot/burrow-water.mjs', 'blackroot/burrow-architecture.mjs', 'blackroot/cinematic-timeline.mjs', 'blackroot/latchford-scene.mjs', 'blackroot/latchford-layout.mjs', 'blackroot/reedbank-scene.mjs', 'blackroot/reedbank-layout.mjs', 'blackroot/settlement-texture-lifetime.mjs', 'blackroot/millmere-visit.mjs', 'blackroot/millmere-scene.mjs', 'blackroot/millmere-art.mjs',
     'blackroot/millmere-layout.mjs', 'blackroot/canon/millmere-3.0.json', 'blackroot/vendor/build/three.module.js'];
@@ -150,10 +150,32 @@ test('the documented prebuild package-script transform still requires and accept
 });
 
 test('offline exporter rejects an incomplete settlement module set before writing a manifest', t => {
-  for (const name of ['canal-road-channel.mjs','hub-scene.mjs','hub-layout.mjs','hub-navigation.mjs','hub-navigation-data.mjs','burrow-district-map.mjs','market-display.mjs','burrow-water.mjs','burrow-architecture.mjs','cinematic-timeline.mjs','latchford-scene.mjs','latchford-layout.mjs','reedbank-scene.mjs','reedbank-layout.mjs','settlement-texture-lifetime.mjs']) {
+  for (const name of ['canal-road-channel.mjs','root-ravine.mjs','guided-crossing.mjs','hub-scene.mjs','hub-layout.mjs','hub-navigation.mjs','hub-navigation-data.mjs','burrow-district-map.mjs','market-display.mjs','burrow-water.mjs','burrow-architecture.mjs','cinematic-timeline.mjs','latchford-scene.mjs','latchford-layout.mjs','reedbank-scene.mjs','reedbank-layout.mjs','settlement-texture-lifetime.mjs']) {
     const f = fixture(t);
     rmSync(join(f.root,'public','blackroot',name));
     failed(f.run(), new RegExp('Missing authored offline resource: blackroot/'+name.replaceAll('.','\\.')));
     assert.equal(existsSync(f.manifestPath),false);
+  }
+});
+
+test('ravine and crossing must be nonempty and unchanged before copying into Android assets', t => {
+  for (const name of ['blackroot/root-ravine.mjs', 'blackroot/guided-crossing.mjs']) {
+    const f = fixture(t), source = join(f.root, 'public', name), exported = join(f.root, '.offline-game', name);
+    const bytes = readFileSync(source);
+    writeFileSync(source, '');
+    failed(f.run(), new RegExp('Missing authored offline resource: ' + name.replaceAll('.', '\\.')));
+    assert.equal(existsSync(f.manifestPath), false);
+    writeFileSync(source, bytes);
+    passed(f.run());
+    writeFileSync(exported, Buffer.alloc(bytes.length, 0x78));
+    const copy = () => f.run(['--verify', '--destination', f.destination]);
+    failed(copy(), /contents differ/);
+    assert.equal(existsSync(f.destination), false);
+    writeFileSync(exported, bytes);
+    passed(copy());
+    assert.deepEqual(readFileSync(join(f.destination, name)), bytes);
+    writeFileSync(source, 'export const updated = true;');
+    failed(copy(), /Offline export is stale/);
+    assert.deepEqual(readFileSync(join(f.destination, name)), bytes);
   }
 });

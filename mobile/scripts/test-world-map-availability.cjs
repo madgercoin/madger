@@ -13,13 +13,13 @@ const profile={PLACES,WORLD_ROUTES,destination,availableMapJourneys};
 const world=(at='latchford')=>({version:1,at,visited:['burrow','latchford',...(at==='reedbank'?['reedbank']:[])],completed:['WAY-01',...(at==='reedbank'?['WAY-02']:[])],gameDays:2,journey:null});
 function harness(withTrials=false){
  const slots=new Map(),departures=[],plans=[],intents=[];let forgotten=0;let current,cursor;
- const react={useState(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]=initial;return[state[i],value=>{state[i]=value;}];},useRef(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]={current:initial};return state[i];}};
+ const react={useEffect(){},useState(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]=initial;return[state[i],value=>{state[i]=value;}];},useRef(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]={current:initial};return state[i];}};
  // React coerces numeric element keys to strings; preserve real JSX key semantics in the harness.
  const jsx=(type,props,key)=>({type,props,key:key===undefined?undefined:String(key)});
  const mapProfile=withTrials?{...profile,PLACES:{...PLACES,stonewake:{name:'Stonewake',x:-36,y:55},willowmere:{name:'Willowmere',x:40,y:65}}}:profile;
  const plan={};vm.runInNewContext(planCode,{exports:plan,require:name=>name==='./profile'?mapProfile:assert.fail(name)});
  const planner=Object.fromEntries(Object.entries(plan).map(([name,fn])=>[name,(...args)=>{plans.push(name);return fn(...args);} ]));
- const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'react-native':{Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{absoluteFill:{},create:s=>s}},'expo-linear-gradient':{LinearGradient:'Gradient'},'@expo/vector-icons':{MaterialCommunityIcons:'Icon'},'./profile':mapProfile,'./atlas-plan':planner};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'react-native':{Platform:{OS:'web'},Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{absoluteFill:{},create:s=>s}},'expo-linear-gradient':{LinearGradient:'Gradient'},'@expo/vector-icons':{MaterialCommunityIcons:'Icon'},'./profile':mapProfile,'./atlas-plan':planner};
  const trial={};vm.runInNewContext(trialCode,{exports:trial,require:name=>modules[name]??assert.fail(name)});
  modules['./field-trials']=trial;
  const exports={};vm.runInNewContext(mapCode,{exports,require:name=>modules[name]??assert.fail(name)});
@@ -224,4 +224,17 @@ test('local play needs earned arrival and never issues a departure or changes a 
   assert.deepEqual(h.departures,[]);
   assert.equal(JSON.stringify(w),snapshot);
  }
+});
+
+test('guide practice requires earned Willowmere and cancels to the same map without travel',()=>{
+ const h=harness(true),world0={...world('willowmere'),visited:['burrow','latchford','willowmere'],completed:['WAY-01','WAY-06']};
+ const snapshot=JSON.stringify(world0),view=(extra={})=>h.render({world:world0,...extra});
+ for(const patch of [{disabled:true},{gateRequired:true},{recordsHouseStatus:'journey-active'},{world:{...world0,completed:['WAY-01']}}]){
+  assert.doesNotMatch(h.text(view(patch)),/Start crossing practice/);
+ }
+ h.button(view(),'Start crossing practice').props.onPress();
+ const loaded=view();assert.equal(h.nodes(loaded,n=>n.props.nativeID==='madger-crossing').length,1);
+ h.nodes(loaded,n=>n.type==='Pressable'&&h.text(n)==='Return to the atlas')[0].props.onPress();
+ assert.match(h.text(view()),/Start crossing practice/);
+ assert.equal(snapshot,JSON.stringify(world0));assert.deepEqual(h.departures,[]);
 });

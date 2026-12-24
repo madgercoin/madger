@@ -19,6 +19,7 @@ HUB_FILES = {
     'expedition.html', 'blackroot/hub-layout.mjs', 'blackroot/hub-scene.mjs',
     'blackroot/hub-navigation.mjs', 'blackroot/hub-navigation-data.mjs', 'blackroot/burrow-district-map.mjs', 'blackroot/market-display.mjs', 'blackroot/burrow-water.mjs', 'blackroot/burrow-architecture.mjs', 'blackroot/cinematic-timeline.mjs',
     'blackroot/canal-road-environment.mjs', 'blackroot/canal-road-channel.mjs',
+    'blackroot/root-ravine.mjs', 'blackroot/guided-crossing.mjs',
     'blackroot/canon/latchford-3.0.json',
     'blackroot/latchford-layout.mjs', 'blackroot/latchford-scene.mjs',
     'blackroot/causeway-environment.mjs', 'blackroot/canon/way02-3.4.json',

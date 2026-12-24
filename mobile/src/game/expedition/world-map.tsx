@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { FieldTrials, trialAt } from './field-trials';
@@ -129,7 +129,49 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>onSelect(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
-export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart,carriedIntent,onForgetIntent}:{world:WorldProgress;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId,intent:AtlasTravelIntent|null)=>void;carriedIntent?:AtlasTravelIntent|null;onForgetIntent?:()=>void}){
+type CrossingMount=(host:HTMLElement,day:number,calm:boolean,leave:()=>void)=>(()=>void);
+declare global {interface Window {madgerMountCrossing?:CrossingMount}}
+let practiceLoader:Promise<CrossingMount>|undefined;
+function loadPractice(){
+ if(window.madgerMountCrossing)return Promise.resolve(window.madgerMountCrossing);
+ if(!practiceLoader)practiceLoader=new Promise<CrossingMount>((resolve,reject)=>{
+  const script=document.createElement('script');
+  script.type='module';
+  script.src='/blackroot/guided-crossing.mjs';
+  const failed=()=>{script.remove();practiceLoader=undefined;reject(Error('Unable to load the crossing.'));};
+  script.onload=()=>window.madgerMountCrossing?resolve(window.madgerMountCrossing):failed();
+  script.onerror=failed;
+  document.head.appendChild(script);
+ });
+ return practiceLoader;
+}
+// The training projection runs only in the web game, including the Android
+// offline host. It cannot issue travel receipts or alter the expedition clock.
+function Crossing({day,calm,leave}:{day:number;calm:boolean;leave:()=>void}){
+ const [error,setError]=useState(false);
+ const [ready,setReady]=useState(false);
+ useEffect(()=>{
+  let live=true,release:(()=>void)|undefined;
+  const back=(event:Event)=>{if(live){event.stopImmediatePropagation();leave();}};
+  window.addEventListener('madger-native-back',back,true);
+  void loadPractice().then(mount=>{
+   if(!live)return;
+   const host=document.getElementById('madger-crossing');
+   if(!host)throw Error('Training surface unavailable');
+   release=mount(host,day,calm,()=>{if(live)leave();});
+   setReady(true);
+  }).catch(()=>{if(live)setError(true);});
+  return ()=>{live=false;window.removeEventListener('madger-native-back',back,true);release?.();};
+ },[day,calm,leave]);
+ return <View style={styles.overlay}>
+  <View nativeID="madger-crossing" style={StyleSheet.absoluteFill}/>
+  {error||!ready?<View style={styles.scroll}>
+   <Text style={styles.body}>{error?'The guide exercise could not load.':'Preparing the ridge…'}</Text>
+   <Pressable accessibilityRole="button" style={styles.close} onPress={leave}><Text style={styles.closeText}>Return to the atlas</Text></Pressable>
+  </View>:null}
+ </View>;
+}
+export function WorldMap({world,calm=false,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart,carriedIntent,onForgetIntent}:{world:WorldProgress;calm?:boolean;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId,intent:AtlasTravelIntent|null)=>void;carriedIntent?:AtlasTravelIntent|null;onForgetIntent?:()=>void}){
  const [choice,setChoice]=useState({selected:carriedIntent?.target??world.at,preferRiver:carriedIntent?.outwardRiver??false,carried:Boolean(carriedIntent)});
  const choiceRef=useRef(choice);
  const {selected,preferRiver,carried}=choice;
@@ -150,6 +192,10 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
  const firstLeg=(followingRiver?riverPlan:plan)?.legs[0];
  const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired||activeJourney;
  const site=trialAt(world,departureDisabled);
+ const [training,setTraining]=useState(false);
+ const leavePractice=useRef(()=>setTraining(false));
+ const canTrain=site==='willowmere'&&Platform.OS==='web';
+ if(canTrain&&training)return <Crossing day={world.gameDays} calm={calm} leave={leavePractice.current}/>;
  const playable=WORLD_ROUTES.filter(route=>route.playable||(riverSupported&&route.id==='WAY-03'));
  const connected=new Set<PlaceId>(playable.flatMap(route=>[route.from,route.to]));
  const explored=[...connected].filter(id=>world.visited.includes(id)).length;
@@ -161,6 +207,11 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
     <View style={styles.metrics}><Text style={styles.metric}>{explored}/{connected.size} PLACES VISITED</Text><Text style={styles.metric}>{crossed}/{playable.length} WAYS TRAVELLED</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
+    {canTrain?<View style={styles.plan}>
+     <Text style={styles.planTitle}>Willowmere · Canopy Guide Lodge</Text>
+     <Text style={styles.body}>Practice the Walking Root Crossing in 3D. Collect seals and brace against gusts on the inspected south span. This exercise stays in Willowmere.</Text>
+     <Pressable accessibilityRole="button" accessibilityLabel="Start crossing practice" onPress={()=>setTraining(true)} style={styles.close}><Text style={styles.closeText}>Start crossing practice</Text></Pressable>
+    </View>:null}
     {site?<FieldTrials key={site} site={site}/>:null}
     <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={select} plan={plan} riverPlan={riverPlan} followingRiver={followingRiver} onFollowRiver={follow}/>
     {carried?<View style={styles.plan}><Text style={styles.planTitle}>Continuing your itinerary</Text><Text style={styles.small}>The next leg is recalculated from your actual location and earned progress. No journey starts automatically.</Text><Pressable accessibilityRole="button" accessibilityLabel="Clear carried itinerary" onPress={clearIntent} style={styles.legendChip}><Text style={styles.legendText}>Clear carried itinerary</Text></Pressable></View>:null}
