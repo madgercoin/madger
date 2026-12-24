@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createCinematicPlayback,sunwellEstablishing} from '../public/blackroot/cinematic-timeline.mjs';
 import {createSettlementSurfaceLifetime,releaseSettlementAudio} from '../public/blackroot/settlement-texture-lifetime.mjs';
-import {createSettlementPositionCheckpoint,CANON,DAY_GATE,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
+import {createSettlementPositionCheckpoint,CANON,DAY_GATE,SPAWN,STATIONS,PUBLIC_COURTS,STALLS,waterAt,groundAt,bridgeAt,spawnAt,stepHub,nearestStation,objectiveFor,terraceObjectiveFor,pos,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,createHubCameraBroadphase,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,SETTLEMENT_GUIDE_RADIUS,hubNavigationSegment,createSettlementGuideCache,createSettlementStationCache,settlementCameraInput,createSettlementKeyboardState,createSettlementStageUpdater} from '../public/blackroot/hub-layout.mjs';
 import {hubObjectiveRoute,hubObjectiveRoutes,buildHubNavigationField} from '../public/blackroot/hub-navigation.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from '../public/blackroot/hub-navigation-data.mjs';
 import {buildHubNavigationData} from './generate-hub-navigation.mjs';
@@ -1772,12 +1772,41 @@ test('camera near a solid face clips approaching rays without trapping outward a
  assert.equal(hubCameraClearance([2.01,2,0],eye,[box]).inside,1);
 });
 
+test('camera broadphase is exactly equivalent across measured-scale walls, boundaries and orbits',()=>{
+ let seed=19781;
+ const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ const boxes=Array.from({length:800},()=>{const x=random()*600-300,z=random()*440-220,y=random()*8-3;return {min:[x,y,z],max:[x+.2+random()*15,y+random()*10,z+.2+random()*15]};});
+ const wall={min:[12,0,-12],max:[12.1,5,12]};
+ const giant={min:[-400,-10,-400],max:[400,-9,400]};
+ boxes.push(wall,giant);
+ const query=createHubCameraBroadphase(boxes);
+ let total=0;
+ for(let i=0;i<8000;i++){
+  const target=i%8===0?[12+(i%3-1)*.000001,2,12]:[random()*600-300,random()*12-3,random()*440-220];
+  const a=random()*Math.PI*2,r=7.5+random()*9.5,eye=[target[0]+Math.sin(a)*r,target[1]+random()*9,target[2]+Math.cos(a)*r];
+  const padding=[0,.22,.5,2][i%4],candidates=query(target,eye,padding);
+  assert.equal(new Set(candidates).size,candidates.length);
+  assert(candidates.includes(giant));
+  assert.deepEqual(hubCameraClearance(target,eye,candidates,padding),hubCameraClearance(target,eye,boxes,padding));
+  total+=candidates.length;
+ }
+ assert(total<boxes.length*8000*.08,'static spatial broadphase should reject distant architecture');
+ console.log('Synthetic survey: '+total+' exact slab candidates versus '+boxes.length*8000+' exhaustive candidates');
+ for(const [target,eye,padding] of [[[12,2,0],[12,2,20],.22],[[12-.000001,2,0],[12+10,2,0],.22],[[12,2,0],[12,2,0],.22],[[0,2,0],[9999,2,9999],.22],[[0,2,0],[10,2,0],-1],[[0,2,0],[10,2,0],10000]]){
+  assert.deepEqual(hubCameraClearance(target,eye,query(target,eye,padding),padding),hubCameraClearance(target,eye,boxes,padding));
+ }
+ assert.equal(query([0,2,0],[9999,2,9999]),boxes);
+ assert.equal(query([NaN,2,0],[1,2,0]),boxes);
+ const repeated=[wall,wall],inside=[12.05,2,0],eye=[10,2,0];
+ assert.deepEqual(hubCameraClearance(inside,eye,createHubCameraBroadphase(repeated)(inside,eye)),hubCameraClearance(inside,eye,repeated));
+});
+
 test('mounted camera uses actual town mesh bounds and clips after damping without changing locomotion',()=>{
  const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
  assert.match(source,/cameraSolids=scene\.children\.slice\(townStart\).*?isMesh/);
  assert.match(source,/new T\.Box3\(\)\.setFromObject\(o\)/);
  const start=source.indexOf('camera.position.lerp(desired,f);look.lerp(target,f);'),end=source.indexOf('camera.lookAt(look);',start);
- assert(start>=0&&end>start);assert(source.slice(start,end).includes('hubCameraClearance(look.toArray(),camera.position.toArray(),cameraSolids)'));
+ assert(start>=0&&end>start);assert(source.includes('const cameraCandidates=createHubCameraBroadphase(cameraSolids);'));assert(source.slice(start,end).includes('hubCameraClearance(cameraTarget,cameraEye,cameraCandidates(cameraTarget,cameraEye))'));
  assert(source.slice(start,end).includes('camera.position.lerp(look,1-clearance.fraction)'));
 });
 

@@ -15,7 +15,7 @@ import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculp
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
-import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
+import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,createHubCameraBroadphase,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
 import {createLatchfordStaticCulling} from './latchford-scene.mjs';
 
@@ -907,6 +907,7 @@ export async function mountBurrowHub(host,options,signal){
  const cameraSolids=scene.children.slice(townStart).filter(o=>o.isMesh&&!o.isInstancedMesh&&o.material!==m.water&&o.geometry?.type!=='TorusGeometry').map(o=>{
   const b=new T.Box3().setFromObject(o);return {min:b.min.toArray(),max:b.max.toArray()};
  }).filter(b=>[...b.min,...b.max].every(Number.isFinite));
+ const cameraCandidates=createHubCameraBroadphase(cameraSolids);
  const npcs=STATIONS.map((st,i)=>resident(scene,st,i,m));
  // Presentation time remains continuous across films without advancing the game clock.
  let residentClock=state.clock;
@@ -1106,7 +1107,8 @@ export async function mountBurrowHub(host,options,signal){
   const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,state.h+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.25,state.h+1.45,-state.n-state.vn*.25);camera.position.lerp(desired,f);look.lerp(target,f);
   // Shorten immediately when a wall enters the sightline; outward recovery
   // uses the existing damped camera, rather than jumping to the full radius.
-  const clearance=hubCameraClearance(look.toArray(),camera.position.toArray(),cameraSolids);
+  const cameraTarget=look.toArray(),cameraEye=camera.position.toArray();
+  const clearance=hubCameraClearance(cameraTarget,cameraEye,cameraCandidates(cameraTarget,cameraEye));
   if(clearance.fraction<1)camera.position.lerp(look,1-clearance.fraction);
   camera.lookAt(look);
   const pin=districtMap.getWaypoint();waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);

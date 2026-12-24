@@ -1361,6 +1361,36 @@ export function createSettlementPositionCheckpoint(initial,write,threshold,dimen
  };
 }
 
+// Static horizontal broadphase for measured camera solids. This changes only
+// which boxes reach the exact slab test; it never changes collision or padding.
+export function createHubCameraBroadphase(boxes){
+ const size=12,maxCells=256,bins=new Map(),large=[];
+ const cell=v=>Math.floor(v/size),key=(x,z)=>x+':'+z;
+ const bounded=(x0,x1,z0,z1)=>[x0,x1,z0,z1].every(Number.isSafeInteger)&&
+  x1>=x0&&z1>=z0&&(x1-x0+1)*(z1-z0+1)<=maxCells;
+ for(let i=0;i<boxes.length;i++){
+  const box=boxes[i];
+  if(![...box.min,...box.max].every(Number.isFinite)||box.min.some((v,j)=>v>box.max[j])){large.push(i);continue;}
+  const [x0,x1,z0,z1]=[box.min[0],box.max[0],box.min[2],box.max[2]].map(cell);
+  if(!bounded(x0,x1,z0,z1)){large.push(i);continue;}
+  for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){
+   const k=key(x,z);if(!bins.has(k))bins.set(k,[]);bins.get(k).push(i);
+  }
+ }
+ return (target,eye,padding=.22)=>{
+  if(![...target,...eye,padding].every(Number.isFinite)||padding<0)return boxes;
+  // Query the entire segment's bounding rectangle, with the maximum possible
+  // slab margin and a tiny numerical cushion. Near-focus margins only shrink.
+  const p=padding+1e-7;
+  const x0=cell(Math.min(target[0],eye[0])-p),x1=cell(Math.max(target[0],eye[0])+p);
+  const z0=cell(Math.min(target[2],eye[2])-p),z1=cell(Math.max(target[2],eye[2])+p);
+  if(!bounded(x0,x1,z0,z1))return boxes;
+  const seen=new Set(large);
+  for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++)for(const i of bins.get(key(x,z))??[])seen.add(i);
+  return [...seen].map(i=>boxes[i]);
+ };
+}
+
 // Camera-only conservative segment clipping against the actual mounted solid meshes.
 // The player's collision, navigation, and canonical ground remain independent.
 export function hubCameraClearance(target,eye,boxes,padding=.22){
