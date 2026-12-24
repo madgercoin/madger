@@ -78,3 +78,68 @@ test('scan anchoring bounds terrain profile reads at all tiers and refreshes pro
   }finally{r.scanBatches.forEach(({mesh})=>mesh.dispose());geometry.dispose();material.dispose();f.dispose();}
  }
 });
+
+test('forest scan placement reuses one transform per renderer without aliasing instance buffers',()=>{
+ const cases=[['main',64],['rootway',230,'rootway'],['mosswalk',480,'rootway'],['watchtower',620,'ridge'],['crystal-vein',620,'deep'],['hollow',480],['grotto',480]];
+ const f=terrainCourseFixture(),other=terrainCourseFixture(),geometry=new T.BoxGeometry(1,1,1),material=new T.MeshStandardMaterial();
+ const ids=['grass_medium_02','root_cluster_01','island_tree_02','fern_02','dead_tree_trunk','rock_face_02','rock_moss_set_01','fern_02'];
+ const matrices=new Map(),writes=new Map();
+ function configure(r){
+  matrices.set(r,new Set());writes.set(r,0);
+  r.scanBatches=ids.map(id=>{
+   const mesh=new T.InstancedMesh(geometry,material,256),set=mesh.setMatrixAt.bind(mesh);
+   mesh.setMatrixAt=(index,m)=>{matrices.get(r).add(m);writes.set(r,writes.get(r)+1);set(index,m);};
+   return {id,mesh};
+  });
+ }
+ configure(f.renderer);configure(other.renderer);
+ const snapshot=r=>r.scanBatches.map(({mesh})=>mesh.instanceMatrix.array.slice(0,mesh.count*16));
+ try{
+  for(const tier of [0,1,2])for(const [route,d,majorPath] of cases){
+   const r=f.renderer;r.budget.scenery=tier;r.sceneryQuality=[.44,.70,1][tier];
+   for(const travel of [d,d+.05,d+3]){
+    f.draw(route,travel,majorPath);
+    const saved=snapshot(r),fern=r.scanBatches[3].mesh,duplicate=r.scanBatches[7].mesh;
+    assert.equal(fern.count,duplicate.count);
+    assert.deepEqual(saved[3],saved[7]);
+    // A later draw owned by another renderer must never mutate this one's
+    // placed matrices (including the copied multi-material group).
+    other.draw('rootway',travel,'rootway');assert.deepEqual(snapshot(r),saved);
+   }
+  }
+  assert.ok(writes.get(f.renderer)>1000);
+  assert.equal(matrices.get(f.renderer).size,1);
+  assert.equal(matrices.get(other.renderer).size,1);
+  assert.notEqual([...matrices.get(f.renderer)][0],[...matrices.get(other.renderer)][0]);
+  console.log(`scan placement writes ${writes.get(f.renderer)}; distinct transforms ${matrices.get(f.renderer).size}`);
+ }finally{
+  for(const {renderer} of [f,other])renderer.scanBatches.forEach(({mesh})=>mesh.dispose());
+  geometry.dispose();material.dispose();f.dispose();other.dispose();
+ }
+});
+
+test('primitive transforms reuse scratch storage and preserve parented instances through batch growth',()=>{
+ const r=Object.create(ForestRenderer.prototype),geometry=new T.BoxGeometry(),material=new T.MeshStandardMaterial();
+ Object.assign(r,{scene:new T.Scene(),batches:new Map(),temp:new T.Matrix4(),tint:new T.Color(),geometry:()=>geometry,material:()=>material});
+ const arrays=new Set(),add=r.add.bind(r),expected=[],parent=new T.Matrix4().makeRotationY(.48).setPosition(3,1,-2);
+ r.add=(shape,values,c)=>{arrays.add(values);add(shape,values,c);};
+ try{
+  for(let i=0;i<130;i++){
+   const x=i*.17,y=1+i*.02,z=-i*.14,sx=.6+i*.01,sy=1.2,sz=.85,rx=i*.017,ry=-i*.03,rz=i*.009;
+   const e=new T.Euler(rx,ry,rz,'YXZ');
+   // Independent Three Euler/scale reference, not the production formula.
+   const m=new T.Matrix4().makeRotationFromEuler(e).scale(new T.Vector3(sx,sy,sz)).setPosition(x,y,z);
+   if(i%2)m.premultiply(parent);
+   expected.push(m);
+   r.shape('box',[.3,.4,.5,0],x,y,z,sx,sy,sz,rx,ry,rz,i%2?parent.elements:undefined);
+  }
+  const batch=r.batches.get('box:plain');assert.equal(batch.count,130);assert.equal(batch.capacity,256);
+  const m=new T.Matrix4();
+  for(let i=0;i<expected.length;i++){
+   batch.mesh.getMatrixAt(i,m);
+   for(let j=0;j<16;j++)assert.ok(Math.abs(m.elements[j]-expected[i].elements[j])<.00001,`primitive ${i} element ${j}`);
+  }
+  assert.equal(arrays.size,1);
+  assert.notEqual(r.shapeMatrix,r.temp);
+ }finally{for(const {mesh} of r.batches.values())mesh.dispose();geometry.dispose();material.dispose();}
+});

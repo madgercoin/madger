@@ -64,10 +64,14 @@ function road(s, d) {
   if(s.route==='main') return 0;
   return (s.routeSide || 0)*8.5*smooth((d-s.routeStart)/24)*smooth((s.routeEnd-d)/24);
 }
-function matrix(x=0,y=0,z=0,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0) {
+function matrix(x=0,y=0,z=0,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0,target=new T.Matrix4()) {
   const a=Math.cos(rx),b=Math.sin(rx),c=Math.cos(ry),d=Math.sin(ry),e=Math.cos(rz),f=Math.sin(rz);
-  return new T.Matrix4().fromArray([(c*e+d*b*f)*sx,a*f*sx,(-d*e+c*b*f)*sx,0,(-c*f+d*b*e)*sy,a*e*sy,(d*f+c*b*e)*sy,0,d*a*sz,-b*sz,c*a*sz,0,x,y,z,1]);
+  // Matrix4.set takes row-major arguments, preserving the previous exact
+  // column-major transform without allocating an intermediate array.
+  return target.set((c*e+d*b*f)*sx,(-c*f+d*b*e)*sy,d*a*sz,x,
+    a*f*sx,a*e*sy,-b*sz,y,(-d*e+c*b*f)*sx,(d*f+c*b*e)*sy,c*a*sz,z,0,0,0,1);
 }
+const writeMatrix=matrix;
 /** Cluster dense scans at centimetre-scale in their normalized local space.
  * Retain authored UVs and normal maps; avoid drawing 100k triangles per stump.
  */
@@ -445,7 +449,7 @@ export class ForestRenderer {
     this.tint.setRGB(...(['ground','stone','bark'].includes(category)?[.86,.91,.84]:c.slice(0,3)));
     b.mesh.setColorAt(b.count,this.tint);b.count++;
   }
-  shape(shape,c,x,y,z,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0,parent){const m=matrix(x,y,z,sx,sy,sz,rx,ry,rz);if(parent)m.premultiply(this.temp.fromArray(parent));this.add(shape,m.elements,c);}
+  shape(shape,c,x,y,z,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0,parent){const m=matrix(x,y,z,sx,sy,sz,rx,ry,rz,this.shapeMatrix??=new T.Matrix4());if(parent)m.premultiply(this.temp.fromArray(parent));this.add(shape,m.elements,c);}
   updateTail(time,bank){const g=this.geometry('tail'),raw=bridge.tailGeometry(time,bank),p=g.attributes.position,n=g.attributes.normal;
     for(let i=0,j=0;i<raw.length;i+=6,j+=3){p.array[j]=raw[i];p.array[j+1]=raw[i+1];p.array[j+2]=raw[i+2];n.array[j]=raw[i+3];n.array[j+1]=raw[i+4];n.array[j+2]=raw[i+5];}p.needsUpdate=n.needsUpdate=true;}
   scans(travel) {
@@ -535,6 +539,10 @@ export class ForestRenderer {
     this.scene.fog.density=atmosphere.fogDensity;
     this.gpu.toneMappingExposure=atmosphere.exposure;
     this.stats.atmosphereProfileLoaded=Boolean(this.worldPresets?.atmosphereProfiles?.[s.route]);
+    // InstancedMesh.setMatrixAt copies immediately. Reuse a renderer-owned
+    // transform, separate from primitive/parent and culling transforms.
+    const scanMatrix=this.scanPlacementMatrix??=new T.Matrix4();
+    const matrix=(x,y,z,sx,sy,sz,rx,ry,rz)=>writeMatrix(x,y,z,sx,sy,sz,rx,ry,rz,scanMatrix);
     const start=Math.floor(travel/12)*12;
     // Bank routing and bounded authoring profiles are identical for every
     // scan material in this frame. Reuse only until the next draw; never
