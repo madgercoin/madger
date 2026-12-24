@@ -137,8 +137,20 @@ function reedbankForeground(part,x,z,dx,dy,dz){
  * stay allocated across frames and upload only when the partition changes.
  * The scene still owns all render resources and all original hidden meshes.
  */
-export function createReedbankCutaway(scene,kitchen,m){
+export function createReedbankCutaway(scene,kitchen,m,ownMaterial){
  scene.updateMatrixWorld(true);
+ // Retain the original surface maps, tint, roughness and side while fading.
+ // Register every shared variant immediately, even if it is never displayed.
+ // A doorway must not turn into plaster and a basket must not lose its weave.
+ const ghosts=new Map();
+ const ghostFor=material=>{
+  if(!ghosts.has(material)){
+   const ghost=material.clone();ghost.name=material.name+'-cutaway';
+   ghost.transparent=true;ghost.opacity=Math.min(material.opacity,m.cutaway.opacity);ghost.depthWrite=false;
+   ownMaterial(ghost);ghosts.set(material,ghost);
+  }
+  return ghosts.get(material);
+ };
  const entry=object=>({bounds:new T.Box3().setFromObject(object,true),faded:false});
  const architecture=[m.door,m.plaster].map(material=>{
   const mesh=scene.children.find(o=>o.userData.rigidBatch&&o.material===material);
@@ -153,14 +165,14 @@ export function createReedbankCutaway(scene,kitchen,m){
   const index=new T.BufferAttribute(new Uint16Array(start),1).setUsage(T.DynamicDrawUsage);
   for(let i=0;i<start;i++)index.array[i]=i;
   g.setIndex(index);g.addGroup(0,start,0);g.addGroup(start,0,1);
-  mesh.material=[material,m.cutaway];
+  mesh.material=[material,ghostFor(material)];
   return {index,groups:g.groups,ranges};
  });
  // Furniture already has separate rigid batches per furnishing. Retain all
  // parts and the original material for each. The basket moves with Madger
  // during a carry, so its home footprint must not influence those frames.
  const props=Array.from(kitchen.props.values(),object=>({
-  ...entry(object),object,parts:object.children.filter(o=>o.userData.rigidBatch).map(mesh=>({mesh,material:mesh.material}))
+  ...entry(object),object,parts:object.children.filter(o=>o.userData.rigidBatch).map(mesh=>({mesh,material:mesh.material,ghost:ghostFor(mesh.material)}))
  }));
  function update(camera,state){
   const eye=camera?.position,x=state?.x,z=-state?.n;
@@ -188,7 +200,7 @@ export function createReedbankCutaway(scene,kitchen,m){
    const faded=!prop.object.userData.carrying&&reedbankForeground(prop,x,z,dx,dy,dz);
    if(faded===prop.faded)continue;
    prop.faded=faded;changed=true;
-   for(const {mesh,material} of prop.parts)mesh.material=faded?m.cutaway:material;
+   for(const {mesh,material,ghost} of prop.parts)mesh.material=faded?ghost:material;
   }
   return changed;
  }
@@ -242,7 +254,7 @@ export async function mountReedbank(host,options,signal){
   const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()),[stone,wood]=await loadAll(['aerial_grass_rock','bark_brown_02'].map(n=>materialMaps(loader,n,textures,aniso)));if(dead){textures.dispose();throw Error('Reedbank loading cancelled');}
   const std=p=>{const material=new T.MeshStandardMaterial(p);meshResources.addMaterial(material);return material;},m={plaster:std({...stone,color:'#eee4cd',roughness:.95,normalScale:new T.Vector2(.1,.1)}),cutaway:std({...stone,color:'#e9dfc6',roughness:.95,normalScale:new T.Vector2(.1,.1),transparent:true,opacity:.12,depthWrite:false}),wood:std({...wood,color:'#79634a',roughness:.9}),floor:std({...wood,color:'#b4a07e',roughness:.95,normalScale:new T.Vector2(.25,.25)}),closedFloor:std({color:'#47545a',roughness:1}),door:std({...wood,color:'#4c6870',roughness:.9}),cover:std({color:'#b7b7a0',roughness:1}),basket:std({...wood,color:'#b89564',roughness:.95}),weave:std({color:'#685237',roughness:1}),clay:std({color:'#b3753b',roughness:.8,side:T.DoubleSide}),token:std({color:'#a9362d',roughness:.75}),iron:std({color:'#3b4444',roughness:.7,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.45,roughness:.4})};
   const kitchen=buildReedbankKitchen(scene,layout,m);
-  const updateCutaway=createReedbankCutaway(scene,kitchen,m);
+  const updateCutaway=createReedbankCutaway(scene,kitchen,m,meshResources.addMaterial);
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Reedbank loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.35;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_REEDBANK_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');

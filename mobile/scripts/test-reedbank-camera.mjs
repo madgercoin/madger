@@ -15,6 +15,7 @@ function fixture(t){
   const ghost=key==='cutaway';
   m[key]=new T.MeshStandardMaterial({name:key,transparent:ghost,opacity:ghost?.12:1,depthWrite:!ghost});
  }
+ const ownedGhosts=new Set();
  const kitchen=buildReedbankKitchen(scene,layout,m),camera=new T.PerspectiveCamera(58,430/920,.08,80);
  const state=layout.spawnAt();camera.position.set(state.x,F+5.2,-state.n+6.2);
  const solids=[];scene.updateMatrixWorld(true);
@@ -28,11 +29,11 @@ function fixture(t){
   });
  }
  t.after(()=>{
-  const owned=new Set(Object.values(m));
+  const owned=new Set([...Object.values(m),...ownedGhosts]);
   scene.traverse(o=>{o.geometry?.dispose();if(o.material)for(const material of [o.material].flat())owned.add(material);});
   for(const material of owned)material.dispose();
  });
- return {scene,m,kitchen,layout,camera,state,hits,solids,install:()=>createReedbankCutaway(scene,kitchen,m)};
+ return {scene,m,kitchen,layout,camera,state,hits,solids,ownedGhosts,install:()=>createReedbankCutaway(scene,kitchen,m,material=>ownedGhosts.add(material))};
 }
 
 test('south entrance obscures real paw sightlines before the first cutaway and stays physically closed after it',t=>{
@@ -50,7 +51,7 @@ test('south entrance obscures real paw sightlines before the first cutaway and s
   const before=structuredClone(state),eye=camera.position.clone(),geometry=structuredClone(layout.solids());
   const update=install();assert.equal(update(camera,state),true);
   for(const p of paws){
-   const materials=hits(...p);assert(materials.includes(m.cutaway));
+   const materials=hits(...p);assert(materials.some(mat=>mat.name===m.door.name+'-cutaway'));
    assert(materials.every(mat=>mat.transparent&&!mat.depthWrite&&mat.opacity<=.12));
   }
   assert.deepEqual(state,before);assert(camera.position.equals(eye));
@@ -61,7 +62,7 @@ test('south entrance obscures real paw sightlines before the first cutaway and s
    const [x,n,w,d]=door.box,along=w>d;
    const from=new T.Vector3(x+(along?0:.23),F+.8,-n+(along?.23:0));
    const through=hits(x,F+.8,-n,from);
-   assert(through.includes(door.id==='South entrance'?m.cutaway:m.door),door.id);
+   assert(through.some(mat=>door.id==='South entrance'?mat.name===m.door.name+'-cutaway':mat===m.door),door.id);
   }
   camera.position.z=-state.n-6.2;assert(update(camera,state));
   assert(hits(-120,F+.8,10,new T.Vector3(-120,F+.8,9.6)).includes(m.door),'reverse the orbit to restore the entrance');
@@ -104,7 +105,7 @@ test('partition changes preserve triangles, never rebuild geometry and do not up
   assert(calls<=solids.length+2);
   pairs.forEach((o,j)=>{
    const g=o.geometry;assert.equal(g,geometry[j]);assert.equal(g.index,indices[j]);
-   assert.equal(o.material[1],m.cutaway);
+   assert.equal(o.material[1].name,o.material[0].name+'-cutaway');assert(o.material[1].transparent&&!o.material[1].depthWrite);
    const [a,b]=g.groups;
    assert.equal(a.start,0);assert.equal(b.start,a.count);assert.equal(a.count+b.count,g.attributes.position.count);
    assert.equal(a.count%3,0);assert.equal(b.count%3,0);
@@ -122,12 +123,12 @@ test('a temporarily faded home basket is restored on pickup and never fades duri
  const parts=basket.children.filter(o=>o.userData.rigidBatch),materials=parts.map(o=>o.material);
  const state={x:-123.35,n:-3.68,heading:0};
  camera.position.set(state.x,F+4.2,-state.n-9);update(camera,state);
- assert(parts.every(o=>o.material===m.cutaway));
+ assert(parts.every((o,i)=>o.material.name===materials[i].name+'-cutaway'));
  for(const stage of [2,3]){
   updateReedbankBasket(kitchen,state,stage);update(camera,state);
   parts.forEach((o,i)=>assert.equal(o.material,materials[i]));
  }
- updateReedbankBasket(kitchen,state,4);update(camera,state);assert(parts.every(o=>o.material===m.cutaway));
+ updateReedbankBasket(kitchen,state,4);update(camera,state);assert(parts.every((o,i)=>o.material.name===materials[i].name+'-cutaway'));
  camera.position.z=-state.n+6;update(camera,state);
  parts.forEach((o,i)=>assert.equal(o.material,materials[i]));
 });
@@ -135,7 +136,29 @@ test('a temporarily faded home basket is restored on pickup and never fades duri
 test('mounted cutaway uses the damped camera and current basket before the same frame draws',()=>{
  const src=fs.readFileSync(new URL('../public/blackroot/reedbank-scene.mjs',import.meta.url),'utf8');
  const tick=src.slice(src.indexOf('const tick=frameGuard.wrap('));
- assert(src.includes('const updateCutaway=createReedbankCutaway(scene,kitchen,m);'));
+ assert(src.includes('const updateCutaway=createReedbankCutaway(scene,kitchen,m,meshResources.addMaterial);'));
  assert(tick.indexOf('updateReedbankBasket(kitchen,state,stage)')>=0);
  assert.match(tick,/updateReedbankBasket\(kitchen,state,stage\)[\s\S]*?camera\.lookAt\(look\);\s*updateCutaway\(camera,state\);[\s\S]*?renderer\.render\(scene,camera\)/);
+});
+
+
+test('cutaway materials retain authored PBR appearance and are owned even before first draw',t=>{
+ const {m,ownedGhosts,install,camera,state}=fixture(t);
+ const texture=new T.Texture();t.after(()=>texture.dispose());
+ for(const material of [m.door,m.plaster,m.wood,m.basket,m.weave]){
+  material.color.set('#516a83');material.map=texture;material.normalMap=texture;material.roughness=.73;material.metalness=.17;material.normalScale.set(.3,.4);
+ }
+ const update=install(),count=ownedGhosts.size;
+ assert(count>=5);
+ for(const material of [m.door,m.plaster,m.wood,m.basket,m.weave]){
+  const matches=[...ownedGhosts].filter(ghost=>ghost.name===material.name+'-cutaway');assert.equal(matches.length,1);
+  const [ghost]=matches;assert.notEqual(ghost,material);assert(ghost.color.equals(material.color));
+  for(const key of ['map','normalMap','roughness','metalness','side'])assert.equal(ghost[key],material[key]);
+  assert(ghost.normalScale.equals(material.normalScale));assert(ghost.transparent&&!ghost.depthWrite&&ghost.opacity===.12);
+  assert(!material.transparent&&material.depthWrite&&material.opacity===1);
+ }
+ for(let i=0;i<24;i++){
+  const a=i*Math.PI/12;camera.position.set(state.x+6.2*Math.sin(a),F+5.2,-state.n+6.2*Math.cos(a));update(camera,state);
+ }
+ assert.equal(ownedGhosts.size,count,'orbit must reuse the same owned ghost materials');
 });
