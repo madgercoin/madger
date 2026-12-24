@@ -1274,8 +1274,7 @@ class Smoke:
         pixels. Still require the same running window, exact reference bounds,
         later live checkpoint and nonblank image before accepting this scope.
         """
-        from PIL import Image
-        if not window["phase_and_progress_passed"] or len(frames) != 1:
+        if window.get("phase_and_progress_passed") is not True or len(frames) != 1:
             raise AssertionError("Deep reference requires the verified running capture")
         for endpoint in ("before", "after"):
             state = window[endpoint]["hud"]
@@ -1284,6 +1283,9 @@ class Smoke:
         self.prepare_lifecycle_checkpoint(window["after"]["run_id"])
         self.tap("Pause expedition")
         paused = self.paused_state("13-deep-reference-paused")
+        # Only the pixel review needs Pillow. The earlier bounds and live
+        # checkpoint checks must run even on the pre-emulator Python host.
+        from PIL import Image
         self.rendered("12-deep-reference-353m", Image.open(io.BytesIO(frames[0])).convert("RGB"))
         self.mark("Real-input Deep reference captured; visible hazards cleared before the later lifecycle checkpoint",
                   reference_window=window, lifecycle_checkpoint=paused)

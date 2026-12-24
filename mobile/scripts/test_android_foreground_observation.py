@@ -972,6 +972,15 @@ class LifecycleCheckpointTests(unittest.TestCase):
                 smoke.prepare_lifecycle_checkpoint("deep-run")
         self.assertNotIn("lifecycle_handoff", smoke.report)
 
+    def test_reference_requires_explicit_progress_proof_before_decode(self):
+        smoke = self.smoke([self.frame(distance=353)])
+        smoke.prepare_lifecycle_checkpoint = Mock()
+        for evidence in ({}, {"phase_and_progress_passed": False}, {"phase_and_progress_passed": "yes"}):
+            with self.subTest(evidence=evidence), patch.dict(sys.modules, {"PIL": None}):
+                with self.assertRaisesRegex(AssertionError, "verified running capture"):
+                    smoke.complete_deep_reference([b"unused"], evidence)
+        smoke.prepare_lifecycle_checkpoint.assert_not_called()
+
     def test_lifecycle_checkpoint_cannot_bypass_reference_capture_bounds(self):
         for invalid in (self.frame(distance=352), self.frame(distance=381), self.frame(route="ridge", distance=360)):
             smoke = self.smoke([self.frame(distance=353)])
@@ -982,7 +991,7 @@ class LifecycleCheckpointTests(unittest.TestCase):
             smoke.enter_deep_route = Mock(return_value={"route": "deep"})
             smoke.capture_running_window = Mock(return_value=[object()])
             smoke.prepare_lifecycle_checkpoint = Mock()
-            smoke.report["motion_windows"] = {"deep-reference": {"before": self.frame(distance=353), "after": invalid}}
+            smoke.report["motion_windows"] = {"deep-reference": {"before": self.frame(distance=353), "after": invalid, "phase_and_progress_passed": True}}
             with self.subTest(invalid=invalid), self.assertRaisesRegex(AssertionError, "Deep screenshot not near"):
                 smoke.deep_reference_run()
             smoke.prepare_lifecycle_checkpoint.assert_not_called()
