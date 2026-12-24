@@ -336,3 +336,28 @@ test('queued map paints cannot survive suspension, resize, close or disposal and
  assert.equal(f.frames.size,0);f.retired.at(-1)(100);assert.equal(f.transforms.length,count);
  assert.equal(f.map.getWaypoint(),null);
 });
+
+test('final trusted pointerup motion pans even when the browser coalesces the last move',()=>{
+ for(const withMove of [false,true]){
+  const f=mountedMap(2,{},true);f.map.open();
+  const origin=[160,225],end=[190,205],k=mapTransform(320,450).k;
+  f.send('pointerdown',1,origin);
+  if(withMove)f.send('pointermove',1,[180,215]);
+  const before=f.transforms.length;
+  f.send('pointerup',1,end);
+  assert.equal(f.frames.size,0);assert.equal(f.captures.size,0);
+  assert.equal(f.transforms.length,before+1);assert.equal(f.map.getWaypoint(),null);
+  f.tap(mapTransform(320,450,1,[-30/k,-20/k]).toPixel([-12,-12]));f.checkPin([-12,-12,0]);
+ }
+});
+test('pinch consumes the final release coordinate but cancellation retains only the last accepted move',()=>{
+ for(const ending of ['pointerup','pointercancel']){
+  const f=mountedMap(2,{},true);f.map.open();
+  f.send('pointerdown',1,[120,225]);f.send('pointerdown',2,[200,225]);
+  f.send('pointermove',2,[220,225]);
+  f.send(ending,2,[240,225]);f.send('pointerup',1,[120,225]);
+  assert.equal(f.frames.size,0);assert.equal(f.captures.size,0);assert.equal(f.map.getWaypoint(),null);
+  const v=ending==='pointerup'?pinchMap(320,450,1,[0,0],[160,225],[180,225],1.5):pinchMap(320,450,1,[0,0],[160,225],[170,225],1.25);
+  f.tap(mapTransform(320,450,v.zoom,v.center).toPixel([12,-12]));f.checkPin([12,-12,0]);
+ }
+});

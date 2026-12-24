@@ -406,15 +406,41 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   if(pointers.size===1){firstType=e.pointerType;drag={id:e.pointerId,p,center:[...center],moved:false};}
   else{drag=null;pinch=pair();}
  });
+ // Pointerup can carry a final coalesced motion not present in pointermove.
+ // Apply that coordinate before removing the contact; cancellation never
+ // consumes a new coordinate. Keep all painting at the existing cadence.
+ const updateContact=(id,p,paint)=>{
+  const previous=pointers.get(id);
+  if(previous[0]===p[0]&&previous[1]===p[1])return;
+  pointers.set(id,p);
+  if(pointers.size===2){
+   const next=pair();
+   if(pinch&&pinch.span>1&&next.span>1){
+    const v=pinchMap(viewW,viewH,zoom,center,pinch.mid,next.mid,next.span/pinch.span);
+    zoom=v.zoom;center=v.center;paint();
+   }
+   pinch=next;return;
+  }
+  if(drag?.id!==id)return;
+  const dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];
+  if(Math.hypot(dx,dy)>5)drag.moved=true;
+  if(drag.moved){
+   const k=mapTransform(viewW,viewH,zoom,center).k;
+   center=[clamp(drag.center[0]-dx/k,-300,300),clamp(drag.center[1]+dy/k,-220,220)];
+   paint();
+  }
+ };
  const finish=(e,tap)=>{
   if(!e.isTrusted||!pointers.has(e.pointerId))return;
   if(!geometryCurrent()){render();return;}
+  const p=tap&&interactive()?local(e):null;
+  if(p?.every(Number.isFinite))updateContact(e.pointerId,p,()=>{gestureDirty=true;});
   const d=drag,single=pointers.size===1;
   pointers.delete(e.pointerId);drag=null;pinch=null;if(!pointers.size)firstType=null;
   release(e.pointerId);
   // Pinches, cancellations and interrupted contacts can never become taps.
-  if(tap&&interactive()&&single&&d?.id===e.pointerId&&!d.moved){
-   const p=local(e);if(p.every(Number.isFinite)&&Math.hypot(p[0]-d.p[0],p[1]-d.p[1])<=5){
+  if(p?.every(Number.isFinite)&&single&&d?.id===e.pointerId&&!d.moved){
+   if(Math.hypot(p[0]-d.p[0],p[1]-d.p[1])<=5){
     const [x,n]=mapTransform(viewW,viewH,zoom,center).toWorld(p);choose(x,n,readState().h);
    }
   }
@@ -425,16 +451,8 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   if(!interactive()){suspendGesture();return;}
   if(!geometryCurrent()){render();return;}
   if(firstType!=='touch'&&!(e.buttons&1)){finish(e,false);return;}
-  const p=local(e);if(!p.every(Number.isFinite)){finish(e,false);return;}pointers.set(e.pointerId,p);
-  if(pointers.size===2){
-   const next=pair();
-   if(pinch&&pinch.span>1&&next.span>1){const v=pinchMap(viewW,viewH,zoom,center,pinch.mid,next.mid,next.span/pinch.span);zoom=v.zoom;center=v.center;paintGesture();}
-   pinch=next;return;
-  }
-  if(drag?.id!==e.pointerId)return;
-  const dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];
-  if(Math.hypot(dx,dy)>5)drag.moved=true;
-  if(drag.moved){const k=mapTransform(viewW,viewH,zoom,center).k;center=[clamp(drag.center[0]-dx/k,-300,300),clamp(drag.center[1]+dy/k,-220,220)];paintGesture();}
+  const p=local(e);if(!p.every(Number.isFinite)){finish(e,false);return;}
+  updateContact(e.pointerId,p,paintGesture);
  });
  on(canvas,'pointerup',e=>finish(e,true));
  for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>finish(e,false));
