@@ -129,3 +129,21 @@ test('session itinerary continues until actual destination or earned outward arr
   for(const status of ['ready','earned-away','notices-read','complete'])assert.equal(A.remainingAtlasIntent(river,place,status),null);
  }
 });
+
+test('the guided 100 km passage requires the lodge and a separate journey back',()=>{
+ const start=P.freshWorld();
+ assert.equal(A.planAtlasJourney(start,'crownrest',true),null);
+ const plan=A.planAtlasJourney(start,'crownrest',true,true);
+ assert.deepEqual(plan.legs.map(l=>l.routeId),['WAY-01','WAY-06','WAY-07']);
+ assert.equal(plan.days,13);assert.equal(plan.km,216);
+ assert.deepEqual(start,P.freshWorld());
+ const arrived={...start,at:'crownrest',gameDays:13,visited:['burrow','latchford','willowmere','crownrest'],completed:plan.legs.map(l=>l.routeId)};
+ assert.equal(P.beginJourney(arrived,'WAY-07','invalid'),null);
+ const home=A.planAtlasJourney(arrived,'burrow',true,true);
+ assert.deepEqual(home.legs.map(l=>l.routeId),['WAY-07','WAY-06','WAY-01']);
+ assert.equal(home.legs[0].prototypeReturn,true);
+ const river=A.planAtlasRiverArrival(arrived,true,true);
+ assert.deepEqual(river.legs.map(l=>l.routeId),['WAY-07','WAY-06','WAY-02','WAY-03']);
+ assert.equal(river.days,16);
+ assert.equal(A.planAtlasJourney({...arrived,completed:[]},'willowmere',true,true),null);
+});

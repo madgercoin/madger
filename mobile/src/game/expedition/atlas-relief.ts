@@ -128,7 +128,7 @@ export function drawAtlasRelief(g:Ink, view:Viewport){
 
 // A physical map tack may sit on a leader. The location itself never moves.
 // Stable priority prevents pins from jumping while a player previews itineraries.
-export function spreadPins<T extends string>(points:ReadonlyArray<{id:T;x:number;y:number}>,w:number,h:number,size:number,primary:T){
+export function spreadPins<T extends string>(points:readonly {id:T;x:number;y:number}[],w:number,h:number,size:number,primary:T){
  const result:{id:T;x:number;y:number;sx:number;sy:number}[]=[];
  const gap=size+(size>30?9:7),edge=size/2+3;
  for(const {id,x:sx,y:sy} of [...points].sort((a,b)=>Number(b.id===primary)-Number(a.id===primary))){

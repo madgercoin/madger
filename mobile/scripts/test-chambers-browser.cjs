@@ -37,6 +37,7 @@ async function reachApproach(page,minimumDistance,chamber){
 async function claimAndPause(page,rewardButton){
  const option=page.getByRole('checkbox',{name:'Pause after claiming reward',exact:true});
  if(await option.getAttribute('aria-checked')!=='true')await option.click();
+ await page.getByRole('checkbox',{name:'Pause after claiming reward',exact:true,checked:true}).waitFor({timeout:10000});
  assert.equal(await option.getAttribute('aria-checked'),'true');
  await rewardButton.click();
  await page.getByText('Your run is safe.',{exact:true}).waitFor();

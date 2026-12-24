@@ -22,6 +22,7 @@ function harness(withTrials=false,registry=null,browser=null){
  const planner=Object.fromEntries(Object.entries(plan).map(([name,fn])=>[name,(...args)=>{plans.push(name);return fn(...args);} ]));
  const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'react-native':{Platform:{OS:'web'},Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{absoluteFill:{},create:s=>s}},'expo-linear-gradient':{LinearGradient:'Gradient'},'@expo/vector-icons':{MaterialCommunityIcons:'Icon'},'./profile':mapProfile,'./atlas-plan':planner};
  const relief={};vm.runInNewContext(reliefCode,{exports:relief});modules['./atlas-relief']=relief;
+ modules['./crownrest']={CrownrestActivity:()=>jsx('Text',{children:'Crownrest local activity'})};
  const trial={};vm.runInNewContext(trialCode,{exports:trial,require:name=>modules[name]??assert.fail(name)});
  modules['./field-trials']=trial;
  const exports={};vm.runInNewContext(mapCode,{exports,window:browser?.window,document:browser?.document,require:name=>modules[name]??assert.fail(name)});
@@ -244,12 +245,12 @@ test('guide practice requires earned Willowmere and cancels to the same map with
 test('second-road arrivals show both playable and complete regional totals expected by the browser',()=>{
  const bible=JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/world-bible.json'),'utf8'));
  const routes=bible.routes.map(r=>({...r,playable:['WAY-01','WAY-02','WAY-04','WAY-05','WAY-06'].includes(r.id)}));
- const h=harness(false,{...profile,PLACES:bible.communities,WORLD_ROUTES:routes});
+ const h=harness(false,{...profile,PLACES:bible.communities,WORLD_ROUTES:routes,guidedDeparture:()=>null});
  const copy=n=>Array.isArray(n)?n.map(copy).join(''):n&&typeof n==='object'?copy(n.props?.children):typeof n==='number'||typeof n==='string'?String(n):'';
  for(const [at,leg] of [['reedbank','WAY-02'],['millmere','WAY-04']]){
   const w={...world(at),visited:['burrow','latchford',at],completed:['WAY-01',leg],gameDays:5};
-  const text=h.nodes(h.render({world:w}),n=>n.type==='Text').map(copy);
-  for(const label of ['3/6 PLACES VISITED','2/6 WAYS TRAVELLED','5 GAME DAYS','The full register covers 15 places and 16 connections. Only playable journeys count toward exploration.']){
+  const text=h.nodes(h.render({world:w,onGuidedArrival:async()=>false}),n=>n.type==='Text').map(copy);
+  for(const label of ['3/7 PLACES VISITED','2/7 WAYS TRAVELLED','5 GAME DAYS','The full register covers 15 places and 16 connections. Only playable journeys count toward exploration.']){
    assert(text.includes(label),label);
    for(const file of ['way02-journey-browser.cjs','reedbank-kitchen-browser.cjs']){
     const src=fs.readFileSync(path.join(__dirname,file),'utf8');
@@ -310,5 +311,55 @@ test('atlas leaders keep all fourteen surveyed points accurate and leave disjoin
    assert(p.x>=12&&p.x<=width-12&&p.y>=12&&p.y<=338);
    for(const other of pins)if(other!==p)assert(Math.hypot(p.x-other.x,p.y-other.y)>=31,primary+' '+width+' '+p.id+' '+other.id);
   }
+ }
+});
+
+function canopyRegistry(){
+ const b=JSON.parse(fs.readFileSync(path.join(__dirname,'../docs/world-bible.json'),'utf8'));
+ const routes=b.routes.map(r=>({...r,playable:['WAY-01','WAY-02','WAY-04','WAY-05','WAY-06'].includes(r.id)}));
+ return {...profile,PLACES:b.communities,WORLD_ROUTES:routes,routeById:id=>routes.find(r=>r.id===id),
+  availableMapJourneys:(w,supported)=>routes.filter(r=>r.playable?destination(w.at,r)!==null:supported&&r.id==='WAY-03'&&w.at===r.from&&w.completed.includes('WAY-02')),
+  guidedDeparture:w=>w.at==='willowmere'&&w.completed.includes('WAY-06')?'out':w.at==='crownrest'&&w.completed.includes('WAY-07')?'back':null};
+}
+const canopyWorld=back=>({...world(back?'crownrest':'willowmere'),visited:['burrow','latchford','willowmere',...(back?['crownrest']:[])],
+ completed:['WAY-01','WAY-06',...(back?['WAY-07']:[])],gameDays:back?13:7});
+test('a plan through Willowmere never offers a generic road to Crownrest or skips the lodge',()=>{
+ const registry=canopyRegistry(),h=harness(true,registry);
+ const onGuidedArrival=async()=>assert.fail('a map selection cannot deliver a travel result');
+ const start={world:world(),onGuidedArrival};h.select(h.render(start),'Crownrest');
+ let view=h.render(start);
+ assert.match(h.text(view),/182\s+km/);
+ assert.match(h.text(h.button(view,'Travel to Willowmere')),/FIRST LEG OF SELECTED ROUTE/);
+ assert.equal(h.nodes(view,n=>n.props.accessibilityLabel==='Travel to Crownrest').length,0);
+ assert.equal(h.nodes(h.render({world:canopyWorld(false)}),n=>n.props.accessibilityLabel==='Travel to Crownrest').length,0);
+ for(const blocked of [{disabled:true},{gateRequired:true},{recordsHouseStatus:'journey-active'},{world:{...canopyWorld(false),completed:[]}}]){
+  view=h.render({world:canopyWorld(false),onGuidedArrival,...blocked});
+  assert.equal(h.nodes(view,n=>n.props.accessibilityLabel==='Travel to Crownrest').length,0);
+ }
+ assert.deepEqual(h.departures,[]);
+});
+test('guided arrival is one-shot in both directions, validates season, retains navigation intent and cancels cleanly',async()=>{
+ for(const back of [false,true])for(const scenario of ['wet','spring','cancel','mismatch','save-error']){
+  const received=[];let delivery,stopCount=0,closeCrossing;
+  const env={window:{addEventListener(){},removeEventListener(){},
+   madgerMountCrossing(host,day,calm,close,fail,trip){closeCrossing=close;delivery=trip;return ()=>stopCount++;}},
+   document:{getElementById:()=>({}),hidden:false}};
+  const h=harness(true,canopyRegistry(),env),world=canopyWorld(back);
+  const patch={world,onGuidedArrival:async(result,intent)=>{received.push([result,intent]);return scenario!=='save-error';}};
+  const target=back?'Latchford':'Crownrest',label=back?'Travel to Willowmere':'Travel to Crownrest';
+  const view=()=>h.render(patch);h.select(view(),target);
+  assert.equal(h.text(view()).includes('Crownrest local activity'),back);
+  if(scenario==='wet')h.nodes(view(),n=>n.type==='Pressable'&&h.text(n)==='Wet detour · 8 days')[0].props.onPress();
+  h.button(view(),label).props.onPress();view();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(delivery.direction,back?'back':'out');assert.equal(delivery.condition,scenario==='wet'?'wet':'spring');
+  const result={day:world.gameDays,direction:delivery.direction,condition:delivery.condition,span:'south',seals:7,retries:0,elapsed:50};
+  if(scenario==='cancel')closeCrossing();
+  if(scenario==='mismatch')result.condition='wet';
+  delivery.onFinish(result);delivery.onFinish(result);await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(stopCount,1);assert.equal(received.length,scenario==='cancel'||scenario==='mismatch'?0:1);
+  if(received.length)assert.equal(received[0][1].target,target.toLowerCase());
+  if(scenario==='save-error'||scenario==='mismatch')assert.match(h.text(view()),/Arrival could not be confirmed/);
+  assert.deepEqual(h.departures,[]);env.cleanup();
  }
 });
