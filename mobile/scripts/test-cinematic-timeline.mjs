@@ -14,8 +14,8 @@ test('market film lights the authored shot rather than a distant player and adva
  assert.ok(start>=0&&end>start&&tick>=0&&film>tick&&after>film);
  const f=new Function('createCinematicPlayback','sunwellEstablishing',
   'const state=Object.freeze({x:240,n:170,h:22,clock:9,distance:125,stage:2});let shadowBudget={enabled:true};const events=[];const sun={position:{set(...v){events.push(["light",...v]);}},target:{position:{set(...v){events.push(["focus",...v]);}}}};'+source.slice(start,end)+
-  'const cinematic=createCinematicPlayback(sunwellEstablishing),camera={position:{set(){}},updateProjectionMatrix(){},lookAt(){}},fade={style:{}},waypointMarker={visible:true},scene={},renderer={render(){events.push(["render"]);}},animateResidents=(dt,track)=>events.push(["resident",dt,track]),updateContacts=()=>{},animateWater=()=>{},finishFilm=()=>events.push(["complete"]);'+
-  'const draw=dt=>{'+source.slice(film,after)+'};return {state,events,draw,cinematic,updateShadowCamera,disable:()=>shadowBudget.enabled=false};'
+  'const cinematic=createCinematicPlayback(sunwellEstablishing),camera={position:{set(){}},updateProjectionMatrix(){},lookAt(){}},fade={style:{}},waypointMarker={visible:true},waypointTurn={visible:true},scene={},renderer={render(){events.push(["render"]);assertMarkerHidden();}},animateResidents=(dt,track)=>events.push(["resident",dt,track]),updateContacts=()=>{},animateWater=()=>{},finishFilm=()=>events.push(["complete"]);'+
+  'const assertMarkerHidden=()=>{if(waypointMarker.visible||waypointTurn.visible)throw Error("Film exposed a waypoint marker");};const draw=dt=>{'+source.slice(film,after)+'};return {state,events,draw,cinematic,updateShadowCamera,disable:()=>shadowBudget.enabled=false};'
  )(createCinematicPlayback,sunwellEstablishing);
  f.updateShadowCamera();assert.deepEqual(f.events.at(-1).slice(0,1),['focus']);assert.equal(f.events.at(-1)[2],22);
  f.events.length=0;f.cinematic.start();f.draw(.1);
@@ -27,7 +27,7 @@ test('market film lights the authored shot rather than a distant player and adva
  f.disable();f.events.length=0;f.draw(.1);assert.equal(f.events.some(x=>x[0]==='focus'),false);
 });
 test('film entry and exit preserve original marker visibility and isolate elapsed gameplay time',()=>{
- const source=mountedHub(),start=source.indexOf('const finishFilm=()=>{'),end=source.indexOf("listen(skipFilm,'click',finishFilm);",start);
+ const source=mountedHub(),start=source.indexOf('const finishFilm=()=>{'),end=source.indexOf('const requestFilmSkip=',start);
  assert.ok(start>=0&&end>start);
  const f=new Function('createCinematicPlayback','sunwellEstablishing',
   'let cameraBeforeFilm=null,last=120,timing=[16,20];const npcs=[{marker:{visible:true}},{marker:{visible:false}}],camera={position:{clone:()=>[1,2,3],copy(){}},fov:58,updateProjectionMatrix(){},lookAt(){}},look={clone:()=>[0,1,0],copy(){}},cinematic=createCinematicPlayback(sunwellEstablishing),cinematicButton={focus(){}},skipFilm={focus(){}},film={style:{}},fade={style:{}},gameHud=[{style:{}}],state={vx:2,vn:3},keys={clear(){}},clearJoy=()=>{},endDrag=()=>{},syncControls=()=>{},pointerBlocked=()=>false;let enter;const listen=(target,event,fn)=>{enter=fn;};'+source.slice(start,end)+
@@ -44,4 +44,24 @@ test('resident visual time continues from film to gameplay without moving or adv
  f.animateResidents(.125);f.animateResidents(.125,false);f.animateResidents(.125);
  assert.deepEqual(f.calls,[[.125,6.125,true],[.125,6.25,false],[.125,6.375,true]]);
  assert.deepEqual(f.state,{clock:6,x:2,n:3,h:0});f.options.calm=true;f.animateResidents(.125,false);assert.equal(f.calls.length,3);
+});
+
+test('film skip rejects suspended, hidden, save-blocked and stale input without altering playback',()=>{
+ const source=mountedHub(),start=source.indexOf('const requestFilmSkip='),end=source.indexOf('const tick=frameGuard.wrap',start);
+ assert.ok(start>=0&&end>start);
+ const f=new Function('createCinematicPlayback','sunwellEstablishing',
+  'const cinematic=createCinematicPlayback(sunwellEstablishing),lifetime={closed:false},document={hidden:false},window={__madgerNativeActive:true},options={isSaveBlocked:()=>blocked};let active=true,blocked=false,finishes=0,prevented=0;const skipFilm={},handlers={};const finishFilm=()=>{finishes++;cinematic.skip();};const listen=(target,type,handler)=>{handlers[type]=handler;};'+source.slice(start,end)+
+  'return {cinematic,lifetime,document,window,setActive:v=>active=v,setBlocked:v=>blocked=v,click:e=>handlers.click(e??{}),escape:()=>handlers.keydown({key:"Escape",preventDefault(){prevented++;}}),counts:()=>[finishes,prevented]};'
+ )(createCinematicPlayback,sunwellEstablishing);
+ f.cinematic.start();f.cinematic.advance(.25);
+ const unchanged=()=>{f.click();f.escape();assert.equal(f.cinematic.status,'playing');assert.equal(f.cinematic.elapsed,.25);assert.deepEqual(f.counts(),[0,0]);};
+ f.setActive(false);unchanged();f.setActive(true);
+ f.document.hidden=true;unchanged();f.document.hidden=false;
+ f.window.__madgerNativeActive=false;unchanged();f.window.__madgerNativeActive=true;
+ f.setBlocked(true);unchanged();f.setBlocked(false);
+ f.lifetime.closed=true;unchanged();f.lifetime.closed=false;
+ f.click({defaultPrevented:true});f.click({button:2});assert.deepEqual(f.counts(),[0,0]);
+ f.escape();assert.equal(f.cinematic.status,'skipped');assert.deepEqual(f.counts(),[1,1]);
+ f.click();f.escape();assert.deepEqual(f.counts(),[1,1]);
+ f.cinematic.start();f.click();assert.deepEqual(f.counts(),[2,1]);
 });

@@ -382,3 +382,51 @@ test('terrace edge boxes and trellises clear the road, gardener and clipped came
   console.log('Terrace edges',triangles,'triangles in',scene.children.length,'draws');
  }finally{scene.children.forEach(o=>{o.geometry.dispose();o.dispose();});m.crop.dispose();}
 });
+
+// Retain the uncached fan as a geometric oracle. Surface heights already have
+// an independent triangle-by-triangle rendered paving oracle above.
+function exhaustiveContactPatch(x,n,h,radius=.72){
+ if(![x,n,h,radius].every(Number.isFinite)||radius<=0||radius>1)throw RangeError('Invalid contact patch');
+ const positions=[],colors=[],center=contactSurfaceHeight(x,n,h),count=16;
+ const sample=(r,i,alpha)=>{
+  const angle=2*Math.PI*i/count,px=x+Math.cos(angle)*r,pn=n+Math.sin(angle)*r;
+  return {x:px,n:pn,y:contactSurfaceHeight(px,pn,h),alpha};
+ };
+ const c={x,n,y:center,alpha:.33};
+ const inner=Array.from({length:count},(_,i)=>sample(radius*.48,i,.20));
+ const outer=Array.from({length:count},(_,i)=>sample(radius,i,0));
+ const triangle=(a,b,d)=>{
+  // A midpoint check also rejects triangles across a small gap or
+  // abrupt level transition even when their corner samples are valid.
+  const points=[a,b,d];let valid=points.every(p=>p.y!==null);
+  if(valid){
+   for(const [u,v] of [[a,b],[b,d],[d,a]]){
+    const y=contactSurfaceHeight((u.x+v.x)/2,(u.n+v.n)/2,h);
+    if(y===null||Math.abs(y-(u.y+v.y)/2)>.06){valid=false;break;}
+   }
+  }
+  for(const p of points){positions.push(valid?p.x:x,valid?p.y:h,-(valid?p.n:n));colors.push(.025,.035,.028,valid?p.alpha:0);}
+ };
+ for(let i=0;i<count;i++){
+  const j=(i+1)%count;
+  triangle(c,inner[i],inner[j]);triangle(inner[i],outer[i],outer[j]);triangle(inner[i],outer[j],inner[j]);
+ }
+ return {positions,colors};
+}
+test('contact patch preserves exact fan output on measured routes, gaps, residents and cell boundaries',()=>{
+ let count=0,visible=0;
+ const check=(x,n,h,radius)=>{
+  const expected=exhaustiveContactPatch(x,n,h,radius),actual=contactShadowPlan(x,n,h,radius);
+  assert.deepEqual(actual,expected,'contact mismatch '+[x,n,h,radius]);
+  count++;if(actual.colors.some((v,i)=>i%4===3&&v>0))visible++;
+ };
+ for(const route of CANON.routes){
+  const a=CANON.nodes[route.a],b=CANON.nodes[route.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(const t of [0,.125,.375,.625,.875,1])for(const offset of [-1.05,-.96,-.5,0,.5,.96,1.05])for(const radius of [.58,.72]){
+   check(a[0]+dx*t-dn/len*route.width/2*offset,a[1]+dn*t+dx/len*route.width/2*offset,a[2]+(b[2]-a[2])*t,radius);
+  }
+ }
+ for(const st of STATIONS)for(const x of [-.9,0,.9])for(const n of [-.9,0,.9])check(st.at[0]+x,st.at[1]+n,st.at[2],.72);
+ for(let x=-288;x<=288;x+=24)for(let n=-216;n<=216;n+=24)for(const h of [0,6,12])check(x,n,h,.72);
+ assert.equal(count,5136);assert.equal(visible,3645);
+});

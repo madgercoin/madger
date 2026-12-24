@@ -63,3 +63,37 @@ For every run record the source revision, build and package, APK SHA-256, OS, mo
 1. From `mobile/` run `npm ci`, `npm run release:check` and `npx expo-doctor`. Verify the offline export and check the packaged installer against its matching manifest.
 2. Check [Mobile CI](../../.github/workflows/mobile-ci.yml) for the candidate revision. Keep browser route rendering, real-input settlement travel, save recovery and both Android runtime results separate from APK compilation. [Build 40](https://github.com/madgercoin/madger/actions/runs/51248283630) failed three browser jobs and both Android runtime jobs. Retest the changed code before closing those issues.
 3. Complete physical Android acceptance in the linked checklist and the playthrough above. Record defects and repeat affected scenarios. Only attest physical testing after doing it. Run `npm run release:distribution:android` for the signed release candidate. Preserve the distinction between the development-key preview and a production-signed app.
+
+
+## December 24 Build 43 delivery audit
+
+[Mobile CI 51496315227](https://github.com/madgercoin/madger/actions/runs/51496315227) belongs to draft PR #152 head `42950dde41e7fbf0a9d9edbfc3f47ad42ba2cbbc`. The actual CI checkout and builder receipt identify the PR merge revision `465a66d2202d47321178bdf4967a56d2c1d11c3b`, not the head alone. The previously delivered Library APK and install ZIP were independently read and compared to [builder job 159145565977](https://github.com/madgercoin/madger/actions/runs/51496315227/job/159145565977). Do not rebuild, re-sign or redistribute this existing delivery.
+
+| Identity | Verified |
+| --- | --- |
+| Package / version / code | `com.madgercoin.preview` / 1.5.5 / 43 (binary Android manifest) |
+| APK bytes / SHA-256 | 141376558 / `4fe0185ab5773d2b12fe9b47d5ea0834a275d62ff171269281404d1f211f0788` |
+| Install ZIP bytes / SHA-256 | 141376932 / `1499102b333d99ea1f7ed2a23a898127fe1a195c37aa7a8b6a73db19d4a03fa9`; exact embedded APK hash matched |
+| Development signer SHA-256 | `fac61745dc0903786fb9ede62a962b399f7348f0bb6f899b8332667591033b9c` |
+| Offline manifest SHA-256 | `ffe5c1f945e2c6c7dda33a2b72d7c68bdb3c61f872c67bb20f2e78f606b9bb6d`; all 203 declared file sizes and hashes matched |
+
+A separate local binary inspection verified the APK Signature Scheme v2 RSA/SHA-256 signature against its embedded certificate and recomputed its signed content digest across 137 chunks. This is independent archive/signature integrity, not installation, a production signing key, or device acceptance. Keep the CI artifact ZIP digest distinct from the APK digest.
+
+Actual artifact review:
+- Validation, packaging, basic game/score browser playthrough and Overgrown routes passed. Settlement browser was cancelled; publish was skipped.
+- [Linked journey job](https://github.com/madgercoin/madger/actions/runs/51496315227/job/159145566028), artifact 17732981909: earned WAY-01 and WAY-02, saved Reedbank at five planning days, restored the kitchen carry and awarded its ten coins. The final saved-atlas return observation exceeded the existing 2,000 ms limit. Do not mark the whole requested scope passed.
+- [SwiftShader](https://github.com/madgercoin/madger/actions/runs/51496315227/job/159153135740), artifact 17733208020: supervised QEMU exited with SIGSEGV (return -11) at 03:23:35 UTC. Sampled host available memory never fell below 10.47 GiB. Neither this nor the empty retained kernel event log rules out all memory problems; the crash cause is unresolved.
+- [Lavapipe](https://github.com/madgercoin/madger/actions/runs/51496315227/job/159153135785), artifact 17732122913: hub frame and foreground snapshots failed freshness assertions. QEMU exited normally (return 0) at 03:21:48 UTC after the failed suite; do not conflate this with the SwiftShader host crash.
+
+Route register confirmed at successor `d5c72e357e3de5490da6ed3c5ce7dbc4120beb16`: 16 canonical route IDs, seven implemented route IDs connecting seven places (five road, one conditional outward river, one guided crossing), nine route IDs still without playable departure. A route ID is not a count of directional course variants or fully explorable towns. Only the two outward versioned road-specific boards select their custom courses.
+
+The later isolated Reedbank camera cutaway now retains original door and furnishing PBR maps, tint, roughness and other material properties; transparent variants are registered with the existing scene resource owner before first use. Six focused Node tests passed, including 24,192 geometry sightlines, unchanged collision, triangle/index partition, carry restoration and material ownership. The two changed source/test blobs exactly matched the committed files. Tests used the prior CI-exported unchanged Three/hero/Reedbank geometry assets and do not establish full successor export or rendered visual acceptance. Local Chromium started but blocked navigation to the local fixture by administrator policy; Desktop Commander was offline. No browser pass or new Android build is claimed. Keep the successor branch isolated until its own source, export and runtime gates are verified; do not repeat the unchanged Build 43 failure or relax any deadline.
+
+
+## Post-Build 43 integrated preview candidate (Build 44, not yet built)
+
+The successor branch `fix/reedbank-interior-visibility-20261224` is a fast-forward descendant of the frozen Build 43 head. It includes the separately reviewed Reedbank camera cutaway, conservative static terrain/geometry culling, camera broadphase, water projection pruning, market display changes, measured custom waypoint routing and the new district map frame-coalescing and release-coordinate corrections. It also retains the targeted linked-journey browser receipt and input trace changes. No dependency resolution, Expo fixture, security patch, or workflow change is included in this delta.
+
+At `56205978ecc5eb595e3c2a703620a93ccfb812d7`, 27 district-map contracts passed (4,744 assertions) in an isolated JavaScript harness using the actual fetched modules and recording DOM/canvas fixture; the two final-contact tests failed on `365f2c4ed70e8183fe65612629bb852d4b45a813` and passed after the correction. A separate simulation using the existing HUD cadence, measured navigation and movement functions completed all 80 directed station-to-main-objective walking/sprinting approaches. Neither test is trusted browser input, a device rendering capture or a sustained frame-rate measurement.
+
+Reserve Android code 44 for this genuinely changed candidate, retaining version 1.5.5. Run the existing Mobile CI on a new stacked **draft** PR targeting #152's unchanged development head, so source validation/export precedes packaging. Do not merge or publish. Check branch/run identity and avoid duplicate active runs. Validate source, offline manifest, package signature and version, real browser world travel, settlement routes and both Android runtime scopes independently. No old APK is rebuilt or re-uploaded, no deadline is weakened, and the build must not be delivered or marked tested before its own evidence is inspected.

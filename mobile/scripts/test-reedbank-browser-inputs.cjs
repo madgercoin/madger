@@ -120,3 +120,23 @@ test('the exact exported itinerary completes every carry phase through pixel-qua
 test('the retained unobserved 250 ms plus extra-held-frame counterexample rejects rather than relaxing door precision',async()=>{
  await assert.rejects(physicalItinerary(250),/Quantized input did not align at 250 ms/);
 });
+
+test('Reedbank input reads return only events after the requested cursor',()=>withPage(({observer,listeners})=>{
+ const tag='360 degree movement joystick';
+ const fire=(type,n)=>listeners.get(type)({type,isTrusted:true,target:{closest:()=>({getAttribute:()=>tag})},clientX:n,clientY:n});
+ for(let i=0;i<700;i++)fire('pointerdown',i);
+ const before=observer.cursor();
+ assert.equal(before,700);assert.equal(observer.read().receipts.length,48);
+ fire('pointerdown',701);fire('pointerup',702);
+ const next=observer.read(before);
+ assert.deepEqual(next.receipts.map(r=>r.sequence),[701,702]);
+ assert(next.receipts.every(r=>r.label===tag&&r.trusted));
+ assert.deepEqual(observer.read(next.sequence).receipts,[]);
+ observer.dispose();
+}));
+test('a stalled remote release is identified separately from a failed reading, with no retry',async()=>{
+ const events=[];let attempts=0;
+ await assert.rejects(K.disposeKitchenObserver({evaluate:async()=>({samples:1}),dispose:()=>{attempts++;return new Promise(()=>{});}},()=>{},30,
+  (name,t)=>events.push([name,t.outcome])),/within 30 ms/);
+ assert.equal(attempts,1);assert.deepEqual(events,[['dispose-frame-observer','returned'],['release-observer-handle','timed_out']]);
+});

@@ -817,16 +817,48 @@ function segmentMayReach(x,n,a,b,reach){
  return !(reach<0||x<Math.min(a[0],b[0])-reach-EPS||x>Math.max(a[0],b[0])+reach+EPS||
   n<Math.min(a[1],b[1])-reach-EPS||n>Math.max(a[1],b[1])+reach+EPS);
 }
+// The measured water line is immutable for this layout revision. Index the
+// padded segment rectangles once for the common actor/contact query. Large
+// or unusual margins retain the original exhaustive path; this is not a
+// new collision rule or an approximation of the river.
+const WATER_CELL_SIZE=24,WATER_INDEX_REACH=8;
+const waterCell=v=>Math.floor(v/WATER_CELL_SIZE);
+const waterSegments=CANON.water.slice(1).map((b,i)=>{
+ const a=CANON.water[i];
+ return {a,b,minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),minN:Math.min(a[1],b[1]),maxN:Math.max(a[1],b[1])};
+});
+const waterCells=new Map();
+for(const segment of waterSegments){
+ const {minX,maxX,minN,maxN}=segment,pad=WATER_INDEX_REACH+EPS;
+ for(let x=waterCell(minX-pad);x<=waterCell(maxX+pad);x++){
+  let column=waterCells.get(x);
+  if(!column){column=new Map();waterCells.set(x,column);}
+  for(let n=waterCell(minN-pad);n<=waterCell(maxN+pad);n++){
+   let cell=column.get(n);
+   if(!cell){cell=[];column.set(n,cell);}
+   cell.push(segment);
+  }
+ }
+}
+const noWaterSegments=Object.freeze([]);
 function waterWithin(x,n,reach){
- for(let i=1;i<CANON.water.length;i++){
-  const a=CANON.water[i-1],b=CANON.water[i];
+ const candidates=Number.isFinite(reach)&&reach>=0&&reach<=WATER_INDEX_REACH&&Number.isFinite(x)&&Number.isFinite(n)
+  ?waterCells.get(waterCell(x))?.get(waterCell(n))??noWaterSegments:waterSegments;
+ for(const {a,b} of candidates){
   if(segmentMayReach(x,n,a,b,reach)&&project(x,n,a,b).d<reach)return true;
  }
  return false;
 }
 export function waterAt(x,n){
  let nearest={d:Infinity,h:-3};
- for(let i=1;i<CANON.water.length;i++){const p=project(x,n,CANON.water[i-1],CANON.water[i]);if(p.d<nearest.d)nearest=p;}
+ const bounded=Number.isFinite(x)&&Number.isFinite(n)&&Math.abs(x)<=1000&&Math.abs(n)<=1000;
+ for(const {a,b,minX,maxX,minN,maxN} of waterSegments){
+  // A rectangle outside the current best distance cannot contain a closer
+  // segment point. Keep original order and strict ties; EPS admits extras.
+  const reach=nearest.d+EPS;
+  if(bounded&&(x<minX-reach||x>maxX+reach||n<minN-reach||n>maxN+reach))continue;
+  const p=project(x,n,a,b);if(p.d<nearest.d)nearest=p;
+ }
  return nearest;
 }
 export function bridgeAt(x,n,margin=0){
@@ -1041,6 +1073,11 @@ export function createSettlementGuideMarker(joystick,location,intermediateGain=.
  return (sample,eye,look,orbit,sprint=false)=>{
   if(!sample)return;
   const {route,pose,ready,base}=sample;
+  // The same non-interactive joystick marker can indicate a custom pin.
+  // Do not display conflicting directions for two objectives at once.
+  const kind=sample.kind==='custom'?'custom':'objective';
+  const tint=kind==='custom'?'#8ff8ff':'#ffd37f';
+  if(marker.dataset.guideKind!==kind){marker.dataset.guideKind=kind;marker.style.background=tint;marker.style.boxShadow='0 0 5px '+tint;}
   const bearing=settlementGuideStick(route,pose,ready,eye,look,orbit,sprint,intermediateGain);
   if(marker.hidden===Boolean(bearing))marker.hidden=!bearing;
   let cue=ready?' · Interact now':'';
@@ -1048,7 +1085,7 @@ export function createSettlementGuideMarker(joystick,location,intermediateGain=.
    const direction=(Math.round(Math.atan2(bearing.x,bearing.n)/(Math.PI/4))+8)%8;
    const transform='translate(-50%,-50%) translate('+(bearing.x*SETTLEMENT_GUIDE_RADIUS).toFixed(2)+'px,'+(-bearing.n*SETTLEMENT_GUIDE_RADIUS).toFixed(2)+'px)';
    if(marker.style.transform!==transform)marker.style.transform=transform;
-   cue=' · Stick: '+['forward','forward-right','right','back-right','back','back-left','left','forward-left'][direction]+' · '+(bearing.strength<.99?'Ease stick to gold marker':'Gold stick marker');
+   cue=' · Stick: '+['forward','forward-right','right','back-right','back','back-left','left','forward-left'][direction]+' · '+(kind==='custom'?(bearing.strength<.99?'Ease stick to cyan marker':'Cyan stick marker'):(bearing.strength<.99?'Ease stick to gold marker':'Gold stick marker'));
   }
   const where=base+cue;if(location.textContent!==where)location.textContent=where;
  };
@@ -1358,6 +1395,36 @@ export function createSettlementPositionCheckpoint(initial,write,threshold,dimen
    if(typeof result==='boolean')finish(result);
    else Promise.resolve(result).then(finish,()=>finish(false));
   }catch(error){finish(false);throw error;}
+ };
+}
+
+// Static horizontal broadphase for measured camera solids. This changes only
+// which boxes reach the exact slab test; it never changes collision or padding.
+export function createHubCameraBroadphase(boxes){
+ const size=12,maxCells=256,bins=new Map(),large=[];
+ const cell=v=>Math.floor(v/size),key=(x,z)=>x+':'+z;
+ const bounded=(x0,x1,z0,z1)=>[x0,x1,z0,z1].every(Number.isSafeInteger)&&
+  x1>=x0&&z1>=z0&&(x1-x0+1)*(z1-z0+1)<=maxCells;
+ for(let i=0;i<boxes.length;i++){
+  const box=boxes[i];
+  if(![...box.min,...box.max].every(Number.isFinite)||box.min.some((v,j)=>v>box.max[j])){large.push(i);continue;}
+  const [x0,x1,z0,z1]=[box.min[0],box.max[0],box.min[2],box.max[2]].map(cell);
+  if(!bounded(x0,x1,z0,z1)){large.push(i);continue;}
+  for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++){
+   const k=key(x,z);if(!bins.has(k))bins.set(k,[]);bins.get(k).push(i);
+  }
+ }
+ return (target,eye,padding=.22)=>{
+  if(![...target,...eye,padding].every(Number.isFinite)||padding<0)return boxes;
+  // Query the entire segment's bounding rectangle, with the maximum possible
+  // slab margin and a tiny numerical cushion. Near-focus margins only shrink.
+  const p=padding+1e-7;
+  const x0=cell(Math.min(target[0],eye[0])-p),x1=cell(Math.max(target[0],eye[0])+p);
+  const z0=cell(Math.min(target[2],eye[2])-p),z1=cell(Math.max(target[2],eye[2])+p);
+  if(!bounded(x0,x1,z0,z1))return boxes;
+  const seen=new Set(large);
+  for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++)for(const i of bins.get(key(x,z))??[])seen.add(i);
+  return [...seen].map(i=>boxes[i]);
  };
 }
 

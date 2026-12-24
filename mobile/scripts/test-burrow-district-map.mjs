@@ -50,12 +50,18 @@ import {mountDistrictMap,districtRasterSize} from '../public/blackroot/burrow-di
 
 // Execute the actual mounted map with a recording canvas and controlled
 // pointer-capture/lifecycle I/O. These are not browser or Android input proof.
-function mountedMap(dpr=2,canvasOps={}){
+function mountedMap(dpr=2,canvasOps={},useFrames=false){
  const nodes=[],transforms=[],released=[],failCapture=new Set(),captures=new Set();
  let doc;
  const ctx=new Proxy(canvasOps, {get(o,k){if(k in o)return o[k];if(k==='measureText')return s=>({width:s.length*7});if(k==='setTransform')return (...a)=>transforms.push(a);return ()=>{};}});
  const eventTarget=()=>({handlers:new Map(),addEventListener(n,f){this.handlers.set(n,f);},emit(n,e={}){return this.handlers.get(n)?.(e);}});
  const win=Object.assign(eventTarget(),{devicePixelRatio:dpr,__madgerNativeActive:true});
+ const frames=new Map(),retired=[],flushFrames=()=>{for(const [id,fn] of [...frames]){frames.delete(id);fn(100);}};
+ let frameId=0;
+ if(useFrames){
+  win.requestAnimationFrame=fn=>{const id=frameId++;frames.set(id,fn);return id;};
+  win.cancelAnimationFrame=id=>{if(frames.has(id))retired.push(frames.get(id));frames.delete(id);};
+ }
  const element=tag=>{
   const e=Object.assign(eventTarget(),{tag,ownerDocument:doc,style:{},children:[],clientWidth:320,clientHeight:450,clientLeft:1,clientTop:1,width:300,height:150,
    append(...items){this.children.push(...items);},setAttribute(){},focus(){doc.activeElement=this;},remove(){this.removed=true;},
@@ -72,7 +78,7 @@ function mountedMap(dpr=2,canvasOps={}){
  const send=(type,id,p,extra={})=>canvas.emit(type,{isTrusted:true,pointerType:'touch',button:0,buttons:1,pointerId:id,clientX:p[0]+11,clientY:p[1]+21,...extra});
  const tap=(p,id=1)=>{send('pointerdown',id,p);send('pointerup',id,p);};
  const checkPin=(p)=>{const actual=map.getWaypoint();assert(actual);assert(Math.hypot(actual[0]-p[0],actual[1]-p[1],actual[2]-p[2])<1e-8);assert.deepEqual(state,before);};
- return {map,canvas,win,doc,nodes,captures,released,failCapture,transforms,send,tap,checkPin,counts:()=>[opened,closed]};
+ return {map,canvas,win,doc,nodes,captures,released,failCapture,transforms,send,tap,checkPin,frames,retired,flushFrames,counts:()=>[opened,closed]};
 }
 test('mounted district map renders high-DPI without changing touch-to-world coordinates',()=>{
  for(const dpr of [1,1.25,2,3]){
@@ -197,4 +203,161 @@ test('terrain plate is lazy, north-up and anchored in metres across zoom and reo
  assert.equal(plates.length,1);
  assert.equal(f.nodes.filter(e=>e.tag==='canvas').length,2);
  f.map.dispose();
+});
+
+import {hubWaypointRoute,hubObjectiveRoute} from '../public/blackroot/hub-navigation.mjs';
+import {hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
+function assertWalk(route,start,goal){
+ assert(route,'expected a measured public route');
+ assert.deepEqual(route.points[0],[start.x,start.n,start.h]);
+ assert.deepEqual(route.points.at(-1),goal);
+ let length=0;
+ for(let i=1;i<route.points.length;i++){
+  const a=route.points[i-1],b=route.points[i];
+  assert(hubNavigationSegment(a,b),'waypoint route crosses unavailable ground');
+  length+=Math.hypot(b[0]-a[0],b[1]-a[1]);
+ }
+ assert(Math.abs(length-route.distance)<1e-7);
+}
+test('arbitrary waypoint routing retains exact endpoints and measured crossings',()=>{
+ const start=spawnAt(),before=structuredClone(start);
+ for(const target of [[12,-12,0],[-12,-12,0],[0,135,12],...STATIONS.map(s=>s.at)]){
+  const goal=waypointAt(...target);assert(goal);
+  assertWalk(hubWaypointRoute(start,goal),start,goal);
+ }
+ assert.deepEqual(start,before);
+});
+test('custom paths cannot create a fountain shortcut, wrong floor or external access',()=>{
+ const start=spawnAt([0,-9,0]),goal=waypointAt(0,9,0);
+ assert(goal);const route=hubWaypointRoute(start,goal);assertWalk(route,start,goal);assert(route.distance>18);
+ for(const pin of [[0,0,0],[-29,20,0],[400,0,0],[12,-12,12],[NaN,1,0],null])assert.equal(hubWaypointRoute(start,pin),null);
+ assert.equal(hubWaypointRoute({x:400,n:0,h:0},goal),null);
+ assert.deepEqual(hubWaypointRoute(start,[0,-9,0]),{points:[[0,-9,0]],distance:0});
+});
+test('custom pin searches cannot mutate existing objective fields',()=>{
+ const start=spawnAt(),baseline=hubObjectiveRoute(start,'market'),pin=waypointAt(0,135,12);
+ const one=hubWaypointRoute(start,pin),two=hubWaypointRoute(start,pin);
+ assert.deepEqual(one,two);one.points[0][0]=999;
+ assert.deepEqual(hubWaypointRoute(start,pin),two);assert.deepEqual(hubObjectiveRoute(start,'market'),baseline);
+});
+test('mounted district map reports a surveyed walk without moving the actor',()=>{
+ const f=mountedMap();f.map.open();f.tap(mapTransform(320,450).toPixel([0,135]));f.checkPin([0,135,12]);
+ const status=f.nodes.find(e=>e.tag==='div'&&e.textContent.includes('advisory walk'));
+ assert(status);assert(/\d+ m advisory walk along surveyed paths/.test(status.textContent));
+ f.nodes.find(e=>e.textContent==='+').emit('click',{isTrusted:true});f.checkPin([0,135,12]);
+ assert(status.textContent.includes('advisory walk'));
+ f.nodes.find(e=>e.textContent==='Clear pin').emit('click',{isTrusted:true});assert.equal(f.map.getWaypoint(),null);
+ assert(!status.textContent.includes('advisory walk'));
+});
+
+import {createHubWaypointPlanner,createHubWaypointTracker} from '../public/blackroot/hub-navigation.mjs';
+test('mount-local custom destination fields match fresh routes after movement and pin replacement',()=>{
+ const plan=createHubWaypointPlanner(),other=createHubWaypointPlanner();
+ const goals=[[0,135,12],[12,-12,0],[-12,-12,0]];
+ const poses=[spawnAt(),spawnAt([0,-9,0]),spawnAt([12,-12,0]),...STATIONS.map(s=>spawnAt(s.at))];
+ for(const goal of [...goals,goals[0],null,goals[1]])for(const state of poses){
+  const before=structuredClone(state);
+  const route=plan(state,goal);
+  assert.deepEqual(route,hubWaypointRoute(state,goal));
+  assert.deepEqual(other(state,goal),route);
+  if(route){assertWalk(route,state,goal);route.points[0][0]=999;assert.notEqual(plan(state,goal).points[0][0],999);}
+  assert.deepEqual(state,before);
+ }
+});
+test('in-world custom guidance refreshes on movement cadence, immediate pin changes and clearing',()=>{
+ let calls=0;
+ const tracker=createHubWaypointTracker((s,p)=>{calls++;return hubWaypointRoute(s,p);});
+ const state=spawnAt([0,-9,0]),pin=[0,9,0],before=structuredClone(state);
+ const first=tracker(state,pin,0);
+ assertWalk(first.route,state,pin);assert(first.next);assert(first.text.includes('Follow cyan ring'));
+ for(let now=1;now<150;now++)assert.equal(tracker(state,pin,now),first);
+ assert.equal(calls,1);
+ const moved=spawnAt([.5,-9,0]);
+ assert.equal(tracker(moved,pin,149),first);
+ const updated=tracker(moved,pin,150);assert.notEqual(updated,first);assertWalk(updated.route,moved,pin);
+ const direct=[.5,-8,0],directGuide=tracker(moved,direct,151);
+ assert.equal(directGuide.next,null);assert(directGuide.text.includes('Gold destination'));
+ const arrived=tracker(spawnAt(direct),direct,152);
+ assert.equal(arrived.arrived,true);assert.equal(arrived.next,null);assert.equal(arrived.text,'Custom pin reached');
+ assert.equal(tracker(moved,direct,153).arrived,false);
+ assert.equal(tracker(moved,null,154),null);
+ assert.equal(tracker(moved,null,155),null);
+ assert.equal(tracker(moved,[0,0,0],156).route,null);
+ assert.deepEqual(state,before);
+});
+
+test('a rejected arbitrary map tap retains the selected landmark and its exact pin',()=>{
+ const f=mountedMap();f.map.open();
+ const select=f.nodes.find(e=>e.tag==='select');
+ select.value='garden';select.emit('change',{isTrusted:true});
+ f.checkPin([0,135,12]);assert.equal(select.value,'garden');
+ const t=mapTransform(320,450);
+ f.tap(t.toPixel([0,0]));f.checkPin([0,135,12]);assert.equal(select.value,'garden');
+ f.tap(t.toPixel([12,-12]));f.checkPin([12,-12,0]);assert.equal(select.value,'');
+ f.nodes.find(e=>e.textContent==='Clear pin').emit('click',{isTrusted:true});
+ assert.equal(f.map.getWaypoint(),null);assert.equal(select.value,'');
+});
+
+test('high-rate map pan and pinch draw once per display frame and flush the final camera before a tap',()=>{
+ const f=mountedMap(2,{},true);f.map.open();const initial=f.transforms.length;
+ f.tap(mapTransform(320,450).toPixel([12,-12]));f.checkPin([12,-12,0]);
+ const before=f.transforms.length,origin=[160,225],k=mapTransform(320,450).k;
+ f.send('pointerdown',1,origin);
+ for(let i=1;i<=100;i++)f.send('pointermove',1,[origin[0]+i*.3,origin[1]-i*.2]);
+ assert.equal(f.frames.size,1);assert.equal(f.transforms.length,before);
+ f.flushFrames();assert.equal(f.transforms.length,before+1);assert.equal(f.frames.size,0);
+ f.send('pointermove',1,[192,205]);assert.equal(f.frames.size,1);
+ f.send('pointerup',1,[192,205]);assert.equal(f.frames.size,0);assert.equal(f.transforms.length,before+2);
+ const center=[-32/k,-20/k];
+ f.tap(mapTransform(320,450,1,center).toPixel([-12,-12]));f.checkPin([-12,-12,0]);
+ const prior=f.transforms.length;
+ f.send('pointerdown',2,[120,225]);f.send('pointerdown',3,[200,225]);
+ for(let i=1;i<=40;i++){f.send('pointermove',2,[120-i,225]);f.send('pointermove',3,[200+i,225]);}
+ assert.equal(f.frames.size,1);assert.equal(f.transforms.length,prior);
+ f.send('pointerup',2,[80,225]);f.send('pointerup',3,[240,225]);
+ assert.equal(f.frames.size,0);assert.equal(f.transforms.length,prior+1);f.checkPin([-12,-12,0]);
+ f.tap(mapTransform(320,450,2,center).toPixel([12,-12]));f.checkPin([12,-12,0]);
+ assert(f.transforms.length>initial);
+});
+test('queued map paints cannot survive suspension, resize, close or disposal and never synthesize pins',()=>{
+ const f=mountedMap(2,{},true);f.map.open();
+ const origin=[160,225],move=[180,225];
+ const start=()=>{f.send('pointerdown',1,origin);f.send('pointermove',1,move);assert.equal(f.frames.size,1);};
+ start();let count=f.transforms.length;
+ f.win.emit('blur');assert.equal(f.frames.size,0);assert.equal(f.captures.size,0);
+ f.retired.at(-1)(100);assert.equal(f.transforms.length,count);
+ f.send('pointerup',1,move);assert.equal(f.map.getWaypoint(),null);
+ f.win.emit('focus');assert.equal(f.transforms.length,++count);
+ start();f.canvas.clientWidth=321;f.send('pointerup',1,move);
+ assert.equal(f.frames.size,0);assert.equal(f.captures.size,0);assert.equal(f.map.getWaypoint(),null);
+ assert.equal(f.transforms.length,++count);f.retired.at(-1)(100);assert.equal(f.transforms.length,count);
+ start();f.map.close();assert.equal(f.frames.size,0);f.retired.at(-1)(100);assert.equal(f.transforms.length,count);
+ f.map.open();assert.equal(f.transforms.length,++count);start();f.map.dispose();
+ assert.equal(f.frames.size,0);f.retired.at(-1)(100);assert.equal(f.transforms.length,count);
+ assert.equal(f.map.getWaypoint(),null);
+});
+
+test('final trusted pointerup motion pans even when the browser coalesces the last move',()=>{
+ for(const withMove of [false,true]){
+  const f=mountedMap(2,{},true);f.map.open();
+  const origin=[160,225],end=[190,205],k=mapTransform(320,450).k;
+  f.send('pointerdown',1,origin);
+  if(withMove)f.send('pointermove',1,[180,215]);
+  const before=f.transforms.length;
+  f.send('pointerup',1,end);
+  assert.equal(f.frames.size,0);assert.equal(f.captures.size,0);
+  assert.equal(f.transforms.length,before+1);assert.equal(f.map.getWaypoint(),null);
+  f.tap(mapTransform(320,450,1,[-30/k,-20/k]).toPixel([-12,-12]));f.checkPin([-12,-12,0]);
+ }
+});
+test('pinch consumes the final release coordinate but cancellation retains only the last accepted move',()=>{
+ for(const ending of ['pointerup','pointercancel']){
+  const f=mountedMap(2,{},true);f.map.open();
+  f.send('pointerdown',1,[120,225]);f.send('pointerdown',2,[200,225]);
+  f.send('pointermove',2,[220,225]);
+  f.send(ending,2,[240,225]);f.send('pointerup',1,[120,225]);
+  assert.equal(f.frames.size,0);assert.equal(f.captures.size,0);assert.equal(f.map.getWaypoint(),null);
+  const v=ending==='pointerup'?pinchMap(320,450,1,[0,0],[160,225],[180,225],1.5):pinchMap(320,450,1,[0,0],[160,225],[170,225],1.25);
+  f.tap(mapTransform(320,450,v.zoom,v.center).toPixel([12,-12]));f.checkPin([12,-12,0]);
+ }
 });

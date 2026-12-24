@@ -99,6 +99,113 @@ export function updateReedbankBasket(kitchen,state,stage){
  else{basket.position.set(home[0],home[2],-home[1]);basket.rotation.y=0;}
  basket.userData.carrying=carry;
 }
+/**
+ * The entry camera is outside the kitchen. Its sightline to the face clears
+ * the closed south door but its sightline to the paws passes through it.
+ * Work in measured world coordinates, from the *current* player towards the
+ * damped eye. All these blockers stand on the floor. Testing the lower ray
+ * up to the blocker's top therefore also covers the higher body rays.
+ *
+ * The horizontal silhouette contracts towards the eye. Intersect the finite
+ * swept interval with both axes, excluding objects entirely behind the player.
+ * A narrow exit margin prevents flicker when a jamb grazes a shoulder.
+ */
+function reedbankForeground(part,x,z,dx,dy,dz){
+ const {min,max}=part.bounds;
+ // Use the furthest projected corner, not the nearest point. A door
+ // parallel to the view may still cover one shoulder beside a jamb.
+ const nearX=dx>0?max.x:min.x,nearZ=dz>0?max.z:min.z;
+ if((nearX-x)*dx+(nearZ-z)*dz<=0)return false;
+ const pad=part.faded ? .085 : 0;
+ let lo=0,hi=Math.min(1,(max.y-F+pad)/dy);
+ for(let axis=0;axis<2;axis++){
+  const center=axis?z:x,delta=axis?dz:dx,r=.69+pad;
+  const left=(axis?min.z:min.x)-center-r;
+  const right=(axis?max.z:max.x)-center+r;
+  // At t, the interval is center + t*delta ± (1-t)*r.
+  const a=delta-r,b=delta+r;
+  if(a>0)lo=Math.max(lo,left/a);else if(a<0)hi=Math.min(hi,left/a);else if(left>0)return false;
+  if(b>0)hi=Math.min(hi,right/b);else if(b<0)lo=Math.max(lo,right/b);else if(right<0)return false;
+  if(lo>hi)return false;
+ }
+ return true;
+}
+
+/** Partition only the two merged opaque architectural batches. Each source
+ * range is drawn once, either normally or with the existing upper-wall
+ * cutaway. Positions, normals and UVs remain immutable. The tiny index lists
+ * stay allocated across frames and upload only when the partition changes.
+ * The scene still owns all render resources and all original hidden meshes.
+ */
+export function createReedbankCutaway(scene,kitchen,m,ownMaterial){
+ scene.updateMatrixWorld(true);
+ // Retain the original surface maps, tint, roughness and side while fading.
+ // Register every shared variant immediately, even if it is never displayed.
+ // A doorway must not turn into plaster and a basket must not lose its weave.
+ const ghosts=new Map();
+ const ghostFor=material=>{
+  if(!ghosts.has(material)){
+   const ghost=material.clone();ghost.name=material.name+'-cutaway';
+   ghost.transparent=true;ghost.opacity=Math.min(material.opacity,m.cutaway.opacity);ghost.depthWrite=false;
+   ownMaterial(ghost);ghosts.set(material,ghost);
+  }
+  return ghosts.get(material);
+ };
+ const entry=object=>({bounds:new T.Box3().setFromObject(object,true),faded:false});
+ const architecture=[m.door,m.plaster].map(material=>{
+  const mesh=scene.children.find(o=>o.userData.rigidBatch&&o.material===material);
+  const sources=scene.children.filter(o=>o.userData.batchedSource&&o.material===material);
+  let start=0;
+  const ranges=sources.map(o=>{
+   const count=o.geometry.index?.count??o.geometry.attributes.position.count;
+   const part={...entry(o),start,count};start+=count;return part;
+  });
+  if(!mesh||!start||start>65535||mesh.geometry.index||mesh.geometry.attributes.position.count!==start)throw Error('Reedbank cutaway source mismatch.');
+  const g=mesh.geometry;
+  const index=new T.BufferAttribute(new Uint16Array(start),1).setUsage(T.DynamicDrawUsage);
+  for(let i=0;i<start;i++)index.array[i]=i;
+  g.setIndex(index);g.addGroup(0,start,0);g.addGroup(start,0,1);
+  mesh.material=[material,ghostFor(material)];
+  return {index,groups:g.groups,ranges};
+ });
+ // Furniture already has separate rigid batches per furnishing. Retain all
+ // parts and the original material for each. The basket moves with Madger
+ // during a carry, so its home footprint must not influence those frames.
+ const props=Array.from(kitchen.props.values(),object=>({
+  ...entry(object),object,parts:object.children.filter(o=>o.userData.rigidBatch).map(mesh=>({mesh,material:mesh.material,ghost:ghostFor(mesh.material)}))
+ }));
+ function update(camera,state){
+  const eye=camera?.position,x=state?.x,z=-state?.n;
+  if(!eye||!Number.isFinite(x)||!Number.isFinite(z)||!Number.isFinite(eye.x)||!Number.isFinite(eye.y)||!Number.isFinite(eye.z)||eye.y<=F)return false;
+  const dx=eye.x-x,dy=eye.y-F,dz=eye.z-z;
+  let changed=false;
+  for(const {index,groups,ranges} of architecture){
+   let dirty=false;
+   for(const part of ranges){
+    const faded=reedbankForeground(part,x,z,dx,dy,dz);
+    if(faded!==part.faded){part.faded=faded;dirty=true;}
+   }
+   if(!dirty)continue;
+   let front=0,back=index.count;
+   for(const part of ranges){
+    if(part.faded)back-=part.count;
+    const at=part.faded?back:front;
+    for(let i=0;i<part.count;i++)index.array[at+i]=part.start+i;
+    if(!part.faded)front+=part.count;
+   }
+   groups[0].count=front;groups[1].start=front;groups[1].count=index.count-front;
+   index.needsUpdate=true;changed=true;
+  }
+  for(const prop of props){
+   const faded=!prop.object.userData.carrying&&reedbankForeground(prop,x,z,dx,dy,dz);
+   if(faded===prop.faded)continue;
+   prop.faded=faded;changed=true;
+   for(const {mesh,material,ghost} of prop.parts)mesh.material=faded?ghost:material;
+  }
+  return changed;
+ }
+ return update;
+}
 function drawMap(canvas,state,stage,layout,guide){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-20)/24,(h-30)/20),p=(x,n)=>[w/2+(x+120)*k,h/2-n*k];
  g.fillStyle='#102c38';g.fillRect(0,0,w,h);
@@ -147,6 +254,7 @@ export async function mountReedbank(host,options,signal){
   const loader=new T.TextureLoader(),aniso=Math.min(8,renderer.capabilities.getMaxAnisotropy()),[stone,wood]=await loadAll(['aerial_grass_rock','bark_brown_02'].map(n=>materialMaps(loader,n,textures,aniso)));if(dead){textures.dispose();throw Error('Reedbank loading cancelled');}
   const std=p=>{const material=new T.MeshStandardMaterial(p);meshResources.addMaterial(material);return material;},m={plaster:std({...stone,color:'#eee4cd',roughness:.95,normalScale:new T.Vector2(.1,.1)}),cutaway:std({...stone,color:'#e9dfc6',roughness:.95,normalScale:new T.Vector2(.1,.1),transparent:true,opacity:.12,depthWrite:false}),wood:std({...wood,color:'#79634a',roughness:.9}),floor:std({...wood,color:'#b4a07e',roughness:.95,normalScale:new T.Vector2(.25,.25)}),closedFloor:std({color:'#47545a',roughness:1}),door:std({...wood,color:'#4c6870',roughness:.9}),cover:std({color:'#b7b7a0',roughness:1}),basket:std({...wood,color:'#b89564',roughness:.95}),weave:std({color:'#685237',roughness:1}),clay:std({color:'#b3753b',roughness:.8,side:T.DoubleSide}),token:std({color:'#a9362d',roughness:.75}),iron:std({color:'#3b4444',roughness:.7,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.45,roughness:.4})};
   const kitchen=buildReedbankKitchen(scene,layout,m);
+  const updateCutaway=createReedbankCutaway(scene,kitchen,m,meshResources.addMaterial);
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Reedbank loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.35;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_REEDBANK_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');
@@ -206,6 +314,7 @@ export async function mountReedbank(host,options,signal){
    updateReedbankBasket(kitchen,state,stage);
    updateObjectiveMarkers(stage);if(!options.calm){const spin=state.clock*.8,bob=.07*Math.sin(state.clock*2);for(const marker of kitchen.markers){marker.notice.rotation.y=spin;marker.notice.position.y=marker.height+bob;}}
    const f=cameraDamping(dt);desired.set(state.x+Math.sin(orbit)*zoom,F+pitch,-state.n+Math.cos(orbit)*zoom);target.set(state.x+state.vx*.12,F+1.3,-state.n-state.vn*.12);camera.position.lerp(desired,f);look.lerp(target,f);camera.lookAt(look);
+   updateCutaway(camera,state);
    if(moving&&state.distance-lastStep>1.4){lastStep=state.distance;play(audio.step);}renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
    const station=senseStation(state,layout.getStage());updateHud(now,station);syncControls(station);
    const snapshot={sessionId,mode:'settlement',place:'reedbank',space:'kitchen',room,floor:0,active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:reedbankPosition(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,carrying:reedbankCarry(stage),station:station?.id??null,renderedFrames:rendered,frameMs:raw,footprints:1,measuredDoors:8,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
