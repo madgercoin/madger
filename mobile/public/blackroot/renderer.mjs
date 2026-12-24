@@ -660,7 +660,7 @@ export class ForestRenderer {
     // Align streaming to the actual mesh row spacing. Existing world vertices
     // retain exactly the same coordinates instead of being resculpted every 1.8m.
     const terrainAnchor=Math.floor(travel/(205/96))*(205/96);
-    const terrainFamily=s.route==='hollow'||s.route==='grotto'?s.route:s.majorPath;
+    const terrainFamily=s.route==='hollow'||s.route==='grotto'?s.route:s.majorPath||visibleRoads(s,455)[0].route;
     if(this.terrainRoute!==terrainFamily||this.terrainD!==terrainAnchor){
     this.terrainRoute=terrainFamily;this.terrainD=terrainAnchor;
     const gapRows=new Map(),worldRows=new Map(),routeStyles=new Map(),travelCurve=curve(travel);
@@ -856,7 +856,16 @@ window.madgerOvergrownScene=async gl=> {
   scene.setAtlasIdle=idle=>{scene.renderer.atlasIdle=Boolean(idle);};
   scene.draw=(s,time,calm)=>{scene.renderer.run=s;draw(s,time,calm);};
   const setCourse=scene.setCourse.bind(scene);
-  scene.setCourse=course=>{scene.renderer.course=course;scene.renderer.gaps=course.filter(i=>i.kind==='gap');setCourse(course);};
+  scene.setCourse=course=>{
+    const renderer=scene.renderer;
+    // The mesh cache also depends on gap topology, not merely travel and
+    // branch family. Snapshot the fields the terrain actually reads so a
+    // new course or a reused, edited course cannot retain the previous cuts.
+    const gaps=course.filter(i=>i.kind==='gap').map(({route,d,lane})=>({route,d,lane}));
+    const previous=renderer.gaps;
+    if(!previous||previous.length!==gaps.length||gaps.some((g,i)=>g.route!==previous[i].route||g.d!==previous[i].d||g.lane!==previous[i].lane))renderer.terrainD=undefined;
+    renderer.course=course;renderer.gaps=gaps;setCourse(course);
+  };
   const previousDispose=scene.dispose.bind(scene);
   scene.dispose=()=>{hero.dispose();previousDispose();};
   return scene;
