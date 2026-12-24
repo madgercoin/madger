@@ -243,3 +243,39 @@ test('mounted district map reports a surveyed walk without moving the actor',()=
  f.nodes.find(e=>e.textContent==='Clear pin').emit('click',{isTrusted:true});assert.equal(f.map.getWaypoint(),null);
  assert(!status.textContent.includes('advisory walk'));
 });
+
+import {createHubWaypointPlanner,createHubWaypointTracker} from '../public/blackroot/hub-navigation.mjs';
+test('mount-local custom destination fields match fresh routes after movement and pin replacement',()=>{
+ const plan=createHubWaypointPlanner(),other=createHubWaypointPlanner();
+ const goals=[[0,135,12],[12,-12,0],[-12,-12,0]];
+ const poses=[spawnAt(),spawnAt([0,-9,0]),spawnAt([12,-12,0]),...STATIONS.map(s=>spawnAt(s.at))];
+ for(const goal of [...goals,goals[0],null,goals[1]])for(const state of poses){
+  const before=structuredClone(state);
+  const route=plan(state,goal);
+  assert.deepEqual(route,hubWaypointRoute(state,goal));
+  assert.deepEqual(other(state,goal),route);
+  if(route){assertWalk(route,state,goal);route.points[0][0]=999;assert.notEqual(plan(state,goal).points[0][0],999);}
+  assert.deepEqual(state,before);
+ }
+});
+test('in-world custom guidance refreshes on movement cadence, immediate pin changes and clearing',()=>{
+ let calls=0;
+ const tracker=createHubWaypointTracker((s,p)=>{calls++;return hubWaypointRoute(s,p);});
+ const state=spawnAt([0,-9,0]),pin=[0,9,0],before=structuredClone(state);
+ const first=tracker(state,pin,0);
+ assertWalk(first.route,state,pin);assert(first.next);assert(first.text.includes('Follow cyan ring'));
+ for(let now=1;now<150;now++)assert.equal(tracker(state,pin,now),first);
+ assert.equal(calls,1);
+ const moved=spawnAt([.5,-9,0]);
+ assert.equal(tracker(moved,pin,149),first);
+ const updated=tracker(moved,pin,150);assert.notEqual(updated,first);assertWalk(updated.route,moved,pin);
+ const direct=[.5,-8,0],directGuide=tracker(moved,direct,151);
+ assert.equal(directGuide.next,null);assert(directGuide.text.includes('Gold destination'));
+ const arrived=tracker(spawnAt(direct),direct,152);
+ assert.equal(arrived.arrived,true);assert.equal(arrived.next,null);assert.equal(arrived.text,'Custom pin reached');
+ assert.equal(tracker(moved,direct,153).arrived,false);
+ assert.equal(tracker(moved,null,154),null);
+ assert.equal(tracker(moved,null,155),null);
+ assert.equal(tracker(moved,[0,0,0],156).route,null);
+ assert.deepEqual(state,before);
+});

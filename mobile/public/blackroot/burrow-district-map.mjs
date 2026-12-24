@@ -1,7 +1,7 @@
 // Geographical map of the measured Burrow layout; advisory only, never moves a player.
 import {CANON,DAY_GATE,STATIONS,STALLS,PUBLIC_COURTS,groundAt,waterAt} from './hub-layout.mjs';
 import {buildingShellPlan,hearthShellPlan,gardenTerracePlan,createBurrowTerrainField} from './burrow-architecture.mjs';
-import {hubWaypointRoute} from './hub-navigation.mjs';
+import {createHubWaypointPlanner} from './hub-navigation.mjs';
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 export function mapTransform(w,h,zoom=1,center=[0,0]){
  const k=Math.min(w/620,h/460)*clamp(zoom,1,6);
@@ -239,11 +239,12 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  select.setAttribute('aria-label','Choose waypoint landmark');
  for(const s of [{id:'',name:'Select landmark'},...STATIONS]){const opt=el('option',s.name,'');opt.value=s.id;select.append(opt);}
  let relief,routeSample=null;
+ const planPin=createHubWaypointPlanner();
  // Pan and zoom reuse the exact stationary pose and pin sample.
  function pinRoute(s,p){
-  if(!p){routeSample=null;return null;}
+  if(!p){if(routeSample)planPin(s,null);routeSample=null;return null;}
   const key=[s.x,s.n,s.h,...p];
-  if(!routeSample||key.some((v,i)=>v!==routeSample.key[i]))routeSample={key,route:hubWaypointRoute(s,p)};
+  if(!routeSample||key.some((v,i)=>v!==routeSample.key[i]))routeSample={key,route:planPin(s,p)};
   return routeSample.route;
  }
  let open=false,zoom=1,center=[0,0],waypoint=null,drag=null,pinch=null,lastStatus='',invalid=false;

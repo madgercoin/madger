@@ -13,8 +13,8 @@ import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
-import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
-import { hubObjectiveRoutes } from './hub-navigation.mjs';
+import {mountDistrictMap} from './burrow-district-map.mjs';
+import { hubObjectiveRoutes,createHubWaypointTracker } from './hub-navigation.mjs';
 import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,createHubCameraBroadphase,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
 import {createLatchfordStaticCulling} from './latchford-scene.mjs';
@@ -979,6 +979,10 @@ export async function mountBurrowHub(host,options,signal){
  const waypointRing=new T.Mesh(new T.TorusGeometry(.55,.075,8,32),new T.MeshBasicMaterial({color:0xffd36a}));waypointRing.rotation.x=-Math.PI/2;
  const waypointBeam=new T.Mesh(new T.CylinderGeometry(.045,.045,3,8),new T.MeshBasicMaterial({color:0xffd36a,transparent:true,opacity:.7}));waypointBeam.position.y=1.5;
  waypointMarker.add(waypointRing,waypointBeam);waypointMarker.visible=false;scene.add(waypointMarker);
+ const waypointTurn=new T.Mesh(new T.TorusGeometry(.38,.055,6,24),new T.MeshBasicMaterial({color:0x8ff8ff}));
+ waypointTurn.rotation.x=-Math.PI/2;waypointTurn.visible=false;scene.add(waypointTurn);
+ const trackWaypoint=createHubWaypointTracker();
+ pinStatus.setAttribute('aria-label','Custom waypoint walking guidance');
 
  const districtMap=mountDistrictMap(root,()=>state,()=>{keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;last=0;syncControls();},()=>{keys.clear();mapButton.focus();syncControls();},listen);
  listen(mapButton,'click',()=>{if(!pointerBlocked())districtMap.open();});
@@ -1110,7 +1114,7 @@ export async function mountBurrowHub(host,options,signal){
   if(cinematic.status==='playing'){
    const shot=cinematic.advance(dt);if(shot){
     camera.position.set(...shot.eye);camera.fov=shot.fov;camera.updateProjectionMatrix();camera.lookAt(...shot.target);fade.style.opacity=String(shot.blackout);
-    waypointMarker.visible=false;animateResidents(dt,false);updateContacts(state,shadowBudget.enabled);animateWater(dt);updateShadowCamera(...shot.target);renderer.render(scene,camera);
+    waypointMarker.visible=false;waypointTurn.visible=false;animateResidents(dt,false);updateContacts(state,shadowBudget.enabled);animateWater(dt);updateShadowCamera(...shot.target);renderer.render(scene,camera);
     if(shot.done)finishFilm();
    }
    return; // A cinematic frame is not evidence of real gameplay input.
@@ -1130,7 +1134,9 @@ export async function mountBurrowHub(host,options,signal){
   const clearance=hubCameraClearance(cameraTarget,cameraEye,cameraCandidates(cameraTarget,cameraEye));
   if(clearance.fraction<1)camera.position.lerp(look,1-clearance.fraction);
   camera.lookAt(look);
-  const pin=districtMap.getWaypoint();waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);
+  const pin=districtMap.getWaypoint(),pinGuide=trackWaypoint(state,pin,now);
+  waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);
+  waypointTurn.visible=Boolean(pinGuide?.next);if(pinGuide?.next){const [x,n,h]=pinGuide.next;waypointTurn.position.set(x,h+.13,-n);}
   animateWater(dt);updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   const sensed=nearestStation(state)??null;
   const opacity=state.distance>=msg.dismissAt?'0':'1';
@@ -1139,7 +1145,7 @@ export async function mountBurrowHub(host,options,signal){
    if(msg.parentElement)msg.parentElement.hidden=opacity==='0';
   }
   updateHud(now,sensed,lastMap?.stage!==stage||lastMap?.terraceErrand!==terraceErrand);syncControls(sensed);
-  const pinText=pin?'Custom pin · '+Math.round(waypointDistance(state,pin))+' m direct':'';
+  const pinText=pin?pinGuide?.text??'Custom pin · Route unavailable':'';
   if(pinStatus.textContent!==pinText)pinStatus.textContent=pinText;
 
   const station=sensed?.id??null;

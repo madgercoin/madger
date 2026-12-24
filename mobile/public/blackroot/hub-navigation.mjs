@@ -108,40 +108,86 @@ export function hubObjectiveRoute(state,id){
  * destination is local to this call and never mutates station fields or
  * permissions. Walking distance is horizontal metres, as for objectives. */
 export function hubWaypointRoute(state,waypoint){
- const start=[state?.x,state?.n,state?.h];
- if(!start.every(Number.isFinite)||!Array.isArray(waypoint)||waypoint.length!==3||!waypoint.every(Number.isFinite))return null;
- const goal=[...waypoint];
- for(const p of [start,goal]){
-  const h=groundAt(...p);
-  if(h===null||Math.abs(h-p[2])>.05)return null;
-  p[2]=h;
- }
- const direct=distance(start,goal);
- if(direct<=CELL&&hubNavigationSegment(start,goal))return {points:direct===0&&start[2]===goal[2]?[start]:[start,goal],distance:direct};
- const local=p=>{
-  const x=Math.floor(p[0]/CELL),n=Math.floor(p[1]/CELL),result=[];
-  for(let dx=-1;dx<=1;dx++)for(let dn=-1;dn<=1;dn++)
-   for(const i of bins.get(key(x+dx,n+dn))??[]){
-    const d=distance(p,points[i]);if(d<=CELL)result.push({i,d});
+ return createHubWaypointPlanner()(state,waypoint);
+}
+
+/** One mount-local destination field. Reuse only the exact normalized pin;
+ * every moved origin still validates the live surface and swept entry edge. */
+export function createHubWaypointPlanner(){
+ let planned=null;
+ return (state,waypoint)=>{
+  if(!Array.isArray(waypoint)||waypoint.length!==3||!waypoint.every(Number.isFinite)){planned=null;return null;}
+  const start=[state?.x,state?.n,state?.h],goal=[...waypoint];
+  if(!start.every(Number.isFinite))return null;
+  for(const p of [start,goal]){
+   const h=groundAt(...p);
+   if(h===null||Math.abs(h-p[2])>.05)return null;
+   p[2]=h;
+  }
+  if(planned&&goal.some((v,i)=>v!==planned.goal[i]))planned=null;
+  const direct=distance(start,goal);
+  if(direct<=CELL&&hubNavigationSegment(start,goal))return {points:direct===0&&start[2]===goal[2]?[start]:[start,goal],distance:direct};
+  const local=p=>{
+   const x=Math.floor(p[0]/CELL),n=Math.floor(p[1]/CELL),result=[];
+   for(let dx=-1;dx<=1;dx++)for(let dn=-1;dn<=1;dn++)
+    for(const i of bins.get(key(x+dx,n+dn))??[]){
+     const d=distance(p,points[i]);if(d<=CELL)result.push({i,d});
+    }
+   return result;
+  };
+  const goalId=points.length;
+  if(!planned){
+   const exits=local(goal).filter(({i})=>hubNavigationSegment(points[i],goal));
+   let field=null;
+   if(exits.length){
+    const adjacency=edges.slice();
+    adjacency.push(exits.map(({i,d})=>[i,d]));
+    for(const {i,d} of exits)adjacency[i]=[...adjacency[i],[goalId,d]];
+    field=buildHubNavigationField(adjacency,goalId);
    }
-  return result;
+   planned={goal,field};
+  }
+  const {field}=planned;
+  if(!field)return null;
+  const candidates=local(start).filter(({i})=>Number.isFinite(field.costs[i])).map(({i,d})=>({i,cost:d+field.costs[i]}));
+  candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i);
+  const best=candidates.find(({i})=>hubNavigationSegment(start,points[i]));
+  if(!best)return null;
+  const path=[start];let i=best.i;
+  for(let count=0;count<=points.length&&i>=0;count++){
+   const p=i===goalId?goal:points[i],last=path.at(-1);
+   if(p.some((v,j)=>v!==last[j]))path.push([...p]);
+   if(i===goalId)return {points:path,distance:best.cost};
+   i=field.next[i];
+  }
+  return null;
  };
- const exits=local(goal).filter(({i})=>hubNavigationSegment(points[i],goal));
- if(!exits.length)return null;
- const goalId=points.length,adjacency=edges.slice();
- adjacency.push(exits.map(({i,d})=>[i,d]));
- for(const {i,d} of exits)adjacency[i]=[...adjacency[i],[goalId,d]];
- const field=buildHubNavigationField(adjacency,goalId);
- const candidates=local(start).filter(({i})=>Number.isFinite(field.costs[i])).map(({i,d})=>({i,cost:d+field.costs[i]}));
- candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i);
- const best=candidates.find(({i})=>hubNavigationSegment(start,points[i]));
- if(!best)return null;
- const path=[start];let i=best.i;
- for(let count=0;count<=points.length&&i>=0;count++){
-  const p=i===goalId?goal:points[i],last=path.at(-1);
-  if(p.some((v,j)=>v!==last[j]))path.push([...p]);
-  if(i===goalId)return {points:path,distance:best.cost};
-  i=field.next[i];
- }
- return null;
+}
+
+/** In-world advisory turn marker at the HUD cadence. A changed or cleared
+ * pin invalidates immediately, even when stationary. No input or progression
+ * is synthesized. Arrival is descriptive and never clears the user's pin. */
+export function createHubWaypointTracker(plan=createHubWaypointPlanner()){
+ let sample=null;
+ return (state,pin,now)=>{
+  if(!Array.isArray(pin)||pin.length!==3||!pin.every(Number.isFinite)){
+   if(sample)plan(state,null);
+   sample=null;return null;
+  }
+  const pose=[state?.x,state?.n,state?.h];
+  if(!pose.every(Number.isFinite)||!Number.isFinite(now)){sample=null;return null;}
+  const changed=!sample||pin.some((v,i)=>v!==sample.pin[i]);
+  const moved=sample?Math.hypot(pose[0]-sample.pose[0],pose[1]-sample.pose[1],pose[2]-sample.pose[2]):Infinity;
+  const reached=Math.hypot(pose[0]-pin[0],pose[1]-pin[1])<=.6&&Math.abs(pose[2]-pin[2])<=.25;
+  // Refresh immediately when crossing the arrival boundary; otherwise keep
+  // the cost bounded and the next turn consistent with the sampled pose.
+  if(changed||reached!==sample.reached||now<sample.at||(moved>=.25&&now-sample.at>=150)){
+   const route=plan(state,pin);
+   const arrived=Boolean(route&&reached);
+   const next=route&&!arrived&&route.points.length>2?[...route.points[1]]:null;
+   const text=arrived?'Custom pin reached':route?'Custom pin · '+Math.round(route.distance)+' m walk · '+(next?'Follow cyan ring':'Gold destination'):'Custom pin · No surveyed walking route';
+   sample={pin:[...pin],pose,at:now,reached,arrived,next,text,route};
+  }
+  return sample;
+ };
 }
