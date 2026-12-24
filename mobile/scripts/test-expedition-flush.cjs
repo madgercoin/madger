@@ -1195,7 +1195,7 @@ test('chamber reward opt-in pauses through the real checkpoint boundary without 
   if(stay)assert.equal(P.roadResumeReady(store.getSnapshot(),run),true);
   const cold=await fixture(durable[1]);const restored=cold.store.getSnapshot().profile.checkpoint;
   assert.ok(restored);assert.equal(restored.mode,'paused');assert.equal(restored.coins,run.coins);assert.equal(restored.gems,run.gems);
-  assert.deepEqual(restored.heroShards,run.heroShards);assert.equal(restored.distance,before.distance);assert.equal(restored.time,before.time);
+  assert.equal(JSON.stringify(restored.heroShards),JSON.stringify(run.heroShards));assert.equal(restored.distance,before.distance);assert.equal(restored.time,before.time);
   assert.equal(P.roadResumeReady(cold.store.getSnapshot(),restored),true);
   cold.store.dispose();store.dispose();
  }
