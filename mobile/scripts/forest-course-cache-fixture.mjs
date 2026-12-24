@@ -53,3 +53,28 @@ test('same-anchor recovered minor route without majorPath refreshes the matching
   const legacy=a.draw('hollow',480);assert.notDeepEqual(legacy,deep);assert.deepEqual(legacy,fresh.draw('hollow',480));
  }finally{a.dispose();fresh.dispose();}
 });
+
+test('scan anchoring bounds terrain profile reads at all tiers and refreshes profiles between draws',()=>{
+ const cases=[['main',64],['rootway',230,'rootway'],['mosswalk',480,'rootway'],['watchtower',620,'ridge'],['crystal-vein',620,'deep'],['hollow',480],['grotto',480]];
+ for(const scenery of [0,1,2])for(const [route,d,majorPath] of cases){
+  const f=terrainCourseFixture(),r=f.renderer,geometry=new T.BoxGeometry(1,1,1),material=new T.MeshStandardMaterial();
+  const data=structuredClone(presets);let reads=0;
+  data.terrainProfiles=new Proxy(data.terrainProfiles,{get(obj,key){if(typeof key==='string')reads++;return Reflect.get(obj,key);}});
+  r.worldPresets=data;r.budget.scenery=scenery;r.sceneryQuality=[.44,.70,1][scenery];
+  r.scanBatches=['grass_medium_02','root_cluster_01','island_tree_02','fern_02','dead_tree_trunk','rock_face_02','rock_moss_set_01'].map(id=>({id,mesh:new T.InstancedMesh(geometry,material,256)}));
+  const matrices=()=>r.scanBatches.map(({mesh})=>mesh.instanceMatrix.array.slice(0,mesh.count*16));
+  try{
+   for(const travel of [d,d+.05,d+3]){
+    reads=0;f.draw(route,travel,majorPath);
+    assert.ok(r.stats.groundedSceneryInstances>0,'Must exercise production scan anchoring');
+    assert.ok(reads<=8,`${route}/${scenery} repeated ${reads} profile reads`);
+   }
+   // At the same anchor, changed authoring data must still reach the scans;
+   // never persist sanitized profiles across frames or route selections.
+   const before=matrices();
+   for(const key of Object.keys(data.terrainProfiles))data.terrainProfiles[key]={bank:4,ripple:0,frequency:.13,strata:0};
+   reads=0;f.draw(route,d+3,majorPath);
+   assert.notDeepEqual(matrices(),before);assert.ok(reads<=8);
+  }finally{r.scanBatches.forEach(({mesh})=>mesh.dispose());geometry.dispose();material.dispose();f.dispose();}
+ }
+});

@@ -479,9 +479,12 @@ export class ForestRenderer {
     this.stats.transitBoard=null;this.stats.causeway=null;this.stats.canalRoad=null;
     const biome=terrainBiome(this.worldPresets,s.route);
     let anchored=0;
-    const roadRows=new Map();
+    const roadRows=new Map(),surfaceProfiles=new Map(),scanCurve=curve(travel);
     const roadsAt=d=>{
-      if(!roadRows.has(d))roadRows.set(d,visibleRoads(s,d,bridge.pathOffset,bridge.pathHeight,bridge.pathWidth).map(r=>({...r,centre:r.centre+curve(d)-curve(travel)})));
+      if(!roadRows.has(d)){
+        const rowCurve=curve(d);
+        roadRows.set(d,visibleRoads(s,d,bridge.pathOffset,bridge.pathHeight,bridge.pathWidth).map(r=>({...r,centre:r.centre+rowCurve-scanCurve})));
+      }
       return roadRows.get(d);
     };
     const bankX=(x,d,margin=.4)=>{
@@ -490,7 +493,13 @@ export class ForestRenderer {
       const candidates=roads.flatMap(r=>[r.centre-r.halfWidth-margin,r.centre+r.halfWidth+margin]).filter(clear);
       return candidates.sort((a,b)=>Math.abs(a-x)-Math.abs(b-x))[0]??x;
     };
-    const surface=(x,d)=>{anchored++;const near=nearestRoad(roadsAt(d),x),base=curve(travel);return roadSurfaceHeight(terrainProfile(this.worldPresets,near.route),{...near,centre:near.centre+base},x+base,d);};
+    // All scan anchors on a route use the same sanitized profile during a
+    // draw. Cache locally so a new frame still sees changed authoring data.
+    const surface=(x,d)=>{
+      anchored++;const near=nearestRoad(roadsAt(d),x);
+      if(!surfaceProfiles.has(near.route))surfaceProfiles.set(near.route,terrainProfile(this.worldPresets,near.route));
+      return roadSurfaceHeight(surfaceProfiles.get(near.route),{...near,centre:near.centre+scanCurve},x+scanCurve,d);
+    };
     const underground=biome==='cavern',ruins=biome==='ruins';
     const breezeTime=Number.isFinite(s.time)?s.time:0;
     this.stats.biome=biome;this.stats.route=s.route;
