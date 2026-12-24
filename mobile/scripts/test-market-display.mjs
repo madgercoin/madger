@@ -324,3 +324,61 @@ test('sculpted terrace soil has grounded root shading and oriented, nondegenerat
  }
  assert(triangles>10000&&triangles<12000);
 });
+
+test('terrace edge boxes and trellises clear the road, gardener and clipped camera in three static batches',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const code=source.slice(source.indexOf('function batch('),source.indexOf('function buildGround('))+
+  source.slice(source.indexOf('function terraceEdges('),source.indexOf('function buildTown('));
+ const mount=new Function('T',code+';return terraceEdges;')(T);
+ const town=source.slice(source.indexOf('function buildTown('),source.indexOf('function scannedTrees('));
+ assert.equal(town.match(/terraceEdges\(scene,m\);/g)?.length,1);
+ const st=STATIONS.find(s=>s.id==='garden'),[rx,rn]=residentDisplayAnchor(st).at;
+ const scene=new T.Scene(),m={crop:new T.MeshStandardMaterial({vertexColors:true,side:T.DoubleSide})};
+ const lanes=CANON.routes.filter(r=>r.b.startsWith('garden_')).map(r=>{
+  const [x,n]=CANON.nodes[r.a],[ex,en]=CANON.nodes[r.b];
+  return {x,n,dx:ex-x,dn:en-n,half:r.width/2};
+ });
+ let triangles=0;
+ try{
+  mount(scene,m);scene.updateMatrixWorld(true);
+  assert.equal(scene.children.length,3);
+  for(const [i,o] of scene.children.entries()){
+   assert.equal(o.material,m.crop);assert.equal(o.count,1);assert(o.isInstancedMesh&&!o.castShadow);
+   assert(o.boundingSphere.radius<12);assert.equal(o.name,'Terrace edge planting '+(i+1)*6);
+   const g=o.geometry,p=g.attributes.position;
+   assert(g.attributes.normal.array.every(Number.isFinite));
+   assert(g.attributes.color.array.every(v=>v>=0&&Number.isFinite(v)));
+   assert.equal(g.attributes.color.count,p.count);triangles+=g.index.count/3;
+   let onWall=0,onRoadEdge=0;
+   for(let j=0;j<p.count;j++){
+    const x=p.getX(j),n=-p.getZ(j),y=p.getY(j);
+    assert(Math.hypot(x-rx,n-rn)>1.38,'plants intersect gardener');
+    for(const {x:a,n:b,dx,dn,half} of lanes){
+     const t=Math.max(0,Math.min(1,((x-a)*dx+(n-b)*dn)/(dx*dx+dn*dn)));
+     assert(Math.hypot(x-a-t*dx,n-b-t*dn)>=half-1e-6,'inside public lane '+[x,n]);
+    }
+    if(Math.abs(x)>3){
+     assert(Math.abs(x)>=3.80&&Math.abs(x)<4.05,'wall growth escapes camera setback');
+     assert(Math.abs(n-(114+i*21))<8.5);
+     onWall++;
+    }else{
+     const h=6+(n-105)*.2;
+     assert(y>h-.42&&y<h+1.1,'edge detail exceeds stair profile');
+     onRoadEdge++;
+    }
+   }
+   assert(onWall>200&&onRoadEdge>200);
+  }
+  assert(triangles<22000,'terrace detail mesh budget');
+  const direction=new T.Vector3(),origin=new T.Vector3();
+  for(const n of [106,115,127,134.67,135,139,146,153,162]){
+   origin.set(0,6+(n-105)*.2+1.45,-n);
+   for(let i=0;i<16;i++){
+    direction.set(Math.sin(i*Math.PI/8),.3125,Math.cos(i*Math.PI/8)).normalize();
+    const stop=Math.min(10.89,3.78/Math.abs(direction.x));
+    assert.equal(new T.Raycaster(origin,direction,0,stop).intersectObjects(scene.children,false).length,0);
+   }
+  }
+  console.log('Terrace edges',triangles,'triangles in',scene.children.length,'draws');
+ }finally{scene.children.forEach(o=>{o.geometry.dispose();o.dispose();});m.crop.dispose();}
+});

@@ -16,7 +16,8 @@ WAY02_FILES = ('blackroot/causeway-environment.mjs', 'blackroot/canon/way02-3.4.
 REEDBANK_FILES = ('blackroot/reedbank-layout.mjs', 'blackroot/reedbank-scene.mjs',
                   'blackroot/canon/reedbank-kitchen-3.1.json')
 
-NEW_WORLD_FILES = ('blackroot/river-voyage.mjs', 'blackroot/river-scene.mjs',
+NEW_WORLD_FILES = ('blackroot/root-ravine.mjs', 'blackroot/guided-crossing.mjs',
+    'blackroot/river-voyage.mjs', 'blackroot/river-scene.mjs',
     'blackroot/canon/way03-3.4.json', 'blackroot/millmere-layout.mjs',
     'blackroot/millmere-scene.mjs', 'blackroot/millmere-visit.mjs',
     'blackroot/millmere-art.mjs', 'blackroot/canon/millmere-3.0.json',
@@ -195,6 +196,12 @@ class PackagedOfflineGameTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'hash mismatch') as caught:
                     self.verify(self.fixture(change=change))
                 self.assertIn(name, str(caught.exception))
+
+    def test_ravine_and_crossing_must_reach_the_apk(self):
+        for name in ('blackroot/root-ravine.mjs', 'blackroot/guided-crossing.mjs'):
+            with self.subTest(resource=name):
+                with self.assertRaisesRegex(ValueError, 'inventory differs'):
+                    self.verify(self.fixture(change=lambda files: files.pop(name)))
 
     def test_duplicate_zip_entry_fails(self):
         with self.assertRaisesRegex(ValueError, 'Duplicate packaged'):

@@ -108,6 +108,19 @@ function compactSolidScan(id,geometry,material){
   return compact;
 }
 let bridge;
+// Offset the lens for the ready screen's bottom controls. Reframe only
+// the portrait lobby, independent of adaptive resolution and device DPR.
+// Returning to play must restore the exact full projection before culling.
+export function frameExpeditionLobby(camera,ready,w,h,cssHeight){
+ if(!ready||w>=h||!(cssHeight>0)){
+  if(camera.view?.enabled)camera.clearViewOffset();
+  return;
+ }
+ const lift=Math.max(.105,Math.min(.30,452/cssHeight-.375));
+ const dx=-.068*w,dy=lift*h,v=camera.view;
+ if(v?.enabled&&v.fullWidth===w&&v.fullHeight===h&&v.offsetX===dx&&v.offsetY===dy)return;
+ camera.setViewOffset(w,h,dx,dy,w,h);
+}
 export class ForestRenderer {
   constructor(gl) {
     this.gl=gl;this.authoredWorld=true; this.scene=new T.Scene(); this.scene.background=new T.Color('#7b9387');
@@ -729,6 +742,7 @@ export class ForestRenderer {
     // UI remains at native resolution; lower only the 3D buffer on slow devices.
     const buffer=sceneBufferSize(this.gl.canvas.clientWidth||this.gl.drawingBufferWidth,this.gl.canvas.clientHeight||this.gl.drawingBufferHeight,typeof window!=='undefined'?window.devicePixelRatio:1,this.quality,this.detailTier.high,this.budget.pressureScale??1);const w=buffer.width,h=buffer.height;
     if(this.width!==w||this.height!==h){this.width=w;this.height=h;this.gpu.setSize(w,h,false);this.camera.aspect=w/h;this.camera.fov=T.MathUtils.radToDeg(2*Math.atan(Math.max(Math.tan(33*Math.PI/180),Math.tan(17*Math.PI/180)/(w/h))));this.camera.updateProjectionMatrix();}
+    frameExpeditionLobby(this.camera,this.run?.mode==='ready',w,h,this.gl.canvas.clientHeight||h);
     this.travel.value=travel;this.camera.position.fromArray(eye);
     // Look down the physically selected road, with a bounded, damped aim.
     const run=this.run,active=run&&['running','countdown'].includes(run.mode),dt=Math.min(.08,Math.max(0,elapsed/1000));

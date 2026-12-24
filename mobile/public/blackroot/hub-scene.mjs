@@ -193,6 +193,136 @@ function gardenNeutralGeometry(g){
  g.setAttribute('color',new T.BufferAttribute(new Float32Array(g.attributes.position.count*3).fill(1),3));
  return g;
 }
+// Small bracket-mounted flower boxes on the outside of the stair fascias,
+// climbing vines on the three inward retaining walls. All detail is static,
+// with one bounded crop batch per height and no new camera/collision solids.
+function terraceEdges(scene,m){
+ const {sin,cos,PI}=Math;
+ const tones=[0x356843,0x438348,0x87a842,0x60983e,0x265a40];
+ const flowers=[0xe97253,0xffcc59,0xce91d7,0xffefd2,0x80aad9];
+ const cedar=0x985b34,oak=0x653b23,rail=0xbc8450,strap=0x495543,brass=0xf5be63;
+ const color=new T.Color();
+ for(const [level,boxes,trellises] of [
+  [6,[-106.85,109.45,-113.2,116.4,-119.9,122.3],[108.4,119.9]],
+  [12,[124.95,-127.8,129.8,-131.3,132.35,137.6,-139.25,142.1],[128.5,141.5]],
+  [18,[-145.65,148.2,-150.45,153.7,-156.1,158.45,-160.65],[149.5,155.2,159.7]]
+ ]){
+  const positions=[],colors=[],indices=[];
+  const vertex=(x,y,n,c,gain=1)=>{
+   color.set(c);colors.push(color.r*gain,color.g*gain,color.b*gain);
+   // Press the wall foliage into the existing 22 cm camera setback.
+   // Leave its north/south spread and the freestanding boxes unchanged.
+   if(Math.abs(x)>3.2)x=Math.sign(x)*(4+(Math.abs(x)-4)*.28);
+   positions.push(x,y,-n);return positions.length/3-1;
+  };
+  function block(x,y,n,w,h,d,c,slope=0){
+   // Separate corners per face keep the cut timber edges crisp.
+   for(const side of [-1,1])for(let axis=0;axis<3;axis++){
+    const i=positions.length/3;
+    for(const [a,b] of [[-1,-1],[1,-1],[1,1],[-1,1]]){
+     const dx=axis===0?side:axis===1?b:a,dy=axis===1?side:axis===2?b:a,dn=axis===2?side:axis===0?b:a;
+     vertex(x+dx*w/2,y+dy*h/2+slope*dn*d/2,n+dn*d/2,c,axis===1?(side>0?1.08:.48):(.78+dy*.11));
+    }
+    if(side>0)indices.push(i,i+2,i+1,i,i+3,i+2);
+    else indices.push(i,i+1,i+2,i,i+2,i+3);
+   }
+  }
+  // Folded leaves, individual petals and heart-shaped ivy use one five-vertex
+  // pattern. Bright folded ridges and shaded roots read even without shadows.
+  function blade(x,y,n,a,length,width,lift,c){
+   const u=cos(a),v=sin(a);
+   const tip=vertex(x+length*u,y+lift,n+length*v,c,1.08);
+   const root=vertex(x,y,n,c,.49);
+   const dx=x+u*length*.46,dn=n+v*length*.46,h=y+lift*.55;
+   const left=vertex(dx-v*width,h+width*.27,dn+u*width,c,.82);
+   const right=vertex(dx+v*width,h+width*.18,dn-u*width,c,.77);
+   const vein=vertex(dx,h+width*.89,dn,c,1.27);
+   indices.push(root,vein,left,left,vein,tip,root,right,vein,vein,right,tip);
+  }
+  function flower(x,y,n,s,c,phase){
+   for(let j=0;j<5;j++)blade(x,y,n,phase+j*PI*.4,s,s*.49,s*.29,c);
+   block(x,y+s*.19,n,s*.43,s*.38,s*.43,brass);
+  }
+  // Sloping cedar rails join the boxes to the stone fascia. Interrupt
+  // both edges at the public junction and the resident's standing place.
+  const stretches=level===6?[[106,123]]:level===12?[[123,131.65],[138.4,143]]:[[143,161.5]];
+  for(const [a,b] of stretches)for(const sign of [-1,1]){
+   const x=sign*1.635,mid=(a+b)/2,y=6+.2*(mid-105);
+   block(x,y+.256,mid,.144,.093,b-a,rail,.2);
+   block(x,y-.11,mid,.175,.114,b-a,oak,.2);
+   const count=Math.ceil((b-a)/2.6);
+   for(let k=0;k<count;k++){
+    const n=a+(k+.5)*(b-a)/count,h=6+(n-105)*.2;
+    block(x,h+.055,n,.21,.61,.137,cedar);
+    block(x,h+.342,n,.241,.064,.18,strap);
+    block(x-.109*sign,h+.168,n,.026,.071,.072,brass);
+   }
+  }
+  // Every bracket meets the outside face at x=±1.5 below the paving.
+  // End boxes leave the two diagonal cart approaches and gardener free.
+  for(const mark of boxes){
+   const side=Math.sign(mark),n=Math.abs(mark),x=side*2.015;
+   const y=6+(n-105)*.2;
+   const kind=Math.floor(n)%flowers.length;
+   block(x,y+.085,n,.69,.43,1.6,cedar);
+   block(x,y+.308,n,.67,.04,1.55,0x463322);
+   for(const end of [-1,1]){
+    const at=n+end*.58;
+    block(side*1.94,y-.17,at,.88,.095,.14,oak);
+    block(x,y+.09,at,.717,.48,.093,strap);
+    block(side*1.646,y+.14,at,.033,.067,.061,brass);
+    block(x+side*end*.35,y+.334,n,.076,.11,1.68,rail);
+    block(x,y+.334,n+end*.802,.65,.11,.081,rail);
+    block(x,y+.06,n+end*.804,.675,.042,.023,oak);
+    for(const dx of [-.24,.24])block(x+dx,y+.18,n+end*.814,.048,.053,.03,brass);
+   }
+   block(side*1.664,y+.046,n,.02,.031,1.60,oak);
+   if(kind%2===0){
+    const px=x+.125*side;
+    block(px,y+.391,n-.797,.037,.032,.21,tones[0]);
+    block(px,y+.213,n-.89,.038,.379,.041,tones[0]);
+    for(let j=0;j<6;j++)blade(px,y+.39-j*.072,n-.89,j%2?-.63:-2.5,.178,.083,-.14,tones[j%5]);
+   }
+   for(let k=0;k<5;k++){
+    const a=n*3.04+k*2.39,px=x+.09*cos(a),pn=n+.286*(k-2);
+    const height=.23+.28*(.5+.5*sin(a*1.4));
+    for(let j=0;j<7;j++){
+     const theta=a+j*2.4;
+     blade(px,y+.32,pn,theta,.24+.051*sin(theta),.115,.14+.105*cos(theta+.4),tones[(k+j)%5]);
+    }
+    if(k%2===0){
+     block(px,y+.32+height/2,pn,.028,height,.028,tones[0]);
+     flower(px,y+.32+height,pn,.156+.029*cos(a),flowers[k===2?(kind+2)%5:kind],a);
+    }
+   }
+  }
+  // The inner stone faces are at x=±4. Tuck the vine heads just inside
+  // their caps. The deep green runners break up the repeated masonry.
+  for(const side of [-1,1])for(const center of trellises){
+   const n=center+side*.16;
+   for(const d of [-1.08,0,1.08])block(side*3.964,level-1.08,n+d,.095,2.11,.09,oak);
+   for(const d of [.27,1.08,1.9])block(side*3.904,level-d,n,.072,.072,2.46,rail);
+   for(let j=0;j<5;j++){
+    const phase=n*.77+j*2.34;
+    const len=1.23+1.24*(.5+.5*sin(phase)),pn=n+(j-2)*.515;
+    block(side*3.955,level+.026,pn,.33,.062,.053,tones[0]);
+    block(side*3.814,level+.042-len/2,pn,.041,len,.054,tones[1]);
+    for(let k=0;k<9;k++){
+     const h=level+.046-len*k/9,wave=phase+k*2.4;
+     const angle=(side===1?PI:0)+(k%2?1:-1)*(.94+.18*cos(wave));
+     blade(side*3.81,h,pn,angle,.37+.09*cos(wave),.171,.12*sin(wave)-.17,tones[(j+k)%5]);
+    }
+    if(j%2===1)flower(side*3.803,level+.046-len*.22,pn,.19,flowers[Math.floor(n+j)%5],phase);
+   }
+  }
+  const g=new T.BufferGeometry();
+  g.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  g.setIndex(indices);g.computeVertexNormals();
+  const mesh=batch(scene,g,m.crop,[{p:[0,0,0],s:[1,1,1]}]);
+  mesh.name='Terrace edge planting '+level;
+ }
+}
 // The surveyed landmark footprint includes its public approach, not just
 // the building shell. Keep opaque walls within the footprint and away from
 // the measured walk/cart lanes. These are presentation-only massing fits;
@@ -272,6 +402,7 @@ function buildTown(scene,m,terrainHeight){
  // deliberate interaction at x=288. No collision or save boundary moves.
  for(const n of [-9,9])box(scene,m.stone,282,3,-n,24,6,.65);
  box(scene,m.stone,282,6.4,0,24,.75,18.7);
+ terraceEdges(scene,m);
  for(const part of DAY_GATE)box(scene,m[part.material],...part.at,...part.size);
  // Extend the paving beyond the hinge as scenery only.
  box(scene,m.paving,294,0,0,12,.08,6);
@@ -537,6 +668,77 @@ function refreshHubHud(view,state,stage,lastMap,terraceErrand=0,st=nearestStatio
  return lastMap;
 }
 const objectives=['Meet the market steward','Take the requisition to the workshop','Deliver the receipt to Records House','Reach the East Gate for a journey'];
+// Keep the full camera-relative instruction for assistive reading while the
+// visible strip answers two questions at a glance: which way, and how far.
+function walkingCue(node){
+ const arrows={'forward':'↑','forward-right':'↗','right':'→','back-right':'↘','back':'↓','back-left':'↙','left':'←','forward-left':'↖'};
+ let full='';
+ return {
+  get textContent(){return full;},
+  set textContent(value){
+   full=value;
+   const match=/^Main objective · Stick: ([a-z-]+) · (Ease stick to gold marker|Gold stick marker)$/.exec(value);
+   node.textContent=match&&arrows[match[1]]?arrows[match[1]]+(match[2].startsWith('Ease')?'  Ease stick ':'  Push stick ')+match[1]:value;
+   node.setAttribute('aria-description',value);
+   node.title=value;
+  }
+ };
+}
+function createBurrowQuestHud(root,stage,terraceErrand,state,listen,blocked){
+ const top=el('div','position:absolute;top:max(8px,env(safe-area-inset-top));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));pointer-events:none;');
+ top.className='burrow-tracker';
+ // The narrow layout keeps the two map buttons at least 46px wide. Large
+ // viewports leave the centre clear and pin the minimap to the right edge.
+ const rules=el('style','',`
+ .burrow-tracker .bt-row{display:flex;align-items:flex-start;justify-content:space-between;gap:7px}
+ .burrow-tracker .bt-log{flex:1;min-width:0;max-width:338px;border:1px solid #dfc183ab;border-radius:14px;background:linear-gradient(115deg,#0e352cf7,#08251ff2);box-shadow:0 3px 12px #00191254;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.27}
+ .burrow-tracker .bt-cue:not(:empty){background:linear-gradient(100deg,#ffe4a2,#f2bf62);color:#173a2a;font-size:12px;font-weight:800;line-height:1.22;padding:5px 10px;font-variant-numeric:tabular-nums}
+ .burrow-tracker .bt-task{margin:6px 10px 0;font-size:14px;font-weight:800;line-height:1.2;color:#fff4d8}
+ .burrow-tracker .bt-place{margin:3px 10px 6px;color:#b8e3cd;font-size:11.5px;font-variant-numeric:tabular-nums}
+ .burrow-tracker .bt-side{padding:5px 10px 6px;color:#a9dfff;border-top:1px dashed #93cce76b;background:#20596845;font-weight:600;font-size:11.5px}
+ .burrow-tracker .bt-side[data-stage="3"]{color:#bee6c4}
+ .burrow-tracker .bt-map{display:flex;flex-direction:column;gap:4px;width:clamp(96px,23vw,112px)}
+ .burrow-tracker .bt-map canvas{width:100%;height:auto;box-sizing:border-box;border:1px solid #ccb780;border-radius:12px;box-shadow:0 2px 8px #021d1859}
+ .burrow-tracker .bt-note:not([hidden]){display:flex;align-items:center;gap:6px;margin-top:6px;max-width:452px;border-radius:11px;border:1px solid #ffe0a4;border-left:4px solid #e5ae50;background:linear-gradient(110deg,#fff4d7f7,#f7dfb5f5);color:#173c2e;box-shadow:0 3px 9px #05170f3b}
+ .burrow-tracker .bt-copy{flex:1;min-width:0;padding:6px 0 6px 10px;line-height:1.32;font-size:13px;font-weight:550;overflow-wrap:anywhere}
+ .burrow-tracker button:focus-visible{outline:3px solid #fff7d9;outline-offset:2px}
+ .burrow-tracker button:active{filter:brightness(.86)}
+ @media(max-width:365px){
+  .burrow-tracker .bt-task,.burrow-tracker .bt-place{margin-inline:7px}
+  .burrow-tracker .bt-cue:not(:empty),.burrow-tracker .bt-side{padding-inline:7px}
+ }
+ @media(max-height:500px) and (min-width:570px){
+  .burrow-tracker{display:flex;gap:8px;align-items:flex-start}
+  .burrow-tracker .bt-row{flex:1.3;min-width:0}
+  .burrow-tracker .bt-note:not([hidden]){flex:1;min-width:0;margin:0}
+  .burrow-tracker .bt-copy{font-size:12px;line-height:1.25}
+ }`);
+ const header=el('div'),title=el('div');header.className='bt-row';title.className='bt-log';
+ const cue=el('div'),guideStatus=walkingCue(cue);cue.className='bt-cue';cue.setAttribute('aria-label','Burrow walking guidance');
+ const quest=el('div','',objectives[stage]),location=el('div','','Public surface');
+ quest.className='bt-task';location.className='bt-place';location.setAttribute('aria-label','Burrow objective guidance');
+ const errand=el('div','',terraceObjectiveFor(terraceErrand).text);errand.className='bt-side';
+ errand.setAttribute('aria-label','Optional quest');errand.dataset.stage=String(terraceErrand);
+ title.append(cue,quest,location,errand);
+ const minimap=el('canvas'),mapColumn=el('div'),mapActions=el('div','display:flex;gap:4px;');
+ minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');mapColumn.className='bt-map';
+ const small='flex:1;min-width:46px;min-height:46px;padding:4px;font-size:11px;border-radius:10px;';
+ const mapButton=button('MAP',small),cinematicButton=button('FILM',small);
+ mapButton.setAttribute('aria-label','DISTRICT MAP');cinematicButton.setAttribute('aria-label','MARKET FILM');
+ mapActions.append(mapButton,cinematicButton);mapColumn.append(minimap,mapActions);
+ header.append(title,mapColumn);
+ const note=el('div');note.className='bt-note';
+ const msg=el('div','','Move the stick to the gold dot. Blue marks optional work. Drag to look around.');
+ msg.className='bt-copy';msg.setAttribute('role','status');msg.setAttribute('aria-atomic','true');msg.dismissAt=state.distance+4;
+ const dismiss=button('×','flex:none;width:46px;min-height:46px;padding:0;border:none;border-radius:10px;background:transparent;color:#28543d;font-size:23px;');
+ dismiss.setAttribute('aria-label','Dismiss message');
+ for(const key of [mapButton,cinematicButton,dismiss])listen(key,'contextmenu',e=>e.preventDefault());
+ // A dismissal only changes the display threshold. A repeated reply restores
+ // the same live region and automatically spends another six metres on screen.
+ listen(dismiss,'click',()=>{if(!blocked())msg.dismissAt=state.distance;});
+ note.append(msg,dismiss);top.append(rules,header,note);root.append(top);
+ return {top,title,quest,location,errand,guideStatus,minimap,mapButton,cinematicButton,msg};
+}
 export async function mountBurrowHub(host,options,signal){
  if(signal.aborted)throw Error('Hub loading cancelled');
  const scene=new T.Scene();scene.background=new T.Color('#8faeb1');scene.fog=new T.FogExp2('#8faeb1',.0065);
@@ -652,19 +854,8 @@ export async function mountBurrowHub(host,options,signal){
    object.castShadow=true;object.receiveShadow=true;
   }
  });
- const top=el('div','position:absolute;top:9px;left:9px;right:9px;display:flex;flex-direction:column;gap:5px;pointer-events:none;');
- const header=el('div','display:flex;gap:8px;justify-content:space-between;align-items:flex-start;');
- const title=el('div','flex:1;min-width:0;padding:9px 11px;border:1px solid #748b72;border-radius:11px;background:#0c261deb;box-shadow:0 3px 14px #0005;');
- const quest=el('div','font-size:14px;line-height:1.35;font-weight:800;margin-top:3px;',objectives[stage]),location=el('div','font-size:11px;color:'+MINT+';margin-top:4px;','Public surface');location.setAttribute('aria-label','Burrow objective guidance');
- const errand=el('div','font-size:11px;line-height:1.35;font-weight:650;color:'+BLUE+';margin-top:5px;',terraceObjectiveFor(terraceErrand).text);errand.setAttribute('aria-label','Optional quest');errand.dataset.stage=String(terraceErrand);
- const guideStatus=el('div','font-size:11px;color:'+GOLD+';margin-top:3px;');guideStatus.setAttribute('aria-label','Burrow walking guidance');
- title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,errand,location,guideStatus);
- const minimap=el('canvas','flex:none;width:108px;height:83px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');const mapButton=button('DISTRICT MAP','min-height:44px;padding:4px 6px;font-size:10px;');const mapColumn=el('div','display:flex;flex-direction:column;gap:4px;');const cinematicButton=button('MARKET FILM','min-height:44px;padding:4px 6px;font-size:10px;');const mapActions=el('div','display:flex;gap:3px;');mapButton.style.flex='1';cinematicButton.style.flex='1';mapButton.textContent='MAP';mapButton.setAttribute('aria-label','DISTRICT MAP');cinematicButton.textContent='FILM';cinematicButton.setAttribute('aria-label','MARKET FILM');mapActions.append(mapButton,cinematicButton);mapColumn.append(minimap,mapActions);header.append(title,mapColumn);top.append(header);root.append(top);
- const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Walk with the stick. Drag to look. Gold guides the main quest; blue guides optional work.');msg.setAttribute('role','status');top.append(msg);
- // Read at rest. Give the centre of the screen back to the walker, and
- // restore the next interaction even when the same reply is repeated.
- msg.style.transition=options.calm?'none':'opacity .25s';
- msg.dismissAt=state.distance+4;
+ const {top,title,quest,location,errand,guideStatus,minimap,mapButton,cinematicButton,msg}=
+  createBurrowQuestHud(root,stage,terraceErrand,state,listen,()=>pointerBlocked());
  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#0c221f9e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');
  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#b9cb9d,#607a57);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
  const projectGuide=createSettlementGuideMarker(joystick,guideStatus,BURROW_GUIDE_INTERMEDIATE_GAIN);
@@ -672,18 +863,20 @@ export async function mountBurrowHub(host,options,signal){
  const interact=button('INTERACT','min-height:57px;background:linear-gradient(#ffe3a0,#c7953e);color:#16291d;');interact.disabled=true;interact.setAttribute('aria-label','Interact with nearby resident');
  const run=button('SPRINT'),exit=button('LEAVE HUB');run.setAttribute('aria-pressed','false');actions.append(interact,run,exit);root.append(actions);
  // Delayed Android touches can become text selection or a context menu.
- // Keep action buttons on their normal click/keyboard path, including disabled state.
+ // Preserve semantic buttons and cancel the context menu on these controls.
  for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
  const keyboardHint=el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint');root.append(keyboardHint);
  const doInteract=()=>{try{if(pointerBlocked())return;const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;msg.dismissAt=state.distance+6;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}}catch(error){frameGuard.fail(error);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
  const cinematic=createCinematicPlayback(sunwellEstablishing);let cameraBeforeFilm=null;
  const pointerBlocked=()=>lifetime.closed||!active||document.hidden||cinematic.status==='playing'||districtMap.isOpen()||Boolean(options.isSaveBlocked?.());
- const syncControls=createSettlementControlSync(interact,run,exit,pointerBlocked);
+ let exitTouch=null;
+ const updateButtons=createSettlementControlSync(interact,run,exit,pointerBlocked);
+ const syncControls=station=>{updateButtons(station);if(exit.disabled)exitTouch=null;};
  const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
  const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,17);};})()});
  bindSettlementWheel(listen,renderer.domElement,{blocked:()=>pointerBlocked()||endDrag.isPinching(),adjust:delta=>{zoom=clamp(zoom+delta,7.5,17);}});
- const pinStatus=el('div','font-size:11px;color:'+GOLD+';margin-top:3px;');title.append(pinStatus);
+ const pinStatus=el('div','font-size:12px;color:'+GOLD+';margin:0 10px;line-height:1.65;');title.append(pinStatus);
  const waypointMarker=new T.Group();
  const waypointRing=new T.Mesh(new T.TorusGeometry(.55,.075,8,32),new T.MeshBasicMaterial({color:0xffd36a}));waypointRing.rotation.x=-Math.PI/2;
  const waypointBeam=new T.Mesh(new T.CylinderGeometry(.045,.045,3,8),new T.MeshBasicMaterial({color:0xffd36a,transparent:true,opacity:.7}));waypointBeam.position.y=1.5;
@@ -693,7 +886,42 @@ export async function mountBurrowHub(host,options,signal){
  listen(mapButton,'click',()=>{if(!pointerBlocked())districtMap.open();});
 
  listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e),true);listen(window,'focusin',e=>keys.focus(e),true);listen(interact,'click',doInteract);
- listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(pointerBlocked())return;save();options.onExit('close');});
+ listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});
+ // A stalled Android WebView can focus LEAVE HUB without delivering click.
+ // Own one trusted, cancelable touch sequence here. Cancel its compatibility
+ // click before departure can replace the underlying screen. Mouse, keyboard
+ // and assistive clicks still take the same durable exit path.
+ const leaveHub=()=>{if(pointerBlocked())return;save();options.onExit('close');};
+ let touchOwned=false;
+ const withinTap=(start,touch)=>touch?.identifier===start.id&&Math.hypot(touch.clientX-start.x,touch.clientY-start.y)<=10;
+ listen(exit,'touchstart',e=>{
+  if(!e.isTrusted)return;
+  exitTouch=null;touchOwned=false;
+  if(e.defaultPrevented||!e.cancelable||pointerBlocked()||exit.disabled)return;
+  e.preventDefault();
+  if(!e.defaultPrevented)return;
+  touchOwned=true;
+  if(e.touches.length!==1||e.changedTouches.length!==1)return;
+  const t=e.changedTouches[0];
+  exitTouch={id:t.identifier,x:t.clientX,y:t.clientY};
+ },{passive:false});
+ listen(exit,'touchmove',e=>{
+  if(e.isTrusted&&exitTouch&&(e.touches.length!==1||!withinTap(exitTouch,e.touches[0])||pointerBlocked()))exitTouch=null;
+ },{passive:true});
+ listen(exit,'touchcancel',e=>{if(e.isTrusted)exitTouch=null;});
+ listen(exit,'touchend',e=>{
+  if(!e.isTrusted||!exitTouch)return;
+  const start=exitTouch;exitTouch=null;
+  if(e.defaultPrevented||e.touches.length||e.changedTouches.length!==1||pointerBlocked()||exit.disabled)return;
+  const touch=e.changedTouches[0],r=exit.getBoundingClientRect();
+  if(!withinTap(start,touch)||touch.clientX<r.left||touch.clientX>=r.left+r.width||touch.clientY<r.top||touch.clientY>=r.top+r.height)return;
+  leaveHub();
+ });
+ listen(exit,'click',e=>{
+  if(e.defaultPrevented||e.button>0)return;
+  if(touchOwned&&(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents&&e.detail>0))return;
+  leaveHub();
+ });
  // Assets can finish after a native suspend/resume or visibility change.
  active=!document.hidden&&window.__madgerNativeActive!==false;syncControls();
  const setActive=value=>{if(lifetime.closed||active===value)return;active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();syncControls();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};
@@ -800,7 +1028,10 @@ export async function mountBurrowHub(host,options,signal){
   animateWater(dt);updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   const sensed=nearestStation(state)??null;
   const opacity=state.distance>=msg.dismissAt?'0':'1';
-  if(msg.style.opacity!==opacity)msg.style.opacity=opacity;
+  if(msg.style.opacity!==opacity){
+   msg.style.opacity=opacity;
+   if(msg.parentElement)msg.parentElement.hidden=opacity==='0';
+  }
   updateHud(now,sensed,lastMap?.stage!==stage||lastMap?.terraceErrand!==terraceErrand);syncControls(sensed);
   const pinText=pin?'Custom pin · '+Math.round(waypointDistance(state,pin))+' m direct':'';
   if(pinStatus.textContent!==pinText)pinStatus.textContent=pinText;
