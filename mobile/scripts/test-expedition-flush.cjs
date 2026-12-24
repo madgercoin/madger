@@ -1159,3 +1159,44 @@ test('an explicitly absent key still permits fresh progress and a subsequent col
  assert.equal(store.getSnapshot().ready,true);assert.equal(store.getSnapshot().profile.settings.music,false);
  assert.equal(writes,1);store.dispose();
 });
+
+
+test('chamber reward opt-in pauses through the real checkpoint boundary without weakening normal continuation',async()=>{
+ const core=load('core'),course=load('transit-boards').buildExpeditionCourse;
+ const src=fs.readFileSync(path.join(__dirname,'../src/app/expedition.tsx'),'utf8');
+ const handler=src.split('\n').find(line=>line.startsWith(' const claimChamber='));
+ assert.ok(handler);
+ const code=ts.transpileModule(handler+'\nexports.claim=claimChamber;',{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ for(const chamber of core.CHAMBERS)for(const stay of [false,true])for(const choice of ['fragment','supplies']){
+  const major=core.MAJOR_FORKS.find(m=>core.SUB_FORKS[m.id].some(s=>s.id===chamber.route));
+  const sub=core.SUB_FORKS[major.id].find(s=>s.id===chamber.route);
+  const run=core.freshOvergrownExpedition(23,'reward-'+chamber.id+'-'+stay+'-'+choice);
+  Object.assign(run,{mode:'chamber',forkStage:2,majorPath:major.id,subPath:sub.id,route:sub.id,routeSide:sub.side,
+   routeStart:455,routeEnd:900,distance:chamber.d,chamber:chamber.id,hp:1,tick:100});
+  const door=course(run).find(i=>i.kind==='chamber-door'&&i.route===chamber.route&&i.d===chamber.d);
+  assert.ok(door);run.used=[door.id];
+  const {store,writes,durable}=await fixture();
+  const first=store.checkpoint(run);await turn();writes[0].resolve();assert.equal(await first,true);
+  let focused={current:false},normal=0,paused=0,events=0,receipt;
+  const exports={};
+  const checkpoint=()=>store.checkpoint(run);
+  vm.runInNewContext(code,{exports,store,runRef:{current:run},focused,sceneRef:{current:{}},raf:{current:1},
+   roadForegroundNow:()=>true,roadDecisionReady:P.roadDecisionReady,resolveChamber:core.resolveChamber,pauseAfterReward:stay,
+   stopAndSave:()=>{paused++;core.pause(run);return receipt=checkpoint();},
+   saveRoadBoundary:()=>{normal++;receipt=checkpoint();},onEvents:()=>events++});
+  exports.claim(choice);assert.equal(run.mode,'chamber');assert.equal(events,0);
+  focused.current=true;const before={distance:run.distance,time:run.time,coins:run.coins,gems:run.gems};
+  exports.claim(choice);exports.claim(choice);
+  assert.equal(events,1);assert.equal(normal,stay?0:1);assert.equal(paused,stay?1:0);
+  assert.equal(run.mode,stay?'paused':'running');assert.equal(run.distance,before.distance);assert.equal(run.time,before.time);
+  assert.equal(run.coins,before.coins+8);assert.equal(run.gems,before.gems+2);assert.ok(run.secrets.includes(chamber.id));
+  await turn();assert.equal(writes.length,2);assert.equal(P.roadResumeReady(store.getSnapshot(),run),false);
+  writes[1].resolve();assert.equal(await receipt,true);
+  if(stay)assert.equal(P.roadResumeReady(store.getSnapshot(),run),true);
+  const cold=await fixture(durable[1]);const restored=cold.store.getSnapshot().profile.checkpoint;
+  assert.ok(restored);assert.equal(restored.mode,'paused');assert.equal(restored.coins,run.coins);assert.equal(restored.gems,run.gems);
+  assert.equal(JSON.stringify(restored.heroShards),JSON.stringify(run.heroShards));assert.equal(restored.distance,before.distance);assert.equal(restored.time,before.time);
+  assert.equal(P.roadResumeReady(cold.store.getSnapshot(),restored),true);
+  cold.store.dispose();store.dispose();
+ }
+});
