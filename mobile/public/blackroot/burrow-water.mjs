@@ -36,3 +36,62 @@ export function sunwellMasonryProfiles(){
   pedestal:[[0,.64],[.86,.64],[.86,.77],[.76,.84],[.60,.91],[.49,1.06],[.44,1.20],[.45,1.65],[.55,1.80],[.69,1.89],[.81,1.97],[.86,2.04],[.86,2.16],[.80,2.16],[.76,2.08],[0,2.08]]
  };
 }
+// Join the measured water race into one non-overlapping surface. Independent
+// rectangles leave dry wedges at bends and fight for depth on the inner bank.
+// Rounded outside joins follow the same distance-to-segment envelope as
+// waterAt; nothing here changes water depth, public ground or collision.
+export function waterRacePlan(points,width=6,offset=.01){
+ if(!Array.isArray(points)||points.length<2||!Number.isFinite(width)||width<=0||!Number.isFinite(offset)||points.some(p=>!Array.isArray(p)||p.length!==3||!p.every(Number.isFinite)))throw RangeError('Invalid water race');
+ const r=width/2,positions=[],uv=[],indices=[],segments=[];
+ for(let i=1;i<points.length;i++){
+  const a=points[i-1],b=points[i],dx=b[0]-a[0],dn=b[1]-a[1],length=Math.hypot(dx,dn);
+  if(length<=width)throw RangeError('Water segment too short for joined banks');
+  segments.push({a,b,dx:dx/length,dn:dn/length,length,left:[-dn/length,dx/length]});
+ }
+ const height=(x,n)=>{
+  let distance=Infinity,h=0;
+  for(const s of segments){
+   const dx=s.b[0]-s.a[0],dn=s.b[1]-s.a[1];
+   const t=Math.max(0,Math.min(1,((x-s.a[0])*dx+(n-s.a[1])*dn)/(dx*dx+dn*dn)));
+   const d=Math.hypot(x-s.a[0]-dx*t,n-s.a[1]-dn*t);
+   if(d<distance){distance=d;h=s.a[2]+(s.b[2]-s.a[2])*t;}
+  }
+  return h+offset;
+ };
+ const point=(x,n)=>{const id=positions.length/3;positions.push(x,height(x,n),-n);uv.push(...waterSurfaceUV(x,-n));return id;};
+ const bank=(p,v)=>point(p[0]+r*v[0],p[1]+r*v[1]);
+ const side=(s,sign)=>s.left.map(v=>v*sign);
+ const triangle=(a,b,c)=>{
+  const ax=positions[b*3]-positions[a*3],az=positions[b*3+2]-positions[a*3+2],bx=positions[c*3]-positions[a*3],bz=positions[c*3+2]-positions[a*3+2];
+  const up=az*bx-ax*bz;
+  if(Math.abs(up)>1e-9)indices.push(a,...(up>0?[b,c]:[c,b]));
+ };
+ const fan=(p,from,sweep,pivot,first,last)=>{
+  const angle=Math.atan2(from[1],from[0]),count=Math.max(1,Math.ceil(Math.abs(sweep)/(Math.PI/24)));
+  let previous=first;
+  for(let k=1;k<=count;k++){
+   const a=angle+sweep*k/count,next=k===count?last:bank(p,[Math.cos(a),Math.sin(a)]);
+   triangle(pivot,previous,next);previous=next;
+  }
+ };
+ const first=segments[0],last=segments.at(-1);
+ first.start=[bank(first.a,first.left),bank(first.a,side(first,-1))];
+ last.end=[bank(last.b,last.left),bank(last.b,side(last,-1))];
+ // Round terminal caps remain inside the measured radius.
+ fan(first.a,first.left,Math.PI,point(first.a[0],first.a[1]),...first.start);
+ fan(last.b,last.left,-Math.PI,point(last.b[0],last.b[1]),...last.end);
+ for(let i=1;i<segments.length;i++){
+  const a=segments[i-1],b=segments[i],p=b.a,dot=a.dx*b.dx+a.dn*b.dn,cross=a.dx*b.dn-a.dn*b.dx;
+  if(dot<=-.8)throw RangeError('Water bend too sharp for joined banks');
+  if(Math.abs(cross)<1e-10){a.end=b.start=[bank(p,a.left),bank(p,side(a,-1))];continue;}
+  const sign=cross>0?1:-1,inner=sign===1?0:1,outer=1-inner;
+  const v=[sign*(a.left[0]+b.left[0])/(1+dot),sign*(a.left[1]+b.left[1])/(1+dot)];
+  const inset=r*Math.hypot(...v);
+  if(inset>=Math.min(a.length,b.length)/2)throw RangeError('Water bend overlaps adjacent join');
+  const shared=bank(p,v),va=side(a,-sign),vb=side(b,-sign),before=bank(p,va),after=bank(p,vb);
+  a.end=[];b.start=[];a.end[inner]=b.start[inner]=shared;a.end[outer]=before;b.start[outer]=after;
+  fan(p,va,Math.atan2(cross,dot),shared,before,after);
+ }
+ for(const {start:[a,b],end:[c,d]} of segments){triangle(a,b,c);triangle(b,d,c);}
+ return {positions,uv,indices};
+}

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from '../public/blackroot/burrow-water.mjs';
+import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRacePlan} from '../public/blackroot/burrow-water.mjs';
+import {CANON,waterAt} from '../public/blackroot/hub-layout.mjs';
 test('water world projection has stable repeat scale across independent surface pieces',()=>{
  assert.deepEqual(waterSurfaceUV(0,0),[0,0]);
  assert.deepEqual(waterSurfaceUV(3,-6),[1,-2]);
@@ -41,4 +42,47 @@ test('sculpted fountain sections retain original surveyed footprint, water level
  }
  assert.ok(basin.some(([r,y])=>r===3.42&&y<.7675)&&basin.some(([r,y])=>r===3.42&&y>.7675));
  assert.ok(pedestal.some(([r,y])=>r===.80&&y>2.13)&&pedestal.some(([r,y])=>r<.80&&y<2.13));
+});
+
+// Actual surveyed bends and end caps, not a synthetic straight river. Check
+// strict interior samples to avoid double-counting shared triangle edges.
+test('joined water race covers measured banks without holes, overlap or changed height',()=>{
+ const plan=waterRacePlan(CANON.water),{positions,uv,indices}=plan;
+ assert.deepEqual(plan,waterRacePlan(CANON.water));
+ const vertices=Array.from({length:positions.length/3},(_,i)=>positions.slice(i*3,i*3+3));
+ for(const [i,[x,y,z]] of vertices.entries()){
+  assert.ok(Math.abs(y-waterAt(x,-z).h-.01)<1e-8);
+  assert.deepEqual(uv.slice(i*2,i*2+2),waterSurfaceUV(x,z));
+  assert.ok(waterAt(x,-z).d<=3+1e-8);
+ }
+ const triangles=Array.from({length:indices.length/3},(_,i)=>indices.slice(i*3,i*3+3).map(j=>vertices[j]));
+ const cross=(a,b,x,z)=>(b[0]-a[0])*(z-a[2])-(b[2]-a[2])*(x-a[0]);
+ for(const [a,b,c] of triangles)assert.ok(cross(a,b,c[0],c[2])<0,'Upward nondegenerate winding');
+ assert.ok(triangles.length<=128,'Bound the joined mesh');
+ let checked=0;
+ for(const a of CANON.water)for(let x=a[0]-5+.031;x<a[0]+5;x+=.137)for(let n=a[1]-5+.071;n<a[1]+5;n+=.137){
+  const d=waterAt(x,n).d,z=-n;
+  const count=triangles.filter(([a,b,c])=>[cross(a,b,x,z),cross(b,c,x,z),cross(c,a,x,z)].every(t=>t< -1e-8)).length;
+  assert.ok(count<=1,'No overlapping water triangles');
+  if(d<2.98)assert.equal(count,1,'No dry wedge inside measured water');
+  if(d>3.001)assert.equal(count,0,'No water beyond measured bank');
+  checked++;
+ }
+ assert.equal(checked,53290);
+});
+test('mounted ground constructs a single joined water mesh with upward normals',async()=>{
+ globalThis.window??={};
+ const T=await import('../public/blackroot/vendor/build/three.module.js');
+ const {buildGround}=await import('../public/blackroot/hub-scene.mjs');
+ const scene=new T.Scene(),m={};
+ for(const key of ['ground','water','stone','retaining','wood','paving'])m[key]=new T.MeshStandardMaterial();
+ try{
+  buildGround(scene,m);
+  const water=scene.children.filter(o=>o.material===m.water);
+  assert.equal(water.length,1);
+  assert.equal(water[0].geometry.index.count,waterRacePlan(CANON.water).indices.length);
+  assert.ok(water[0].receiveShadow);
+  const n=water[0].geometry.attributes.normal;
+  for(let i=0;i<n.count;i++)assert.ok(n.getY(i)>.99);
+ }finally{scene.traverse(o=>o.geometry?.dispose());Object.values(m).forEach(v=>v.dispose());}
 });

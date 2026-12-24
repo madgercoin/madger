@@ -64,10 +64,14 @@ function road(s, d) {
   if(s.route==='main') return 0;
   return (s.routeSide || 0)*8.5*smooth((d-s.routeStart)/24)*smooth((s.routeEnd-d)/24);
 }
-function matrix(x=0,y=0,z=0,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0) {
+function matrix(x=0,y=0,z=0,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0,target=new T.Matrix4()) {
   const a=Math.cos(rx),b=Math.sin(rx),c=Math.cos(ry),d=Math.sin(ry),e=Math.cos(rz),f=Math.sin(rz);
-  return new T.Matrix4().fromArray([(c*e+d*b*f)*sx,a*f*sx,(-d*e+c*b*f)*sx,0,(-c*f+d*b*e)*sy,a*e*sy,(d*f+c*b*e)*sy,0,d*a*sz,-b*sz,c*a*sz,0,x,y,z,1]);
+  // Matrix4.set takes row-major arguments, preserving the previous exact
+  // column-major transform without allocating an intermediate array.
+  return target.set((c*e+d*b*f)*sx,(-c*f+d*b*e)*sy,d*a*sz,x,
+    a*f*sx,a*e*sy,-b*sz,y,(-d*e+c*b*f)*sx,(d*f+c*b*e)*sy,c*a*sz,z,0,0,0,1);
 }
+const writeMatrix=matrix;
 /** Cluster dense scans at centimetre-scale in their normalized local space.
  * Retain authored UVs and normal maps; avoid drawing 100k triangles per stump.
  */
@@ -445,7 +449,7 @@ export class ForestRenderer {
     this.tint.setRGB(...(['ground','stone','bark'].includes(category)?[.86,.91,.84]:c.slice(0,3)));
     b.mesh.setColorAt(b.count,this.tint);b.count++;
   }
-  shape(shape,c,x,y,z,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0,parent){const m=matrix(x,y,z,sx,sy,sz,rx,ry,rz);if(parent)m.premultiply(this.temp.fromArray(parent));this.add(shape,m.elements,c);}
+  shape(shape,c,x,y,z,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0,parent){const m=matrix(x,y,z,sx,sy,sz,rx,ry,rz,this.shapeMatrix??=new T.Matrix4());if(parent)m.premultiply(this.temp.fromArray(parent));this.add(shape,m.elements,c);}
   updateTail(time,bank){const g=this.geometry('tail'),raw=bridge.tailGeometry(time,bank),p=g.attributes.position,n=g.attributes.normal;
     for(let i=0,j=0;i<raw.length;i+=6,j+=3){p.array[j]=raw[i];p.array[j+1]=raw[i+1];p.array[j+2]=raw[i+2];n.array[j]=raw[i+3];n.array[j+1]=raw[i+4];n.array[j+2]=raw[i+5];}p.needsUpdate=n.needsUpdate=true;}
   scans(travel) {
@@ -479,18 +483,44 @@ export class ForestRenderer {
     this.stats.transitBoard=null;this.stats.causeway=null;this.stats.canalRoad=null;
     const biome=terrainBiome(this.worldPresets,s.route);
     let anchored=0;
-    const roadRows=new Map();
+    const roadRows=new Map(),scanWorldRows=new Map(),surfaceProfiles=new Map(),bankCandidates=new Map(),scanCurve=curve(travel);
     const roadsAt=d=>{
-      if(!roadRows.has(d))roadRows.set(d,visibleRoads(s,d,bridge.pathOffset,bridge.pathHeight,bridge.pathWidth).map(r=>({...r,centre:r.centre+curve(d)-curve(travel)})));
+      if(!roadRows.has(d)){
+        const rowCurve=curve(d);
+        roadRows.set(d,visibleRoads(s,d,bridge.pathOffset,bridge.pathHeight,bridge.pathWidth).map(r=>({...r,centre:r.centre+rowCurve-scanCurve})));
+      }
       return roadRows.get(d);
+    };
+    // Keep the same floating-point operation order as the local road rows.
+    // A world-space descriptor is shared by all scan anchors
+    // on that row, instead of allocating a new road object for each anchor.
+    const worldRoadsAt=d=>{
+      if(!scanWorldRows.has(d))scanWorldRows.set(d,roadsAt(d).map(r=>({...r,centre:r.centre+scanCurve})));
+      return scanWorldRows.get(d);
     };
     const bankX=(x,d,margin=.4)=>{
       const roads=roadsAt(d),clear=candidate=>roads.every(r=>Math.abs(candidate-r.centre)>=r.halfWidth+margin-.001);
       if(clear(x))return x;
-      const candidates=roads.flatMap(r=>[r.centre-r.halfWidth-margin,r.centre+r.halfWidth+margin]).filter(clear);
-      return candidates.sort((a,b)=>Math.abs(a-x)-Math.abs(b-x))[0]??x;
+      // The clear edge candidates depend only on row and clearance, not on
+      // the asset's requested x. Cache them for this draw and keep first-edge
+      // tie ordering (the old stable sort), without sorting per placement.
+      let byMargin=bankCandidates.get(d);
+      if(!byMargin){byMargin=new Map();bankCandidates.set(d,byMargin);}
+      if(!byMargin.has(margin))byMargin.set(margin,roads.flatMap(r=>[r.centre-r.halfWidth-margin,r.centre+r.halfWidth+margin]).filter(clear));
+      let best=x,bestDistance=Infinity;
+      for(const candidate of byMargin.get(margin)){
+        const distance=Math.abs(candidate-x);
+        if(distance<bestDistance){best=candidate;bestDistance=distance;}
+      }
+      return best;
     };
-    const surface=(x,d)=>{anchored++;const near=nearestRoad(roadsAt(d),x),base=curve(travel);return roadSurfaceHeight(terrainProfile(this.worldPresets,near.route),{...near,centre:near.centre+base},x+base,d);};
+    // All scan anchors on a route use the same sanitized profile during a
+    // draw. Cache locally so a new frame still sees changed authoring data.
+    const surface=(x,d)=>{
+      anchored++;const roads=roadsAt(d),near=nearestRoad(roads,x);
+      if(!surfaceProfiles.has(near.route))surfaceProfiles.set(near.route,terrainProfile(this.worldPresets,near.route));
+      return roadSurfaceHeight(surfaceProfiles.get(near.route),worldRoadsAt(d)[roads.indexOf(near)],x+scanCurve,d);
+    };
     const underground=biome==='cavern',ruins=biome==='ruins';
     const breezeTime=Number.isFinite(s.time)?s.time:0;
     this.stats.biome=biome;this.stats.route=s.route;
@@ -526,6 +556,10 @@ export class ForestRenderer {
     this.scene.fog.density=atmosphere.fogDensity;
     this.gpu.toneMappingExposure=atmosphere.exposure;
     this.stats.atmosphereProfileLoaded=Boolean(this.worldPresets?.atmosphereProfiles?.[s.route]);
+    // InstancedMesh.setMatrixAt copies immediately. Reuse a renderer-owned
+    // transform, separate from primitive/parent and culling transforms.
+    const scanMatrix=this.scanPlacementMatrix??=new T.Matrix4();
+    const matrix=(x,y,z,sx,sy,sz,rx,ry,rz)=>writeMatrix(x,y,z,sx,sy,sz,rx,ry,rz,scanMatrix);
     const start=Math.floor(travel/12)*12;
     // Bank routing and bounded authoring profiles are identical for every
     // scan material in this frame. Reuse only until the next draw; never
@@ -660,7 +694,7 @@ export class ForestRenderer {
     // Align streaming to the actual mesh row spacing. Existing world vertices
     // retain exactly the same coordinates instead of being resculpted every 1.8m.
     const terrainAnchor=Math.floor(travel/(205/96))*(205/96);
-    const terrainFamily=s.route==='hollow'||s.route==='grotto'?s.route:s.majorPath;
+    const terrainFamily=s.route==='hollow'||s.route==='grotto'?s.route:s.majorPath||visibleRoads(s,455)[0].route;
     if(this.terrainRoute!==terrainFamily||this.terrainD!==terrainAnchor){
     this.terrainRoute=terrainFamily;this.terrainD=terrainAnchor;
     const gapRows=new Map(),worldRows=new Map(),routeStyles=new Map(),travelCurve=curve(travel);
@@ -856,7 +890,16 @@ window.madgerOvergrownScene=async gl=> {
   scene.setAtlasIdle=idle=>{scene.renderer.atlasIdle=Boolean(idle);};
   scene.draw=(s,time,calm)=>{scene.renderer.run=s;draw(s,time,calm);};
   const setCourse=scene.setCourse.bind(scene);
-  scene.setCourse=course=>{scene.renderer.course=course;scene.renderer.gaps=course.filter(i=>i.kind==='gap');setCourse(course);};
+  scene.setCourse=course=>{
+    const renderer=scene.renderer;
+    // The mesh cache also depends on gap topology, not merely travel and
+    // branch family. Snapshot the fields the terrain actually reads so a
+    // new course or a reused, edited course cannot retain the previous cuts.
+    const gaps=course.filter(i=>i.kind==='gap').map(({route,d,lane})=>({route,d,lane}));
+    const previous=renderer.gaps;
+    if(!previous||previous.length!==gaps.length||gaps.some((g,i)=>g.route!==previous[i].route||g.d!==previous[i].d||g.lane!==previous[i].lane))renderer.terrainD=undefined;
+    renderer.course=course;renderer.gaps=gaps;setCourse(course);
+  };
   const previousDispose=scene.dispose.bind(scene);
   scene.dispose=()=>{hero.dispose();previousDispose();};
   return scene;
