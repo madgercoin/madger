@@ -153,15 +153,38 @@ function claw(parent,name,at,width=.028,length=.13){
  object.position.set(...at);object.rotation.x=-2.1;return object;
 }
 function armGeometry(side){
- const rings=24,sides=20,p=[],uv=[],indices=[];
+ // Spend four of the old 24 tube segments on a rounded shoulder and two
+ // closed ends. Both caps stay in the original 960-triangle arm batch.
+ const sides=20,rings=20,p=[],uv=[],indices=[];
+ function ring(x,y,z,r,t){
+  const start=p.length/3;
+  for(let k=0;k<=sides;k++){
+   const a=k/sides*Math.PI*2;p.push(x+Math.cos(a)*r,y,z+Math.sin(a)*r);uv.push(k/sides,t);
+  }
+  return start;
+ }
+ function join(upper,lower){
+  for(let k=0;k<sides;k++){
+   const a=upper+k,b=lower+k;indices.push(a,a+1,b,a+1,b+1,b);
+  }
+ }
+ let wrist;
  for(let j=0;j<=rings;j++){
   const t=j/rings,r=(.145+.043*Math.sin(t*Math.PI))*(.75+.25*Math.sin(Math.PI*clamp(t,.02,.98)));
   const x=side*(.085*Math.sin(t*Math.PI*.7)),y=-t*.67,z=-.04-.09*t*t;
-  for(let k=0;k<=sides;k++){
-   const a=k/sides*Math.PI*2;p.push(x+Math.cos(a)*r,y,z+Math.sin(a)*r);uv.push(k/sides,t);
-   if(j<rings&&k<sides){const i=j*(sides+1)+k;indices.push(i,i+1,i+sides+1,i+1,i+sides+2,i+sides+1);}
-  }
+  const current=ring(x,y,z,r,t);
+  if(j)join(wrist,current);
+  wrist=current;
  }
+ let top=0;
+ for(let j=1;j<=3;j++){
+  const a=j*Math.PI/8,h=Math.sin(a);
+  const upper=ring(-side*.04*h,.108*h,-.04,p[0]*Math.cos(a),-.16*h);
+  join(upper,top);top=upper;
+ }
+ const pole=p.length/3;
+ p.push(-side*.04,.108,-.04,side*.085*Math.sin(Math.PI*.7),-.67,-.13);uv.push(.5,-.16,.5,1.04);
+ for(let k=0;k<sides;k++)indices.push(pole,top+k+1,top+k,pole+1,wrist+k,wrist+k+1);
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();return g;
 }
 function tailGeometry(){

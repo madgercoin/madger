@@ -672,14 +672,16 @@ export async function mountBurrowHub(host,options,signal){
  const interact=button('INTERACT','min-height:57px;background:linear-gradient(#ffe3a0,#c7953e);color:#16291d;');interact.disabled=true;interact.setAttribute('aria-label','Interact with nearby resident');
  const run=button('SPRINT'),exit=button('LEAVE HUB');run.setAttribute('aria-pressed','false');actions.append(interact,run,exit);root.append(actions);
  // Delayed Android touches can become text selection or a context menu.
- // Keep action buttons on their normal click/keyboard path, including disabled state.
+ // Preserve semantic buttons and cancel the context menu on these controls.
  for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
  const keyboardHint=el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint');root.append(keyboardHint);
  const doInteract=()=>{try{if(pointerBlocked())return;const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;msg.dismissAt=state.distance+6;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}}catch(error){frameGuard.fail(error);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
  const cinematic=createCinematicPlayback(sunwellEstablishing);let cameraBeforeFilm=null;
  const pointerBlocked=()=>lifetime.closed||!active||document.hidden||cinematic.status==='playing'||districtMap.isOpen()||Boolean(options.isSaveBlocked?.());
- const syncControls=createSettlementControlSync(interact,run,exit,pointerBlocked);
+ let exitTouch=null;
+ const updateButtons=createSettlementControlSync(interact,run,exit,pointerBlocked);
+ const syncControls=station=>{updateButtons(station);if(exit.disabled)exitTouch=null;};
  const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
  const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,17);};})()});
  bindSettlementWheel(listen,renderer.domElement,{blocked:()=>pointerBlocked()||endDrag.isPinching(),adjust:delta=>{zoom=clamp(zoom+delta,7.5,17);}});
@@ -693,7 +695,42 @@ export async function mountBurrowHub(host,options,signal){
  listen(mapButton,'click',()=>{if(!pointerBlocked())districtMap.open();});
 
  listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e),true);listen(window,'focusin',e=>keys.focus(e),true);listen(interact,'click',doInteract);
- listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});listen(exit,'click',()=>{if(pointerBlocked())return;save();options.onExit('close');});
+ listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});
+ // A stalled Android WebView can focus LEAVE HUB without delivering click.
+ // Own one trusted, cancelable touch sequence here. Cancel its compatibility
+ // click before departure can replace the underlying screen. Mouse, keyboard
+ // and assistive clicks still take the same durable exit path.
+ const leaveHub=()=>{if(pointerBlocked())return;save();options.onExit('close');};
+ let touchOwned=false;
+ const withinTap=(start,touch)=>touch?.identifier===start.id&&Math.hypot(touch.clientX-start.x,touch.clientY-start.y)<=10;
+ listen(exit,'touchstart',e=>{
+  if(!e.isTrusted)return;
+  exitTouch=null;touchOwned=false;
+  if(e.defaultPrevented||!e.cancelable||pointerBlocked()||exit.disabled)return;
+  e.preventDefault();
+  if(!e.defaultPrevented)return;
+  touchOwned=true;
+  if(e.touches.length!==1||e.changedTouches.length!==1)return;
+  const t=e.changedTouches[0];
+  exitTouch={id:t.identifier,x:t.clientX,y:t.clientY};
+ },{passive:false});
+ listen(exit,'touchmove',e=>{
+  if(e.isTrusted&&exitTouch&&(e.touches.length!==1||!withinTap(exitTouch,e.touches[0])||pointerBlocked()))exitTouch=null;
+ },{passive:true});
+ listen(exit,'touchcancel',e=>{if(e.isTrusted)exitTouch=null;});
+ listen(exit,'touchend',e=>{
+  if(!e.isTrusted||!exitTouch)return;
+  const start=exitTouch;exitTouch=null;
+  if(e.defaultPrevented||e.touches.length||e.changedTouches.length!==1||pointerBlocked()||exit.disabled)return;
+  const touch=e.changedTouches[0],r=exit.getBoundingClientRect();
+  if(!withinTap(start,touch)||touch.clientX<r.left||touch.clientX>=r.left+r.width||touch.clientY<r.top||touch.clientY>=r.top+r.height)return;
+  leaveHub();
+ });
+ listen(exit,'click',e=>{
+  if(e.defaultPrevented||e.button>0)return;
+  if(touchOwned&&(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents&&e.detail>0))return;
+  leaveHub();
+ });
  // Assets can finish after a native suspend/resume or visibility change.
  active=!document.hidden&&window.__madgerNativeActive!==false;syncControls();
  const setActive=value=>{if(lifetime.closed||active===value)return;active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();syncControls();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};

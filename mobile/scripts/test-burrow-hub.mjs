@@ -1806,3 +1806,47 @@ test('opaque district map retires hidden 3D submissions while preserving checkpo
  assert.equal(f.read().saves,5);
  assert(source.includes('state.vx=0;state.vn=0;last=0;syncControls();'),'Opening and closing between animation frames also retires elapsed time');
 });
+
+function hubDepartureTouch(){
+ const f=settlementSaveFixture(fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8'));
+ const point={identifier:7,clientX:50,clientY:48};
+ const fire=(name,extra={})=>{
+  let prevented=false;
+  f.fire(f.exit,name,{touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,
+   preventDefault(){prevented=true;this.defaultPrevented=true;},...extra});
+  return prevented;
+ };
+ const check=count=>assert.deepEqual([f.calls.save,f.calls.exit],[count,count]);
+ return {f,fire,point,check};
+}
+test('LEAVE HUB accepts a stationary Android release without a synthesized click and retains keyboard, assistive and mouse clicks',()=>{
+ const {fire,point,check}=hubDepartureTouch();
+ assert(fire('touchstart'));check(0);
+ fire('touchend',{changedTouches:[{...point,clientY:50}]});check(1);
+ fire('touchend');fire('click',{pointerType:'touch',detail:1});
+ fire('click',{sourceCapabilities:{firesTouchEvents:true},detail:1});check(1);
+ fire('click',{detail:0});check(2);
+ fire('click',{pointerType:'mouse',button:0,detail:1});check(3);
+ fire('click',{pointerType:'mouse',button:2});check(3);
+ assert(!fire('touchstart',{cancelable:false}));fire('touchend');check(3);
+ fire('click',{pointerType:'touch',detail:1});check(4);
+});
+test('LEAVE HUB drops dragged, cancelled, foreign and interrupted touches before saving',()=>{
+ for(const action of ['cancel','drag','outside','foreign','secondary','save','inactive','retired','prevented','untrusted']){
+  const {f,fire,point,check}=hubDepartureTouch();
+  assert(fire('touchstart'));check(0);
+  const end={};
+  if(action==='cancel')fire('touchcancel');
+  if(action==='drag')fire('touchmove',{touches:[{...point,clientX:79}]});
+  if(action==='outside')f.exit.getBoundingClientRect=()=>({left:70,top:10,width:90,height:45});
+  if(action==='foreign')end.changedTouches=[{...point,identifier:42}];
+  if(action==='secondary')end.touches=[{...point,identifier:42}];
+  if(action==='save'){f.setFailed(true);f.tick(30);f.setFailed(false);f.exit.disabled=false;}
+  if(action==='inactive')f.setActive(false);
+  if(action==='retired')f.retire();
+  if(action==='prevented')end.defaultPrevented=true;
+  if(action==='untrusted')end.isTrusted=false;
+  fire('touchend',end);check(0);
+  fire('click',{pointerType:'touch',detail:1});check(0);
+ }
+});

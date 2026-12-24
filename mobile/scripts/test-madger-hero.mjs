@@ -390,3 +390,34 @@ test('real hero rig blends settlement start and stop without changing saved stat
   assert(hero.root.getObjectByName('smirk-fang'));
  }finally{hero.dispose();}
 });
+
+test('both arms have closed rounded shoulders and wrists at the original triangle budget',()=>{
+ const hero=new MadgerHero(new THREE.Scene(),()=>0);
+ try{
+  for(const arm of hero.arms){
+   const g=arm.getObjectByName('continuous-shoulder-to-wrist').geometry;
+   const {position:p,normal:n}=g.attributes,index=g.index.array;
+   assert.equal(index.length/3,960);
+   const point=(i,a=p)=>new THREE.Vector3().fromBufferAttribute(a,i);
+   // Count physical edges, welding coincident UV seam vertices for the test.
+   const keys=Array.from({length:p.count},(_,i)=>point(i).toArray().map(v=>Math.round(v*1e6)).join(','));
+   const edges=new Map();
+   let peak=0;
+   for(let i=0;i<index.length;i+=3){
+    const ids=index.slice(i,i+3),a=point(ids[0]),b=point(ids[1]),c=point(ids[2]);
+    const face=b.sub(a).cross(c.sub(a));
+    assert(face.lengthSq()>1e-14,'degenerate arm triangle');
+    ids.forEach((id,k)=>{
+     assert(face.dot(point(id,n))>0,'inconsistent arm shading normal');
+     if(p.getY(id)>p.getY(peak))peak=id;
+     const from=keys[id],to=keys[ids[(k+1)%3]];
+     const key=from<to?from+'|'+to:to+'|'+from;
+     const record=edges.get(key)??{count:0,balance:0};
+     record.count++;record.balance+=from<to?1:-1;edges.set(key,record);
+    });
+   }
+   for(const e of edges.values())assert(e.count===2&&e.balance===0,'open or flipped arm edge');
+   assert(p.getY(peak)>.08&&n.getY(peak)>.95,'shoulder must rise above its socket and face up');
+  }
+ }finally{hero.dispose();}
+});
