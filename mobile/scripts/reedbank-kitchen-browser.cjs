@@ -153,7 +153,13 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
    return {text:node.textContent,gold,stage:Number(document.querySelector('[aria-label="Reedbank carry objective"]')?.dataset.stage)};
   }));
   assert(proof&&proof.stage===stage,'Walking guide did not follow the real carry phase');
-  if(stage<5){assert(/\d+ m walking to task$/.test(proof.text),'Missing walking-distance advice');assert(proof.gold>0,'Missing painted task route');}
+  if(stage<5){
+   // The movement layer appends an eight-way cue or a station action.
+   // Check the complete line, including the distance and any visible cue.
+   const walking=/ · \d+ m walking to task(?: · (?:Interact now|Stick: (?:forward(?:-left|-right)?|back(?:-left|-right)?|left|right) · (?:Ease stick to gold marker|Gold stick marker)))?$/;
+   assert(walking.test(proof.text),'Invalid walking guidance: '+proof.text);
+   assert(proof.gold>0,'Missing painted task route');
+  }
   else{assert(proof.text.endsWith('Free exploration'));assert.equal(proof.gold,0,'Completed carry retained objective gold');}
   (result.walkingGuidance??=[]).push(proof);record();
  };

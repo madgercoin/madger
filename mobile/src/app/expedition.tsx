@@ -486,20 +486,6 @@ export default function ExpeditionScreen(){
   closeWorldMap();if(mode==='map')setWorldMap('atlas');
   return true;
  },[acceptSettlementExit,settlementReceipt,closeWorldMap,setWorldMap]);
- // A callback from a retired map cannot commit to the next visit. The guide
- // and the road host share the same foreground, save and map ownership checks.
- const acceptGuidedArrival=async(receipt:AtlasReceipt|null,result:GuidedPassageResult,intent:AtlasTravelIntent|null)=>{
-  const state=store.getSnapshot();
-  if(!receipt||receipt!==mapOwner.current||receipt.mode!=='atlas'||receipt.from!==state.profile.world?.at||
-     !mounted.current||!focused.current||!ready3d||!sceneRef.current||raf.current===null||!roadForegroundNow()||
-     riverOwner.current||settlementOwner.current||exitInFlight.current||!roadActivityReady(state,runRef.current))return false;
-  const saved=await store.finishGuidedPassage(result);
-  if(!saved)return false;
-  if(receipt===mapOwner.current&&mounted.current){
-   atlasIntent.current=intent;setWorldMap('atlas');
-  }
-  return true;
- };
  const startRun=(routeId?:RouteId,receipt?:AtlasReceipt|null,intent?:AtlasTravelIntent|null)=>{
   const saved=store.getSnapshot();
   if(riverActive||!roadActivityReady(saved,runRef.current)||!ready3d||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;
@@ -610,6 +596,20 @@ export default function ExpeditionScreen(){
  const summon=(id:'snow'|'gorilla'|'bot')=>{const save=store.getSnapshot();if(decisionReceipt.current||!save.ready||save.error||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow())return;const events:GameEvent[]=[];if(activateHero(runRef.current,id,events)){saveRoadBoundary('running','support');onEvents(events);}};
  const buy=(id:MetaUpgrade)=>{const current=store.getSnapshot();if(current.ready&&!current.saving&&!current.error)void store.buy(id);};
  const settings=(change:Partial<ExpeditionProfile['settings']>)=>{if(!store.getSnapshot().error)void store.preferences(change);};
+ // A callback from a retired map cannot commit to the next visit. The guide
+ // and the road host share the same foreground, save and map ownership checks.
+ const acceptGuidedArrival=async(receipt:AtlasReceipt|null,result:GuidedPassageResult,intent:AtlasTravelIntent|null)=>{
+  const state=store.getSnapshot();
+  if(!receipt||receipt!==mapOwner.current||receipt.mode!=='atlas'||receipt.from!==state.profile.world?.at||
+     !mounted.current||!focused.current||!ready3d||!sceneRef.current||raf.current===null||!roadForegroundNow()||
+     riverOwner.current||settlementOwner.current||exitInFlight.current||!roadActivityReady(state,runRef.current))return false;
+  const saved=await store.finishGuidedPassage(result);
+  if(!saved)return false;
+  if(receipt===mapOwner.current&&mounted.current){
+   atlasIntent.current=intent;setWorldMap('atlas');
+  }
+  return true;
+ };
  const phase=ui.mode,active=['running','countdown'].includes(phase),finished=ui.finished,activityReady=roadActivityReady(saved,ui),readyToPlay=activityReady&&ready3d;
  const decisionSaving=boundaryView.kind!==null;
  const recoveryConfirmed=phase==='paused'&&boundaryView.state!==null&&roadResumeReady(saved,boundaryView.state);
