@@ -483,7 +483,7 @@ export class ForestRenderer {
     this.stats.transitBoard=null;this.stats.causeway=null;this.stats.canalRoad=null;
     const biome=terrainBiome(this.worldPresets,s.route);
     let anchored=0;
-    const roadRows=new Map(),surfaceProfiles=new Map(),scanCurve=curve(travel);
+    const roadRows=new Map(),scanWorldRows=new Map(),surfaceProfiles=new Map(),bankCandidates=new Map(),scanCurve=curve(travel);
     const roadsAt=d=>{
       if(!roadRows.has(d)){
         const rowCurve=curve(d);
@@ -491,18 +491,35 @@ export class ForestRenderer {
       }
       return roadRows.get(d);
     };
+    // Keep the same floating-point operation order as the local road rows.
+    // A world-space descriptor is shared by all scan anchors
+    // on that row, instead of allocating a new road object for each anchor.
+    const worldRoadsAt=d=>{
+      if(!scanWorldRows.has(d))scanWorldRows.set(d,roadsAt(d).map(r=>({...r,centre:r.centre+scanCurve})));
+      return scanWorldRows.get(d);
+    };
     const bankX=(x,d,margin=.4)=>{
       const roads=roadsAt(d),clear=candidate=>roads.every(r=>Math.abs(candidate-r.centre)>=r.halfWidth+margin-.001);
       if(clear(x))return x;
-      const candidates=roads.flatMap(r=>[r.centre-r.halfWidth-margin,r.centre+r.halfWidth+margin]).filter(clear);
-      return candidates.sort((a,b)=>Math.abs(a-x)-Math.abs(b-x))[0]??x;
+      // The clear edge candidates depend only on row and clearance, not on
+      // the asset's requested x. Cache them for this draw and keep first-edge
+      // tie ordering (the old stable sort), without sorting per placement.
+      let byMargin=bankCandidates.get(d);
+      if(!byMargin){byMargin=new Map();bankCandidates.set(d,byMargin);}
+      if(!byMargin.has(margin))byMargin.set(margin,roads.flatMap(r=>[r.centre-r.halfWidth-margin,r.centre+r.halfWidth+margin]).filter(clear));
+      let best=x,bestDistance=Infinity;
+      for(const candidate of byMargin.get(margin)){
+        const distance=Math.abs(candidate-x);
+        if(distance<bestDistance){best=candidate;bestDistance=distance;}
+      }
+      return best;
     };
     // All scan anchors on a route use the same sanitized profile during a
     // draw. Cache locally so a new frame still sees changed authoring data.
     const surface=(x,d)=>{
-      anchored++;const near=nearestRoad(roadsAt(d),x);
+      anchored++;const roads=roadsAt(d),near=nearestRoad(roads,x);
       if(!surfaceProfiles.has(near.route))surfaceProfiles.set(near.route,terrainProfile(this.worldPresets,near.route));
-      return roadSurfaceHeight(surfaceProfiles.get(near.route),{...near,centre:near.centre+scanCurve},x+scanCurve,d);
+      return roadSurfaceHeight(surfaceProfiles.get(near.route),worldRoadsAt(d)[roads.indexOf(near)],x+scanCurve,d);
     };
     const underground=biome==='cavern',ruins=biome==='ruins';
     const breezeTime=Number.isFinite(s.time)?s.time:0;

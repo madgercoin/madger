@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
+import {legacyCharacters} from '../public/blackroot/characters.mjs';
+import {visibleRoads,nearestRoad,terrainProfile,roadSurfaceHeight} from '../public/blackroot/terrain.mjs';
 globalThis.window??={};
 const {ForestRenderer}=await import('../public/blackroot/renderer.mjs');
 const source=readFileSync(new URL('../public/blackroot/renderer.mjs',import.meta.url),'utf8');
@@ -142,4 +144,31 @@ test('primitive transforms reuse scratch storage and preserve parented instances
   assert.equal(arrays.size,1);
   assert.notEqual(r.shapeMatrix,r.temp);
  }finally{for(const {mesh} of r.batches.values())mesh.dispose();geometry.dispose();material.dispose();}
+});
+
+test('row-local road descriptors retain exact bank clearance, tie order and surface height',()=>{
+ const start=source.indexOf('    const roadRows=new Map()'),end=source.indexOf('    const underground=biome',start);
+ assert.ok(start>=0&&end>start);
+ const build=new Function('s','travel','curve','bridge','visibleRoads','nearestRoad','terrainProfile','roadSurfaceHeight','worldPresets',`let anchored=0;${source.slice(start,end)}return {roadsAt,bankX,surface};`);
+ const cases=[['main',64],['rootway',230,'rootway'],['mosswalk',480,'rootway'],['watchtower',620,'ridge'],['crystal-vein',620,'deep'],['hollow',480],['grotto',480]];
+ const curve=d=>Math.sin(d/76)*.8+Math.sin(d/185)*1.1,bridge=legacyCharacters(ForestRenderer);
+ let checks=0,oldRoadObjects=0,roadObjects=0;
+ for(const [route,travel,majorPath] of cases){
+  const s={route,majorPath},seen=new Set();let calls=0;
+  const row=build.call({worldPresets:presets},s,travel,curve,bridge,visibleRoads,nearestRoad,terrainProfile,(p,r,x,d)=>{seen.add(r);calls++;return roadSurfaceHeight(p,r,x,d);},presets);
+  for(const d of [139.9,140,144,230,449.9,450,455,459,480,899.9,900]){
+   const roads=row.roadsAt(d);
+   for(const margin of [.4,.5,.6,1.2,2.7,3])for(let x=-16;x<=16;x+=.5){
+    const clear=c=>roads.every(r=>Math.abs(c-r.centre)>=r.halfWidth+margin-.001);
+    const expected=clear(x)?x:roads.flatMap(r=>[r.centre-r.halfWidth-margin,r.centre+r.halfWidth+margin]).filter(clear).sort((a,b)=>Math.abs(a-x)-Math.abs(b-x))[0]??x;
+    const actual=row.bankX(x,d,margin);assert.equal(actual,expected);checks++;
+    const near=nearestRoad(roads,actual),base=curve(travel);
+    assert.equal(row.surface(actual,d),roadSurfaceHeight(terrainProfile(presets,near.route),{...near,centre:near.centre+base},actual+base,d));checks++;
+   }
+  }
+  oldRoadObjects+=calls;roadObjects+=seen.size;
+ }
+ assert.equal(checks,60060);assert.equal(oldRoadObjects,30030);
+ assert.ok(roadObjects<=231,`unexpected road descriptor churn: ${roadObjects}`);
+ console.log({checks,oldRoadObjects,roadObjects});
 });
