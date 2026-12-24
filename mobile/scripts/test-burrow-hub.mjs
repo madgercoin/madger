@@ -548,10 +548,49 @@ for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visi
  });
 }
 
+// Independent exhaustive water oracle: retain the source order and exact
+// floating-point projection, including ties at shared endpoints.
+function exhaustiveWaterAt(x,n){
+ let best={d:Infinity,h:-3};
+ for(let i=1;i<CANON.water.length;i++){
+  const a=CANON.water[i-1],b=CANON.water[i],dx=b[0]-a[0],dn=b[1]-a[1];
+  const t=Math.max(0,Math.min(1,((x-a[0])*dx+(n-a[1])*dn)/(dx*dx+dn*dn||1)));
+  const d=Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t);
+  if(d<best.d)best={d,h:a[2]+(b[2]-a[2])*t,t};
+ }
+ return best;
+}
+test('water nearest point and elevation exactly match exhaustive projection throughout the measured world',()=>{
+ const check=(x,n)=>assert.deepEqual(waterAt(x,n),exhaustiveWaterAt(x,n),String([x,n]));
+ for(let x=-330;x<=330;x+=3)for(let n=-240;n<=240;n+=3)check(x,n);
+ for(let i=1;i<CANON.water.length;i++){
+  const a=CANON.water[i-1],b=CANON.water[i],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(let j=0;j<=128;j++)for(const offset of [-9,-8,-7.999999,-3.37,-3,-.0000001,0,.0000001,3,3.37,7.999999,8,9]){
+   check(a[0]+dx*j/128-dn/len*offset,a[1]+dn*j/128+dx/len*offset);
+  }
+ }
+ for(const x of [NaN,Infinity,-Infinity,1e200,-1e200,1001,-1001,null,'17'])for(const n of [0,NaN,Infinity,-1e200,1001,null,'31'])check(x,n);
+});
+test('water collision index preserves reach boundaries and exhaustive fallbacks',()=>{
+ const original=fs.readFileSync(new URL('../public/blackroot/hub-layout.mjs',import.meta.url),'utf8');
+ const start=original.indexOf('export const CANON'),end=original.indexOf('export function bridgeAt(');
+ assert(start>=0&&end>start);
+ const within=new Function(original.slice(start,end).replace(/\bexport /g,'')+';return waterWithin;')();
+ for(let i=1;i<CANON.water.length;i++){
+  const a=CANON.water[i-1],b=CANON.water[i],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(let j=0;j<=64;j++)for(const offset of [-9,-8,-7.999999,-3.37,-3,0,3,3.37,7.999999,8,9]){
+   const x=a[0]+dx*j/64-dn/len*offset,n=a[1]+dn*j/64+dx/len*offset;
+   const distance=exhaustiveWaterAt(x,n).d;
+   for(const reach of [-1,0,3,3.37,8,8.000001,12,NaN,Infinity])
+    assert.equal(within(x,n,reach),distance<reach,String([x,n,reach]));
+  }
+ }
+});
+
 test('Burrow broad phase preserves exhaustive measured surface decisions',()=>{
  const reference=(x,n,h,margin=.37)=>{
   if(![x,n,h].every(Number.isFinite)||x>292.7||x*x/90000+n*n/48400>1)return null;
-  if(waterAt(x,n).d<3+margin&&!bridgeAt(x,n,margin))return null;
+  if(exhaustiveWaterAt(x,n).d<3+margin&&!bridgeAt(x,n,margin))return null;
   if(Math.hypot(x,n)<4+margin)return null;
   if(STALLS.some(([sx,sn,w,d])=>Math.abs(x-sx)<w/2+margin&&Math.abs(n-sn)<d/2+margin))return null;
   let best=null,cost=Infinity;
