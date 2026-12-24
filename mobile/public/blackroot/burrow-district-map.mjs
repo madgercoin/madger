@@ -249,6 +249,30 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  }
  let open=false,zoom=1,center=[0,0],waypoint=null,drag=null,pinch=null,lastStatus='',invalid=false;
  const pointers=new Map();let firstType=null,viewW=1,viewH=1;
+ // Pointer events may arrive faster than the display refresh. Update the
+ // camera immediately, but paint at most once per animation frame during
+ // a drag/pinch. Flush on contact end; discrete controls remain synchronous.
+ let paintTicket=null,gestureDirty=false;
+ const cancelPaint=()=>{
+  if(!paintTicket)return;
+  const ticket=paintTicket;paintTicket=null;
+  win.cancelAnimationFrame(ticket.id);
+ };
+ const paintGesture=()=>{
+  gestureDirty=true;
+  if(!interactive())return;
+  if(typeof win?.requestAnimationFrame!=='function'||typeof win?.cancelAnimationFrame!=='function'){render();return;}
+  if(paintTicket)return;
+  const ticket={id:null};paintTicket=ticket;
+  ticket.id=win.requestAnimationFrame(()=>{
+   if(paintTicket!==ticket)return;
+   paintTicket=null;
+   if(interactive())render();
+  });
+ };
+ const flushGesture=()=>{if(gestureDirty&&interactive())render();};
+ const suspendGesture=()=>{clearGesture();cancelPaint();};
+ const geometryCurrent=()=>Math.max(1,Math.round(canvas.clientWidth))===viewW&&Math.max(1,Math.round(canvas.clientHeight))===viewH;
  const {outlines,structures}=districtStructurePlan();
  let focused=doc.hasFocus?.()!==false,pageHidden=false,nativeActive=win?.__madgerNativeActive!==false;
  const interactive=()=>open&&focused&&!pageHidden&&!doc.hidden&&nativeActive&&win?.__madgerNativeActive!==false;
@@ -257,12 +281,12 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  // The host lifetime owns the external listeners. An interruption discards
  // contact identity; a later pointerup cannot create a new waypoint.
  if(listen&&win){
-  on(win,'blur',()=>{focused=false;clearGesture();});on(win,'focus',()=>{focused=true;});
-  on(win,'pagehide',()=>{pageHidden=true;clearGesture();});on(win,'pageshow',()=>{pageHidden=false;});
-  on(doc,'visibilitychange',clearGesture);
-  on(win,'madger-native-lifecycle',e=>{nativeActive=Boolean(e.detail?.active);if(!nativeActive)clearGesture();});
+  on(win,'blur',()=>{focused=false;suspendGesture();});on(win,'focus',()=>{focused=true;flushGesture();});
+  on(win,'pagehide',()=>{pageHidden=true;suspendGesture();});on(win,'pageshow',()=>{pageHidden=false;flushGesture();});
+  on(doc,'visibilitychange',()=>{suspendGesture();flushGesture();});
+  on(win,'madger-native-lifecycle',e=>{nativeActive=Boolean(e.detail?.active);if(!nativeActive)suspendGesture();else flushGesture();});
  }
- const close=()=>{if(!open)return;open=false;clearGesture();panel.style.display='none';onClose();};
+ const close=()=>{if(!open)return;open=false;suspendGesture();gestureDirty=false;panel.style.display='none';onClose();};
  const openMap=()=>{if(open)return;clearGesture();open=true;panel.style.display='flex';onOpen();render();closeButton.focus();};
  const closeButton=control('Return to world',close);header.append(title,closeButton);
  const zoomBy=f=>{zoom=clamp(zoom*f,1,6);render();};
@@ -270,6 +294,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  panel.append(header,canvas,controls,select,status);parent.append(panel);
  function render(){
   if(!open)return;
+  cancelPaint();gestureDirty=false;
   const w=Math.max(1,Math.round(canvas.clientWidth)),h=Math.max(1,Math.round(canvas.clientHeight));
   if(viewW!==w||viewH!==h){clearGesture();viewW=w;viewH=h;}
   const [pixelW,pixelH]=districtRasterSize(w,h,win?.devicePixelRatio);
@@ -373,6 +398,8 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  on(canvas,'pointerdown',e=>{
   if(!interactive()||!e.isTrusted||e.defaultPrevented||e.button!==0||pointers.has(e.pointerId)||pointers.size>=2)return;
   if(pointers.size&&(firstType!=='touch'||e.pointerType!=='touch'))return;
+  if(!geometryCurrent())render();
+  else flushGesture();
   const p=local(e);if(!p.every(Number.isFinite))return;
   try{canvas.setPointerCapture(e.pointerId);if(!canvas.hasPointerCapture(e.pointerId))return;}catch{release(e.pointerId);return;}
   pointers.set(e.pointerId,p);
@@ -381,6 +408,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  });
  const finish=(e,tap)=>{
   if(!e.isTrusted||!pointers.has(e.pointerId))return;
+  if(!geometryCurrent()){render();return;}
   const d=drag,single=pointers.size===1;
   pointers.delete(e.pointerId);drag=null;pinch=null;if(!pointers.size)firstType=null;
   release(e.pointerId);
@@ -390,21 +418,23 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
     const [x,n]=mapTransform(viewW,viewH,zoom,center).toWorld(p);choose(x,n,readState().h);
    }
   }
+  flushGesture();
  };
  on(canvas,'pointermove',e=>{
   if(!e.isTrusted||!pointers.has(e.pointerId))return;
-  if(!interactive()){clearGesture();return;}
+  if(!interactive()){suspendGesture();return;}
+  if(!geometryCurrent()){render();return;}
   if(firstType!=='touch'&&!(e.buttons&1)){finish(e,false);return;}
   const p=local(e);if(!p.every(Number.isFinite)){finish(e,false);return;}pointers.set(e.pointerId,p);
   if(pointers.size===2){
    const next=pair();
-   if(pinch&&pinch.span>1&&next.span>1){const v=pinchMap(viewW,viewH,zoom,center,pinch.mid,next.mid,next.span/pinch.span);zoom=v.zoom;center=v.center;render();}
+   if(pinch&&pinch.span>1&&next.span>1){const v=pinchMap(viewW,viewH,zoom,center,pinch.mid,next.mid,next.span/pinch.span);zoom=v.zoom;center=v.center;paintGesture();}
    pinch=next;return;
   }
   if(drag?.id!==e.pointerId)return;
   const dx=p[0]-drag.p[0],dy=p[1]-drag.p[1];
   if(Math.hypot(dx,dy)>5)drag.moved=true;
-  if(drag.moved){const k=mapTransform(viewW,viewH,zoom,center).k;center=[clamp(drag.center[0]-dx/k,-300,300),clamp(drag.center[1]+dy/k,-220,220)];render();}
+  if(drag.moved){const k=mapTransform(viewW,viewH,zoom,center).k;center=[clamp(drag.center[0]-dx/k,-300,300),clamp(drag.center[1]+dy/k,-220,220)];paintGesture();}
  });
  on(canvas,'pointerup',e=>finish(e,true));
  for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>finish(e,false));
@@ -416,5 +446,5 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   if(e.target===canvas&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();const amount=30/zoom;center=[clamp(center[0]+(e.key==='ArrowRight'?amount:e.key==='ArrowLeft'?-amount:0),-300,300),clamp(center[1]+(e.key==='ArrowUp'?amount:e.key==='ArrowDown'?-amount:0),-220,220)];render();}
   e.stopPropagation();
  });
- return {open:openMap,close,render,isOpen:()=>open,getWaypoint:()=>waypoint&&[...waypoint],dispose:()=>{open=false;relief=null;routeSample=null;clearGesture();panel.remove();}};
+ return {open:openMap,close,render,isOpen:()=>open,getWaypoint:()=>waypoint&&[...waypoint],dispose:()=>{open=false;relief=null;routeSample=null;suspendGesture();gestureDirty=false;panel.remove();}};
 }
