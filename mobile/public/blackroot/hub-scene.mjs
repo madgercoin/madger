@@ -1061,8 +1061,15 @@ export async function mountBurrowHub(host,options,signal){
   keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;syncControls();for(const h of gameHud)h.style.visibility='hidden';
   fade.style.opacity='1';film.style.display='block';skipFilm.focus();
  });
- listen(skipFilm,'click',finishFilm);
- listen(skipFilm,'keydown',e=>{if(e.key==='Escape'){e.preventDefault();finishFilm();}});
+ // Playback completion is internal; user skip must respect the same live
+ // lifecycle and save gates as locomotion. An interrupted film retains its
+ // camera and playback position until the host becomes active again.
+ const requestFilmSkip=e=>{
+  if(lifetime.closed||!active||document.hidden||window.__madgerNativeActive===false||options.isSaveBlocked?.()||cinematic.status!=='playing'||e.defaultPrevented||e.button>0)return false;
+  finishFilm();return true;
+ };
+ listen(skipFilm,'click',requestFilmSkip);
+ listen(skipFilm,'keydown',e=>{if(e.key==='Escape'&&requestFilmSkip(e))e.preventDefault();});
  const tick=frameGuard.wrap(now=>{
   if(lifetime.closed||!active)return;if(document.hidden){syncActivity();return;}const raw=last?now-last:0,dt=hubFrameSeconds(raw);last=now;
   if(options.isSaveBlocked?.()){state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();last=0;syncControls();return;}
