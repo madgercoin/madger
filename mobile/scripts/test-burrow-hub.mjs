@@ -1351,7 +1351,7 @@ test('Burrow shares drawn station with live HUD, forcing quest changes without p
  const sampleStart=source.indexOf('const sensed=nearestStation(state)??null;'),sampleEnd=source.indexOf('\n  // Reproject',sampleStart);
  assert(start>=0&&end>start&&sampleStart>=0&&sampleEnd>sampleStart);
  const run=new Function('createSettlementHudCadence','createSettlementControlSync',
- 'let stage=0,terraceErrand=0,lastMap=null,state={},hud={},sample=null,reads=0,refreshes=0;const pin=null,pinStatus={textContent:""};const interact={disabled:true},sprint={disabled:false},exit={disabled:false};const syncControls=createSettlementControlSync(interact,sprint,exit,()=>false);const nearestStation=()=>{reads++;return sample;};const refreshHubHud=(h,s,stage,map,terraceErrand,st)=>{refreshes++;return {stage,terraceErrand,station:st?.id??null};};'+source.slice(start,end)+'return (now,st,main=stage,optional=terraceErrand)=>{sample=st;stage=main;terraceErrand=optional;'+source.slice(sampleStart,sampleEnd)+'return {station,visible:lastMap.station,disabled:interact.disabled,reads,refreshes};};')(createSettlementHudCadence,createSettlementControlSync);
+ 'let stage=0,terraceErrand=0,lastMap=null,state={distance:0},hud={},sample=null,reads=0,refreshes=0;const msg={style:{},dismissAt:4};const pin=null,pinStatus={textContent:""};const interact={disabled:true},sprint={disabled:false},exit={disabled:false};const syncControls=createSettlementControlSync(interact,sprint,exit,()=>false);const nearestStation=()=>{reads++;return sample;};const refreshHubHud=(h,s,stage,map,terraceErrand,st)=>{refreshes++;return {stage,terraceErrand,station:st?.id??null};};'+source.slice(start,end)+'return (now,st,main=stage,optional=terraceErrand,distance=0,reply=false)=>{state.distance=distance;if(reply)msg.dismissAt=distance+6;sample=st;stage=main;terraceErrand=optional;'+source.slice(sampleStart,sampleEnd)+'return {station,visible:lastMap.station,disabled:interact.disabled,reads,refreshes,opacity:msg.style.opacity};};')(createSettlementHudCadence,createSettlementControlSync);
  const market={id:'market'};let receipt=run(0,null);assert.equal(receipt.visible,null);assert.equal(receipt.disabled,true);
  receipt=run(16,market);assert.equal(receipt.visible,'market');assert.equal(receipt.disabled,false);
  receipt=run(32,market);assert.equal(receipt.refreshes,2);
@@ -1360,6 +1360,11 @@ test('Burrow shares drawn station with live HUD, forcing quest changes without p
  receipt=run(80,null);assert.equal(receipt.visible,null);assert.equal(receipt.disabled,true);
  for(let i=1;i<=120;i++)receipt=run(80+i*16,null);
  assert.equal(receipt.reads,126);assert(receipt.refreshes<25);
+ assert.equal(receipt.opacity,'1');
+ assert.equal(run(2100,null,1,1,4).opacity,'0');
+ assert.equal(run(2200,market,1,1,7,true).opacity,'1');
+ assert.equal(run(2300,null,1,1,12.9).opacity,'1');
+ assert.equal(run(2400,null,1,1,13).opacity,'0');
 });
 
  // Exercise the actual production lifecycle, live action gate and frame

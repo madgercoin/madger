@@ -263,3 +263,64 @@ if(caps!==52||samples!==43*(2*32*6+9))throw Error('Unexpected coverage '+samples
 assert.equal(samples,16899);assert.equal(caps,52);
 
 });
+
+test('garden soil, coping and leaves leave both cart lanes clear, including the diagonal west approaches',()=>{
+ const [x,n]=CANON.landmarks.find(l=>l.id==='BRW-04').at;
+ const plan=gardenPlantingPlan(x,n),euler=new T.Euler(),blade=new T.Vector3();
+ let stems=0,leaves=0,stones=0;
+ for(const b of plan){
+  const lanes=CANON.routes.map(r=>[CANON.nodes[r.a],CANON.nodes[r.b],r.width/2])
+   .filter(([a,b2])=>a[2]===b.level&&b2[2]===b.level);
+  const clear=(px,z,radius)=>{
+   for(const [a,c,half] of lanes){
+    const dx=c[0]-a[0],dn=c[1]-a[1];
+    const t=Math.max(0,Math.min(1,((px-a[0])*dx+(-z-a[1])*dn)/(dx*dx+dn*dn)));
+    assert(Math.hypot(px-a[0]-t*dx,-z-a[1]-t*dn)>half+radius);
+   }
+  };
+  for(const row of b.beds)for(const {a,b:end,z,roots} of row.parts){
+   for(let i=0;i<=80;i++)for(const d of [-1.4,0,1.4])clear(a+(end-a)*i/80,z+d,0);
+   for(let i=0;i<roots.length;i++){
+    if(i)assert(roots[i][0]-roots[i-1][0]>.58,'soil cross-sections must never reverse');
+    assert(roots[i][0]>a+1.2&&roots[i][0]<end-1.2);
+    stems++;
+   }
+  }
+  for(const edge of b.coping)for(const {p,s} of edge.stones){
+   for(const a of [-.5,.5])for(const d of [-.5,.5])clear(p[0]+a*s[0],p[2]+d*s[2],0);
+   assert(Math.abs(p[0]-b.x)+s[0]/2<35);
+   assert(Math.abs(p[2]+b.n)+s[2]/2<=8.5);
+   stones++;
+  }
+  for(const {p,s,rot} of b.leaves){
+   clear(p[0],p[2],Math.hypot(...s)*1.1);
+   blade.set(-s[0],0,0).applyEuler(euler.set(...rot));
+   const root=b.stems.find(st=>Math.hypot(st.p[0]-p[0]-blade.x,st.p[2]-p[2]-blade.z)<1e-6);
+   assert(root,'every leaf and petal must actually meet a stem');
+   assert(Math.abs(p[1]+blade.y-root.p[1])<root.s[1]/2+1e-6);leaves++;
+  }
+ }
+ assert.equal(stems,450);assert.equal(leaves,3872);assert(stones>400&&stones<=500);
+});
+test('sculpted terrace soil has grounded root shading and oriented, nondegenerate surfaces in the existing batches',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const code=source.slice(source.indexOf('function gardenLeafGeometry'),source.indexOf('function buildTown'));
+ const [leaf,bed]=new Function('T',code+';return [gardenLeafGeometry,gardenBedGeometry];')(T);
+ let triangles=0;
+ for(const g of [leaf(),...gardenPlantingPlan(0,135).map(b=>bed(b))]){
+  try{
+   const {color,normal,position}=g.attributes;
+   assert.equal(color.count,position.count);assert(color.array.every(v=>v>0&&Number.isFinite(v)));
+   assert(Math.min(...color.array)<.65&&Math.max(...color.array)>.85);
+   for(let i=0;i<normal.count;i++)assert(normal.getY(i)>0,'top-facing normals');
+   for(let i=0;i<g.index.count;i+=3){
+    const a=new T.Vector3().fromBufferAttribute(position,g.index.getX(i));
+    const b=new T.Vector3().fromBufferAttribute(position,g.index.getX(i+1));
+    const c=new T.Vector3().fromBufferAttribute(position,g.index.getX(i+2));
+    assert(b.sub(a).cross(c.sub(a)).y>0,'soil strips and foliage must face up');
+    triangles++;
+   }
+  }finally{g.dispose();}
+ }
+ assert(triangles>10000&&triangles<12000);
+});

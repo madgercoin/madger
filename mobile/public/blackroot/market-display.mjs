@@ -98,38 +98,83 @@ export function marketPavingTexture(){
  return {size,albedo,relief};
 }
 
-// Decorative garden crops: alternating rosettes, upright herbs and flowering
-// rows, with deterministic variation and fallow gaps. Each terrace block is
-// a separate culling unit. No changes to paths, quest state or collision.
+// Cut the raised beds and coping at the surveyed walk-cart lanes. Take the
+// conservative projection over the full depth of each strip, not just its
+// centre. Only the two level western approaches cross a planting block.
+function gardenOpenSpans(xmin,xmax,north,halfDepth,level,dx,dn){
+ let spans=[[xmin,xmax]];
+ for(const r of CANON.routes){
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b];
+  if(a[2]!==level||b[2]!==level||!r.b.startsWith('garden_'))continue;
+  const x=b[0]-a[0],n=b[1]-a[1],margin=r.width/2+.08;
+  if(Math.max(a[0],b[0])+dx+margin<xmin||Math.min(a[0],b[0])+dx-margin>xmax||
+     Math.abs(north-(a[1]+b[1])*.5-dn)>Math.abs(n)*.5+halfDepth+margin)continue;
+  if(!n)return [];
+  const middle=a[0]+dx+(north-a[1]-dn)*x/n;
+  const buffer=(margin*Math.hypot(x,n)+halfDepth*Math.abs(x))/Math.abs(n);
+  spans=spans.flatMap(([lo,hi])=>[[lo,Math.min(hi,middle-buffer)],[Math.max(lo,middle+buffer),hi]]).filter(([lo,hi])=>hi-lo>.1);
+ }
+ return spans;
+}
+
+// Allocate planting by usable length so the approach through a row stays
+// open. The beds remain anchored to the same measured terrace footprint.
 export function gardenPlantingPlan(x,n){
  if(![x,n].every(Number.isFinite))throw RangeError('Invalid garden origin');
  const random=k=>{let v=Math.imul(k+113,1597334677);v=Math.imul(v^(v>>>16),2246822519);return ((v^(v>>>13))>>>0)/4294967296;};
+ const origin=CANON.landmarks.find(l=>l.id==='BRW-04').at;
  const blocks=[];
  for(const {x:xx,n:nn,level,levelIndex,side} of gardenTerracePlan(x,n)){
   const block={x:xx,n:nn,level,beds:[],coping:[],stems:[],leaves:[],flowers:[]};
-  for(const edge of [-1,1])block.coping.push({p:[xx,level+.10,-nn+edge*8.25],s:[70,.20,.48]});
+  const spans=(width,z,halfDepth)=>gardenOpenSpans(xx-width/2,xx+width/2,-z,halfDepth,level,x-origin[0],n-origin[1]);
+  for(const edge of [-1,1]){
+   const z=-nn+edge*8.25,stones=[];
+   for(const [lo,hi] of spans(70,z,.24)){
+    const count=Math.max(1,Math.round((hi-lo)/1.72));
+    let a=lo;
+    for(let i=0;i<count;i++){
+     const k=levelIndex*1600+edge*700+i*5+side*300;
+     const b=i===count-1?hi:lo+(hi-lo)*(i+1)/count+(random(k)-.5)*.38;
+     const h=.18+random(k+1)*.042;
+     stones.push({p:[(a+b)/2,level+h/2,z],s:[b-a-.018,h,.44+.04*random(k+2)],c:['#eddcbc','#d2c9a8','#dbd4bb','#dbcfb9'][Math.floor(random(k+3)*4)]});
+     a=b;
+    }
+   }
+   block.coping.push({stones});
+  }
   for(let row=-1;row<=1;row++){
    const z=-nn+row*4.8,kind=(row+1+levelIndex+(side===1?1:0))%3;
-   block.beds.push({p:[xx,level+.08,z],s:[67,.16,2.8]});
+   const parts=spans(67,z,1.4).filter(([a,b])=>b-a>2.7).map(([a,b])=>({a,b,z,roots:[]}));
+   block.beds.push({parts});
+   // Keep the first and last rosettes inside the bed even at full spread.
+   const usable=parts.reduce((sum,p)=>sum+p.b-p.a-2.4,0);
+   if(!(usable>0))continue;
    for(let i=0;i<28;i++){
     const k=levelIndex*1000+(side===1?500:0)+(row+1)*100+i;
     if(random(k*31+1)<.12)continue;
-    const px=xx-32.4+i*2.4+(random(k*31+2)-.5)*.45,pz=z+(random(k*31+3)-.5)*.30;
+    let u=usable*(i+.5+(random(k*31+2)-.5)*.26)/28;
+    const part=parts.find(p=>{const len=p.b-p.a-2.4;if(u<=len)return true;u-=len;return false;});
+    const px=part.a+1.2+u,pz=z+(random(k*31+3)-.5)*.54;
+    part.roots.push([px,pz]);
     const ht=[.27,.82,.54][kind]*(.75+random(k*31+4)*.5),phase=random(k*31+5)*Math.PI*2;
     block.stems.push({p:[px,level+.16+ht/2,pz],s:[kind===1?.045:.065,ht,kind===1?.045:.065]});
-    const count=[9,6,7][kind],palette=[['#355e37','#65934a','#8fa65a'],['#527f51','#42704e','#779d71'],['#315c44','#588d57','#749f58']][kind];
+    const count=[9,6,7][kind],palette=[['#385e3e','#679747','#a8b957'],['#6a9654','#3d775a','#92af62'],['#235640','#539357','#a8af52']][kind];
+    // The blade starts at local (-1,0,0). Rotate and scale its centre from
+    // that root so even a high branch actually intersects the measured stem.
+    const blade=(angle,y,length,width,lift,curve,c)=>{
+     const arm=length*Math.cos(lift);
+     block.leaves.push({p:[px+Math.cos(angle)*arm,y+length*Math.sin(lift),pz+Math.sin(angle)*arm],s:[length,curve,width],rot:[0,-angle,lift],c});
+    };
     for(let a=0;a<count;a++){
-     const angle=phase+a*2.399963,reach=[.29,.19,.24][kind]*(.7+.5*random(k*31+6+a)),r=random(k*31+19+a);
-     const lift=kind===1?.18+ht*(a+1)/(count+1):.16+ht*.52+r*.13;
-     block.leaves.push({p:[px+Math.cos(angle)*reach,level+lift,pz+Math.sin(angle)*reach],s:[[.34,.23,.30][kind]*(.8+r*.35),.35,[.25,.10,.17][kind]*(.8+r*.35)],rot:[0,-angle,kind===1?.68:.12+r*.24],c:palette[(a+k)%3]});
+     const angle=phase+a*2.399963,r=random(k*31+19+a),f=(a+.5)/count;
+     const length=[.46,.29,.36][kind]*(.86+.26*r)*(1.06-.25*f);
+     const lift=kind===0?.03+.62*f:kind===1?.20+.42*r:.13+.32*f;
+     blade(angle,level+.16+ht*f*.88,length,[.34,.13,.21][kind]*(.8+r*.35),lift,.20+.12*random(k*31+6+a),palette[Math.min(2,Math.floor(f*3))]);
     }
     if(kind===2&&random(k*31+30)>.28){
-     const tone=['#dfb66e','#c77982','#e4d6a5'][k%3],y=level+.16+ht;
+     const tone=['#f2be54','#bc8ad8','#f4e3bc','#d67060'][k%4],y=level+.16+ht;
      block.flowers.push({p:[px,y+.02,pz],s:[.075,.06,.075],c:'#ba843d'});
-     for(let a=0;a<5;a++){
-      const angle=phase+a*Math.PI*2/5;
-      block.leaves.push({p:[px+Math.cos(angle)*.105,y,pz+Math.sin(angle)*.105],s:[.11,.07,.06],rot:[0,-angle,.12],c:tone});
-     }
+     for(let a=0;a<5;a++)blade(phase+a*Math.PI*2/5,y,.14,.108,.12,.08,tone);
     }
    }
   }
