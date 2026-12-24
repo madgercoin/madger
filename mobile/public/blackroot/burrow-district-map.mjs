@@ -95,7 +95,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const doc=parent.ownerDocument,win=doc.defaultView;
  const on=listen??((target,type,fn,options)=>target.addEventListener(type,fn,options));
  const el=(tag,text,style)=>{const e=doc.createElement(tag);e.textContent=text;e.style.cssText=style;return e;};
- const control=(text,fn)=>{const b=el('button',text,'min-height:44px;min-width:44px;background:#214439;color:#f8eed0;border:1px solid #9bb49b;border-radius:8px;font-weight:700;padding:8px;');b.type='button';on(b,'click',fn);return b;};
+ const control=(text,fn)=>{const b=el('button',text,'min-height:44px;min-width:44px;background:#214439;color:#f8eed0;border:1px solid #9bb49b;border-radius:8px;font-weight:700;padding:8px;');b.type='button';on(b,'click',e=>{if(interactive()&&!e.defaultPrevented)fn();});return b;};
  const panel=el('section','','position:absolute;inset:0;z-index:30;background:#142c25;color:#f8eed0;display:none;flex-direction:column;padding:12px;gap:8px;box-sizing:border-box;touch-action:none;');
  panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Burrow district map');panel.setAttribute('aria-modal','true');
  const header=el('div','','display:flex;align-items:center;justify-content:space-between;gap:8px;');
@@ -110,15 +110,17 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  let open=false,zoom=1,center=[0,0],waypoint=null,drag=null,pinch=null,lastStatus='',invalid=false;
  const pointers=new Map();let firstType=null,viewW=1,viewH=1;
  const {outlines,structures}=districtStructurePlan();
- const interactive=()=>open&&!doc.hidden&&win?.__madgerNativeActive!==false;
+ let focused=doc.hasFocus?.()!==false,pageHidden=false,nativeActive=win?.__madgerNativeActive!==false;
+ const interactive=()=>open&&focused&&!pageHidden&&!doc.hidden&&nativeActive&&win?.__madgerNativeActive!==false;
  const release=id=>{try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);}catch{}};
  const clearGesture=()=>{const owned=[...pointers.keys()];pointers.clear();drag=null;pinch=null;firstType=null;for(const id of owned)release(id);};
  // The host lifetime owns the external listeners. An interruption discards
  // contact identity; a later pointerup cannot create a new waypoint.
  if(listen&&win){
-  on(win,'blur',clearGesture);on(win,'pagehide',clearGesture);
+  on(win,'blur',()=>{focused=false;clearGesture();});on(win,'focus',()=>{focused=true;});
+  on(win,'pagehide',()=>{pageHidden=true;clearGesture();});on(win,'pageshow',()=>{pageHidden=false;});
   on(doc,'visibilitychange',clearGesture);
-  on(win,'madger-native-lifecycle',e=>{if(!e.detail?.active)clearGesture();});
+  on(win,'madger-native-lifecycle',e=>{nativeActive=Boolean(e.detail?.active);if(!nativeActive)clearGesture();});
  }
  const close=()=>{if(!open)return;open=false;clearGesture();panel.style.display='none';onClose();};
  const openMap=()=>{if(open)return;clearGesture();open=true;panel.style.display='flex';onOpen();render();closeButton.focus();};
@@ -217,6 +219,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>finish(e,false));
  on(canvas,'wheel',e=>{if(!interactive()||!e.isTrusted||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||!Number.isFinite(e.deltaY)||!e.deltaY)return;e.preventDefault();zoomBy(e.deltaY<0?1.25:.8);},{passive:false});
  on(panel,'keydown',e=>{
+  if(!interactive()){e.stopPropagation();return;}
   if(e.key==='Escape'){e.preventDefault();close();}
   if(e.key==='Tab'){const items=[...panel.querySelectorAll('button,select,canvas')];const i=items.indexOf(doc.activeElement);if((e.shiftKey&&i===0)||(!e.shiftKey&&i===items.length-1)){e.preventDefault();items[e.shiftKey?items.length-1:0].focus();}}
   if(e.target===canvas&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();const amount=30/zoom;center=[clamp(center[0]+(e.key==='ArrowRight'?amount:e.key==='ArrowLeft'?-amount:0),-300,300),clamp(center[1]+(e.key==='ArrowUp'?amount:e.key==='ArrowDown'?-amount:0),-220,220)];render();}

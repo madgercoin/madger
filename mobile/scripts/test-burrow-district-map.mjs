@@ -72,7 +72,7 @@ function mountedMap(dpr=2){
  const send=(type,id,p,extra={})=>canvas.emit(type,{isTrusted:true,pointerType:'touch',button:0,buttons:1,pointerId:id,clientX:p[0]+11,clientY:p[1]+21,...extra});
  const tap=(p,id=1)=>{send('pointerdown',id,p);send('pointerup',id,p);};
  const checkPin=(p)=>{const actual=map.getWaypoint();assert(actual);assert(Math.hypot(actual[0]-p[0],actual[1]-p[1],actual[2]-p[2])<1e-8);assert.deepEqual(state,before);};
- return {map,canvas,win,doc,captures,released,failCapture,transforms,send,tap,checkPin,counts:()=>[opened,closed]};
+ return {map,canvas,win,doc,nodes,captures,released,failCapture,transforms,send,tap,checkPin,counts:()=>[opened,closed]};
 }
 test('mounted district map renders high-DPI without changing touch-to-world coordinates',()=>{
  for(const dpr of [1,1.25,2,3]){
@@ -99,10 +99,10 @@ test('district contacts fail closed on capture failure, foreign input and lifecy
  for(const boundary of ['blur','pagehide','visibilitychange','native','resize','close']){
   f.send('pointerdown',1,p);assert.equal(f.captures.size,1);
   if(boundary==='visibilitychange'){f.doc.hidden=true;f.doc.emit('visibilitychange');f.doc.hidden=false;}
-  else if(boundary==='native'){f.win.__madgerNativeActive=false;f.win.emit('madger-native-lifecycle',{detail:{active:false}});f.tap(p,8);assert.equal(f.captures.size,0);f.win.__madgerNativeActive=true;}
+  else if(boundary==='native'){f.win.__madgerNativeActive=false;f.win.emit('madger-native-lifecycle',{detail:{active:false}});f.tap(p,8);assert.equal(f.captures.size,0);f.win.__madgerNativeActive=true;f.win.emit('madger-native-lifecycle',{detail:{active:true}});}
   else if(boundary==='resize'){f.canvas.clientWidth=321;f.map.render();f.canvas.clientWidth=320;f.map.render();}
   else if(boundary==='close'){f.map.close();f.map.open();}
-  else f.win.emit(boundary);
+  else {f.win.emit(boundary);f.win.emit(boundary==='blur'?'focus':'pageshow');}
   assert.equal(f.captures.size,0,boundary);f.send('pointerup',1,p);assert.equal(f.map.getWaypoint(),null,boundary);
  }
  f.tap(p);f.checkPin([12,-12,0]);
@@ -138,4 +138,26 @@ test('district cartography uses exact authored shells instead of solid landmark 
  assert(by('BRW-02').some(b=>b.kind==='canopy'));assert(!by('BRW-02').some(b=>b.kind==='solid'));
  assert(by('BRW-14').length>=2);assert(!by('BRW-14').some(b=>contains(b,288,0)));
  assert.deepEqual(districtStructurePlan(),{outlines,structures});
+});
+
+// An opaque map remains open over suspension, but queued controls cannot change
+// its camera, waypoint or modal state until every foreground gate is restored.
+test('map controls and fresh contacts reject suspended or unfocused input',()=>{
+ const f=mountedMap();f.map.open();const point=mapTransform(320,450).toPixel([12,-12]),other=mapTransform(320,450).toPixel([-12,-12]);
+ const control=label=>f.nodes.find(e=>e.tag==='button'&&e.textContent===label);
+ const panel=f.nodes.find(e=>e.tag==='section'),select=f.nodes.find(e=>e.tag==='select');
+ f.tap(point);f.checkPin([12,-12,0]);
+ const blocked=()=>{
+  const draws=f.transforms.length;
+  for(const label of ['+','−','Center player','Clear pin','Return to world'])control(label).emit('click',{isTrusted:true});
+  select.value='garden';select.emit('change',{isTrusted:true});
+  f.tap(other,7);f.canvas.emit('wheel',{isTrusted:true,cancelable:true,deltaY:-10,preventDefault(){throw Error('inactive wheel consumed');}});
+  panel.emit('keydown',{key:'Escape',stopPropagation(){},preventDefault(){throw Error('inactive Escape consumed');}});
+  assert.equal(f.transforms.length,draws);assert.equal(f.map.isOpen(),true);f.checkPin([12,-12,0]);
+ };
+ f.win.emit('blur');blocked();f.win.emit('pagehide');f.win.emit('focus');blocked();f.win.emit('pageshow');
+ f.doc.hidden=true;f.doc.emit('visibilitychange');blocked();f.doc.hidden=false;f.doc.emit('visibilitychange');
+ f.win.emit('madger-native-lifecycle',{detail:{active:false}});blocked();f.win.emit('madger-native-lifecycle',{detail:{active:true}});
+ f.tap(other,8);f.checkPin([-12,-12,0]);control('Clear pin').emit('click',{isTrusted:true});assert.equal(f.map.getWaypoint(),null);
+ control('Return to world').emit('click',{isTrusted:true});assert.deepEqual(f.counts(),[1,1]);
 });
