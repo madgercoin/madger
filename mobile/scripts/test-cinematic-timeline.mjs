@@ -14,8 +14,8 @@ test('market film lights the authored shot rather than a distant player and adva
  assert.ok(start>=0&&end>start&&tick>=0&&film>tick&&after>film);
  const f=new Function('createCinematicPlayback','sunwellEstablishing',
   'const state=Object.freeze({x:240,n:170,h:22,clock:9,distance:125,stage:2});let shadowBudget={enabled:true};const events=[];const sun={position:{set(...v){events.push(["light",...v]);}},target:{position:{set(...v){events.push(["focus",...v]);}}}};'+source.slice(start,end)+
-  'const cinematic=createCinematicPlayback(sunwellEstablishing),camera={position:{set(){}},updateProjectionMatrix(){},lookAt(){}},fade={style:{}},waypointMarker={visible:true},scene={},renderer={render(){events.push(["render"]);}},animateResidents=(dt,track)=>events.push(["resident",dt,track]),updateContacts=()=>{},animateWater=()=>{},finishFilm=()=>events.push(["complete"]);'+
-  'const draw=dt=>{'+source.slice(film,after)+'};return {state,events,draw,cinematic,updateShadowCamera,disable:()=>shadowBudget.enabled=false};'
+  'const cinematic=createCinematicPlayback(sunwellEstablishing),camera={position:{set(){}},updateProjectionMatrix(){},lookAt(){}},fade={style:{}},waypointMarker={visible:true},waypointTurn={visible:true},scene={},renderer={render(){events.push(["render"]);assertMarkerHidden();}},animateResidents=(dt,track)=>events.push(["resident",dt,track]),updateContacts=()=>{},animateWater=()=>{},finishFilm=()=>events.push(["complete"]);'+
+  'const assertMarkerHidden=()=>{if(waypointMarker.visible||waypointTurn.visible)throw Error("Film exposed a waypoint marker");};const draw=dt=>{'+source.slice(film,after)+'};return {state,events,draw,cinematic,updateShadowCamera,disable:()=>shadowBudget.enabled=false};'
  )(createCinematicPlayback,sunwellEstablishing);
  f.updateShadowCamera();assert.deepEqual(f.events.at(-1).slice(0,1),['focus']);assert.equal(f.events.at(-1)[2],22);
  f.events.length=0;f.cinematic.start();f.draw(.1);
