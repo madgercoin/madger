@@ -90,8 +90,65 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   report.actionControls=await observeHubInput(page,report.controlDiagnostic,record,()=>verifyHubActionInput(page));
   report.checks.push('Hub buttons reject trusted context menus and retain touch, keyboard and disabled behavior');
   await shot('01-settlement');
+  // The full settlement pass tests custom map navigation without replacing
+  // the earned market, workshop, gate, travel or reentry checks below.
+  const customPin=!probe&&!terraceQuest;
+  let initialPinWalk=0;
+  if(customPin){
+   const before=await diag(),dialog=page.getByRole('dialog',{name:'Burrow district map'});
+   await page.getByRole('button',{name:'DISTRICT MAP',exact:true}).tap({timeout:10000});
+   await dialog.waitFor({timeout:10000});
+   const canvas=dialog.getByLabel('Geographical map: tap public ground to set waypoint; drag to pan');
+   const tapWorld=async(x,n)=>{
+    // Read the displayed canvas dimensions only. Dispatch real trusted touch.
+    const point=await canvas.evaluate((e,{x,n})=>{
+     const r=e.getBoundingClientRect(),k=Math.min(e.clientWidth/620,e.clientHeight/460);
+     return {x:r.left+e.clientLeft+e.clientWidth/2+x*k,y:r.top+e.clientTop+e.clientHeight/2-n*k};
+    },{x,n});
+    await page.touchscreen.tap(point.x,point.y);
+   };
+   await tapWorld(0,9);
+   const status=dialog.getByRole('status');
+   await status.filter({hasText:/\d+ m advisory walk along surveyed paths/}).waitFor({timeout:10000});
+   const first=await status.innerText(),direct=Number(first.match(/(\d+) m direct distance/)?.[1]);
+   initialPinWalk=Number(first.match(/(\d+) m advisory walk/)?.[1]);
+   assert(direct>=16&&direct<=20&&initialPinWalk>direct,'Fountain requires a surveyed detour, not a direct shortcut: '+first);
+   await tapWorld(0,0);
+   await status.filter({hasText:'Your previous pin is unchanged.'}).waitFor({timeout:10000});
+   await dialog.getByRole('button',{name:'+',exact:true}).tap({timeout:10000});
+   await shot('01a-custom-pin-map');
+   await dialog.getByRole('button',{name:'Return to world',exact:true}).tap({timeout:10000});
+   await page.waitForFunction(()=>{
+    const cue=document.querySelector('[aria-label="Burrow walking guidance"]'),marker=document.querySelector('[data-settlement-guide]');
+    return cue?.dataset.guideKind==='custom'&&/cyan/i.test(cue.getAttribute('aria-description')||'')&&marker?.dataset.guideKind==='custom'&&!marker.hidden;
+   },null,{timeout:10000});
+   const after=await diag();
+   assert.equal(after.stage,before.stage);assert.equal(after.terraceErrand,before.terraceErrand);
+   assert.deepEqual(after.position,before.position);assert.equal(after.distance,before.distance);
+   report.customPin={first,stage:after.stage,initialPosition:after.position};record();
+   await shot('01b-custom-pin-guidance');
+  }
   await walkAll([[10,-9],[10,0]]);
   assert((await diag()).distance>8,'Input did not produce continuous movement');
+  if(customPin){
+   await page.waitForFunction(previous=>{
+    const text=document.querySelector('[aria-label="Custom waypoint walking guidance"]')?.textContent||'';
+    const distance=Number(text.match(/Custom pin · (\d+) m walk/)?.[1]);
+    return Number.isFinite(distance)&&distance<previous-3;
+   },initialPinWalk,{timeout:10000});
+   report.customPin.afterWalk=await page.getByLabel('Custom waypoint walking guidance').innerText();
+   const before=await diag(),dialog=page.getByRole('dialog',{name:'Burrow district map'});
+   await page.getByRole('button',{name:'DISTRICT MAP',exact:true}).tap({timeout:10000});
+   await dialog.getByRole('button',{name:'Clear pin',exact:true}).tap({timeout:10000});
+   await dialog.getByRole('button',{name:'Return to world',exact:true}).tap({timeout:10000});
+   await page.waitForFunction(()=>{
+    const cue=document.querySelector('[aria-label="Burrow walking guidance"]'),pin=document.querySelector('[aria-label="Custom waypoint walking guidance"]');
+    return cue?.dataset.guideKind==='objective'&&pin?.textContent==='';
+   },null,{timeout:10000});
+   const after=await diag();assert.equal(after.stage,before.stage);assert.equal(after.terraceErrand,before.terraceErrand);
+   assert.deepEqual(after.position,before.position);
+   report.checks.push('Trusted district map pin, fountain detour, invalid tap, live custom stick guidance, walking-distance update and quest guidance restoration');record();
+  }
   await interact('Sunwell Market',1,'SUPPLY RUN: Take the repair requisition');await expectGuidance('workshop',true);
   await shot('02-market-requisition');report.checks.push('3D settlement, real joystick movement and market quest acceptance');
   await click('LEAVE HUB');await page.getByRole('button',{name:'Start expedition',exact:true}).waitFor({timeout:90000});

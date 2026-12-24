@@ -279,3 +279,15 @@ test('in-world custom guidance refreshes on movement cadence, immediate pin chan
  assert.equal(tracker(moved,[0,0,0],156).route,null);
  assert.deepEqual(state,before);
 });
+
+test('a rejected arbitrary map tap retains the selected landmark and its exact pin',()=>{
+ const f=mountedMap();f.map.open();
+ const select=f.nodes.find(e=>e.tag==='select');
+ select.value='garden';select.emit('change',{isTrusted:true});
+ f.checkPin([0,135,12]);assert.equal(select.value,'garden');
+ const t=mapTransform(320,450);
+ f.tap(t.toPixel([0,0]));f.checkPin([0,135,12]);assert.equal(select.value,'garden');
+ f.tap(t.toPixel([12,-12]));f.checkPin([12,-12,0]);assert.equal(select.value,'');
+ f.nodes.find(e=>e.textContent==='Clear pin').emit('click',{isTrusted:true});
+ assert.equal(f.map.getWaypoint(),null);assert.equal(select.value,'');
+});

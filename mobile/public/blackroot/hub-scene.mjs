@@ -14,7 +14,7 @@ import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
 import {mountDistrictMap} from './burrow-district-map.mjs';
-import { hubObjectiveRoutes,createHubWaypointTracker } from './hub-navigation.mjs';
+import { hubObjectiveRoutes,createHubWaypointTracker,selectBurrowStickGuide } from './hub-navigation.mjs';
 import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,createHubCameraBroadphase,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
 import {createLatchfordStaticCulling} from './latchford-scene.mjs';
@@ -771,8 +771,10 @@ function walkingCue(node){
   get textContent(){return full;},
   set textContent(value){
    full=value;
-   const match=/^Main objective · Stick: ([a-z-]+) · (Ease stick to gold marker|Gold stick marker)$/.exec(value);
-   node.textContent=match&&arrows[match[1]]?arrows[match[1]]+(match[2].startsWith('Ease')?'  Ease stick ':'  Push stick ')+match[1]:value;
+   const match=/^(Main objective|Custom waypoint) · Stick: ([a-z-]+) · (Ease stick to (?:gold|cyan) marker|(?:Gold|Cyan) stick marker)$/.exec(value);
+   const custom=match?.[1]==='Custom waypoint';
+   node.dataset.guideKind=custom?'custom':'objective';
+   node.textContent=match&&arrows[match[2]]?arrows[match[2]]+(custom?'  Pin: ':'  ')+(match[3].startsWith('Ease')?'Ease stick ':'Push stick ')+match[2]:value;
    node.setAttribute('aria-description',value);
    node.title=value;
   }
@@ -787,6 +789,7 @@ function createBurrowQuestHud(root,stage,terraceErrand,state,listen,blocked){
  .burrow-tracker .bt-row{display:flex;align-items:flex-start;justify-content:space-between;gap:7px}
  .burrow-tracker .bt-log{flex:1;min-width:0;max-width:338px;border:1px solid #dfc183ab;border-radius:14px;background:linear-gradient(115deg,#0e352cf7,#08251ff2);box-shadow:0 3px 12px #00191254;overflow:hidden;overflow-wrap:anywhere;font-size:12px;line-height:1.27}
  .burrow-tracker .bt-cue:not(:empty){background:linear-gradient(100deg,#ffe4a2,#f2bf62);color:#173a2a;font-size:12px;font-weight:800;line-height:1.22;padding:5px 10px;font-variant-numeric:tabular-nums}
+ .burrow-tracker .bt-cue[data-guide-kind="custom"]{background:linear-gradient(100deg,#a5fcff,#60d1de);color:#103739}
  .burrow-tracker .bt-task{margin:6px 10px 0;font-size:14px;font-weight:800;line-height:1.2;color:#fff4d8}
  .burrow-tracker .bt-place{margin:3px 10px 6px;color:#b8e3cd;font-size:11.5px;font-variant-numeric:tabular-nums}
  .burrow-tracker .bt-side{padding:5px 10px 6px;color:#a9dfff;border-top:1px dashed #93cce76b;background:#20596845;font-weight:600;font-size:11.5px}
@@ -1151,7 +1154,7 @@ export async function mountBurrowHub(host,options,signal){
   const station=sensed?.id??null;
   // Reproject the retained measured route after each completed camera draw.
   // No extra route search, movement input or interaction is generated here.
-  projectGuide(burrowGuideSample(lastMap,stage,station),camera.position,look,orbit,sprint||keys.has('shift'));
+  projectGuide(selectBurrowStickGuide(burrowGuideSample(lastMap,stage,station),pinGuide,state),camera.position,look,orbit,sprint||keys.has('shift'));
   // Read-only post-render evidence is current on every frame, independently of the slower HUD refresh.
   const snapshot={sessionId:nativeHubSession,mode:'hub',active:active&&!document.hidden&&window.__madgerNativeActive!==false,position:pos(state),velocity:[state.vx,state.vn],input:[ix,yn],distance:state.distance,stage,terraceErrand,station,renderedFrames:rendered,frameMs:raw,landmarks:CANON.landmarks.length,bridges:CANON.crossings.length,scanMeshes,drawCalls:renderer.info.render.calls,triangles:renderer.info.render.triangles};
   window.madgerHubDiagnostics={...snapshot,heading:state.heading,frameAt:performance.now(),simulationSeconds:dt,pixelRatio:renderer.getPixelRatio(),localSunShadows:shadowBudget.enabled,shadowFallbackRetired:shadowBudget.retired,cameraClearance:clearance.fraction,cameraTargetOverlap:clearance.inside,waterPhase:ripplePhase};

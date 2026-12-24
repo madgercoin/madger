@@ -1073,6 +1073,11 @@ export function createSettlementGuideMarker(joystick,location,intermediateGain=.
  return (sample,eye,look,orbit,sprint=false)=>{
   if(!sample)return;
   const {route,pose,ready,base}=sample;
+  // The same non-interactive joystick marker can indicate a custom pin.
+  // Do not display conflicting directions for two objectives at once.
+  const kind=sample.kind==='custom'?'custom':'objective';
+  const tint=kind==='custom'?'#8ff8ff':'#ffd37f';
+  if(marker.dataset.guideKind!==kind){marker.dataset.guideKind=kind;marker.style.background=tint;marker.style.boxShadow='0 0 5px '+tint;}
   const bearing=settlementGuideStick(route,pose,ready,eye,look,orbit,sprint,intermediateGain);
   if(marker.hidden===Boolean(bearing))marker.hidden=!bearing;
   let cue=ready?' · Interact now':'';
@@ -1080,7 +1085,7 @@ export function createSettlementGuideMarker(joystick,location,intermediateGain=.
    const direction=(Math.round(Math.atan2(bearing.x,bearing.n)/(Math.PI/4))+8)%8;
    const transform='translate(-50%,-50%) translate('+(bearing.x*SETTLEMENT_GUIDE_RADIUS).toFixed(2)+'px,'+(-bearing.n*SETTLEMENT_GUIDE_RADIUS).toFixed(2)+'px)';
    if(marker.style.transform!==transform)marker.style.transform=transform;
-   cue=' · Stick: '+['forward','forward-right','right','back-right','back','back-left','left','forward-left'][direction]+' · '+(bearing.strength<.99?'Ease stick to gold marker':'Gold stick marker');
+   cue=' · Stick: '+['forward','forward-right','right','back-right','back','back-left','left','forward-left'][direction]+' · '+(kind==='custom'?(bearing.strength<.99?'Ease stick to cyan marker':'Cyan stick marker'):(bearing.strength<.99?'Ease stick to gold marker':'Gold stick marker'));
   }
   const where=base+cue;if(location.textContent!==where)location.textContent=where;
  };

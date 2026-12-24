@@ -179,10 +179,16 @@ export function createHubWaypointTracker(plan=createHubWaypointPlanner()){
   const changed=!sample||pin.some((v,i)=>v!==sample.pin[i]);
   const moved=sample?Math.hypot(pose[0]-sample.pose[0],pose[1]-sample.pose[1],pose[2]-sample.pose[2]):Infinity;
   const reached=Math.hypot(pose[0]-pin[0],pose[1]-pin[1])<=.6&&Math.abs(pose[2]-pin[2])<=.25;
-  // Refresh immediately when crossing the arrival boundary; otherwise keep
-  // the cost bounded and the next turn consistent with the sampled pose.
-  if(changed||reached!==sample.reached||now<sample.at||(moved>=.25&&now-sample.at>=150)){
-   const route=plan(state,pin);
+  // A proportional stick can settle within a fraction of a metre of an
+  // intermediate graph vertex. Refresh near the turn even below the normal
+  // movement threshold; skip that vertex only with a fresh swept edge.
+  const atTurn=sample?.next&&distance(pose,sample.next)<=.75&&moved>=.01;
+  if(changed||reached!==sample.reached||now<sample.at||((moved>=.25||atTurn)&&now-sample.at>=150)){
+   let route=plan(state,pin);
+   if(route?.points.length>2&&distance(route.points[0],route.points[1])<=.75&&hubNavigationSegment(route.points[0],route.points[2])){
+    const [a,b,c]=route.points;
+    route={points:[a,...route.points.slice(2)],distance:route.distance-distance(a,b)-distance(b,c)+distance(a,c)};
+   }
    const arrived=Boolean(route&&reached);
    const next=route&&!arrived&&route.points.length>2?[...route.points[1]]:null;
    const text=arrived?'Custom pin reached':route?'Custom pin · '+Math.round(route.distance)+' m walk · '+(next?'Follow cyan ring':'Gold destination'):'Custom pin · No surveyed walking route';
@@ -190,4 +196,14 @@ export function createHubWaypointTracker(plan=createHubWaypointPlanner()){
   }
   return sample;
  };
+}
+
+/** Custom guidance temporarily owns the one stick cue, never the quest.
+ * A cleared, reached or unconnected pin restores the original objective.
+ * The route is advisory and its first turn is reprojected from the live pose. */
+export function selectBurrowStickGuide(objective,pinGuide,state){
+ if(!pinGuide?.route||pinGuide.arrived||pinGuide.route.points.length<2)return objective;
+ const pose=[state.x,state.n,state.h];
+ if(!pose.every(Number.isFinite))return objective;
+ return {route:pinGuide.route,pose,ready:false,base:'Custom waypoint',kind:'custom'};
 }

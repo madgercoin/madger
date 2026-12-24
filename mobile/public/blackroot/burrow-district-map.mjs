@@ -266,7 +266,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const openMap=()=>{if(open)return;clearGesture();open=true;panel.style.display='flex';onOpen();render();closeButton.focus();};
  const closeButton=control('Return to world',close);header.append(title,closeButton);
  const zoomBy=f=>{zoom=clamp(zoom*f,1,6);render();};
- controls.append(control('−',()=>zoomBy(1/1.5)),control('+',()=>zoomBy(1.5)),control('Center player',()=>{const s=readState();center=[s.x,s.n];render();}),control('Clear pin',()=>{waypoint=null;invalid=false;select.value='';render();}));
+ controls.append(control('−',()=>zoomBy(1/1.5)),control('+',()=>zoomBy(1.5)),control('Center player',()=>{const s=readState();center=[s.x,s.n];render();}),control('Clear pin',()=>{waypoint=null;invalid=false;selectedLandmark='';select.value='';render();}));
  panel.append(header,canvas,controls,select,status);parent.append(panel);
  function render(){
   if(!open)return;
@@ -359,8 +359,14 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   const text=invalid?'That location is not accessible public ground. Your previous pin is unchanged.':waypoint?('Waypoint: '+Math.round(waypointDistance(s,waypoint))+' m direct distance · elevation '+Math.round(waypoint[2])+' m. '+(walking?Math.round(walking.distance)+' m advisory walk along surveyed paths.':'No surveyed walking route; dashed bearing only.')):'Tap public ground or choose a landmark. Tan: paths; brown: structures; green blocks: gardens; dashed outlines: districts.';
   if(text!==lastStatus){status.textContent=text;lastStatus=text;}
  }
- function choose(x,n,h){const pin=waypointAt(x,n,h);invalid=!pin;if(pin)waypoint=pin;render();}
- on(select,'change',()=>{if(!interactive())return;const st=STATIONS.find(s=>s.id===select.value);if(st)choose(...st.at);});
+ let selectedLandmark='';
+ function choose(x,n,h,id=''){
+  const pin=waypointAt(x,n,h);invalid=!pin;
+  if(pin){waypoint=pin;selectedLandmark=id;}
+  // A rejected tap must retain the previous pin AND its landmark label.
+  select.value=selectedLandmark;render();
+ }
+ on(select,'change',()=>{if(!interactive()){select.value=selectedLandmark;return;}const st=STATIONS.find(s=>s.id===select.value);if(st)choose(...st.at,st.id);else select.value=selectedLandmark;});
  // Pointer coordinates are mapped into canvas pixels, including CSS borders.
  const local=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left-canvas.clientLeft,e.clientY-r.top-canvas.clientTop];};
  const pair=()=>{const [a,b]=pointers.values();return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],span:Math.hypot(a[0]-b[0],a[1]-b[1])};};
@@ -381,7 +387,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   // Pinches, cancellations and interrupted contacts can never become taps.
   if(tap&&interactive()&&single&&d?.id===e.pointerId&&!d.moved){
    const p=local(e);if(p.every(Number.isFinite)&&Math.hypot(p[0]-d.p[0],p[1]-d.p[1])<=5){
-    const [x,n]=mapTransform(viewW,viewH,zoom,center).toWorld(p);select.value='';choose(x,n,readState().h);
+    const [x,n]=mapTransform(viewW,viewH,zoom,center).toWorld(p);choose(x,n,readState().h);
    }
   }
  };
