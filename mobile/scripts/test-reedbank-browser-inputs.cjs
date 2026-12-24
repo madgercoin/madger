@@ -140,3 +140,12 @@ test('a stalled remote release is identified separately from a failed reading, w
   (name,t)=>events.push([name,t.outcome])),/within 30 ms/);
  assert.equal(attempts,1);assert.deepEqual(events,[['dispose-frame-observer','returned'],['release-observer-handle','timed_out']]);
 });
+
+test('same-document atlas rotation archives the prior renderer and retains monotonic trusted input receipts',()=>withPage(({observer,frame,callbacks,listeners})=>{
+ frame(draw());frame(draw({renderedFrames:21,frameAt:1016}));const target={getAttribute:()=>null,textContent:'Close world map'};const click=()=>listeners.get('click')({type:'click',isTrusted:true,target:{closest:()=>target},clientX:15,clientY:30});click();const before=observer.cursor();
+ assert.throws(()=>observer.rotateScene('foreign'),/foreign scene/);const archived=observer.rotateScene('kitchen-a');assert.equal(archived.observedSamples,2);assert.equal(archived.sessionId,'kitchen-a');assert.equal(callbacks.size,1);assert.equal(listeners.size,4);
+ frame(draw({renderedFrames:22,frameAt:1032}));assert.equal(observer.performance().observedSamples,0);frame(draw({sessionId:'fresh',renderedFrames:2,frameAt:1048}),4000);assert.equal(observer.performance().observedSamples,0);
+ frame(draw({sessionId:'fresh',renderedFrames:3,frameAt:4016}));assert.equal(observer.performance().sessionId,'fresh');assert.equal(observer.performance().observedSamples,1);assert.equal(observer.performance().excludedObservations.identity,1);assert.equal(observer.performance().excludedObservations.stale,1);
+ click();assert.equal(observer.read(before).receipts.length,1);assert.equal(observer.read(before).receipts[0].sequence,before+1);assert.equal(archived.rawSamples.length,2);assert.equal(archived.rawSamples[0].renderedFrames,20);assert.throws(()=>observer.rotateScene('kitchen-a'),/foreign scene/);
+}));
+test('atlas rotation fails before a valid renderer has been bound',()=>withPage(({observer})=>{assert.throws(()=>observer.rotateScene('kitchen-a'),/foreign scene/);}));
