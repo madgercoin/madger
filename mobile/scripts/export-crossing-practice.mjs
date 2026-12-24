@@ -61,7 +61,7 @@ go.onclick=async()=>{
  if(go.disabled)return;go.disabled=true;notice.textContent='Preparing the canopy…';
  try{
   module??=await loadCourse();menu.hidden=true;game.hidden=false;
-  cleanup=module.mountCrossing(game,0,calm.checked,leave);
+  cleanup=module.mountCrossing(game,0,calm.checked,leave,message=>{leave();notice.textContent=message;});
  }catch(e){leave();notice.textContent='Could not start 3D. Open the downloaded HTML in a browser with WebGL 2 enabled.';console.error(e);}
 };
 </script></body></html>`);

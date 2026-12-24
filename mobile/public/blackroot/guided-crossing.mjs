@@ -81,20 +81,26 @@ function badge(T,group){
  const stamp=new T.Mesh(new T.OctahedronGeometry(.24),new T.MeshStandardMaterial({color:0xffb234,emissive:0xbe6614,roughness:.25}));
  const sprite=new T.Group();sprite.add(halo,stamp);group.add(sprite);return sprite;
 }
-export function mountCrossing(host,day,calm,close){
+export function mountCrossing(host,day,calm,close,onError=close){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(51,1,.08,180);
  const signal=new AbortController(),on=(target,name,fn)=>target.addEventListener(name,fn,{signal:signal.signal});
  const elm=(parent,tag,style,txt='')=>{const e=document.createElement(tag);e.style.cssText=style;e.textContent=txt;parent.append(e);return e;};
  const root=elm(host,'div','position:absolute;inset:0;isolation:isolate;background:#132d29;overflow:hidden;touch-action:none;user-select:none;color:#fff4d6;font:600 14px/1.45 system-ui;');
- let renderer,hero,frame,dead=false;
+ let renderer,hero,frame=null,dead=false,releaseInputs=()=>{};
  const dispose=()=>{
-  if(dead)return;dead=true;signal.abort();cancelAnimationFrame(frame);root.remove();
-  hero?.dispose();
+  if(dead)return;dead=true;
+  // Keep draining the remaining resources if a WebGL disposal listener throws.
+  const attempt=fn=>{try{fn();}catch(error){console.warn('Crossing cleanup failed',error);}};
+  attempt(()=>signal.abort());attempt(releaseInputs);
+  if(frame!==null)attempt(()=>cancelAnimationFrame(frame));
+  frame=null;attempt(()=>root.remove());attempt(()=>hero?.dispose());
   const retired=new Set();
-  const retire=v=>{if(v&&!retired.has(v)){retired.add(v);v.dispose?.();}};
-  scene.traverse(o=>{retire(o.geometry);for(const m of [o.material].flat())if(m){for(const v of Object.values(m))if(v?.isTexture)retire(v);retire(m);}if(o.isInstancedMesh)retire(o);});
-  renderer?.dispose();renderer?.forceContextLoss?.();
+  const retire=v=>{if(v&&!retired.has(v)){retired.add(v);attempt(()=>v.dispose?.());}};
+  attempt(()=>scene.traverse(o=>{retire(o.geometry);for(const m of [o.material].flat())if(m){for(const v of Object.values(m))if(v?.isTexture)retire(v);retire(m);}if(o.isInstancedMesh)retire(o);}));
+  attempt(()=>renderer?.dispose());attempt(()=>renderer?.forceContextLoss?.());
  };
+ const leave=()=>{if(dead)return;dispose();close();};
+ const fail=()=>{if(dead)return;dispose();onError('The 3D view was interrupted. Reopen practice to try again.');};
  try{
   renderer=new T.WebGLRenderer({antialias:!calm,powerPreference:'high-performance',alpha:false});
   root.append(renderer.domElement);
@@ -120,19 +126,42 @@ export function mountCrossing(host,day,calm,close){
   const fill=elm(meter,'div','height:100%;background:#ffd17c;');
   const button=(parent,txt,fn)=>{
    const e=elm(parent,'button','min-height:48px;border-radius:14px;background:linear-gradient(#fadb93,#dbac57);border:1px solid #ffe5b2;border-bottom:3px solid #866028;color:#132421;font:800 14px system-ui;padding:8px 13px;touch-action:none;',txt);
-   e.type='button';if(fn)on(e,'click',fn);return e;
+   e.type='button';if(fn)on(e,'click',event=>{if(foreground()&&!event.defaultPrevented)fn();});return e;
   };
-  button(bar,'Exit',close);
+  button(bar,'Exit',leave);
   const bottom='position:absolute;left:12px;right:12px;bottom:max(18px,env(safe-area-inset-bottom));max-width:440px;margin:auto;';
   const controls=elm(root,'div',bottom+'display:none;gap:8px;');
-  let s=startExercise(day),stamp='',last=0,paused=false,hidden=false,focused=true,native=window.__madgerNativeActive!==false;
-  const held=new Map(),clear=()=>{held.clear();for(const el of controls.children)el.style.filter='';};
-  const enabled=()=>!dead&&!paused&&!document.hidden&&!hidden&&focused&&native;
+  let s=startExercise(day),stamp='',last=0,paused=false,hidden=false,focused=document.hasFocus?.()!==false,native=window.__madgerNativeActive!==false;
+  const foreground=()=>!dead&&!document.hidden&&!hidden&&focused&&native&&window.__madgerNativeActive!==false;
+  const enabled=()=>!paused&&foreground();
   const active=()=>['approach','cross','return'].includes(s.phase);
+  const held=new Map(),contacts=new Map();
+  const release=(b,id)=>{try{if(b.hasPointerCapture(id))b.releasePointerCapture(id);}catch{/* Already released by the browser. */}};
+  const clear=()=>{
+   held.clear();
+   const captured=[...contacts];contacts.clear();
+   for(const [id,b] of captured)release(b,id);
+   for(const el of controls.children)el.style.filter='';
+  };
+  releaseInputs=clear;
   for(const [txt,key] of [['Left','a'],['Brace',' '],['Right','d']]){
    const b=button(controls,txt);b.style.flex=key===' '?'1.4':'1';b.style.minHeight='66px';
-   const end=e=>{held.delete(e.pointerId);b.style.filter='';};
-   on(b,'pointerdown',e=>{if(!enabled()||!active()||e.button!==0)return;e.preventDefault();b.setPointerCapture(e.pointerId);held.set(e.pointerId,key);b.style.filter='brightness(.7)';});
+   const end=e=>{
+    const id=e.pointerId;
+    if(contacts.get(id)!==b)return;
+    contacts.delete(id);held.delete(id);release(b,id);
+    if(![...contacts.values()].includes(b))b.style.filter='';
+   };
+   on(b,'pointerdown',e=>{
+    const id=e.pointerId;
+    if(!enabled()||!active()||e.defaultPrevented||e.button!==0||contacts.has(id))return;
+    e.preventDefault();
+    // A short tap can expire before a slow frame handles pointerdown.
+    // Arm the action only after the browser confirms capture.
+    try{b.setPointerCapture(id);if(!b.hasPointerCapture(id))return;}catch{release(b,id);return;}
+    contacts.set(id,b);held.set(id,key);b.style.filter='brightness(.7)';
+   });
+   on(b,'pointermove',e=>{if(e.pointerType!=='touch'&&!(e.buttons&1))end(e);});
    for(const type of ['pointerup','pointercancel','lostpointercapture'])on(b,type,end);
    on(b,'contextmenu',e=>e.preventDefault());
   }
@@ -147,7 +176,7 @@ export function mountCrossing(host,day,calm,close){
    pause.style.display=playing?'block':'none';
    actions.replaceChildren();
    if(playing)return;
-   const option=(title,fn)=>button(actions,title,fn);
+   const option=(title,fn)=>button(actions,title,()=>{if((paused?'paused':s.phase)===key)fn();});
    if(key==='paused'){message.textContent='The guide is waiting. Time and wind are paused.';option('Resume',()=>{paused=false;last=0;});}
    if(key==='brief'){
     message.textContent='Spring training · Day '+(day+1)+'. The guide inspected the span beside the two southern anchors. Choose that crossing. Follow the guide automatically. Hold Left or Right for gold seals. Hold Brace through each gust.';
@@ -157,33 +186,38 @@ export function mountCrossing(host,day,calm,close){
    if(key==='retry'){message.textContent='The wind caught you. Wait at the west anchor and brace as soon as the wind rises. Hold until the path clears.';option('Retry from anchor',()=>retrySpan(s));}
    if(key==='complete'){
     message.textContent='East ridge reached · '+s.marks+'/8 seals · '+s.elapsed.toFixed(1)+' s · '+s.tries+' retries. Training ends here. Your journey and calendar are unchanged.';
-    option('Run again',()=>{s=startExercise(day);});option('Back to map',close);
+    option('Run again',()=>{s=startExercise(day);});option('Back to map',leave);
    }
   }
   const keyFor=e=>({ArrowLeft:'a',ArrowRight:'d',a:'a',d:'d',' ':' '})[e.key];
   on(window,'keydown',e=>{
-   if(!enabled()||!active()||e.repeat)return;
+   if(!enabled()||!active()||e.repeat||e.defaultPrevented||e.isComposing||e.metaKey||e.altKey||e.ctrlKey)return;
+   if(e.key===' '&&e.target?.closest?.('button')&&!controls.contains(e.target))return;
    const key=keyFor(e);if(key){e.preventDefault();held.set(e.code,key);}
   });
   on(window,'keyup',e=>held.delete(e.code));
+  const schedule=()=>{
+   if(frame===null&&foreground())frame=requestAnimationFrame(tick);
+  };
+  // The outstanding callback may drain once after suspension. No new draws
+  // are scheduled until every independent foreground gate is restored.
   const suspend=()=>{if(active())paused=true;clear();last=0;};
-  on(window,'blur',()=>{focused=false;suspend();});on(window,'focus',()=>{focused=true;});
-  on(window,'pagehide',()=>{hidden=true;suspend();});on(window,'pageshow',()=>{hidden=false;});
-  on(document,'visibilitychange',()=>{if(document.hidden)suspend();});
-  on(window,'madger-native-lifecycle',e=>{native=!!e.detail?.active;if(!native)suspend();});
-  const fail=()=>{if(dead)return;dispose();close();};
+  on(window,'blur',()=>{focused=false;suspend();});on(window,'focus',()=>{focused=true;schedule();});
+  on(window,'pagehide',()=>{hidden=true;suspend();});on(window,'pageshow',()=>{hidden=false;schedule();});
+  on(document,'visibilitychange',()=>{if(document.hidden)suspend();else schedule();});
+  on(window,'madger-native-lifecycle',e=>{native=!!e.detail?.active;if(!native)suspend();else schedule();});
   on(renderer.domElement,'webglcontextlost',e=>{e.preventDefault();fail();});
   const goal=new T.Vector3(),eye=new T.Vector3(),aim=new T.Vector3();
   let w=0,h=0,angle=0,resetCamera=true,prevPhase='';
   function tick(now){
-   if(dead)return;
+   frame=null;
+   if(!foreground()){last=0;return;}
    try{
     const dt=last?clamp((now-last)/1000,0,.066):0;last=now;
-    if(document.hidden||hidden||!native||!focused){last=0;frame=requestAnimationFrame(tick);return;}
     // Keep input and resize handling live on static panels without
     // submitting another full woodland frame until something changes.
     if((paused||!active())&&stamp===(paused?'paused':s.phase)&&root.clientWidth===w&&root.clientHeight===h){
-     frame=requestAnimationFrame(tick);return;
+     schedule();return;
     }
     const keys=[...held.values()];
     if(enabled())stepExercise(s,{steer:Number(keys.includes('d'))-Number(keys.includes('a')),brace:keys.includes(' ')},dt);
@@ -212,10 +246,10 @@ export function mountCrossing(host,day,calm,close){
     goal.set(p.x-Math.sin(angle)*2,1.32,-p.n-Math.cos(angle)*2);aim.lerp(goal,blend);
     camera.lookAt(aim);resetCamera=false;
     renderer.render(scene,camera);
-    frame=requestAnimationFrame(tick);
+    schedule();
    }catch{fail();}
   }
-  frame=requestAnimationFrame(tick);return dispose;
+  schedule();return dispose;
  }catch(error){dispose();throw error;}
 }
 if(typeof window!=='undefined')window.madgerMountCrossing=mountCrossing;

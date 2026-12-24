@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { drawAtlasRelief, spreadPins } from './atlas-relief';
 import { FieldTrials, trialAt } from './field-trials';
 import { planAtlasJourney, planAtlasRiverArrival, type AtlasPlan, type AtlasTravelIntent } from './atlas-plan';
 import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress, type RecordsHouseAtlasStatus } from './profile';
@@ -25,15 +26,38 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
  // Clip segment geometry before drawing the local map. The underlying route
  // register and itinerary stay untouched, including routes leaving the survey.
  const visible=places.flatMap(id=>{const p=point(id);return p&&inView(p)?[{id,...p}]:[];});
- // Use surveyed positions and collision-checked placement; do not move markers
- // to force labels to fit. The accessible destination list always remains.
+ // Keep surveyed dots and all leg endpoints exact. Separate only overlapping
+ // touch targets, with visible leaders back to those dots.
+ const pins=spreadPins(visible,width,height,markerSize,detail?selected:world.at);
+ const cx=center.x,cy=center.y;
+ useEffect(()=>{
+  if(Platform.OS!=='web'||typeof document==='undefined'||!width||!scale)return;
+  const host=document.getElementById('atlas-illustration');
+  if(!host)return;
+  const canvas=document.createElement('canvas');
+  // Render on layout or zoom only. A different route highlight needs no repaint.
+  const ratio=Math.min(2,window.devicePixelRatio||1,1536/width);
+  canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);
+  canvas.style.cssText='width:100%;height:100%;display:block;pointer-events:none';
+  canvas.setAttribute('aria-hidden','true');
+  const frame=window.requestAnimationFrame(()=>{
+   // The native gradient behind the illustration remains usable on context loss.
+   try{
+    const g=canvas.getContext('2d',{alpha:false});
+    if(!g)return;
+    g.scale(canvas.width/width,canvas.height/height);
+    drawAtlasRelief(g,{width,height,scale,cx,cy});host.appendChild(canvas);
+   }catch{canvas.remove();}
+  });
+  return ()=>{window.cancelAnimationFrame(frame);canvas.remove();canvas.width=canvas.height=1;};
+ },[cx,cy,height,scale,width]);
  type Bounds={left:number;top:number;width:number;height:number};
  const overlaps=(a:Bounds,b:Bounds)=>a.left<b.left+b.width+3&&a.left+a.width+3>b.left&&a.top<b.top+b.height+3&&a.top+a.height+3>b.top;
- const occupied:Bounds[]=visible.map(p=>({left:p.x-markerSize/2,top:p.y-markerSize/2,width:markerSize,height:markerSize}));
- occupied.push({left:Math.max(0,width-38),top:0,width:38,height:31},{left:0,top:height-36,width:78,height:36});
+ const occupied:Bounds[]=pins.map(p=>({left:p.x-markerSize/2,top:p.y-markerSize/2,width:markerSize,height:markerSize}));
+ occupied.push({left:Math.max(0,width-38),top:0,width:38,height:31},{left:0,top:height-36,width:78,height:36},{left:width-60,top:height-60,width:60,height:60});
  const labelPriority=(id:PlaceId)=>id===world.at?0:id===selected?1:world.visited.includes(id)?2:3;
  const labels:{id:PlaceId;bounds:Bounds}[]=[];
- for(const p of [...visible].sort((a,b)=>labelPriority(a.id)-labelPriority(b.id))){
+ for(const p of [...pins].sort((a,b)=>labelPriority(a.id)-labelPriority(b.id))){
   const w=Math.max(43,PLACES[p.id].name.length*7+13),h=19,r=markerSize/2+5;
   const candidates=[{left:p.x+r,top:p.y-h/2},{left:p.x-r-w,top:p.y-h/2},{left:p.x-w/2,top:p.y+r},{left:p.x-w/2,top:p.y-r-h}];
   const fit=candidates.map(pos=>({...pos,width:w,height:h})).find(b=>b.left>=3&&b.top>=3&&b.left+b.width<=width-3&&b.top+b.height<=height-3&&!occupied.some(o=>overlaps(b,o)));
@@ -60,6 +84,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
   </View>
   <View testID="atlas-schematic" style={styles.atlas} onLayout={event=>setWidth(event.nativeEvent.layout.width)}>
    <LinearGradient colors={['#234336','#142C2B','#101B27']} start={{x:0,y:0}} end={{x:1,y:1}} style={StyleSheet.absoluteFill}/>
+   <View nativeID="atlas-illustration" pointerEvents="none" style={StyleSheet.absoluteFill}/>
    {width>0&&[.2,.4,.6,.8].map(fraction=><View key={'atlas-grid-v-'+fraction} pointerEvents="none" style={[styles.gridLine,{width:1,height,left:width*fraction,top:0}]}/>)}
    {[.2,.4,.6,.8].map(fraction=><View key={'atlas-grid-h-'+fraction} pointerEvents="none" style={[styles.gridLine,{width:'100%',height:1,left:0,top:height*fraction}]}/>)}
    {width>0&&scale>0?<View pointerEvents="none" style={styles.scaleBar}><View style={[styles.scaleLine,{width:(detail?10:50)*scale}]}/><Text style={styles.scaleText}>{detail?10:50} km</Text></View>:null}
@@ -68,7 +93,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
    {width>0&&WORLD_ROUTES.map(route=>{
     const segment=routeSegment(route.from,route.to);if(!segment)return null;const [a,b]=segment;
     const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),done=world.completed.includes(route.id);
-    return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:2,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-1,backgroundColor:done?MINT:colors[route.mode],opacity:route.playable||(route.id==='WAY-03'&&riverSupported)?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
+    return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:4,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-2,borderColor:'#0D1E21',borderTopWidth:1,borderBottomWidth:1,backgroundColor:done?MINT:route.mode==='Road'?'#EDC482':colors[route.mode],opacity:route.playable||(route.id==='WAY-03'&&riverSupported)?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
    {width>0&&followedPlan&&WORLD_ROUTES.map(route=>{
     const legIndex=followedPlan.legs.findIndex(leg=>leg.routeId===route.id);
@@ -78,9 +103,17 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
     return <View key={'plan-'+route.id} testID={'atlas-plan-'+route.id} pointerEvents="none" style={{position:'absolute',width:len,height:thickness,left:(a.x+b.x-len)/2,top:(a.y+b.y-thickness)/2,backgroundColor:legIndex===0?GOLD:CREAM,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
    </View>
+   {width>0&&pins.map(p=>{
+    const dx=p.x-p.sx,dy=p.y-p.sy,len=Math.hypot(dx,dy);
+    if(len<1)return null;
+    return <View key={'tie-'+p.id} pointerEvents="none" style={StyleSheet.absoluteFill}>
+     <View style={{position:'absolute',left:p.sx+dx/2-len/2,top:p.sy+dy/2-1,width:len,height:2,backgroundColor:'#FFE5AE',transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>
+     <View style={{position:'absolute',left:p.sx-2.5,top:p.sy-2.5,width:5,height:5,backgroundColor:CREAM,borderRadius:3}}/>
+    </View>;
+   })}
    {width>0&&labels.map(({id,bounds})=><View key={'atlas-label-'+id} pointerEvents="none" style={[styles.pinLabel,bounds]}><Text numberOfLines={1} style={[styles.pinLabelText,id===world.at&&{color:GOLD},id===selected&&{color:CREAM}]}>{PLACES[id].name}</Text></View>)}
    {width>0&&places.map((id,i)=>{
-    const p=point(id);if(!p||!inView(p))return null;
+    const p=pins.find(pin=>pin.id===id);if(!p)return null;
     const current=id===world.at,chosen=id===selected,seen=world.visited.includes(id);
     return <Pressable key={id} accessibilityRole="button" accessibilityLabel={PLACES[id].name+(current?', current location':'')} accessibilityState={{selected:chosen}} aria-pressed={chosen} onPress={()=>onSelect(id)} hitSlop={detail?4:3} style={[styles.pin,{left:p.x-markerSize/2,top:p.y-markerSize/2,width:markerSize,height:markerSize,borderRadius:markerSize/2,borderColor:current?GOLD:chosen?CREAM:seen?MINT:'#75978D',backgroundColor:current?'#F5C669':chosen?'#3D6259':'#17312D',zIndex:current?3:chosen?2:1}]}>
      <Text style={[styles.pinNumber,detail&&{fontSize:13},current&&{color:'#15241D'}]}>{current?<MaterialCommunityIcons name="map-marker" size={detail?20:14} color="#15241D"/>:i+1}</Text>
@@ -129,7 +162,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>onSelect(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
-type CrossingMount=(host:HTMLElement,day:number,calm:boolean,leave:()=>void)=>(()=>void);
+type CrossingMount=(host:HTMLElement,day:number,calm:boolean,leave:()=>void,onError:(message:string)=>void)=>(()=>void);
 declare global {interface Window {madgerMountCrossing?:CrossingMount}}
 let practiceLoader:Promise<CrossingMount>|undefined;
 function loadPractice(){
@@ -148,26 +181,32 @@ function loadPractice(){
 // The training projection runs only in the web game, including the Android
 // offline host. It cannot issue travel receipts or alter the expedition clock.
 function Crossing({day,calm,leave}:{day:number;calm:boolean;leave:()=>void}){
- const [error,setError]=useState(false);
+ const [error,setError]=useState('');
  const [ready,setReady]=useState(false);
+ const exit=useRef(leave);
  useEffect(()=>{
   let live=true,release:(()=>void)|undefined;
-  const back=(event:Event)=>{if(live){event.stopImmediatePropagation();leave();}};
+  // Retire pending work immediately, even before React commits the atlas.
+  const retire=()=>{live=false;const stop=release;release=undefined;stop?.();};
+  const finish=()=>{if(live){retire();leave();}};
+  exit.current=finish;
+  const back=(event:Event)=>{event.stopImmediatePropagation();finish();};
   window.addEventListener('madger-native-back',back,true);
   void loadPractice().then(mount=>{
    if(!live)return;
    const host=document.getElementById('madger-crossing');
    if(!host)throw Error('Training surface unavailable');
-   release=mount(host,day,calm,()=>{if(live)leave();});
-   setReady(true);
-  }).catch(()=>{if(live)setError(true);});
-  return ()=>{live=false;window.removeEventListener('madger-native-back',back,true);release?.();};
+   const stop=mount(host,day,calm,finish,message=>{if(live)setError(message);});
+   if(!live){stop();return;}
+   release=stop;setReady(true);
+  }).catch(()=>{if(live)setError('The guide exercise could not load.');});
+  return ()=>{window.removeEventListener('madger-native-back',back,true);retire();};
  },[day,calm,leave]);
  return <View style={styles.overlay}>
   <View nativeID="madger-crossing" style={StyleSheet.absoluteFill}/>
   {error||!ready?<View style={styles.scroll}>
-   <Text style={styles.body}>{error?'The guide exercise could not load.':'Preparing the ridge…'}</Text>
-   <Pressable accessibilityRole="button" style={styles.close} onPress={leave}><Text style={styles.closeText}>Return to the atlas</Text></Pressable>
+   <Text style={styles.body}>{error||'Preparing the ridge…'}</Text>
+   <Pressable accessibilityRole="button" style={styles.close} onPress={()=>exit.current()}><Text style={styles.closeText}>Return to the atlas</Text></Pressable>
   </View>:null}
  </View>;
 }
@@ -193,9 +232,9 @@ export function WorldMap({world,calm=false,disabled,gateRequired,riverSupported,
  const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired||activeJourney;
  const site=trialAt(world,departureDisabled);
  const [training,setTraining]=useState(false);
- const leavePractice=useRef(()=>setTraining(false));
+ const leavePractice=useCallback(()=>setTraining(false),[]);
  const canTrain=site==='willowmere'&&Platform.OS==='web';
- if(canTrain&&training)return <Crossing day={world.gameDays} calm={calm} leave={leavePractice.current}/>;
+ if(canTrain&&training)return <Crossing day={world.gameDays} calm={calm} leave={leavePractice}/>;
  const playable=WORLD_ROUTES.filter(route=>route.playable||(riverSupported&&route.id==='WAY-03'));
  const connected=new Set<PlaceId>(playable.flatMap(route=>[route.from,route.to]));
  const explored=[...connected].filter(id=>world.visited.includes(id)).length;
@@ -253,7 +292,7 @@ const styles=StyleSheet.create({
  mapControl:{minHeight:44,minWidth:52,paddingHorizontal:8,paddingVertical:5,alignItems:'center',justifyContent:'center',gap:2,borderWidth:1,borderColor:'#416858',borderRadius:8,backgroundColor:'#142D26'},
  mapControlActive:{borderColor:GOLD,backgroundColor:'#3A4933'},
  atlas:{height:350,position:'relative',borderWidth:1,borderColor:'#78917B',borderRadius:12,overflow:'hidden',backgroundColor:'#152D29'},
- gridLine:{position:'absolute',backgroundColor:'#A6BC9D',opacity:.13},
+ gridLine:{position:'absolute',backgroundColor:'#A6BC9D',opacity:.067},
  scaleBar:{position:'absolute',bottom:12,left:12,gap:3},
  scaleLine:{height:4,borderBottomWidth:1,borderLeftWidth:1,borderRightWidth:1,borderColor:CREAM},
  scaleText:{color:CREAM,fontSize:10,fontWeight:'700'},
@@ -262,7 +301,7 @@ const styles=StyleSheet.create({
  statusDot:{height:8,width:8,borderRadius:4},
  north:{position:'absolute',right:10,top:8,color:GOLD,fontWeight:'700',fontSize:12},
  pin:{position:'absolute',width:22,height:22,borderRadius:11,borderWidth:1.5,alignItems:'center',justifyContent:'center'},
- pinLabel:{position:'absolute',justifyContent:'center',alignItems:'center',borderRadius:4,backgroundColor:'#142923E8',paddingHorizontal:3},pinLabelText:{color:MUTED,fontSize:10,fontWeight:'700'},pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},
+ pinLabel:{position:'absolute',justifyContent:'center',alignItems:'center',borderRadius:4,backgroundColor:'#081F1DEF',paddingHorizontal:3},pinLabelText:{color:CREAM,fontSize:10,fontWeight:'700'},pinNumber:{color:CREAM,fontSize:10,fontWeight:'800'},selected:{color:GOLD,fontWeight:'800',fontSize:15},
  topClose:{width:40,height:40,borderRadius:20,alignItems:'center',justifyContent:'center',backgroundColor:'#254B3C'},legend:{flexDirection:'row',flexWrap:'wrap',gap:6},legendChip:{minHeight:44,justifyContent:'center',paddingVertical:7,paddingHorizontal:9,borderWidth:1,borderColor:'#416858',borderRadius:8},legendSelected:{borderColor:GOLD,backgroundColor:'#3A4933'},legendText:{color:CREAM,fontSize:11},
  plan:{gap:5,borderWidth:1,borderColor:'#416858',borderRadius:10,padding:10,backgroundColor:'#112F26'},planTitle:{color:GOLD,fontSize:13,fontWeight:'800'},
  section:{fontSize:19,color:CREAM,fontWeight:'800',marginTop:6},
