@@ -817,16 +817,48 @@ function segmentMayReach(x,n,a,b,reach){
  return !(reach<0||x<Math.min(a[0],b[0])-reach-EPS||x>Math.max(a[0],b[0])+reach+EPS||
   n<Math.min(a[1],b[1])-reach-EPS||n>Math.max(a[1],b[1])+reach+EPS);
 }
+// The measured water line is immutable for this layout revision. Index the
+// padded segment rectangles once for the common actor/contact query. Large
+// or unusual margins retain the original exhaustive path; this is not a
+// new collision rule or an approximation of the river.
+const WATER_CELL_SIZE=24,WATER_INDEX_REACH=8;
+const waterCell=v=>Math.floor(v/WATER_CELL_SIZE);
+const waterSegments=CANON.water.slice(1).map((b,i)=>{
+ const a=CANON.water[i];
+ return {a,b,minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),minN:Math.min(a[1],b[1]),maxN:Math.max(a[1],b[1])};
+});
+const waterCells=new Map();
+for(const segment of waterSegments){
+ const {minX,maxX,minN,maxN}=segment,pad=WATER_INDEX_REACH+EPS;
+ for(let x=waterCell(minX-pad);x<=waterCell(maxX+pad);x++){
+  let column=waterCells.get(x);
+  if(!column){column=new Map();waterCells.set(x,column);}
+  for(let n=waterCell(minN-pad);n<=waterCell(maxN+pad);n++){
+   let cell=column.get(n);
+   if(!cell){cell=[];column.set(n,cell);}
+   cell.push(segment);
+  }
+ }
+}
+const noWaterSegments=Object.freeze([]);
 function waterWithin(x,n,reach){
- for(let i=1;i<CANON.water.length;i++){
-  const a=CANON.water[i-1],b=CANON.water[i];
+ const candidates=Number.isFinite(reach)&&reach>=0&&reach<=WATER_INDEX_REACH&&Number.isFinite(x)&&Number.isFinite(n)
+  ?waterCells.get(waterCell(x))?.get(waterCell(n))??noWaterSegments:waterSegments;
+ for(const {a,b} of candidates){
   if(segmentMayReach(x,n,a,b,reach)&&project(x,n,a,b).d<reach)return true;
  }
  return false;
 }
 export function waterAt(x,n){
  let nearest={d:Infinity,h:-3};
- for(let i=1;i<CANON.water.length;i++){const p=project(x,n,CANON.water[i-1],CANON.water[i]);if(p.d<nearest.d)nearest=p;}
+ const bounded=Number.isFinite(x)&&Number.isFinite(n)&&Math.abs(x)<=1000&&Math.abs(n)<=1000;
+ for(const {a,b,minX,maxX,minN,maxN} of waterSegments){
+  // A rectangle outside the current best distance cannot contain a closer
+  // segment point. Keep original order and strict ties; EPS admits extras.
+  const reach=nearest.d+EPS;
+  if(bounded&&(x<minX-reach||x>maxX+reach||n<minN-reach||n>maxN+reach))continue;
+  const p=project(x,n,a,b);if(p.d<nearest.d)nearest=p;
+ }
  return nearest;
 }
 export function bridgeAt(x,n,margin=0){
