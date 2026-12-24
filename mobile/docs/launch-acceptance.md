@@ -10,7 +10,7 @@ This inventory extends source revision `c5b8cd9d6010124ee1918bf4054c7be45ab62444
 | Classic games | Burrow Run and the seeded Daily run share the 60-second game, with separate records. | Exercise both from the Android host, including transitions from a saved Expedition. |
 | Characters | Madger is player-controlled. Snow White, Gorilla White and MADGER Bot are summoned companions. | Review appearances and timing against the approved character references in actual motion. Confirm the UI explains recruitment, energy and effect expiry. |
 | Local exploration | The Burrow, Latchford and its Accord Convoy House, Reedbank Kitchen, and Millmere Records House have entry screens. | Reedbank and Millmere currently expose specific interiors. Stonewake and Willowmere now offer optional local puzzles in the atlas after earned arrival. They still need explorable settlement scenes. |
-| Atlas | 15 recorded places, including the local-only Bellwater Narrows. Five roads and a conditional outward river voyage can connect six places. | The ten later connections below have no playable departure. Avoid implying all locations are explorable or all connections can be completed. |
+| Atlas | 15 recorded places, including the local-only Bellwater Narrows. The five roads, a conditional outward river voyage and a separately guided crossing connect seven places in the web game and offline Android host. | The nine later connections below have no playable departure. Avoid implying all locations are explorable or all connections can be completed. |
 
 Check [the route register](../src/game/expedition/profile.ts), [the course selector](../src/game/expedition/transit-boards.ts), [the river eligibility rules](../src/game/expedition/river-journey.ts), and [the lobby and journey owner](../src/app/expedition.tsx) together. Android runs the offline web game inside [the native host](../src/app/expedition.android.tsx). A web-only entry condition in the inner game is therefore insufficient to decide Android availability.
 
@@ -25,18 +25,24 @@ Use an isolated profile. Establish progress through gameplay. Verify the startin
 | 03 | Reedbank → Millmere | Earn the causeway first. Dock to unlock the Records House. Check the berth after restart. Do not offer a reverse river trip. |
 | 04 | Latchford → Millmere | Use the custom canal road. Road-only arrival must not grant the river receipt. |
 | 05 | Burrow → Stonewake | Verify the shared Expedition course and road return. Check Cairn Crossing, falling stones, undo and all three boards. |
-| 06 | Latchford → Willowmere | Verify the shared Expedition course and road return. Check the three Lantern Grove puzzles and the 3D Walking Root Crossing practice. On Android test rotation of the camera at bends, gusts, anchor retry, brace, all eight seals and Back to map. No onward journey is earned. |
+| 06 | Latchford → Willowmere | Verify the shared Expedition course and road return. Check the three Lantern Grove puzzles and the 3D Walking Root Crossing practice. On Android test rotation of the camera at bends, gusts, anchor retry, brace, all eight seals and Back to map. Practice must never issue an arrival. |
+| 07 | Willowmere ↔ Crownrest | Enter through the lodge after earning WAY-06. Verify spring and wet trips, fresh inspections, both approaches, early exit, retry and explicit confirmation. Complete all six Bridge Crew work orders after arrival. |
 
 The current road returns use the shared course and provisional day estimates. Only outward 02 and 04 select versioned road-specific courses. The similarly named Broken Causeway fork inside Overgrown is a different route.
 
 The full-world request still requires gameplay for the following connections. Keep travel unavailable until each has its intended traversal, encounter and recovery logic, accessible arrival and verified route-specific rules. Preserve the World Bible constraints in [the public continuity reference](WORLD_CONTINUITY.md).
 
-- 07, Willowmere → Crownrest. Guided forest passage with seasonal access.
 - 08–09, Millmere → Ossara → Nacre Quay. Two caravan legs with staging and transfer.
 - 10–11, Nacre Quay or Ossara → Aurel Quay. Scheduled sky services.
 - 12, Stonewake → Hushvale. Mountain route and winter closure.
 - 13–14, Stonewake → Cinder Cuts → Kettle Crown. Conditional road access and detours.
 - 15–16, Stonewake → Lumen Tide → Bellwater Narrows. Descent then local boat. Keep the local destination off the regional coordinate grid.
+
+## Canopy playtest
+
+The guided trip covers the measured crossing as the playable segment of a 100 km itinerary. The choice between spring and a wet detour changes conditions and adds two days to the six-day plan. Return duration is a separate gameplay estimate. Only confirming a finished course writes the destination and days. A cancelled, interrupted or failed crossing leaves the departure location intact. There is no mid-course save. Check retry after a failed final write, and restart the app before declaring the first arrival verified. An earned arrival opens local rope work orders. These boards do not open an uninspected span. A complete navigable town remains outstanding.
+
+From mobile, run `npm run test:canopy` and `npm run export:canopy` with Node 22.13 or newer. Open the resulting `MADGER-Canopy-Trails.html` in a WebGL 2 browser. It offers both directions of the crossing and direct practice for the twelve local boards. Its journal and best scores are independent of the Android profile. The offline module and UI callback checks cover game logic only. Test the downloaded file on a physical device as well.
 
 ## Candidate playthrough
 
