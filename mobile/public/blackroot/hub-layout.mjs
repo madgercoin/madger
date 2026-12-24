@@ -1368,20 +1368,24 @@ export function hubCameraClearance(target,eye,boxes,padding=.22){
  if(!Number.isFinite(length)||length<1e-6)return {fraction:1,inside:0};
  let fraction=1,inside=0;
  for(const box of boxes){
-  let enter=0,exit=1,contains=true;
+  // The focus can be near a wall without being inside it. Treating the
+  // padded bounds as solid would ignore that wall exactly when it is close.
+  // Shrink the safety envelope continuously near the focus, never the solid.
+  let outside=0;
+  for(let i=0;i<3;i++)outside=Math.max(outside,box.min[i]-target[i],target[i]-box.max[i]);
+  if(outside===0){inside++;continue;}
+  const margin=Math.min(padding,outside*.5);
+  let enter=0,exit=1;
   for(let i=0;i<3;i++){
-   const low=box.min[i]-padding,high=box.max[i]+padding,p=target[i],d=delta[i];
-   if(p<low||p>high)contains=false;
+   const low=box.min[i]-margin,high=box.max[i]+margin,p=target[i],d=delta[i];
    if(Math.abs(d)<1e-8){if(p<low||p>high){enter=2;break;}continue;}
    const a=(low-p)/d,b=(high-p)/d;
    enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));
    if(enter>exit)break;
   }
-  // A target already inside provisional geometry has no unobstructed ray
-  // from that point. Do not force the camera into the actor: expose the
-  // overlap in diagnostics for the geometry/ground reconciliation pass.
-  if(contains&&enter<=exit){inside++;continue;}
-  if(enter<=exit&&exit>=0&&enter<=1)fraction=Math.min(fraction,Math.max(.001,enter-.035/length));
+  // Keep a positive eye-to-focus distance, even when the focus is only
+  // millimetres from a solid. Never push the eye beyond the first entry.
+  if(enter<=exit&&exit>=0&&enter<=1)fraction=Math.min(fraction,Math.max(enter*.5,enter-.035/length));
  }
  return {fraction,inside};
 }

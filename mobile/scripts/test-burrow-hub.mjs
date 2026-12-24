@@ -1748,6 +1748,25 @@ test('camera clips before solid architecture, preserves free sightlines and repo
  assert.deepEqual(hubCameraClearance(target,eye,[box,closer]),hubCameraClearance(target,eye,[closer,box]));
  assert.deepEqual(target,[0,2,0]);assert.deepEqual(eye,[10,2,0]);
 });
+
+test('camera near a solid face clips approaching rays without trapping outward and tangent views',()=>{
+ const box={min:[2,0,-1],max:[4,4,1]};
+ for(const gap of [.000001,.001,.01,.05,.2199,.22,.2201,.44,1]){
+  const focus=[2-gap,2,0],eye=[10,2,0];
+  const hit=hubCameraClearance(focus,eye,[box]);
+  assert.equal(hit.inside,0,'padding is not actual solid overlap');
+  assert(hit.fraction>0&&hit.fraction<1);
+  const camera=focus[0]+(eye[0]-focus[0])*hit.fraction;
+  assert(camera>focus[0]&&camera<2,'camera stays on the public side of the wall');
+  assert.equal(hubCameraClearance(focus,[-10,2,0],[box]).fraction,1);
+  assert.equal(hubCameraClearance(focus,[focus[0],2,10],[box]).fraction,1);
+ }
+ const focus=[1.99,2,0],eye=[10,2,0];
+ const closer={min:[1.995,0,-1],max:[1.997,4,1]};
+ assert.deepEqual(hubCameraClearance(focus,eye,[box,closer]),hubCameraClearance(focus,eye,[closer,box]));
+ assert.equal(hubCameraClearance([2.01,2,0],eye,[box]).inside,1);
+});
+
 test('mounted camera uses actual town mesh bounds and clips after damping without changing locomotion',()=>{
  const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
  assert.match(source,/cameraSolids=scene\.children\.slice\(townStart\).*?isMesh/);
