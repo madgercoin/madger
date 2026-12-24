@@ -12,7 +12,7 @@ import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettle
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
-import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles} from './burrow-water.mjs';
+import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRacePlan} from './burrow-water.mjs';
 import {mountDistrictMap} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes,createHubWaypointTracker,selectBurrowStickGuide } from './hub-navigation.mjs';
 import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,createHubCameraBroadphase,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
@@ -225,7 +225,11 @@ function buildGround(scene,m){
   }
  });
  for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
- for(let i=1;i<CANON.water.length;i++)scene.add(waterMesh(strip(CANON.water[i-1],CANON.water[i],6,.01),m.water));
+ const race=waterRacePlan(CANON.water),raceGeometry=new T.BufferGeometry();
+ raceGeometry.setAttribute('position',new T.Float32BufferAttribute(race.positions,3));
+ raceGeometry.setAttribute('uv',new T.Float32BufferAttribute(race.uv,2));
+ raceGeometry.setIndex(race.indices);raceGeometry.computeVertexNormals();
+ scene.add(waterMesh(raceGeometry,m.water));
  for(const c of CANON.crossings){
   const [x,n,h]=c.at,ns=c.id==='BRW-C02',a=ns?[x,n-c.span/2,h]:[x-c.span/2,n,h],b=ns?[x,n+c.span/2,h]:[x+c.span/2,n,h];
   const wood=c.id==='BRW-C01',deck=strip(a,b,c.width,.09);scene.add(new T.Mesh(wood?deck:pavingWorldUV(deck),wood?m.wood:m.paving));
