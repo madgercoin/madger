@@ -281,6 +281,17 @@ export function createExpeditionStore(storage:StorageAdapter) {
       snapshot={...snapshot,profile};
       return persist(()=>{written=true;}).then(()=>written);
     },
+    finishGuidedPassage:(result:GuidedPassageResult):Promise<boolean>=>{
+      const p=snapshot.profile;
+      if(disposed||!snapshot.ready||snapshot.saving||snapshot.error||!p.world||
+         p.world.journey||p.checkpoint||p.riverJourney)return Promise.resolve(false);
+      const world=completeGuidedPassage(p.world,result);
+      if(!world)return Promise.resolve(false);
+      gateDeparture=false;
+      // Publish before subscribers run, then await this exact write. The
+      // existing retry queue retains a failed arrival without charging again.
+      return persistPosition({...p,world});
+    },
     // Separate river transaction; never route this through the road board.
     departRiver:(runId:string,seed:number)=>{
       const p=snapshot.profile;
@@ -531,6 +542,50 @@ export function finishJourney(world:WorldProgress,runId:string,won:boolean,board
    ...(j.to==='burrow'?{hub:{...normalizeHub(world.hub),position:[288,0,0] as HubPosition}}:{}),
    ...(j.to==='latchford'?{settlements:{...world.settlements,latchford:normalizeLatchford(world.settlements?.latchford)}}:{}),
    ...(j.to==='reedbank'?{settlements:{...world.settlements,reedbank:normalizeReedbank(world.settlements?.reedbank)}}:{})};
+}
+/** Final summary of a completed south-span crossing. No intermediate save,
+ * road checkpoint, currency, hero progress or board score is involved. */
+export type GuidedPassageResult={
+ day:number;direction:'out'|'back';condition:'spring'|'wet';
+ seals:number;retries:number;elapsed:number;span:'south';
+};
+const guidedRoute=WORLD_ROUTES.find(route=>route.id==='WAY-07')!;
+const guidedDayLimit=1000000;
+export function guidedDeparture(world:WorldProgress):'out'|'back'|null {
+ if(!world||world.version!==1||world.journey!==null||
+    !Number.isSafeInteger(world.gameDays)||world.gameDays<0||world.gameDays+guidedRoute.days>=guidedDayLimit||
+    !Array.isArray(world.visited)||!world.visited.includes(world.at)||!Array.isArray(world.completed))return null;
+ if(world.at===guidedRoute.from&&world.completed.includes('WAY-06'))return 'out';
+ if(world.at===guidedRoute.to&&world.completed.includes(guidedRoute.id))return 'back';
+ return null;
+}
+const passageFields=['day','direction','condition','seals','retries','elapsed','span'] as const;
+function completeGuidedPassage(world:WorldProgress,result:GuidedPassageResult):WorldProgress|null {
+ const direction=guidedDeparture(world);
+ if(!direction||!result||typeof result!=='object'||Array.isArray(result))return null;
+ // Require the course's exact data record. Inherited defaults and getters
+ // cannot fill gaps in an incomplete terminal callback.
+ const fields=Object.getOwnPropertyDescriptors(result);
+ if(Reflect.ownKeys(fields).length!==passageFields.length||
+    passageFields.some(k=>!fields[k]?.enumerable||!('value' in fields[k])))return null;
+ const {day,condition,seals,retries,elapsed,span}=result;
+ if(day!==world.gameDays||result.direction!==direction||span!=='south'||
+    (condition!=='spring'&&condition!=='wet')||
+    !Number.isSafeInteger(seals)||seals<0||seals>8||
+    !Number.isSafeInteger(retries)||retries<0||!Number.isFinite(elapsed)||elapsed>Number.MAX_SAFE_INTEGER)return null;
+ // Both directions traverse the same two approaches and the 35 m deck.
+ // Use theoretical top speeds, ignoring acceleration and voluntary stops.
+ // Each failed attempt requires a gust (4 s) and sustained exposure (>0.6 s).
+ const wet=condition==='wet',land=108.4+Math.hypot(35,30);
+ const minimum=land/(wet?5.4:6.2)+35/(wet?3.1:3.7)+4.6*retries;
+ if(elapsed<minimum)return null;
+ // Return times are prototype estimates. Reject saturation so that each
+ // accepted trip consumes its own unique departure day, even after reload.
+ const gameDays=day+guidedRoute.days+(wet?2:0);
+ if(gameDays>=guidedDayLimit)return null;
+ const at=direction==='out'?guidedRoute.to:guidedRoute.from;
+ return {...world,at,gameDays,visited:[...new Set([...world.visited,at])],
+  completed:[...new Set([...world.completed,guidedRoute.id])]};
 }
 /** Salt the deterministic board generator with the selected journey. */
 export function travelSeed(seed:number,id:RouteId):number {
