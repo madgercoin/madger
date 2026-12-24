@@ -17,6 +17,88 @@ import {mountDistrictMap,waypointDistance} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes } from './hub-navigation.mjs';
 import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
 import {createSettlementPositionCheckpoint,BURROW_GUIDE_INTERMEDIATE_GAIN} from './hub-layout.mjs';
+import {createLatchfordStaticCulling} from './latchford-scene.mjs';
+
+// The terrain is one indexed draw. Consecutive strips retain the original
+// triangle order, UVs, normals, colours and height field. A strip can leave
+// the submitted prefix only if its full bounds miss one frustum plane.
+function createGroundCulling(mesh){
+ const g=mesh.geometry,index=g.index,positions=g.attributes.position;
+ const stride=20*6; // 20 neighbouring grid cells, 40 triangles
+ const original=index.array.slice(),length=Math.ceil(original.length/stride);
+ const strips=[],slots=new Uint32Array(length),vertex=new T.Vector3();
+ for(let i=0;i<length;i++){
+  const source=original.subarray(i*stride,(i+1)*stride),box=new T.Box3();
+  for(const id of source)box.expandByPoint(vertex.fromBufferAttribute(positions,id));
+  strips.push({source,box:box.expandByScalar(.5)});slots[i]=i;
+ }
+ index.setUsage(T.DynamicDrawUsage);
+ const local=new T.Matrix4(),previous=new T.Matrix4(),frustum=new T.Frustum();
+ let ready=false,system,reversed;
+ function submit(all){
+  let count=0,slot=0,start=original.length,end=0;
+  for(let i=0;i<length;i++){
+   const strip=strips[i];
+   if(!all&&!frustum.intersectsBox(strip.box))continue;
+   if(slots[slot]!==i){
+    slots[slot]=i;index.array.set(strip.source,count);
+    start=Math.min(start,count);end=count+strip.source.length;
+   }
+   slot++;count+=strip.source.length;
+  }
+  // Also cover changes queued since a previous update whose draw was
+  // skipped. Do not touch any buffer for an unchanged selection.
+  if(end>start){
+   for(const r of index.updateRanges){start=Math.min(start,r.start);end=Math.max(end,r.start+r.count);}
+   index.clearUpdateRanges();index.addUpdateRange(start,end-start);index.needsUpdate=true;
+  }
+  const limit=count===original.length?Infinity:count;
+  const changed=g.drawRange.count!==limit||end>start;
+  if(changed)g.setDrawRange(0,limit);
+  return changed;
+ }
+ return {
+  update(camera,projection){
+   mesh.updateWorldMatrix(true,false);
+   local.multiplyMatrices(projection,mesh.matrixWorld);
+   if(!local.elements.every(Number.isFinite)||!local.determinant()){ready=false;return submit(true);}
+   if(ready&&local.equals(previous)&&system===camera.coordinateSystem&&reversed===camera.reversedDepth)return false;
+   previous.copy(local);system=camera.coordinateSystem;reversed=camera.reversedDepth;ready=true;
+   frustum.setFromProjectionMatrix(local,system,reversed);
+   return submit(false);
+  },
+  restore(){ready=false;return submit(true);},
+ };
+}
+
+// Capture static opaque scenery only, before adding the player, guide and
+// waypoint. Shadow casters must remain complete for their separate camera.
+// Camera clipping is shared by normal, reduced-cost and cinematic frames.
+export {buildGround,buildTown};
+export function createBurrowCulling(scene,m){
+ const instances=createLatchfordStaticCulling(scene.children.filter(o=>
+  o.isInstancedMesh&&o.count>1&&!o.castShadow&&!Array.isArray(o.material)&&!o.material.transparent));
+ const mesh=scene.children.find(o=>o.isMesh&&o.material===m.ground);
+ const terrain=mesh?.geometry.index&&!mesh.castShadow?createGroundCulling(mesh):null;
+ const projection=new T.Matrix4();let dead=false;
+ function restore(){
+  if(dead)return false;
+  const changed=instances.restore();
+  return Boolean(terrain?.restore()||changed);
+ }
+ return {
+  update(camera){
+   if(dead)return false;
+   camera.updateWorldMatrix(true,false);
+   projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
+   if(!projection.elements.every(Number.isFinite)||!projection.determinant())return restore();
+   const changed=instances.update(camera);
+   return Boolean(terrain?.update(camera,projection)||changed);
+  },
+  restore,
+  dispose(){if(dead)return;dead=true;instances.dispose();},
+ };
+}
 const ASSET='/blackroot/assets/',GOLD='#ffd37f',CREAM='#f9ecd3',MINT='#9ad7bc',BLUE='#91cffa';
 const hash=n=>{const v=Math.sin(n*127.1+9.32)*43758.5453;return v-Math.floor(v);};
 const el=(tag,style='',text)=>{const e=document.createElement(tag);e.style.cssText=style;if(text)e.textContent=text;return e;};
@@ -744,7 +826,7 @@ export async function mountBurrowHub(host,options,signal){
  const scene=new T.Scene();scene.background=new T.Color('#8faeb1');scene.fog=new T.FogExp2('#8faeb1',.0065);
  const renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.02;
  const root=el('div','position:absolute;inset:0;overflow:hidden;background:#18342b;touch-action:none;font-family:system-ui;color:'+CREAM);
- const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,frameLoop=null,pageHidden=false,resize=null,shadowLight=null;
+ const textures=createTextureLifetime(),meshResources=createBurrowMeshLifetime(textures),keys=createSettlementKeyboardState();let hero=null,frameLoop=null,pageHidden=false,resize=null,shadowLight=null,staticCulling=null;
  const state=spawnAt(options.progress?.position),camera=new T.PerspectiveCamera(58,1,.1,360);
  const nativeHubSession='hub-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);const nativeReceipt=createNativeWorldReceipt('MADGER_OFFLINE_HUB_FRAME',(marker,body)=>console.info(marker,body));
  let stage=options.progress?.stage??0,terraceErrand=options.progress?.terraceErrand??0,active=false,orbit=0,pitch=4.7,zoom=10.4,joy={x:0,n:0},dragX=0,dragY=0,sprint=false,last=0,saveAt=0,timing=[],density=1.5,lastStep=0,lastInteract=-100;
@@ -757,7 +839,7 @@ export async function mountBurrowHub(host,options,signal){
   retire:()=>{active=false;},checkpoint:()=>save(true),
   beforeListeners:[()=>frameLoop?.dispose(),()=>resize?.disconnect()],
   afterListeners:[
-   ()=>releaseSettlementAudio(audio),
+   ()=>releaseSettlementAudio(audio),()=>staticCulling?.dispose(),
    ()=>{const owned=hero;hero=null;owned?.dispose();},
    ()=>meshResources.add(scene),()=>meshResources.dispose(),
    ()=>shadowLight?.shadow.dispose(),()=>renderer.dispose(),()=>renderer.forceContextLoss(),()=>root.remove(),
@@ -845,6 +927,9 @@ export async function mountBurrowHub(host,options,signal){
   batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,town.trees.map(t=>({p:[t.p[0],t.p[1]+t.height*.76,t.p[2]],s:[t.height*.25,t.height*.31,t.height*.24]})));
  }
  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(lifetime.closed){hdr.dispose();throw Error('Hub loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.62;textures.add(hdr);}catch(e){if(lifetime.closed)throw e;console.warn('MADGER_HUB_HDR_FALLBACK',String(e));}
+ staticCulling=createBurrowCulling(scene,m);
+ // Use the final camera for both walking and cinematic frames, before Three builds its draw list.
+ scene.onBeforeRender=(_renderer,_scene,camera)=>staticCulling.update(camera);
  hero=new MadgerHero(scene,()=>0,null,()=>0);
  hero.shadow.visible=false;
  const contactMaterial=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,depthWrite:false,toneMapped:false});meshResources.addMaterial(contactMaterial);
