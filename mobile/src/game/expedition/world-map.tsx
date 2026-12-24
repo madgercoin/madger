@@ -3,14 +3,15 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { drawAtlasRelief, spreadPins } from './atlas-relief';
+import { CrownrestActivity } from './crownrest';
 import { FieldTrials, trialAt } from './field-trials';
 import { planAtlasJourney, planAtlasRiverArrival, type AtlasPlan, type AtlasTravelIntent } from './atlas-plan';
-import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress, type RecordsHouseAtlasStatus } from './profile';
+import { guidedDeparture, type GuidedPassageResult, PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress, type RecordsHouseAtlasStatus } from './profile';
 
 const GOLD='#FFD078',CREAM='#F9EED6',MUTED='#B8CEC1',MINT='#8AE5C7';
 const places=Object.keys(PLACES) as PlaceId[];
 const colors={Road:'#B99359',River:'#69B4D8','Guided forest':'#79BD84',Caravan:'#E2AF77',Sky:'#A9A0E8',Mountain:'#BAC9D4',Descent:'#BA96CB',Boat:'#69B4D8'};
-function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,riverPlan,followingRiver,onFollowRiver}:{world:WorldProgress;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;selected:PlaceId;onSelect:(id:PlaceId)=>void;plan:AtlasPlan|null;riverPlan:AtlasPlan|null;followingRiver:boolean;onFollowRiver:(value:boolean)=>void}){
+function Atlas({world,guidedSupported,riverSupported,recordsHouseStatus,selected,onSelect,plan,riverPlan,followingRiver,onFollowRiver}:{world:WorldProgress;guidedSupported:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;selected:PlaceId;onSelect:(id:PlaceId)=>void;plan:AtlasPlan|null;riverPlan:AtlasPlan|null;followingRiver:boolean;onFollowRiver:(value:boolean)=>void}){
  const [width,setWidth]=useState(0);
  const [detail,setDetail]=useState(false);
  const followedPlan=followingRiver?riverPlan:plan;
@@ -93,7 +94,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
    {width>0&&WORLD_ROUTES.map(route=>{
     const segment=routeSegment(route.from,route.to);if(!segment)return null;const [a,b]=segment;
     const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy),done=world.completed.includes(route.id);
-    return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:4,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-2,borderColor:'#0D1E21',borderTopWidth:1,borderBottomWidth:1,backgroundColor:done?MINT:route.mode==='Road'?'#EDC482':colors[route.mode],opacity:route.playable||(route.id==='WAY-03'&&riverSupported)?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
+    return <View key={route.id} pointerEvents="none" style={{position:'absolute',width:len,height:4,left:(a.x+b.x-len)/2,top:(a.y+b.y)/2-2,borderColor:'#0D1E21',borderTopWidth:1,borderBottomWidth:1,backgroundColor:done?MINT:route.mode==='Road'?'#EDC482':colors[route.mode],opacity:route.playable||(route.id==='WAY-03'&&riverSupported)||(guidedSupported&&route.id==='WAY-07')?1:.46,transform:[{rotate:Math.atan2(dy,dx)+'rad'}]}}/>;
    })}
    {width>0&&followedPlan&&WORLD_ROUTES.map(route=>{
     const legIndex=followedPlan.legs.findIndex(leg=>leg.routeId===route.id);
@@ -133,6 +134,7 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
    <Text style={styles.planTitle}>Route plan · {PLACES[selected].name}</Text>
    {recordsHouseStatus==='journey-active'?<Text style={styles.small}>Finish or recover your active journey before planning the next one.</Text>:plan?<>
     <Text style={styles.body}>{plan.days} estimated game days · {plan.km} km · {plan.legs.length} {plan.legs.length===1?'leg':'legs'}</Text>
+    {plan.legs.some(l=>l.routeId==='WAY-07')?<Text style={styles.small}>The estimate uses a spring crossing. A wet detour adds two days. A guide inspects the span on each trip.</Text>:null}
     {plan.legs.map((leg,i)=><Text key={i} style={styles.small}>{i+1}. {PLACES[leg.from].name} → {PLACES[leg.to].name} · {leg.routeId} · {leg.days} {leg.prototypeReturn?'prototype return days':'planning days'}</Text>)}
     <Text style={styles.small}>{followingRiver&&!planEndsByRiver?(riverPlan?'This is the shortest route for ordinary travel. The selected Records House itinerary is shown below.':'This is the shortest route for ordinary travel, not your selected outward river itinerary.'):'Complete each journey to reach the next stop. Choose a departure below when you are ready.'}</Text>
     {selected==='millmere'&&recordsHouseStatus==='needs-river'?<Text style={styles.small}>Reach Millmere by river to unlock the Records House visit.</Text>:null}
@@ -162,7 +164,8 @@ function Atlas({world,riverSupported,recordsHouseStatus,selected,onSelect,plan,r
   <View style={styles.legend}>{places.map((id,i)=><Pressable key={id} accessibilityRole="button" accessibilityState={{selected:id===selected}} aria-pressed={id===selected} accessibilityLabel={'Select '+PLACES[id].name} onPress={()=>onSelect(id)} style={[styles.legendChip,id===selected&&styles.legendSelected]}><Text style={styles.legendText}>{i+1} · {PLACES[id].name}</Text></Pressable>)}</View>
  </>;
 }
-type CrossingMount=(host:HTMLElement,day:number,calm:boolean,leave:()=>void,onError:(message:string)=>void)=>(()=>void);
+type Passage={direction:GuidedPassageResult['direction'];condition:GuidedPassageResult['condition'];onFinish:(result:GuidedPassageResult)=>void};
+type CrossingMount=(host:HTMLElement,day:number,calm:boolean,leave:()=>void,onError:(message:string)=>void,passage?:Passage)=>(()=>void);
 declare global {interface Window {madgerMountCrossing?:CrossingMount}}
 let practiceLoader:Promise<CrossingMount>|undefined;
 function loadPractice(){
@@ -178,9 +181,9 @@ function loadPractice(){
  });
  return practiceLoader;
 }
-// The training projection runs only in the web game, including the Android
-// offline host. It cannot issue travel receipts or alter the expedition clock.
-function Crossing({day,calm,leave}:{day:number;calm:boolean;leave:()=>void}){
+// Only explicit departures receive a completion callback. Free practice has no
+// passage, no travel credentials and no access to the world store.
+function Crossing({day,calm,leave,passage}:{day:number;calm:boolean;leave:()=>void;passage?:Passage}){
  const [error,setError]=useState('');
  const [ready,setReady]=useState(false);
  const exit=useRef(leave);
@@ -196,12 +199,16 @@ function Crossing({day,calm,leave}:{day:number;calm:boolean;leave:()=>void}){
    if(!live)return;
    const host=document.getElementById('madger-crossing');
    if(!host)throw Error('Training surface unavailable');
-   const stop=mount(host,day,calm,finish,message=>{if(live)setError(message);});
+   const delivery=passage?{...passage,onFinish:(result:GuidedPassageResult)=>{
+    if(!live||document.hidden)return;
+    retire();passage.onFinish(result);
+   }}:undefined;
+   const stop=mount(host,day,calm,finish,message=>{if(live)setError(message);},delivery);
    if(!live){stop();return;}
    release=stop;setReady(true);
   }).catch(()=>{if(live)setError('The guide exercise could not load.');});
   return ()=>{window.removeEventListener('madger-native-back',back,true);retire();};
- },[day,calm,leave]);
+ },[day,calm,leave,passage]);
  return <View style={styles.overlay}>
   <View nativeID="madger-crossing" style={StyleSheet.absoluteFill}/>
   {error||!ready?<View style={styles.scroll}>
@@ -210,7 +217,7 @@ function Crossing({day,calm,leave}:{day:number;calm:boolean;leave:()=>void}){
   </View>:null}
  </View>;
 }
-export function WorldMap({world,calm=false,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart,carriedIntent,onForgetIntent}:{world:WorldProgress;calm?:boolean;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId,intent:AtlasTravelIntent|null)=>void;carriedIntent?:AtlasTravelIntent|null;onForgetIntent?:()=>void}){
+export function WorldMap({world,calm=false,disabled,gateRequired,riverSupported,recordsHouseStatus,onClose,onDepart,onGuidedArrival,carriedIntent,onForgetIntent}:{world:WorldProgress;calm?:boolean;disabled:boolean;gateRequired:boolean;riverSupported:boolean;recordsHouseStatus:RecordsHouseAtlasStatus;onClose:()=>void;onDepart:(id:RouteId,intent:AtlasTravelIntent|null)=>void;onGuidedArrival?:(result:GuidedPassageResult,intent:AtlasTravelIntent|null)=>Promise<boolean>;carriedIntent?:AtlasTravelIntent|null;onForgetIntent?:()=>void}){
  const [choice,setChoice]=useState({selected:carriedIntent?.target??world.at,preferRiver:carriedIntent?.outwardRiver??false,carried:Boolean(carriedIntent)});
  const choiceRef=useRef(choice);
  const {selected,preferRiver,carried}=choice;
@@ -224,8 +231,9 @@ export function WorldMap({world,calm=false,disabled,gateRequired,riverSupported,
  // Use the full profile's existing activity status as well as the road intent.
  const activeJourney=Boolean(world.journey)||recordsHouseStatus==='journey-active';
  const status=activeJourney?'journey-active':recordsHouseStatus;
- const plan=activeJourney?null:planAtlasJourney(world,selected,riverSupported);
- const riverPlan=selected==='millmere'&&status==='needs-river'?planAtlasRiverArrival(world,riverSupported):null;
+ const guidedSupported=!!onGuidedArrival&&Platform.OS==='web';
+ const plan=activeJourney?null:planAtlasJourney(world,selected,riverSupported,guidedSupported);
+ const riverPlan=selected==='millmere'&&status==='needs-river'?planAtlasRiverArrival(world,riverSupported,guidedSupported):null;
  // An explicitly selected outward itinerary must not silently become an ordinary road recommendation when river support is unavailable.
  const followingRiver=preferRiver&&selected==='millmere'&&status==='needs-river';
  const firstLeg=(followingRiver?riverPlan:plan)?.legs[0];
@@ -234,8 +242,33 @@ export function WorldMap({world,calm=false,disabled,gateRequired,riverSupported,
  const [training,setTraining]=useState(false);
  const leavePractice=useCallback(()=>setTraining(false),[]);
  const canTrain=site==='willowmere'&&Platform.OS==='web';
+ const [passage,setPassage]=useState<Passage|null>(null);
+ const [pending,setPending]=useState<'saving'|'recovery'|null>(null);
+ const [season,setSeason]=useState<Passage['condition']>('spring');
+ const owner=useRef<Passage|null>(null);
+ const leavePassage=useCallback(()=>{owner.current=null;setPassage(null);},[]);
+ const direction=guidedSupported&&!departureDisabled?guidedDeparture(world):null;
+ const wetClosed=world.gameDays+8>=1_000_000;
+ const guidedTarget=direction==='out'?'Crownrest':'Willowmere';
+ const beginPassage=()=>{
+  if(!onGuidedArrival||!direction||(season==='wet'&&wetClosed)||choiceRef.current!==choice||owner.current||pending)return;
+  const intent=firstLeg?.routeId==='WAY-07'?{target:selected,outwardRiver:followingRiver}:null;
+  const trip:Passage={direction,condition:season,onFinish:result=>{
+   if(owner.current!==trip)return;
+   owner.current=null;setPassage(null);
+   if(result.day!==world.gameDays||result.direction!==direction||result.condition!==season||result.span!=='south'){setPending('recovery');return;}
+   setPending('saving');
+   void onGuidedArrival(result,intent).then(saved=>setPending(saved?null:'recovery'),()=>setPending('recovery'));
+  }};
+  owner.current=trip;setPassage(trip);
+ };
+ if(pending)return <View style={styles.overlay}><View style={styles.panel}>
+  <Text accessibilityLiveRegion="polite" style={styles.planTitle}>{pending==='saving'?'Saving your crossing…':'Arrival could not be confirmed. Check your current location and retry any failed save.'}</Text>
+  {pending==='recovery'?<Pressable accessibilityRole="button" onPress={onClose} style={styles.close}><Text style={styles.closeText}>Return to Expedition</Text></Pressable>:null}
+ </View></View>;
+ if(passage)return <Crossing day={world.gameDays} calm={calm} passage={passage} leave={leavePassage}/>;
  if(canTrain&&training)return <Crossing day={world.gameDays} calm={calm} leave={leavePractice}/>;
- const playable=WORLD_ROUTES.filter(route=>route.playable||(riverSupported&&route.id==='WAY-03'));
+ const playable=WORLD_ROUTES.filter(route=>route.playable||(riverSupported&&route.id==='WAY-03')||(guidedSupported&&route.id==='WAY-07'));
  const connected=new Set<PlaceId>(playable.flatMap(route=>[route.from,route.to]));
  const explored=[...connected].filter(id=>world.visited.includes(id)).length;
  const crossed=playable.filter(route=>world.completed.includes(route.id)).length;
@@ -246,13 +279,23 @@ export function WorldMap({world,calm=false,disabled,gateRequired,riverSupported,
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
     <View style={styles.metrics}><Text style={styles.metric}>{explored}/{connected.size} PLACES VISITED</Text><Text style={styles.metric}>{crossed}/{playable.length} WAYS TRAVELLED</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
+    {direction?<View style={[styles.plan,firstLeg?.routeId==='WAY-07'&&styles.plannedRoute]}>
+     <Text style={styles.kicker}>WAY-07 · GUIDED FOREST</Text>
+     <Text style={styles.routeName}>{PLACES[world.at].name} → {guidedTarget}</Text>
+     {firstLeg?.routeId==='WAY-07'?<Text style={styles.planTitle}>FIRST LEG OF SELECTED ROUTE</Text>:null}
+     <Text style={styles.body}>{direction==='back'?'Book a fresh return inspection. Return times are estimates.':'Choose the conditions for this 100 km journey.'} Cross the inspected span in 3D. Leave before confirming arrival to cancel the trip.</Text>
+     <View style={styles.legend}>{(['spring','wet'] as const).map(condition=><Pressable key={condition} disabled={condition==='wet'&&wetClosed} accessibilityRole="button" accessibilityState={{selected:season===condition}} onPress={()=>setSeason(condition)} style={[styles.legendChip,season===condition&&styles.legendSelected]}><Text style={styles.body}>{condition==='spring'?'Spring · 6 days':wetClosed?'Wet detour unavailable':'Wet detour · 8 days'}</Text></Pressable>)}</View>
+     <Text style={styles.small}>{season==='wet'?'Allow two days to take the detour and dry the gear.':'The spring span still needs a fresh inspection.'}</Text>
+     <Pressable accessibilityRole="button" accessibilityLabel={'Travel to '+guidedTarget} onPress={beginPassage} style={styles.close}><Text style={styles.closeText}>Travel to {guidedTarget}</Text></Pressable>
+    </View>:null}
+    {direction==='back'?<CrownrestActivity calm={calm}/>:null}
     {canTrain?<View style={styles.plan}>
      <Text style={styles.planTitle}>Willowmere · Canopy Guide Lodge</Text>
      <Text style={styles.body}>Practice the Walking Root Crossing in 3D. Collect seals and brace against gusts on the inspected south span. This exercise stays in Willowmere.</Text>
      <Pressable accessibilityRole="button" accessibilityLabel="Start crossing practice" onPress={()=>setTraining(true)} style={styles.close}><Text style={styles.closeText}>Start crossing practice</Text></Pressable>
     </View>:null}
     {site?<FieldTrials key={site} site={site}/>:null}
-    <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={select} plan={plan} riverPlan={riverPlan} followingRiver={followingRiver} onFollowRiver={follow}/>
+    <Atlas world={world} guidedSupported={guidedSupported} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={select} plan={plan} riverPlan={riverPlan} followingRiver={followingRiver} onFollowRiver={follow}/>
     {carried?<View style={styles.plan}><Text style={styles.planTitle}>Continuing your itinerary</Text><Text style={styles.small}>The next leg is recalculated from your actual location and earned progress. No journey starts automatically.</Text><Pressable accessibilityRole="button" accessibilityLabel="Clear carried itinerary" onPress={clearIntent} style={styles.legendChip}><Text style={styles.legendText}>Clear carried itinerary</Text></Pressable></View>:null}
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
     <Text style={styles.small}>Five road connections are playable. From Latchford, WAY-02 follows the raised river causeway; the lower river branch is separate. WAY-04 follows the canal service road toward Millmere, with a recovery stretch before the final approach. Other road links use Expedition challenges with hazards, secret paths and earned allies. The Burrow is open to exploration. After reaching Latchford, enter the settlement and its Accord Convoy House from Expedition. After reaching Reedbank, its Kitchen visit begins inside the raised ground floor, with an optional carry errand. The surrounding settlement, exterior access and other interiors remain in development.</Text>
@@ -268,12 +311,12 @@ export function WorldMap({world,calm=false,disabled,gateRequired,riverSupported,
       <Text style={styles.small}>{route.brief}</Text><Text style={styles.action}>{activeJourney?'FINISH OR RECOVER ACTIVE JOURNEY':gateRequired?'DEPART AT EAST GATE':river?'BEGIN RIVER VOYAGE':'BEGIN TRAVEL CHALLENGE →'}</Text>
      </Pressable>;
     })}
-    {available.length===0?<Text style={styles.body}>No playable departure from this location yet.</Text>:null}
+    {available.length===0&&!direction?<Text style={styles.body}>No playable departure from this location yet.</Text>:null}
     <Text style={styles.section}>Registered connections</Text>
     <Text style={styles.small}>The full register covers {places.length} places and {WORLD_ROUTES.length} connections. Only playable journeys count toward exploration.</Text>
     {WORLD_ROUTES.map(route=><View key={route.id} style={styles.register}>
       <Text style={styles.routeName}>{route.id} · {PLACES[route.from].name} → {PLACES[route.to].name}</Text>
-      <Text style={styles.small}>{route.mode} · {route.km} km · {route.days} planning days · {world.completed.includes(route.id)?'Travelled':route.playable?'Prototype':route.id==='WAY-03'&&riverSupported?'Outward river preview':'In development'}</Text>
+      <Text style={styles.small}>{route.mode} · {route.km} km · {route.days} planning days · {world.completed.includes(route.id)?'Travelled':route.playable?'Prototype':route.id==='WAY-03'&&riverSupported?'Outward river preview':route.id==='WAY-07'&&guidedSupported?'Guided crossing':'In development'}</Text>
     </View>)}
     <Pressable accessibilityRole="button" onPress={onClose} style={styles.close}><Text style={styles.closeText}>Return to Expedition</Text></Pressable>
    </View>
