@@ -1442,3 +1442,44 @@ test('astern guidance retains bank and docking priority and excludes spent or di
  Object.assign(s,{distance:715,x:W.berthX,speed:.2});
  assert.match(riverNavigationHint(P,s,[{...wood,d:713}]),/Berth dwell/);
 });
+
+test('wake follows through-water speed, heading and rewind without changing the course or promoting calm effects',()=>{
+ const normal=new RiverScene(new T.Scene(),P,19),calm=new RiverScene(new T.Scene(),P,19,{calm:true});
+ try{
+  const shader={uniforms:{},vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};
+  normal.channel.material.onBeforeCompile(shader);
+  const hull=shader.uniforms.uRiverHull.value;
+  assert.match(shader.fragmentShader,/float wakeLine/);
+  assert.equal(normal.channel.material,normal.spawnWater.material);
+  const poses=[[80,.3,-.18,0],[33,-.28,.22,10.5],[65,.8,-.35,4.5],[33,-.28,.22,10.5]];
+  for(const [distance,x,heading,speed] of poses){
+   const s=Object.freeze({...P.freshRiver(19),distance,x,heading,speed,tick:8400,mode:'paused'});
+   normal.update(s,.5);calm.update(s,.5);
+   assert.equal(hull,normal.waterHull.value);
+   assert.deepEqual(hull.toArray(),[x,-distance,heading,Math.min(1,speed/9)]);
+   assert.deepEqual(calm.waterHull.value.toArray(),[x,-distance,heading,0]);
+   assert.deepEqual(normal.vessel.position.toArray().filter((_,i)=>i!==1),[x,-distance]);
+  }
+ }finally{normal.dispose();calm.dispose();}
+});
+test('pickup and damage silhouettes retain one mesh apiece and separate reusable surface shaders',()=>{
+ const scene=new RiverScene(new T.Scene(),P,19);
+ try{
+  const byKind=new Map();
+  for(const item of scene.course){
+   const m=scene.hazards.get(item.id);
+   assert(m.isMesh&&m.children.length===0);
+   if(byKind.has(item.kind))assert.equal(m.material,byKind.get(item.kind));
+   byKind.set(item.kind,m.material);
+  }
+  assert.equal(byKind.size,2);
+  assert.notEqual(byKind.get('driftwood').customProgramCacheKey(),byKind.get('cargo').customProgramCacheKey());
+  for(const [kind,mat] of byKind){
+   const shader={vertexShader:'#include <begin_vertex>',fragmentShader:'#include <color_fragment>'};
+   mat.onBeforeCompile(shader);
+   assert.match(shader.vertexShader,/vTimber=position/);
+   assert.match(shader.fragmentShader,kind==='driftwood'?/endRing/:/strap/);
+   assert(scene.materials.has(mat));
+  }
+ }finally{scene.dispose();}
+});

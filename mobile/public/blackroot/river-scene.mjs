@@ -1,6 +1,44 @@
 import * as T from './vendor/build/three.module.js';
 import {MadgerHero} from './madger-hero.mjs';
 
+// Surface cues are local to each moving solid so that boards, lashings and
+// end grain stay attached even when a recovered voyage rewinds the clock.
+// Sharing one material per kind keeps the existing single draw per object.
+function finishRiverTimber(material,kind){
+ const grain=kind==='driftwood'?`
+  vec3 timberPos=vTimber;
+  float ring=length(timberPos.yz-vec2(.035,-.02));
+  float phase=atan(timberPos.y,timberPos.z);
+  float seam=sin(phase*14.0+sin(timberPos.x*7.0+phase*2.0)*.85);
+  float bark=sin(phase*35.0+sin(timberPos.x*9.0)*.55);
+  vec3 surface=vec3(.19,.071,.026)*(.90+.15*bark-.44*smoothstep(.45,.98,seam));
+  float endRing=sin(ring*96.0+sin(timberPos.y*27.0));
+  vec3 cut=vec3(.65,.355,.135)*(.84+.16*endRing);
+  surface=mix(surface,cut,step(.6998,abs(timberPos.x))*(1.0-smoothstep(.272,.311,ring)));
+  diffuseColor.rgb=surface*mix(.53,1.0,smoothstep(-.17,-.13,timberPos.y));
+ `:`
+  vec3 timberPos=abs(vTimber);
+  vec2 uv=abs(vTimberNormal.y)>.5?vTimber.xz:abs(vTimberNormal.z)>.5?vTimber.xy:vTimber.zy;
+  float seam=1.0-smoothstep(.013,.039,abs(fract((uv.y+.5)*4.0+.5)-.5));
+  float grain=sin(uv.y*84.0+sin(uv.x*12.0+uv.y*7.0)*.8);
+  vec3 plank=vec3(.92,.48,.075)*(.88+.10*grain-.5*seam);
+  float frame=smoothstep(.385,.405,max(abs(uv.x),abs(uv.y)));
+  vec3 surface=mix(plank,vec3(.29,.102,.032),frame);
+  float strap=1.0-smoothstep(.035,.045,abs(abs(uv.x)-.267));
+  float stitch=1.0-smoothstep(.020,.029,abs(abs(uv.x)-.267));
+  surface=mix(surface,vec3(.025,.125,.13),strap);
+  surface=mix(surface,vec3(.97,.81,.38),stitch);
+  diffuseColor.rgb=surface;
+ `;
+ material.onBeforeCompile=shader=>{
+  const varyings='varying vec3 vTimber; varying vec3 vTimberNormal;\n';
+  shader.vertexShader=varyings+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvTimber=position;vTimberNormal=normal;');
+  shader.fragmentShader=varyings+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\n'+grain);
+ };
+ material.customProgramCacheKey=()=> 'madger-river-timber-v1-'+kind;
+ return material;
+}
+
 // All dimensions below are game staging. The physics adapter is the sole
 // authority for collision geometry, moving hazards and the earned berth.
 export class RiverScene {
@@ -19,14 +57,17 @@ export class RiverScene {
   const mesh=(parent,name,g,m)=>{this.geometries.add(g);const a=new T.Mesh(g,m);a.name=name;parent.add(a);return a;};
   const box=own(new T.BoxGeometry(1,1,1)),pole=own(new T.CylinderGeometry(.065,.09,1,8));
   const wood=mat('#805738'),deck=mat('#b99160'),edge=mat('#352b20'),earth=mat('#756b48'),grass=mat('#6f8548');
-  const water=mat('#397d85',.28,.23);this.waterTime={value:0};
+  const water=mat('#397d85',.28,.04);this.waterTime={value:0};
+  // One reused uniform follows the physical hull: x, z, heading and drive.
+  // No accumulating wake history, extra geometry or frame-time integration.
+  this.waterHull={value:new T.Vector4(0,0,0,0)};
   // World-aligned waves and edge foam remain stationary when the camera moves.
   // The water mesh itself retains its exact physical channel boundary.
   water.onBeforeCompile=s=>{
-   s.uniforms.uRiverTime=this.waterTime;
+   s.uniforms.uRiverTime=this.waterTime;s.uniforms.uRiverHull=this.waterHull;
    s.vertexShader='varying vec2 vRiverXZ; varying float vRiverAcross;\n'+s.vertexShader;
    s.vertexShader=s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvRiverXZ=position.xz; vRiverAcross=uv.x;');
-   s.fragmentShader='uniform float uRiverTime; varying vec2 vRiverXZ; varying float vRiverAcross;\n'+s.fragmentShader;
+   s.fragmentShader='uniform float uRiverTime; uniform vec4 uRiverHull; varying vec2 vRiverXZ; varying float vRiverAcross;\n'+s.fragmentShader;
    s.fragmentShader=s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
     vec2 q=vRiverXZ;
     float wave=sin(q.y*2.8+q.x*.85+sin(q.x*.65+q.y*.19)*.8-uRiverTime*2.1);
@@ -37,9 +78,26 @@ export class RiverScene {
     float crest=smoothstep(.60,1.0,wave)*(.65+.35*crossWave);
     diffuseColor.rgb*=.88+.13*broad+.11*wave;
     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.57,.76,.70),clamp(foam+crest*.045,0.0,.65));
+    // Hull-relative waterlines with break-up from the world-space waves.
+    // Bow travels along (sin(heading), -cos(heading)) in the xz plane.
+    vec2 delta=q-uRiverHull.xy;
+    if(dot(delta,delta)<49.0){
+     vec2 forwardHull=vec2(sin(uRiverHull.z),-cos(uRiverHull.z));
+     float aft=-dot(delta,forwardHull);
+     float beam=abs(dot(delta,vec2(-forwardHull.y,forwardHull.x)));
+     float contact=1.0-smoothstep(.55,1.0,length(vec2(beam*1.38,aft*.85)));
+     diffuseColor.rgb*=1.0-contact*.48;
+     float drive=uRiverHull.w;
+     float falloff=1.0-smoothstep(.30,1.35+drive*5.35,aft);
+     float line=.44+.23*max(aft,0.0)+.048*wave;
+     float wakeLine=1.0-smoothstep(.022,.115+max(aft,0.0)*.04,abs(beam-line));
+     float churn=(1.0-smoothstep(.12,.46,beam))*smoothstep(.56,.85,aft);
+     float spray=smoothstep(-.55,.06,aft)*falloff*drive*(wakeLine*.80+churn*.45);
+     diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.79,.95,.88),spray*(.70+.17*wave+.13*crossWave));
+    }
    `);
   };
-  water.customProgramCacheKey=()=> 'madger-way03-water-v2';
+  water.customProgramCacheKey=()=> 'madger-way03-water-v3';
   const makeStrip=(name,material,edges,start=0,end=this.W.length)=>{
    const p=[],uv=[],idx=[];
    for(let d=start;d<=end;d++){
@@ -138,9 +196,10 @@ export class RiverScene {
   this.hero.update({board:'overgrown',mode:'paused',route:'main',distance:0,x:0,y:0},0,true);
   this.hero.shadow.visible=false;
   const logGeometry=own(new T.CylinderGeometry(.32,.38,1.4,10));logGeometry.rotateZ(Math.PI/2);
-  const cargoMat=mat('#d2aa52');
+  const cargoMat=finishRiverTimber(mat('#d2aa52'),'cargo');
+  const logMat=finishRiverTimber(mat('#805738'),'driftwood');
   for(const item of this.course){
-   const a=mesh(this.root,item.kind==='driftwood'?'FLOATING_DRIFTWOOD':'RECOVERABLE_CARGO',item.kind==='driftwood'?logGeometry:box,item.kind==='driftwood'?wood:cargoMat);
+   const a=mesh(this.root,item.kind==='driftwood'?'FLOATING_DRIFTWOOD':'RECOVERABLE_CARGO',item.kind==='driftwood'?logGeometry:box,item.kind==='driftwood'?logMat:cargoMat);
    if(item.kind==='cargo')a.scale.set(.66,.48,.66);
    this.hazards.set(item.id,a);
   }
@@ -168,6 +227,9 @@ export class RiverScene {
    // continue to use the actual physical tick, distance, heading and current.
    const waterTime=this.calm?0:state.tick*this.W.step;
   this.waterTime.value=waterTime;
+  // Through-water speed drives churn, not movement over ground. Current can
+  // push a powerless vessel downstream. Reduced effects keeps contact only.
+  this.waterHull.value.set(state.x,-state.distance,state.heading,this.calm?0:Math.min(1,Math.max(0,state.speed/9)));
   const bob=.035*Math.sin(waterTime*2.4),position=this.vessel.position,rotation=this.vessel.rotation;
   // A paused or sub-step draw still submits a real frame. Avoid redundant
   // transform setters (including Euler-to-quaternion conversion) on that draw.
