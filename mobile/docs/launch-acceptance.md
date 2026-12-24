@@ -1,0 +1,59 @@
+# MADGER Android playthrough and launch coverage
+
+This inventory extends source revision `c5b8cd9d6010124ee1918bf4054c7be45ab62444`. It supplements [the mobile release checklist](../RELEASE_CHECKLIST.md). Update it when the playable register or controls change. All checks below await evidence on the candidate under review.
+
+## What a player can reach
+
+| Surface | Implemented scope | Outstanding work |
+| --- | --- | --- |
+| Expedition | The default launcher starts a 1,080 m Overgrown course. Three major choices each lead to three subroutes. Three chambers have their own decisions. | Play all nine paths with earned entry, rendering and checkpoint proof. The older three-zone course is also used by old saves. Do not count it as another launch button. |
+| Classic games | Burrow Run and the seeded Daily run share the 60-second game, with separate records. | Exercise both from the Android host, including transitions from a saved Expedition. |
+| Characters | Madger is player-controlled. Snow White, Gorilla White and MADGER Bot are summoned companions. | Review appearances and timing against the approved character references in actual motion. Confirm the UI explains recruitment, energy and effect expiry. |
+| Local exploration | The Burrow, Latchford and its Accord Convoy House, Reedbank Kitchen, and Millmere Records House have entry screens. | Reedbank and Millmere currently expose specific interiors. Stonewake and Willowmere now offer optional local puzzles in the atlas after earned arrival. They still need explorable settlement scenes. |
+| Atlas | 15 recorded places, including the local-only Bellwater Narrows. Five roads and a conditional outward river voyage can connect six places. | The ten later connections below have no playable departure. Avoid implying all locations are explorable or all connections can be completed. |
+
+Check [the route register](../src/game/expedition/profile.ts), [the course selector](../src/game/expedition/transit-boards.ts), [the river eligibility rules](../src/game/expedition/river-journey.ts), and [the lobby and journey owner](../src/app/expedition.tsx) together. Android runs the offline web game inside [the native host](../src/app/expedition.android.tsx). A web-only entry condition in the inner game is therefore insufficient to decide Android availability.
+
+## Route-by-route tests
+
+Use an isolated profile. Establish progress through gameplay. Verify the starting location, selected direction, actual course, one recorded arrival, saved days and available return after each leg. A loss must leave the player at the departure point. Opening or zooming the map must never spend days or advance a quest.
+
+| Way | Outward leg | Candidate check |
+| --- | --- | --- |
+| 01 | Burrow → Latchford | Lobby atlas plans. Walk to the East Gate for actual departure. Check arrival and Accord Convoy House access. |
+| 02 | Latchford → Reedbank | Use the custom raised causeway. Verify gaps, safe lanes, cold resume and the Kitchen visit. |
+| 03 | Reedbank → Millmere | Earn the causeway first. Dock to unlock the Records House. Check the berth after restart. Do not offer a reverse river trip. |
+| 04 | Latchford → Millmere | Use the custom canal road. Road-only arrival must not grant the river receipt. |
+| 05 | Burrow → Stonewake | Verify the shared Expedition course and road return. Check Cairn Crossing, falling stones, undo and all three boards. |
+| 06 | Latchford → Willowmere | Verify the shared Expedition course and road return. Check Lantern Grove and its three puzzles. Preserve the guide requirement for continuation. |
+
+The current road returns use the shared course and provisional day estimates. Only outward 02 and 04 select versioned road-specific courses. The similarly named Broken Causeway fork inside Overgrown is a different route.
+
+The full-world request still requires gameplay for the following connections. Keep travel unavailable until each has its intended traversal, encounter and recovery logic, accessible arrival and verified route-specific rules. Preserve the World Bible constraints in [the public continuity reference](WORLD_CONTINUITY.md).
+
+- 07, Willowmere → Crownrest. Guided forest passage with seasonal access.
+- 08–09, Millmere → Ossara → Nacre Quay. Two caravan legs with staging and transfer.
+- 10–11, Nacre Quay or Ossara → Aurel Quay. Scheduled sky services.
+- 12, Stonewake → Hushvale. Mountain route and winter closure.
+- 13–14, Stonewake → Cinder Cuts → Kettle Crown. Conditional road access and detours.
+- 15–16, Stonewake → Lumen Tide → Bellwater Narrows. Descent then local boat. Keep the local destination off the regional coordinate grid.
+
+## Candidate playthrough
+
+For every run record the source revision, build and package, APK SHA-256, OS, model, renderer and outcome. Keep visual comparisons at the same pose, zoom and viewport. Mark a seeded visual capture separately from a real-input playthrough.
+
+- [ ] Start offline. Navigate every visible lobby action, the workshop, hero unlocks, discovery journal, audio and reduced effects, pause, recovery, results and replay. Check Android Back, large text, the smallest supported viewport and repeated taps while saving.
+- [ ] Take Mossbound Rootway to Mossy Walk, Root Arch Hollow and Fallen Log Crossing. Enter Guardian Nest from the left lane by burrowing at the root clue.
+- [ ] Take Ruined Watchridge to Broken Causeway, Watchtower Climb and Chamber of Gears. Jump from the right lane into Capacitor Sanctum.
+- [ ] Take Deep Burrow to Mudslide Channel, Crystal Vein and Ancient Vault. Burrow from the centre lane into Buried Moonwell. Pause, force-stop and recover a live Deep run after the first fork.
+- [ ] At each chamber test the supplies and fragment choices on separate runs. Reopen after interruption. Verify the chosen reward is granted once.
+- [ ] Earn each companion and activate at full charge. Observe attack, defensive catch and electronic disable in separate runs. Verify depletion, expiry, cooldown, pause and return. Recover a prior unlock without charging the player again.
+- [ ] Earn and spend coins on Guardian Armor, Relic Magnet and Treasure Fortune. Confirm persisted costs and effects. Simulate a failed save and test retry without a second debit.
+- [ ] Exercise the district map, waypoint placement and cancellation, the film, a close-wall camera orbit, the market quest and the Care House delivery. Check that the player can exit and re-enter each location. Capture the Sunwell, Garden Terraces, and one transit route in motion with frame timing.
+- [ ] Complete Classic and Daily runs separately. Verify replay, interrupted-run recovery, separate high scores, reward history, settings and achievements after restart. Use disposable data for reset tests.
+
+## Build evidence
+
+1. From `mobile/` run `npm ci`, `npm run release:check` and `npx expo-doctor`. Verify the offline export and check the packaged installer against its matching manifest.
+2. Check [Mobile CI](../../.github/workflows/mobile-ci.yml) for the candidate revision. Keep browser route rendering, real-input settlement travel, save recovery and both Android runtime results separate from APK compilation. [Build 40](https://github.com/madgercoin/madger/actions/runs/51248283630) failed three browser jobs and both Android runtime jobs. Retest the changed code before closing those issues.
+3. Complete physical Android acceptance in the linked checklist and the playthrough above. Record defects and repeat affected scenarios. Only attest physical testing after doing it. Run `npm run release:distribution:android` for the signed release candidate. Preserve the distinction between the development-key preview and a production-signed app.

@@ -3,7 +3,7 @@
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript');
 const compile=file=>ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',file),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
-const mapCode=compile('world-map.tsx'),planCode=compile('atlas-plan.ts');
+const trialCode=compile('field-trials.tsx'),mapCode=compile('world-map.tsx'),planCode=compile('atlas-plan.ts');
 // Small representative graph. The existing atlas-plan suite checks the full production register.
 const PLACES=Object.fromEntries(['burrow','latchford','reedbank','millmere'].map((id,i)=>[id,{name:id[0].toUpperCase()+id.slice(1),x:i*12,y:i*20}]));
 const WORLD_ROUTES=[['WAY-01','burrow','latchford',34,2,true],['WAY-02','latchford','reedbank',48,3,true],['WAY-03','reedbank','millmere',58,2,false],['WAY-04','latchford','millmere',44,3,true]].map(([id,from,to,km,days,playable])=>({id,from,to,km,days,playable,mode:playable?'Road':'River',brief:id}));
@@ -11,14 +11,17 @@ const destination=(at,r)=>at===r.from?r.to:at===r.to?r.from:null;
 const availableMapJourneys=(w,supported)=>WORLD_ROUTES.filter(r=>r.playable?destination(w.at,r)!==null:supported&&w.at===r.from&&w.visited.includes('reedbank')&&w.completed.includes('WAY-02')&&!w.journey);
 const profile={PLACES,WORLD_ROUTES,destination,availableMapJourneys};
 const world=(at='latchford')=>({version:1,at,visited:['burrow','latchford',...(at==='reedbank'?['reedbank']:[])],completed:['WAY-01',...(at==='reedbank'?['WAY-02']:[])],gameDays:2,journey:null});
-function harness(){
+function harness(withTrials=false){
  const slots=new Map(),departures=[],plans=[],intents=[];let forgotten=0;let current,cursor;
  const react={useState(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]=initial;return[state[i],value=>{state[i]=value;}];},useRef(initial){const state=slots.get(current),i=cursor++;if(!Object.hasOwn(state,i))state[i]={current:initial};return state[i];}};
  // React coerces numeric element keys to strings; preserve real JSX key semantics in the harness.
  const jsx=(type,props,key)=>({type,props,key:key===undefined?undefined:String(key)});
- const plan={};vm.runInNewContext(planCode,{exports:plan,require:name=>name==='./profile'?profile:assert.fail(name)});
+ const mapProfile=withTrials?{...profile,PLACES:{...PLACES,stonewake:{name:'Stonewake',x:-36,y:55},willowmere:{name:'Willowmere',x:40,y:65}}}:profile;
+ const plan={};vm.runInNewContext(planCode,{exports:plan,require:name=>name==='./profile'?mapProfile:assert.fail(name)});
  const planner=Object.fromEntries(Object.entries(plan).map(([name,fn])=>[name,(...args)=>{plans.push(name);return fn(...args);} ]));
- const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'react-native':{Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{absoluteFill:{},create:s=>s}},'expo-linear-gradient':{LinearGradient:'Gradient'},'@expo/vector-icons':{MaterialCommunityIcons:'Icon'},'./profile':profile,'./atlas-plan':planner};
+ const modules={'react':react,'react/jsx-runtime':{jsx,jsxs:jsx,Fragment:'Fragment'},'react-native':{Pressable:'Pressable',ScrollView:'ScrollView',Text:'Text',View:'View',StyleSheet:{absoluteFill:{},create:s=>s}},'expo-linear-gradient':{LinearGradient:'Gradient'},'@expo/vector-icons':{MaterialCommunityIcons:'Icon'},'./profile':mapProfile,'./atlas-plan':planner};
+ const trial={};vm.runInNewContext(trialCode,{exports:trial,require:name=>modules[name]??assert.fail(name)});
+ modules['./field-trials']=trial;
  const exports={};vm.runInNewContext(mapCode,{exports,require:name=>modules[name]??assert.fail(name)});
  function expand(node){if(Array.isArray(node))return node.map(expand);if(!node||typeof node!=='object')return node;if(typeof node.type==='function'){current=node.type;cursor=0;if(!slots.has(current))slots.set(current,[]);return expand(node.type(node.props));}return {...node,props:{...node.props,children:expand(node.props?.children)}};}
  const defaults={world:world(),disabled:false,gateRequired:false,riverSupported:true,recordsHouseStatus:'needs-river',onClose:()=>{},onDepart:(id,intent)=>{departures.push(id);intents.push(intent);},onForgetIntent:()=>{forgotten++;}};
@@ -28,7 +31,7 @@ function harness(){
  const text=node=>Array.isArray(node)?node.map(text).join(' '):node&&typeof node==='object'?text(node.props?.children):typeof node==='string'||typeof node==='number'?String(node):'';
  const select=(tree,label)=>button(tree,'Select '+label).props.onPress();
  const layout=tree=>nodes(tree,n=>typeof n.props?.onLayout==='function')[0].props.onLayout({nativeEvent:{layout:{width:320}}});
- return {render,button,text,select,layout,nodes,departures,plans,intents,get forgotten(){return forgotten;}};
+ return {trial,render,button,text,select,layout,nodes,departures,plans,intents,get forgotten(){return forgotten;}};
 }
 test('selecting Millmere highlights the exact first leg, never auto-departs or substitutes the outward river itinerary',()=>{
  const h=harness();h.select(h.render(),'Millmere');let t=h.render();const road=h.button(t,'Travel to Millmere'),reed=h.button(t,'Travel to Reedbank');
@@ -163,4 +166,62 @@ test('local atlas detail centres the selected surveyed location without departur
  assert.equal(pin(tree).props.style[1].width,24);
  assert.equal(JSON.stringify(w),initial);
  assert.deepEqual(h.departures,[]);
+});
+test('all local puzzles can be solved at par and stop accepting moves after completion',()=>{
+ const {trials,beginTrial,playTrial}=harness().trial;
+ const solutions=[
+  [5,10,11,12,17,22,23,24,19,14,9,4],
+  [11,16,21,20,15,10,5,0,1,2,3,4,9,14,19,24,23,22],
+  [15,10,5,0,1,2,7,12,17,22,23,24,19,14,9,4],
+  [12],[6,13,17],[1,9,10,17,23],
+ ];
+ const boards=Object.values(trials).flat();
+ assert.equal(boards.length,solutions.length);
+ boards.forEach((b,k)=>{
+  assert.equal(b.ground.length,25);
+  let t=beginTrial(b);
+  assert.equal(b.par,solutions[k].length);
+  for(const i of [-1,25,Infinity,NaN,1.2,b.ground.indexOf('#')])assert.equal(playTrial(t,i),t);
+  for(const i of solutions[k]){
+   assert.equal(t.won,false);
+   const before=JSON.stringify(t),n=playTrial(t,i);
+   assert.notEqual(n,t);assert.equal(JSON.stringify(t),before);t=n;
+  }
+  assert.equal(t.won,true,b.name);
+  assert.equal(playTrial(t,12),t);
+ });
+ const start=beginTrial(trials.stonewake[0]);
+ assert.equal(playTrial(start,6),start);
+ const first=playTrial(start,5);
+ assert.equal(playTrial(first,0),first);
+ assert.equal(playTrial(first,4),first);
+ const near=Object.assign({},first,{at:9});
+ assert.equal(playTrial(near,4),near);
+ const edge=beginTrial(trials.willowmere[2]);
+ assert.equal(playTrial(edge,9).cells[10],edge.cells[10]);
+});
+test('local play needs earned arrival and never issues a departure or changes a save',()=>{
+ for(const [site,route,title,first] of [['stonewake','WAY-05','Cairn Crossing',5],['willowmere','WAY-06','Lantern Grove',12]]){
+  const h=harness(true),w={...world(site),visited:['burrow','latchford',site],completed:['WAY-01',route]};
+  const snapshot=JSON.stringify(w);
+  for(const patch of [{disabled:true},{gateRequired:true},{recordsHouseStatus:'journey-active'},{world:{...w,journey:{routeId:route}}},{world:{...w,visited:[]}},{world:{...w,completed:[]}}]){
+   assert.ok(!h.text(h.render({world:w,...patch})).includes(title));
+  }
+  const view=()=>h.render({world:w});
+  h.button(view(),'Play '+title).props.onPress();
+  const tiles=()=>h.nodes(view(),n=>n.type==='Pressable'&&n.props.accessibilityLabel?.includes(', row '));
+  assert.equal(tiles().length,25);
+  assert.equal(tiles()[first].props.disabled,false);tiles()[first].props.onPress();
+  if(site==='stonewake'){
+   assert.equal(tiles()[0].props.disabled,true);
+   h.button(view(),'Undo').props.onPress();assert.match(tiles()[0].props.accessibilityLabel,/Madger/);
+  }else{
+   h.button(view(),'Next puzzle').props.onPress();assert.match(h.text(view()),/two boughs/);
+  }
+  h.button(view(),'Restart').props.onPress();
+  h.button(view(),'Leave puzzle').props.onPress();
+  assert.equal(tiles().length,0);
+  assert.deepEqual(h.departures,[]);
+  assert.equal(JSON.stringify(w),snapshot);
+ }
 });

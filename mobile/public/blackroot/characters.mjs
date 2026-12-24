@@ -56,7 +56,7 @@ exports.COMPANIONS = {
         description: 'Runs alongside Madger and leaps at approaching drones and crates. Her attacks clear a threat in your path, award 125 points, and recharge 18 burst energy on the new expedition course. Gaps, steam and stone still require your attention.' },
     gorilla: { name: 'Gorilla White', role: 'DEFENSE', duration: 16, cooldown: .80, actionDuration: .80, impactAt: 0, color: '#DFE6EE', item: 'gorilla-white', offset: 1.55,
         description: 'Provides three bodyguard saves, including catching Madger at a broken ledge. Each save preserves your grit and shield. On the new course his brace clears mud and resets burrow recovery for your escape. Protection ends when time or guard charges run out.' },
-    bot: { name: 'Madger Bot', role: 'TECH BOOST', duration: 14, cooldown: 3.0, actionDuration: 1.0, impactAt: .35, color: '#73DFEE', item: 'madger-bot', offset: .75,
+    bot: { name: 'MADGER Bot', role: 'TECH BOOST', duration: 14, cooldown: 3.0, actionDuration: 1.0, impactAt: .35, color: '#73DFEE', item: 'madger-bot', offset: .75,
         description: 'Adds 45 burst energy on arrival, recharges energy, magnetizes pickups and disables nearby electronic traps, chaining to one nearby electronic trap on the new course. A burst activated with Bot lasts 1.2 seconds longer.' },
 };
 exports.COMPANION_PICKUPS = { 'snow-white': 'snow', 'gorilla-white': 'gorilla', 'madger-bot': 'bot' };

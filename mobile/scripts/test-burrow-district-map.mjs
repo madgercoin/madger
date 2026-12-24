@@ -50,10 +50,10 @@ import {mountDistrictMap,districtRasterSize} from '../public/blackroot/burrow-di
 
 // Execute the actual mounted map with a recording canvas and controlled
 // pointer-capture/lifecycle I/O. These are not browser or Android input proof.
-function mountedMap(dpr=2){
+function mountedMap(dpr=2,canvasOps={}){
  const nodes=[],transforms=[],released=[],failCapture=new Set(),captures=new Set();
  let doc;
- const ctx=new Proxy({}, {get(o,k){if(k in o)return o[k];if(k==='measureText')return s=>({width:s.length*7});if(k==='setTransform')return (...a)=>transforms.push(a);return ()=>{};}});
+ const ctx=new Proxy(canvasOps, {get(o,k){if(k in o)return o[k];if(k==='measureText')return s=>({width:s.length*7});if(k==='setTransform')return (...a)=>transforms.push(a);return ()=>{};}});
  const eventTarget=()=>({handlers:new Map(),addEventListener(n,f){this.handlers.set(n,f);},emit(n,e={}){return this.handlers.get(n)?.(e);}});
  const win=Object.assign(eventTarget(),{devicePixelRatio:dpr,__madgerNativeActive:true});
  const element=tag=>{
@@ -160,4 +160,41 @@ test('map controls and fresh contacts reject suspended or unfocused input',()=>{
  f.win.emit('madger-native-lifecycle',{detail:{active:false}});blocked();f.win.emit('madger-native-lifecycle',{detail:{active:true}});
  f.tap(other,8);f.checkPin([-12,-12,0]);control('Clear pin').emit('click',{isTrusted:true});assert.equal(f.map.getWaypoint(),null);
  control('Return to world').emit('click',{isTrusted:true});assert.deepEqual(f.counts(),[1,1]);
+});
+
+test('terrain plate is lazy, north-up and anchored in metres across zoom and reopening',()=>{
+ const plates=[],draws=[];
+ const f=mountedMap(2,{
+  createImageData:(width,height)=>({width,height,data:new Uint8ClampedArray(width*height*4)}),
+  putImageData:im=>plates.push(im),drawImage:(...args)=>draws.push(args),
+ });
+ assert.equal(plates.length,0);f.map.open();
+ assert.equal(plates.length,1);assert.equal(draws.length,1);
+ const plate=plates[0],source=draws[0][0];
+ assert.deepEqual([plate.width,plate.height],[180,132]);
+ const checkBounds=zoom=>{
+  const [image,x,y,width,height]=draws.at(-1),t=mapTransform(320,450,zoom);
+  assert.equal(image,source);
+  assert.deepEqual([x,y],t.toPixel([-300,220]));
+  assert.equal(width,600*t.k);assert.equal(height,440*t.k);
+ };
+ checkBounds(1);
+ // The northern channel crosses x=0 at n=62. The reflected southern
+ // coordinate is dry, and a flipped plate would colour it as a bank.
+ function sample(x,n){
+  const u=Math.floor((x+300)/600*plate.width),v=Math.floor((220-n)/440*plate.height);
+  const offset=4*(v*plate.width+u);
+  return plate.data.slice(offset,offset+4);
+ }
+ const wet=sample(0,62),dry=sample(0,-62);
+ assert.equal(wet[3],255);assert.equal(dry[3],255);
+ assert(wet[2]>wet[0]);assert(dry[0]>dry[2]);
+ assert(wet[2]>dry[2]+15);
+ f.nodes.find(e=>e.textContent==='+').emit('click',{isTrusted:true});
+ checkBounds(1.5);
+ f.tap(mapTransform(320,450,1.5).toPixel([12,-12]));f.checkPin([12,-12,0]);
+ f.map.close();f.map.open();checkBounds(1.5);f.checkPin([12,-12,0]);
+ assert.equal(plates.length,1);
+ assert.equal(f.nodes.filter(e=>e.tag==='canvas').length,2);
+ f.map.dispose();
 });

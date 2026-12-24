@@ -245,6 +245,26 @@ export function batchRigidParts(group){
  for(const child of sources){child.visible=false;child.userData.batchedSource=true;}
 }
 
+// Keep the eyelid motion inside the three existing eye material batches.
+// All coordinates are in head space after the rigid merge. The fang also
+// uses enamel, but sits below the eyes and must never move with them.
+function blinkTargets(head,mats){
+ const targets=[];
+ for(const mesh of head.children){
+  if(!mesh.userData.rigidBatch||![mats.eyeWhite,mats.iris,mats.pupil].includes(mesh.material))continue;
+  const closed=mesh.geometry.attributes.position.clone();
+  for(let i=0;i<closed.count;i++){
+   if(closed.getY(i)<-.21)continue;
+   const x=closed.getX(i);
+   closed.setXYZ(i,x,-.038+.084*(Math.abs(x)-.22),-.314);
+  }
+  closed.name='blink';
+  mesh.geometry.morphAttributes.position=[closed];
+  mesh.updateMorphTargets();targets.push(mesh);
+ }
+ return targets;
+}
+
 export class MadgerHero {
  constructor(scene,pathX,_unusedApprovedPortrait=null,pathHeight=()=>0){
   this.scene=scene;this.pathX=pathX;this.pathHeight=pathHeight;
@@ -328,6 +348,7 @@ export class MadgerHero {
   this.tail=new T.Group();this.tail.name='bushy-chevron-tail';this.tail.position.set(0,-.43,.28);this.body.add(this.tail);
   mesh(this.tail,'3d-chevron-tail-mesh',tailGeometry(),this.mats.tail);
   for(const group of [this.head,...this.arms,...this.feet,...this.knees,...this.legs,this.tail,this.body])batchRigidParts(group);
+  this.eyes=blinkTargets(this.head,this.mats);
   this.meshCount=0;this.renderMeshCount=0;this.triangles=0;
   this.root.traverse(o=>{if(o.isMesh){this.meshCount++;if(o.visible){this.renderMeshCount++;this.triangles+=(o.geometry.index?o.geometry.index.count:o.geometry.attributes.position.count)/3;}}});
   this.shadowGeometry=new T.CircleGeometry(.72,32);
@@ -371,17 +392,30 @@ export class MadgerHero {
     this.root.position.set(bx,floor+y-burrow*2.15,0);
     this.motion=locomotionPose(this.motion,run,t,this.pathX);
     const turn=this.motion.yaw,lean=this.motion.lean;
-    this.root.rotation.y=lobby?Math.PI+.09*Math.sin(t*.65):turn;
+    this.root.rotation.y=lobby?Math.PI+(calm?0:.09*Math.sin(t*.65)):turn;
     this.root.rotation.z=0;
     this.body.position.y=.94+bob;
     this.body.rotation.x=burrow*(-.47)+(!burrow?.045*weight:0);
     this.body.scale.set(1,1-.17*burrow,1+.06*burrow);
-    this.head.rotation.x=-.16*burrow+.012*Math.sin(t*1.8)*idleWeight-.025*(1-idleWeight);
+    // A quiet inhale lifts the shoulders before the chin. Leave the feet,
+    // root and gait untouched while the player pauses to look around.
+    const resting=calm||!grounded||burrow?0:idleWeight;
+    const breath=resting*Math.sin(t*1.82);
+    const look=resting*Math.sin(t*.64)*smooth((Math.sin(t*1.28-.9)+.2)*1.4);
+    this.head.position.y=.79+.012*breath;
+    this.head.rotation.x=-.16*burrow+.018*resting*Math.sin(t*1.82-.4)-.025*(1-idleWeight);
     this.head.rotation.y=(!lobby&&run.mode==='chamber'?.13*Math.sin(t):turn*.22*weight);
-    this.head.rotation.z=!burrow?lean*.65*weight:0;
+    this.head.rotation.y+=.13*look;
+    this.head.rotation.z=!burrow?lean*.65*weight+.04*look:0;
+    // Fast close and slower release. A fixed irregular cadence keeps a
+    // paused frame stable and avoids mutating gameplay or its random seed.
+    const phase=t%10.8;
+    const blinkAge=phase>=9.27?phase-9.27:phase>=5.13?phase-5.13:phase-1.85;
+    const blink=calm||burrow||finished?0:smooth(blinkAge/.076)*smooth((.19-blinkAge)/.094);
+    for(const eye of this.eyes)eye.morphTargetInfluences[0]=blink;
     this.tail.rotation.x=-.05+.09*Math.sin(stride)*(.2+(!calm?.8*weight:0))-.18*burrow;
-    this.tail.rotation.y=-.58-turn*.56+.07*Math.sin(t*2.3);
-    this.tail.rotation.z=.32+.05*(Math.sin(stride)*weight+Math.sin(t*1.9)*(1-weight));
+    this.tail.rotation.y=-.58-turn*.56+(calm?0:.07*Math.sin(t*2.3));
+    this.tail.rotation.z=.32+.05*(Math.sin(stride)*weight+(calm?0:Math.sin(t*1.9))*(1-weight));
     const contacts=[];
     for(let i=0;i<2;i++){
       const gait=sampleFootGait(distance,i*.5),phase=stride+i*Math.PI;
@@ -396,9 +430,10 @@ export class MadgerHero {
       this.legs[i].rotation.x=hip-this.body.rotation.x;
       this.knees[i].rotation.x=-2*bend;
       this.feet[i].rotation.x=-(hip-2*bend);
+      this.arms[i].position.y=.34+.009*breath;
       this.arms[i].rotation.x=-.50*Math.sin(phase)*(1-burrow)*weight-.08*(1-weight);
       this.arms[i].rotation.x+=burrow*(-.8+.28*Math.sin(t*17+i*Math.PI));
-      this.arms[i].rotation.z=(i===0?.08:-.08)*burrow+lean*(1-burrow)*weight;
+      this.arms[i].rotation.z=(i===0?1:-1)*(.08*burrow-.018*breath)+lean*(1-burrow)*weight;
       contacts.push(walking&&weight===1&&grounded&&gait.contact&&!burrow);
     }
     const hurt=run.lastHurt!==undefined&&run.time!==undefined

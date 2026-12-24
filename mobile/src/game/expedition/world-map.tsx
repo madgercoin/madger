@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { FieldTrials, trialAt } from './field-trials';
 import { planAtlasJourney, planAtlasRiverArrival, type AtlasPlan, type AtlasTravelIntent } from './atlas-plan';
 import { PLACES, WORLD_ROUTES, availableMapJourneys, destination, type PlaceId, type RouteId, type WorldProgress, type RecordsHouseAtlasStatus } from './profile';
 
@@ -148,13 +149,19 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
  const followingRiver=preferRiver&&selected==='millmere'&&status==='needs-river';
  const firstLeg=(followingRiver?riverPlan:plan)?.legs[0];
  const available=availableMapJourneys(world,riverSupported),departureDisabled=disabled||gateRequired||activeJourney;
+ const site=trialAt(world,departureDisabled);
+ const playable=WORLD_ROUTES.filter(route=>route.playable||(riverSupported&&route.id==='WAY-03'));
+ const connected=new Set<PlaceId>(playable.flatMap(route=>[route.from,route.to]));
+ const explored=[...connected].filter(id=>world.visited.includes(id)).length;
+ const crossed=playable.filter(route=>world.completed.includes(route.id)).length;
  return <View style={styles.overlay}>
   <ScrollView contentContainerStyle={styles.scroll}>
    <View style={styles.panel}>
     <View style={styles.routeTop}><Text style={[styles.kicker,{flex:1}]}>MADGER · THE OPEN WAYS</Text><Pressable accessibilityRole="button" accessibilityLabel="Close world map" hitSlop={6} onPress={onClose} style={styles.topClose}><MaterialCommunityIcons name="close" size={24} color={CREAM}/></Pressable></View>
     <Text style={styles.title}>Choose your next journey.</Text>
     <Text style={styles.body}>You are in {PLACES[world.at].name}. Complete a travel board to reach the next location. A failed journey leaves you at its departure point.</Text>
-    <View style={styles.metrics}><Text style={styles.metric}>{world.visited.length}/15 LOCATIONS</Text><Text style={styles.metric}>{world.completed.length}/16 ROUTES</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
+    <View style={styles.metrics}><Text style={styles.metric}>{explored}/{connected.size} PLACES VISITED</Text><Text style={styles.metric}>{crossed}/{playable.length} WAYS TRAVELLED</Text><Text style={styles.metric}>{world.gameDays} GAME DAYS</Text></View>
+    {site?<FieldTrials key={site} site={site}/>:null}
     <Atlas world={world} riverSupported={riverSupported} recordsHouseStatus={status} selected={selected} onSelect={select} plan={plan} riverPlan={riverPlan} followingRiver={followingRiver} onFollowRiver={follow}/>
     {carried?<View style={styles.plan}><Text style={styles.planTitle}>Continuing your itinerary</Text><Text style={styles.small}>The next leg is recalculated from your actual location and earned progress. No journey starts automatically.</Text><Pressable accessibilityRole="button" accessibilityLabel="Clear carried itinerary" onPress={clearIntent} style={styles.legendChip}><Text style={styles.legendText}>Clear carried itinerary</Text></Pressable></View>:null}
     <Text style={styles.section}>Departures from {PLACES[world.at].name}</Text>
@@ -173,6 +180,7 @@ export function WorldMap({world,disabled,gateRequired,riverSupported,recordsHous
     })}
     {available.length===0?<Text style={styles.body}>No playable departure from this location yet.</Text>:null}
     <Text style={styles.section}>Registered connections</Text>
+    <Text style={styles.small}>The full register covers {places.length} places and {WORLD_ROUTES.length} connections. Only playable journeys count toward exploration.</Text>
     {WORLD_ROUTES.map(route=><View key={route.id} style={styles.register}>
       <Text style={styles.routeName}>{route.id} · {PLACES[route.from].name} → {PLACES[route.to].name}</Text>
       <Text style={styles.small}>{route.mode} · {route.km} km · {route.days} planning days · {world.completed.includes(route.id)?'Travelled':route.playable?'Prototype':route.id==='WAY-03'&&riverSupported?'Outward river preview':'In development'}</Text>

@@ -147,13 +147,51 @@ function buildGround(scene,m){
 // Curved tapered foliage blade: center ridge and lifted tip, not a sphere.
 // Shared by all instanced leaves; the surface uses two sculpted quads per row.
 function gardenLeafGeometry(){
- const g=new T.BufferGeometry(),p=[],uv=[],idx=[],widths=[.02,.55,.90,.70,.02];
+ const g=new T.BufferGeometry(),p=[],uv=[],shade=[],idx=[],widths=[.02,.65,.97,.57,.012];
  for(let i=0;i<5;i++){
-  const t=i/4,x=t*2-1,y=.50*t*t-.13*Math.sin(t*Math.PI);
-  for(const side of [-1,0,1]){p.push(x,y+(side===0?.12*Math.sin(t*Math.PI):0),side*widths[i]);uv.push(t,(side+1)/2);}
+  const t=i/4,x=t*2-1,dome=Math.sin(t*Math.PI),y=.56*dome-.13*t*t;
+  for(const side of [-1,0,1]){
+   const w=widths[i],vein=side===0?.10*dome:0;
+   p.push(x,y+vein+side*.14*t*dome,side*w+.16*dome);
+   uv.push(t,(side+1)/2);
+   const light=.54+.45*t+vein*1.9;
+   shade.push(light*(.94+.13*t),light,light*.91);
+  }
  }
- for(let i=0;i<4;i++)for(let j=0;j<2;j++){const a=i*3+j;idx.push(a,a+3,a+1,a+1,a+3,a+4);}
- g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(idx);g.computeVertexNormals();return g;
+ for(let i=0;i<4;i++)for(let j=0;j<2;j++){const a=i*3+j;idx.push(a,a+1,a+3,a+1,a+4,a+3);}
+ g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setAttribute('color',new T.Float32BufferAttribute(shade,3));g.setIndex(idx);g.computeVertexNormals();return g;
+}
+// One shared draw per terrace. World-scale soil grain and planted depressions
+// replace the stretched box tops. Vertex shading preserves root contact on
+// devices where the directional shadow pass is disabled.
+function gardenBedGeometry(block){
+ const g=new T.BufferGeometry(),p=[],uv=[],shade=[],idx=[];
+ for(const bed of block.beds)for(const {a,b,z,roots} of bed.parts){
+  const stations=[[a,0,z],[a+.24,.5,z]];
+  for(const [x,base] of roots){
+   stations.push([x-.29,.68,base],[x,1,base],[x+.29,.68,base]);
+  }
+  stations.push([b-.24,.5,z],[b,0,z]);
+  let prev=null;
+  for(const [x,weight,base] of stations){
+   const first=p.length/3;
+   for(const delta of [-1.4,-1,base-z,1,1.4]){
+    const edge=Math.abs(delta),centre=edge<.5;
+    const h=weight===0||edge>1.1?.004:centre?.175:.115;
+    const v=centre?1-.48*weight*weight:edge>1.1?.58:.90;
+    p.push(x-block.x,h,z+delta+block.n);uv.push(x/2.8,-(z+delta)/2.8);shade.push(v,v,v);
+   }
+   if(prev!==null)for(let i=0;i<4;i++)idx.push(prev+i,prev+i+1,first+i,first+i,prev+i+1,first+i+1);
+   prev=first;
+  }
+ }
+ g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setAttribute('color',new T.Float32BufferAttribute(shade,3));g.setIndex(idx);g.computeVertexNormals();return g;
+}
+// The same vertex-colour materials also draw unshaded surfaces. Supply
+// neutral multipliers explicitly instead of relying on GL attribute state.
+function gardenNeutralGeometry(g){
+ g.setAttribute('color',new T.BufferAttribute(new Float32Array(g.attributes.position.count*3).fill(1),3));
+ return g;
 }
 // The surveyed landmark footprint includes its public approach, not just
 // the building shell. Keep opaque walls within the footprint and away from
@@ -203,13 +241,14 @@ function buildTown(scene,m,terrainHeight){
    // Six independently culled crop blocks share the existing terrace envelope.
    // Mixed planting and flowering rows are decorative, never new quest objects.
    for(const block of gardenPlantingPlan(x,n)){
-    const {x:xx,n:nn,level,beds,coping,stems,leaves,flowers}=block;
-    box(scene,[m.retaining,m.retaining,m.gardenSoil,m.stone,m.retaining,m.retaining],xx,level/2,-nn,70,level,17);
-    batch(scene,new T.BoxGeometry(1,1,1),m.gardenSoil,beds);
-    batch(scene,new T.BoxGeometry(1,1,1),m.paving,coping);
+    const {x:xx,n:nn,level,coping,stems,leaves,flowers}=block;
+    const wall=box(scene,[m.retaining,m.retaining,m.gardenSoil,m.stone,m.retaining,m.retaining],xx,level/2,-nn,70,level,17);
+    gardenNeutralGeometry(wall.geometry);
+    batch(scene,gardenBedGeometry(block),m.gardenSoil,[{p:[xx,level,-nn],s:[1,1,1]}]);
+    batch(scene,boxGeometry(1,1,1),m.paving,coping.flatMap(r=>r.stones));
     batch(scene,new T.CylinderGeometry(1,1,1,5),m.stem,stems);
     batch(scene,gardenLeafGeometry(),m.crop,leaves);
-    batch(scene,new T.IcosahedronGeometry(1,0),m.crop,flowers);
+    batch(scene,gardenNeutralGeometry(new T.IcosahedronGeometry(1,0)),m.crop,flowers);
    }
    continue;
   }
@@ -302,61 +341,122 @@ function createContactShading(scene,state,npcs,material){
   x=s.x;n=s.n;h=s.h;
  };
 }
-// Original role-specific woodland villager study. All static parts are
-// merged by material; only the gesture arm remains articulated.
+// Original woodland workwear. Each outfit shares its owner’s four pivots.
 // Four independently articulated, vertex-coloured meshes retain the original
 // sculpted parts and palette without a separate draw for every fabric/fur colour.
 function resident(scene,station,index,m){
  const group=new T.Group(),anchor=residentDisplayAnchor(station),[x,n,h]=anchor.at;
  group.position.set(x,h,-n);group.rotation.y=anchor.yaw;scene.add(group);
  const material=new T.MeshStandardMaterial({color:0xffffff,vertexColors:true,roughness:.88});
- const colors=['#426e63','#8d5340','#536582','#704d3f','#735878','#947047','#58774a','#5c7785','#745e42','#46635b','#544b48'];
- const fabric=colors[index%colors.length],trim='#b9a17d',fur=['#9d846c','#8b7765','#b49a7e'][index%3],cream='#d4bc98',leather='#49362b',dark='#231f1b',eyes='#e9d9b5',brass='#bb9556';
+ // Distinct silhouettes and waist details communicate the job even in profile.
+ const id=station.id,bookish=id==='records'||id==='makers',work=id==='workshop'||id==='training';
+ const colors=['#1e6761','#9b5233','#45557b','#644130','#76618a','#a07439','#407743','#376985','#853f34','#325e61','#35464e'];
+ const fabric=colors[index%colors.length],trim='#e7bc78',fur=['#ae7349','#796050','#b79c81','#8a6245'][index%4],cream='#f4dbac',leather='#573722',dark='#24191b',eyes='#fff3d2',brass='#db9f40';
+ const sash=work?leather:id==='care'?'#d8e5cc':id==='garden'?'#b46034':id==='tables'?'#eadcbe':bookish?'#93463f':'#cd883e';
  const joint=(name,p)=>{const j=new T.Group();j.name=name;j.position.set(...p);group.add(j);return j;};
  const body=joint('resident-body',[0,0,0]),head=joint('resident-head',[0,1.42,0]),leftArm=joint('resident-left-arm',[-.32,1.25,0]),arm=joint('resident-right-arm',[.32,1.25,0]);
  const parts=new Map([body,head,leftArm,arm].map(j=>[j,[]]));let target=body;
  const collect=(color,geom,p,scale=[1,1,1],rot=[0,0,0])=>{
   const o=new T.Object3D();o.position.set(...p).sub(target.position);o.scale.set(...scale);o.rotation.set(...rot);o.updateMatrix();geom.applyMatrix4(o.matrix);
   const c=new T.Color(color),values=new Float32Array(geom.attributes.position.count*3);
-  for(let i=0;i<values.length;i+=3){values[i]=c.r;values[i+1]=c.g;values[i+2]=c.b;}
+  // Small baked undercuts keep overlapping layers readable in the fallback tier.
+  for(let i=0;i<values.length;i+=3){
+   const light=.86+.14*geom.attributes.normal.getY(i/3);
+   values[i]=c.r*light;values[i+1]=c.g*light;values[i+2]=c.b*light;
+  }
   geom.setAttribute('color',new T.BufferAttribute(values,3));parts.get(target).push(geom);
  };
  const ball=(mat,p,sz,rot)=>collect(mat,new T.SphereGeometry(1,12,8),p,sz,rot);
  const taper=(mat,p,r1,r2,height,rot)=>collect(mat,new T.CylinderGeometry(r1,r2,height,12),p,[1,1,1],rot);
  const cube=(mat,p,sz,rot)=>collect(mat,new T.BoxGeometry(1,1,1),p,sz,rot);
- const ring=(mat,p,r,t,scale,rot)=>collect(mat,new T.TorusGeometry(r,t,6,20),p,scale,rot);
- // The feet, tunic, collar and accessories keep their existing resting pose.
- ball(fabric,[0,1.02,0],[.32,.43,.23]);taper(fabric,[0,.78,0],.24,.35,.44);
- taper(leather,[0,.79,0],.315,.329,.105);cube(brass,[0,.79,.32],[.16,.105,.055]);
- taper(cream,[0,1.40,0],.18,.22,.12);ring(trim,[0,1.39,0],.18,.026,[1,1,1],[Math.PI/2,0,0]);
+ // Shaped elliptical garment panels and rounded hat crowns replace the
+ // featureless round torso/cap pair. Retain their 168 triangles apiece.
+ const tailored=(color,profile,p,scale,rot)=>{
+  const shape=new T.LatheGeometry(profile.map(([r,h])=>new T.Vector2(r,h)),14);
+  collect(color,shape,p,scale,rot);
+ };
+ const shoulder=work?.365:bookish?.292:.328;
+ tailored(fabric,[[.26,.75],[.284,.89],[.30,1.03],[shoulder,1.23],[shoulder*.96,1.29],[.205,1.365],[.145,1.38]],[0,0,0],[1,1,.78]);
+ taper(fabric,[0,.68,0],.28,.348,.28);
+ taper(leather,[0,.82,0],.304,.32,.11);cube(brass,[0,.82,.315],[.125,.08,.04]);
+ taper(cream,[0,1.39,0],.18,.22,.14);
+ collect(sash,new T.TorusGeometry(.205,.05,5,12),[0,1.338,0],[1.17,.98,.91],[Math.PI/2-.19,0,0]);
  for(const side of [-1,1]){
   ball(fabric,[side*.15,.52,0],[.13,.24,.13]);taper(leather,[side*.15,.24,0],.115,.12,.34);
   ball(leather,[side*.15,.10,.07],[.14,.115,.22]);cube(dark,[side*.15,.04,.07],[.26,.07,.38]);
  }
- cube(leather,[0,1.10,.235],[.055,.56,.042],[0,0,-.58]);
+ const utility=id==='store'||id==='arrival'||id==='tables';
+ if(utility)cube(trim,[0,.856,.393],[.024,.035,.013]);
+ else cube(leather,[0,1.10,work?.27:.244],[.058,.56,.035],[.085,0,-.58]);
  cube(trim,[-.16,.95,.233],[.13,.15,.036]);cube(leather,[-.16,.95,.26],[.107,.12,.025]);
- if(station.id==='garden'){cube(fabric,[0,.87,.28],[.36,.52,.035]);cube(trim,[0,.68,.302],[.33,.035,.026]);}
+ if(id==='garden'){cube(sash,[0,.928,.331],[.33,.56,.034],[.21,0,0]);cube(trim,[0,.67,.397],[.34,.036,.033]);}
+ // The other half of the former collar budget is spent on wearable props.
+ // Every option is 120 triangles and belongs to the existing head or body.
+ if(bookish||id==='workshop'){
+  target=head;
+  const goggles=id==='workshop',height=goggles?1.797:1.668;
+  for(const side of [-1,1])
+   collect(goggles?leather:brass,new T.TorusGeometry(.078,goggles?.021:.011,3,10),[side*.091,height,goggles?.21:.239],[1,1,1],[0,side*.16,0]);
+ }else if(id==='garden'||id==='care'){
+  target=head;
+  // Layered blossom at the side of the hat, with a contrasting heart.
+  for(let i=0;i<5;i++){
+   const a=i*2*Math.PI/5;
+   collect(i===0?brass:id==='garden'?'#ffe7a1':'#ab6657',new T.SphereGeometry(1,6,3),
+    [.198+(i?Math.cos(a)*.049:0),1.846+(i?Math.sin(a)*.05:0),i?.187:.21],[.049,.046,.026],[0,.38,0]);
+  }
+ }else if(utility){
+  // Broad fitted apron or travel bag, lip, straps, clasp and corner studs.
+  const kitchen=id==='tables',canvas=kitchen?sash:leather;
+  cube(canvas,[0,.845,.319],[.37,kitchen?.56:.285,.06]);
+  cube(trim,[0,.74,.355],[.36,.025,.015]);
+  cube(kitchen?'#bd8e55':canvas,[0,.94,.364],[.36,.111,.023]);
+  cube(brass,[0,.90,.38],[.045,.056,.015]);
+  for(const side of [-1,1]){
+   cube(canvas,[side*.121,1.139,.252],[.041,.37,.036],[.19,0,-side*.3]);
+   cube(trim,[side*.17,.83,.351],[.022,.20,.021]);
+   cube(brass,[side*.14,.954,.385],[.026,.026,.012]);
+  }
+ }else{
+  // Contrast piping on a shoulder mantle with a hammered metal clasp.
+  for(const side of [-1,1]){
+   cube(sash,[side*.135,1.195,.238],[.306,.116,.043],[0,side*.32,side*.38]);
+   cube(trim,[side*.134,1.144,.26],[.276,.022,.015],[0,side*.32,side*.38]);
+  }
+  collect(brass,new T.CylinderGeometry(.067,.07,.039,9),[0,1.14,.282],[1,1,1],[Math.PI/2,0,0]);
+  collect(fabric,new T.CylinderGeometry(.041,.044,.04,9),[0,1.14,.297],[1,1,1],[Math.PI/2,0,0]);
+ }
  // A neck pivot turns the ears, muzzle, eyes and hat as one coherent head.
  target=head;
  for(const side of [-1,1]){
   ball(fur,[side*.19,1.78,-.015],[.11,.16,.085],[0,0,-side*.26]);ball(cream,[side*.19,1.80,.035],[.055,.095,.035],[0,0,-side*.26]);
  }
- ball(fur,[0,1.60,0],[.27,.28,.23]);ball(cream,[0,1.51,.19],[.17,.12,.115]);
+ ball(fur,[0,1.60,0],[work?.29:.27,.28,.23]);ball(cream,[0,1.51,.19],[.184,.114,.124]);
  ball(dark,[0,1.57,.29],[.065,.047,.04]);
  for(const side of [-1,1]){
   ball(dark,[side*.107,1.67,.196],[.063,.048,.03]);ball(eyes,[side*.107,1.67,.217],[.042,.032,.014]);
   ball(dark,[side*.102,1.667,.229],[.022,.028,.009]);ball(eyes,[side*.095,1.678,.235],[.008,.008,.005]);
-  ball(fur,[side*.11,1.736,.182],[.075,.025,.035],[0,0,side*.12]);
+  ball(work?dark:cream,[side*.11,1.739,.191],[.073,.019,.032],[0,0,side*(work?.23:-.13)]);
  }
- ball(dark,[0,1.473,.285],[.051,.012,.01]);ball(fur,[0,1.84,-.025],[.16,.095,.15]);
- if(station.id==='garden'){
-  taper(trim,[0,1.87,-.02],.39,.39,.055);ball(trim,[0,1.92,-.02],[.23,.12,.22]);
-  taper(leather,[0,1.91,-.02],.232,.238,.045);
- }else{ball(fabric,[0,1.80,-.04],[.27,.12,.23]);cube(trim,[0,1.79,.22],[.22,.04,.05]);}
+ // Smile follows the rounded muzzle.
+ const smile=new T.SphereGeometry(1,12,8),lip=smile.attributes.position;
+ for(let i=0;i<lip.count;i++)lip.setY(i,lip.getY(i)+1.85*lip.getX(i)**2);
+ collect(dark,smile,[0,1.47,.304],[.062,.009,.008],[0,0,.08]);ball(fur,[0,1.82,-.025],[.16,.045,.15]);
+ if(id==='garden'){
+  tailored('#d9ae62',[[.218,-.008],[.298,-.04],[.395,-.052],[.414,-.032],[.30,-.012],[.224,.015],[.20,.032]],[0,1.865,0],[1,1,1],[.055,0,-.055]);
+  taper(trim,[0,1.913,0],.153,.22,.119);taper(leather,[0,1.885,0],.22,.234,.048);
+ }else{
+  const chef=id==='tables',guard=id==='gate',hat=chef?'#f6ebd5':id==='care'?cream:fabric;
+  const shape=chef?[[.18,0],[.22,.028],[.305,.083],[.315,.142],[.271,.19],[.188,.214],[0,.22]]:
+   guard?[[.25,0],[.31,.01],[.274,.04],[.257,.082],[.20,.151],[.12,.195],[0,.212]]:
+   [[.226,0],[.239,.037],[.28,.066],[.295,.094],[.25,.15],[.175,.184],[0,.197]];
+  tailored(hat,shape,[0,1.757,-.025],[1,1,.9],[.075,0,chef||guard?0:.16]);
+  cube(guard?brass:trim,[0,1.782,.196],[guard?.23:.133,.037,.039],[0,0,chef||guard?0:.16]);
+ }
  target=leftArm;
  ball(fabric,[-.33,1.19,0],[.115,.17,.115]);taper(fabric,[-.34,.98,.025],.10,.08,.29,[.12,0,-.09]);ball(fur,[-.34,.81,.05],[.09,.10,.08]);
  target=arm;
- taper(fabric,[.32,1.10,0],.115,.089,.30);taper(trim,[.32,.94,0],.09,.09,.055);
+ collect(fabric,new T.LatheGeometry([[.085,.94],[.113,1.155],[.115,1.25],[.079,1.30],[0,1.334]].map(([r,y])=>new T.Vector2(r,y)),6),[.327,0,0]);taper(trim,[.32,.94,0],.09,.09,.055);
  ball(fur,[.32,.85,.02],[.088,.088,.088]);
  for(const [pivot,geoms] of parts){
   const g=mergeGeometries(geoms,false);geoms.forEach(g=>g.dispose());
@@ -511,7 +611,7 @@ export async function mountBurrowHub(host,options,signal){
   ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1,vertexColors:true}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
-  retaining:std({map:wallColor,bumpMap:wallRelief,bumpScale:.09,color:'#e5dfd0',roughness:1}),gardenSoil:std({...ground,color:'#50412f',roughness:1}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
+  retaining:std({map:wallColor,bumpMap:wallRelief,bumpScale:.09,color:'#e5dfd0',roughness:1}),gardenSoil:std({...ground,color:'#937862',roughness:1,vertexColors:true}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide,vertexColors:true}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
@@ -561,6 +661,10 @@ export async function mountBurrowHub(host,options,signal){
  title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.8px;color:'+GOLD,'MADGER / THE BURROW'),quest,errand,location,guideStatus);
  const minimap=el('canvas','flex:none;width:108px;height:83px;border:1px solid #698b78;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=260;minimap.height=200;minimap.setAttribute('aria-label','Burrow local minimap');const mapButton=button('DISTRICT MAP','min-height:44px;padding:4px 6px;font-size:10px;');const mapColumn=el('div','display:flex;flex-direction:column;gap:4px;');const cinematicButton=button('MARKET FILM','min-height:44px;padding:4px 6px;font-size:10px;');const mapActions=el('div','display:flex;gap:3px;');mapButton.style.flex='1';cinematicButton.style.flex='1';mapButton.textContent='MAP';mapButton.setAttribute('aria-label','DISTRICT MAP');cinematicButton.textContent='FILM';cinematicButton.setAttribute('aria-label','MARKET FILM');mapActions.append(mapButton,cinematicButton);mapColumn.append(minimap,mapActions);header.append(title,mapColumn);top.append(header);root.append(top);
  const msg=el('div','padding:9px 12px;border-radius:11px;color:'+CREAM+';background:#0d261de8;border:1px solid #628875;font-size:13px;line-height:1.4;','Walk with the stick. Drag to look. Gold guides the main quest; blue guides optional work.');msg.setAttribute('role','status');top.append(msg);
+ // Read at rest. Give the centre of the screen back to the walker, and
+ // restore the next interaction even when the same reply is repeated.
+ msg.style.transition=options.calm?'none':'opacity .25s';
+ msg.dismissAt=state.distance+4;
  const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#0c221f9e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');
  const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#b9cb9d,#607a57);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
  const projectGuide=createSettlementGuideMarker(joystick,guideStatus,BURROW_GUIDE_INTERMEDIATE_GAIN);
@@ -571,7 +675,7 @@ export async function mountBurrowHub(host,options,signal){
  // Keep action buttons on their normal click/keyboard path, including disabled state.
  for(const action of [interact,run,exit])listen(action,'contextmenu',e=>e.preventDefault());
  const keyboardHint=el('div','position:absolute;bottom:5px;left:12px;right:12px;text-align:center;font-size:10px;color:#d4e3ce;pointer-events:none;',window.matchMedia('(pointer:coarse)').matches?'Stick to move · Drag to look · Pinch to zoom':'WASD / arrows · E interact · Shift sprint');root.append(keyboardHint);
- const doInteract=()=>{try{if(pointerBlocked())return;const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}}catch(error){frameGuard.fail(error);}};
+ const doInteract=()=>{try{if(pointerBlocked())return;const st=nearestStation(state);if(!st||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(st.id,pos(state));if(!reply)return;stage=reply.stage??stage;terraceErrand=reply.terraceErrand??terraceErrand;msg.textContent=reply.message;msg.dismissAt=state.distance+6;quest.textContent=objectives[stage]??objectives[3];errand.textContent=terraceObjectiveFor(terraceErrand).text;errand.dataset.stage=String(terraceErrand);play(audio.pickup);if(reply.open){save();options.onExit(reply.open);}}catch(error){frameGuard.fail(error);}};
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
  const cinematic=createCinematicPlayback(sunwellEstablishing);let cameraBeforeFilm=null;
  const pointerBlocked=()=>lifetime.closed||!active||document.hidden||cinematic.status==='playing'||districtMap.isOpen()||Boolean(options.isSaveBlocked?.());
@@ -695,6 +799,8 @@ export async function mountBurrowHub(host,options,signal){
   const pin=districtMap.getWaypoint();waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);
   animateWater(dt);updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   const sensed=nearestStation(state)??null;
+  const opacity=state.distance>=msg.dismissAt?'0':'1';
+  if(msg.style.opacity!==opacity)msg.style.opacity=opacity;
   updateHud(now,sensed,lastMap?.stage!==stage||lastMap?.terraceErrand!==terraceErrand);syncControls(sensed);
   const pinText=pin?'Custom pin · '+Math.round(waypointDistance(state,pin))+' m direct':'';
   if(pinStatus.textContent!==pinText)pinStatus.textContent=pinText;

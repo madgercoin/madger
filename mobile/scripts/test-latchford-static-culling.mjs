@@ -124,7 +124,14 @@ test('all 3,504 static instances retain original geometry/matrix/color bytes and
 
 test('actual arrival and doorway workloads match frozen baseline; only static submitted instances change',t=>{
  const fixture=fixtureTown(t,{hero:true}),originals=fixture.batches.map(snapshot),results=[];
- for(const [label,n,inside,before] of [['courtyard',-11,false,{calls:71,triangles:98936,hero:52682}],['doorway',-5.44,true,{calls:67,triangles:98402,hero:52682}]]){
+ // Retain the original town and draw-call baselines. The sole increase is
+ // the approved six-point, twelve-segment fang in the hero's enamel batch.
+ const fang=fixture.rig.head.getObjectByName('smirk-fang');
+ assert(fang&&fang.userData.batchedSource);
+ const fangTriangles=triangles(fang);
+ assert.equal(fangTriangles,120);
+ for(const [label,n,inside,original] of [['courtyard',-11,false,{calls:71,triangles:98936,hero:52682}],['doorway',-5.44,true,{calls:67,triangles:98402,hero:52682}]]){
+  const before={...original,hero:original.hero+fangTriangles,triangles:original.triangles+fangTriangles};
   fixture.town.staticCulling.restore();const camera=pose(fixture,n,inside);assert.deepEqual(submitted(fixture.scene,camera),before);
   fixture.town.staticCulling.update(camera);const after=submitted(fixture.scene,camera);assert.equal(after.hero,before.hero);assert(after.triangles<before.triangles-39000);assert(after.calls<=before.calls);
   results.push({label,before,after,instances:fixture.batches.map(mesh=>[mesh.material.name,mesh.count])});for(const original of originals)visibleOriginals(original);
