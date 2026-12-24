@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
+import {CANON,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
+import {createBurrowTerrainField} from '../public/blackroot/burrow-architecture.mjs';
 const previous=globalThis.window;globalThis.window={};
 const {buildGround,buildTown,createBurrowCulling}=await import('../public/blackroot/hub-scene.mjs');
 if(previous===undefined)delete globalThis.window;else globalThis.window=previous;
@@ -86,4 +88,43 @@ test('every rejected terrain triangle lies outside a common clip plane, buffers 
  cull.update(broken);assert.deepEqual(g.index.array,original);
  assert.equal(g.drawRange.count,Infinity);assert.equal(batches[0].count,17);
  cull.dispose();assert.equal(cull.update(pose(.5)),false);
+});
+
+test('spatial bins preserve measured terrain index order with fewer plane tests at every surveyed pose',()=>{
+ const scene=new T.Scene(),m={ground:new T.MeshStandardMaterial()};
+ const g=new T.PlaneGeometry(600,440,200,146).rotateX(-Math.PI/2),p=g.attributes.position;
+ const field=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt);
+ for(let i=0;i<p.count;i++)p.setY(i,field(p.getX(i),-p.getZ(i)).height);
+ scene.add(new T.Mesh(g,m.ground));
+ const original=g.index.array.slice(),stride=120,strips=[],v=new T.Vector3();
+ for(let i=0;i<original.length;i+=stride){
+  const source=original.subarray(i,i+stride),box=new T.Box3();
+  for(const id of source)box.expandByPoint(v.fromBufferAttribute(p,id));
+  strips.push({source,box:box.expandByScalar(.5)});
+ }
+ const cull=createBurrowCulling(scene,m);
+ let checks=0,baselineTotal=0,actualTotal=0,poses=0;
+ const distance=T.Plane.prototype.distanceToPoint;
+ T.Plane.prototype.distanceToPoint=function(point){checks++;return distance.call(this,point);};
+ try{
+  for(const [x,n,h] of Object.values(CANON.nodes))for(const aspect of [.35,.47,1.77])for(let i=0;i<8;i++){
+   const angle=i*Math.PI/4,camera=new T.PerspectiveCamera(58,aspect,.1,360);
+   camera.position.set(x+10.4*Math.sin(angle),h+4.7,-n+10.4*Math.cos(angle));
+   camera.lookAt(x,h+1.45,-n);camera.updateMatrixWorld(true);
+   const view=frustum(camera);checks=0;
+   const expected=strips.filter(s=>view.intersectsBox(s.box)),baseline=checks;
+   checks=0;cull.update(camera);const actual=checks;
+   let cursor=0;
+   for(const strip of expected)for(const id of strip.source){
+    if(g.index.array[cursor++]!==id)assert.fail('terrain index selection changed at pose '+poses);
+   }
+   assert.equal(Math.min(g.drawRange.count,original.length),cursor);
+   assert(actual<baseline,'expected fewer plane tests at pose '+poses);
+   baselineTotal+=baseline;actualTotal+=actual;poses++;
+   const version=g.index.version;assert.equal(cull.update(camera),false);assert.equal(g.index.version,version);
+  }
+  assert.equal(poses,Object.keys(CANON.nodes).length*24);
+  assert(actualTotal<baselineTotal*.6,'expected at least 40% fewer plane evaluations');
+  cull.restore();assert.deepEqual(g.index.array,original);assert.equal(g.drawRange.count,Infinity);
+ }finally{T.Plane.prototype.distanceToPoint=distance;cull.dispose();g.dispose();m.ground.dispose();}
 });

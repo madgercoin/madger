@@ -32,14 +32,26 @@ function createGroundCulling(mesh){
   for(const id of source)box.expandByPoint(vertex.fromBufferAttribute(positions,id));
   strips.push({source,box:box.expandByScalar(.5)});slots[i]=i;
  }
+ // Spatial bins collect nearby strips across rows. Test their union once
+ // before scanning the original index order. Rejecting a bin cannot reject
+ // a visible strip, and surviving strips keep their exact previous test.
+ const bins=new Map();
+ for(const strip of strips){
+  const {min,max}=strip.box,key=Math.floor((min.x+max.x)/120)+','+Math.floor((min.z+max.z)/120);
+  let bin=bins.get(key);
+  if(!bin){bin={box:new T.Box3(),visible:true};bins.set(key,bin);}
+  bin.box.union(strip.box);strip.bin=bin;
+ }
+ const blocks=[...bins.values()];
  index.setUsage(T.DynamicDrawUsage);
  const local=new T.Matrix4(),previous=new T.Matrix4(),frustum=new T.Frustum();
  let ready=false,system,reversed;
  function submit(all){
   let count=0,slot=0,start=original.length,end=0;
+  if(!all)for(const block of blocks)block.visible=frustum.intersectsBox(block.box);
   for(let i=0;i<length;i++){
    const strip=strips[i];
-   if(!all&&!frustum.intersectsBox(strip.box))continue;
+   if(!all&&(!strip.bin.visible||!frustum.intersectsBox(strip.box)))continue;
    if(slots[slot]!==i){
     slots[slot]=i;index.array.set(strip.source,count);
     start=Math.min(start,count);end=count+strip.source.length;
