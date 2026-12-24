@@ -3,7 +3,7 @@
  * Reads rendered/earned state only. Every movement and contextual action uses
  * the visible UI with trusted pointer input; no seed, storage or game mutation. */
 const assert=require('node:assert/strict'),{performance}=require('node:perf_hooks');
-const {observeWithDeadline}=require('./visible-road-input.cjs');
+const {observeWithDeadline,observeOwnedHandle}=require('./observer-deadline.cjs');
 const {precisePulse,joystickCoordinates}=require('./latchford-arrival-browser.cjs');
 const {observePulse}=require('./hub-joystick-pulse.cjs');
 const {validateWay02Arrival,validateWay02Observation}=require('./way02-journey-browser.cjs');
@@ -121,13 +121,13 @@ function installKitchenObserver(){
   const sample={renderedFrames:d.renderedFrames,frameAt:d.frameAt,frameMs:d.frameMs,pixelRatio:d.pixelRatio,drawCalls:d.drawCalls,triangles:d.triangles,room:d.room,stage:d.stage,carrying:d.carrying};
   if(last)unobserved+=d.renderedFrames-last.renderedFrames-1;first??=sample;last=sample;ring[count%limit]=sample;count++;for(const [k,m]of Object.entries(metrics)){m.min=Math.min(m.min,d[k]);m.max=Math.max(m.max,d[k]);m.sum+=d[k];}
  };for(const type of ['pointerdown','pointerup','pointercancel','click'])window.addEventListener(type,listen,true);tick();
- return {read:()=>({sequence,receipts:[...receipts]}),performance:()=>({sessionId:expected,documentAt:window.performance.timeOrigin,scope:'Read-only foreground completed-draw observations; frameMs is a raw callback interval, not GPU time. Waypoint/capture observations do not establish a benchmark or dropped-frame count.',observedSamples:count,observedSpanMs:count?last.frameAt-first.frameAt:0,spanMeaning:'First-to-last accepted draw span; may include excluded gaps, not active rendering time or an FPS denominator.',first,last,unobservedSnapshotFrameNumbers:unobserved,excludedObservations:{...excluded},metrics:Object.fromEntries(Object.entries(metrics).map(([k,m])=>[k,count?{min:m.min,max:m.max,mean:m.sum/count}:null])),rawSampleLimit:limit,rawSamplesDiscarded:Math.max(0,count-limit),rawSamples:Array.from({length:Math.min(count,limit)},(_,i)=>ring[(Math.max(0,count-limit)+i)%limit])}),dispose(){if(stopped)return;stopped=true;cancelAnimationFrame(raf);for(const type of ['pointerdown','pointerup','pointercancel','click'])window.removeEventListener(type,listen,true);}};
+ return {cursor:()=>sequence,read:(since=0)=>({sequence,receipts:receipts.filter(e=>e.sequence>since)}),performance:()=>({sessionId:expected,documentAt:window.performance.timeOrigin,scope:'Read-only foreground completed-draw observations; frameMs is a raw callback interval, not GPU time. Waypoint/capture observations do not establish a benchmark or dropped-frame count.',observedSamples:count,observedSpanMs:count?last.frameAt-first.frameAt:0,spanMeaning:'First-to-last accepted draw span; may include excluded gaps, not active rendering time or an FPS denominator.',first,last,unobservedSnapshotFrameNumbers:unobserved,excludedObservations:{...excluded},metrics:Object.fromEntries(Object.entries(metrics).map(([k,m])=>[k,count?{min:m.min,max:m.max,mean:m.sum/count}:null])),rawSampleLimit:limit,rawSamplesDiscarded:Math.max(0,count-limit),rawSamples:Array.from({length:Math.min(count,limit)},(_,i)=>ring[(Math.max(0,count-limit)+i)%limit])}),dispose(){if(stopped)return;stopped=true;cancelAnimationFrame(raf);for(const type of ['pointerdown','pointerup','pointercancel','click'])window.removeEventListener(type,listen,true);}};
 }
-async function disposeKitchenObserver(observer,onStats,timeoutMs=2000){
- const errors=[];try{const stats=await observeWithDeadline(()=>observer.evaluate(o=>{const result=o.performance();o.dispose();return result;}),timeoutMs);onStats(stats);}catch(error){errors.push(error);}
+async function disposeKitchenObserver(observer,onStats,timeoutMs=2000,reportTiming){
+ const errors=[];try{const stats=await observeWithDeadline(()=>observer.evaluate(o=>{const result=o.performance();o.dispose();return result;}),timeoutMs,t=>reportTiming?.('dispose-frame-observer',t));onStats(stats);}catch(error){errors.push(error);}
  // Even failed or non-returning observation must attempt a bounded handle
  // release. These are two cleanup bounds, not a relaxation of draw freshness.
- try{await observeWithDeadline(()=>observer.dispose(),timeoutMs);}catch(error){errors.push(error);}
+ try{await observeWithDeadline(()=>observer.dispose(),timeoutMs,t=>reportTiming?.('release-observer-handle',t));}catch(error){errors.push(error);}
  if(errors.length===1)throw errors[0];if(errors.length>1)throw new AggregateError(errors,'Kitchen observer cleanup failed: '+errors.map(String).join('; '));
 }
 async function verifyReedbankKitchen({page,report,record,click,shot,assertHealthy}){
@@ -135,14 +135,21 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
  const result=report.reedbank={status:'FAIL',scope:'One earned Reedbank Kitchen visit after actual WAY-01/Latchford/WAY-02; no native or physical-device claim',source:report.source,runId:report.way02?.runId,attempts:1,startedAt:new Date().toISOString(),budgetMs:SCOPE_MS,checks:[],entries:[],waypoints:[],inputs:[],interactions:[],rests:[],reentries:[],screenshots:[],performanceSessions:[]};record();
  const began=performance.now(),deadline=began+SCOPE_MS;let observer=null,held=false,sessionId=null,documentAt=null,last=null,baseline=null;
  const remaining=cap=>{const left=deadline-performance.now();assert(left>0,'The single Kitchen scope exceeded its six-minute wall-clock budget');return Math.max(1,Math.min(cap,left));};
- const observe=fn=>observeWithDeadline(fn,remaining(2000));
- const saveRead=()=>observe(()=>page.evaluate(readKitchenSavedProof));
- const read=async()=>{const started=performance.now(),value=await observe(()=>page.evaluate(readKitchenPage));last={...value,receivedAt:performance.now(),roundTripMs:performance.now()-started};assertHealthy();return last;};
+ // Attribute a deadline failure to its exact observer operation, without
+ // extending the two-second RPC limit or the full six-minute scope.
+ const trace=(operation,timing)=>{
+  if(timing.outcome!=='returned')result.observerFailure={operation,...timing};
+ };
+ const observe=(fn,operation='live-input')=>observeWithDeadline(fn,remaining(2000),t=>trace(operation,t));
+ const saveRead=()=>observe(()=>page.evaluate(readKitchenSavedProof),'read-saved-profile');
+ const read=async()=>{const started=performance.now(),value=await observe(()=>page.evaluate(readKitchenPage),'observe-scene');last={...value,receivedAt:performance.now(),roundTripMs:performance.now()-started};assertHealthy();return last;};
  const sample=async()=>{const s=await read();validateKitchenSample(s,sessionId,documentAt);return s;};
- const install=async()=>{assert(!observer);observer=await observe(()=>page.evaluateHandle(installKitchenObserver));};
- const remove=async()=>{if(!observer)return;const old=observer;observer=null;await disposeKitchenObserver(old,s=>{result.performanceSessions.push(s);record();},remaining(2000));};
- const receipts=async sequence=>(await observe(()=>observer.evaluate(o=>o.read()))).receipts.filter(e=>e.sequence>sequence);
- const clickObserved=async(label,timeout=10000)=>{const before=await observe(()=>observer.evaluate(o=>o.read())),entry={kind:'button',label,attempt:1,requestedAt:new Date().toISOString()};result.inputs.push(entry);record();await click(label,remaining(timeout));entry.receipts=await receipts(before.sequence);assert(entry.receipts.some(e=>e.type==='click'&&e.trusted&&e.label===label),'Visible button lacks a trusted click receipt: '+label);record();};
+ const install=async()=>{assert(!observer);observer=await observeOwnedHandle(fn=>observe(fn,'install-observer'),()=>page.evaluateHandle(installKitchenObserver),
+  (stage,error)=>{(result.lateCleanupErrors??=[]).push({stage,message:String(error)});record();});};
+ const remove=async()=>{if(!observer)return;const old=observer;observer=null;await disposeKitchenObserver(old,s=>{result.performanceSessions.push(s);record();},remaining(2000),trace);};
+ const cursor=()=>observe(()=>observer.evaluate(o=>o.cursor()),'read-input-cursor');
+ const receipts=async sequence=>(await observe(()=>observer.evaluate((o,n)=>o.read(n),sequence),'read-input-receipts')).receipts;
+ const clickObserved=async(label,timeout=10000)=>{const before=await cursor(),entry={kind:'button',label,attempt:1,requestedAt:new Date().toISOString()};result.inputs.push(entry);record();await click(label,remaining(timeout));entry.receipts=await receipts(before);assert(entry.receipts.some(e=>e.type==='click'&&e.trusted&&e.label===label),'Visible button lacks a trusted click receipt: '+label);record();};
  const capture=async name=>{const before=await sample();await shot(name);const after=await sample();assert.equal(after.documentAt,before.documentAt);assert.equal(after.draw.sessionId,before.draw.sessionId);assert(after.draw.renderedFrames>=before.draw.renderedFrames);result.screenshots.push({name,before,after});record();return after;};
  const verifyWalkingGuidance=async(stage)=>{
   const proof=await observe(()=>page.evaluate(()=>{
@@ -180,11 +187,11 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
   const time=cap=>{const left=until-performance.now();assert(left>0,'Kitchen physical waypoint timed out: '+target);return Math.max(1,Math.min(cap,left));};
   while(performance.now()<until){
    const d=current.draw,dx=target[0]-d.position[0],dn=target[1]-d.position[1],left=Math.hypot(dx,dn);if(left<.035&&Math.hypot(...d.velocity)<.08)break;
-   const plan=precisePulse(left,d.frameMs,gain),pointer=joystickCoordinates(cx,cy,left?[plan.strength*dx/left,plan.strength*dn/left]:[0,0]),input=pointer.input,prior=await observe(()=>observer.evaluate(o=>o.read())),pulse={...plan,input,before:current,requestedAt:new Date().toISOString(),status:'FAIL'};waypoint.pulses.push(pulse);record();validateKitchenSample(current,sessionId,documentAt,performance.now());
+   const plan=precisePulse(left,d.frameMs,gain),pointer=joystickCoordinates(cx,cy,left?[plan.strength*dx/left,plan.strength*dn/left]:[0,0]),input=pointer.input,prior=await cursor(),pulse={...plan,input,before:current,requestedAt:new Date().toISOString(),status:'FAIL'};waypoint.pulses.push(pulse);record();validateKitchenSample(current,sessionId,documentAt,performance.now());
    await observe(()=>page.mouse.move(pointer.x,pointer.y));const started=performance.now();held=true;
    try{await observe(()=>page.mouse.down());await page.waitForFunction(({frame,input,id})=>{const d=window.madgerSettlementDiagnostics;return d?.sessionId===id&&d.renderedFrames>frame&&d.input.every((v,i)=>Math.abs(v-input[i])<.0005);},{frame:d.renderedFrames,input,id:sessionId},{timeout:time(20000)});const hold=plan.holdMs-(performance.now()-started);if(hold>0)await page.waitForTimeout(Math.min(hold,time(1000)));}finally{await release();}
    await page.waitForFunction(({frame,id})=>{const d=window.madgerSettlementDiagnostics;return d?.sessionId===id&&d.renderedFrames>frame&&d.input.every(v=>Math.abs(v)<.001)&&Math.hypot(...d.velocity)<.08;},{frame:d.renderedFrames,id:sessionId},{timeout:time(20000)});
-   current=await sample();const events=await receipts(prior.sequence);assert(events.some(e=>e.type==='pointerdown'&&e.trusted&&e.label==='360 degree movement joystick')&&events.some(e=>e.type==='pointerup'&&e.trusted&&e.label==='360 degree movement joystick'),'Physical joystick receipts are missing');
+   current=await sample();const events=await receipts(prior);assert(events.some(e=>e.type==='pointerdown'&&e.trusted&&e.label==='360 degree movement joystick')&&events.some(e=>e.type==='pointerup'&&e.trusted&&e.label==='360 degree movement joystick'),'Physical joystick receipts are missing');
    const travel=current.draw.distance-d.distance;assert(travel>=0);gain=observePulse({...plan,strength:Math.hypot(...input)},travel);Object.assign(pulse,{after:current,travel,receipts:events,elapsedMs:performance.now()-started,status:'PASS'});result.inputs.push({kind:'joystick',sessionId,receipts:events});record();
   }
   current=await sample();assert(Math.hypot(current.draw.position[0]-target[0],current.draw.position[1]-target[1])<.035,'Physical movement missed the measured narrow-door alignment');assert(Math.hypot(...current.draw.velocity)<.08);assert.equal(current.draw.room,room);Object.assign(waypoint,{after:current,status:'PASS'});record();return current;
