@@ -198,3 +198,48 @@ test('terrain plate is lazy, north-up and anchored in metres across zoom and reo
  assert.equal(f.nodes.filter(e=>e.tag==='canvas').length,2);
  f.map.dispose();
 });
+
+import {hubWaypointRoute,hubObjectiveRoute} from '../public/blackroot/hub-navigation.mjs';
+import {hubNavigationSegment} from '../public/blackroot/hub-layout.mjs';
+function assertWalk(route,start,goal){
+ assert(route,'expected a measured public route');
+ assert.deepEqual(route.points[0],[start.x,start.n,start.h]);
+ assert.deepEqual(route.points.at(-1),goal);
+ let length=0;
+ for(let i=1;i<route.points.length;i++){
+  const a=route.points[i-1],b=route.points[i];
+  assert(hubNavigationSegment(a,b),'waypoint route crosses unavailable ground');
+  length+=Math.hypot(b[0]-a[0],b[1]-a[1]);
+ }
+ assert(Math.abs(length-route.distance)<1e-7);
+}
+test('arbitrary waypoint routing retains exact endpoints and measured crossings',()=>{
+ const start=spawnAt(),before=structuredClone(start);
+ for(const target of [[12,-12,0],[-12,-12,0],[0,135,12],...STATIONS.map(s=>s.at)]){
+  const goal=waypointAt(...target);assert(goal);
+  assertWalk(hubWaypointRoute(start,goal),start,goal);
+ }
+ assert.deepEqual(start,before);
+});
+test('custom paths cannot create a fountain shortcut, wrong floor or external access',()=>{
+ const start=spawnAt([0,-9,0]),goal=waypointAt(0,9,0);
+ assert(goal);const route=hubWaypointRoute(start,goal);assertWalk(route,start,goal);assert(route.distance>18);
+ for(const pin of [[0,0,0],[-29,20,0],[400,0,0],[12,-12,12],[NaN,1,0],null])assert.equal(hubWaypointRoute(start,pin),null);
+ assert.equal(hubWaypointRoute({x:400,n:0,h:0},goal),null);
+ assert.deepEqual(hubWaypointRoute(start,[0,-9,0]),{points:[[0,-9,0]],distance:0});
+});
+test('custom pin searches cannot mutate existing objective fields',()=>{
+ const start=spawnAt(),baseline=hubObjectiveRoute(start,'market'),pin=waypointAt(0,135,12);
+ const one=hubWaypointRoute(start,pin),two=hubWaypointRoute(start,pin);
+ assert.deepEqual(one,two);one.points[0][0]=999;
+ assert.deepEqual(hubWaypointRoute(start,pin),two);assert.deepEqual(hubObjectiveRoute(start,'market'),baseline);
+});
+test('mounted district map reports a surveyed walk without moving the actor',()=>{
+ const f=mountedMap();f.map.open();f.tap(mapTransform(320,450).toPixel([0,135]));f.checkPin([0,135,12]);
+ const status=f.nodes.find(e=>e.tag==='div'&&e.textContent.includes('advisory walk'));
+ assert(status);assert(/\d+ m advisory walk along surveyed paths/.test(status.textContent));
+ f.nodes.find(e=>e.textContent==='+').emit('click',{isTrusted:true});f.checkPin([0,135,12]);
+ assert(status.textContent.includes('advisory walk'));
+ f.nodes.find(e=>e.textContent==='Clear pin').emit('click',{isTrusted:true});assert.equal(f.map.getWaypoint(),null);
+ assert(!status.textContent.includes('advisory walk'));
+});

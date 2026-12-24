@@ -103,3 +103,45 @@ export function hubObjectiveRoutes(state,ids){
 export function hubObjectiveRoute(state,id){
  return hubObjectiveRoutes(state,[id])[0];
 }
+
+/** Advisory custom-pin routing on the measured public graph. The virtual
+ * destination is local to this call and never mutates station fields or
+ * permissions. Walking distance is horizontal metres, as for objectives. */
+export function hubWaypointRoute(state,waypoint){
+ const start=[state?.x,state?.n,state?.h];
+ if(!start.every(Number.isFinite)||!Array.isArray(waypoint)||waypoint.length!==3||!waypoint.every(Number.isFinite))return null;
+ const goal=[...waypoint];
+ for(const p of [start,goal]){
+  const h=groundAt(...p);
+  if(h===null||Math.abs(h-p[2])>.05)return null;
+  p[2]=h;
+ }
+ const direct=distance(start,goal);
+ if(direct<=CELL&&hubNavigationSegment(start,goal))return {points:direct===0&&start[2]===goal[2]?[start]:[start,goal],distance:direct};
+ const local=p=>{
+  const x=Math.floor(p[0]/CELL),n=Math.floor(p[1]/CELL),result=[];
+  for(let dx=-1;dx<=1;dx++)for(let dn=-1;dn<=1;dn++)
+   for(const i of bins.get(key(x+dx,n+dn))??[]){
+    const d=distance(p,points[i]);if(d<=CELL)result.push({i,d});
+   }
+  return result;
+ };
+ const exits=local(goal).filter(({i})=>hubNavigationSegment(points[i],goal));
+ if(!exits.length)return null;
+ const goalId=points.length,adjacency=edges.slice();
+ adjacency.push(exits.map(({i,d})=>[i,d]));
+ for(const {i,d} of exits)adjacency[i]=[...adjacency[i],[goalId,d]];
+ const field=buildHubNavigationField(adjacency,goalId);
+ const candidates=local(start).filter(({i})=>Number.isFinite(field.costs[i])).map(({i,d})=>({i,cost:d+field.costs[i]}));
+ candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i);
+ const best=candidates.find(({i})=>hubNavigationSegment(start,points[i]));
+ if(!best)return null;
+ const path=[start];let i=best.i;
+ for(let count=0;count<=points.length&&i>=0;count++){
+  const p=i===goalId?goal:points[i],last=path.at(-1);
+  if(p.some((v,j)=>v!==last[j]))path.push([...p]);
+  if(i===goalId)return {points:path,distance:best.cost};
+  i=field.next[i];
+ }
+ return null;
+}
