@@ -222,6 +222,23 @@ const CONTACT_ROADS=CANON.routes.map((r,i)=>{
   minX:Math.min(a[0],b[0])-half,maxX:Math.max(a[0],b[0])+half,
   minN:Math.min(a[1],b[1])-half,maxN:Math.max(a[1],b[1])+half};
 });
+// Each contact probe only needs roads whose original bounding rectangles
+// contain its point. Keep road order and the exact cap/height tests unchanged.
+const CONTACT_CELL=24;
+const contactCell=v=>Math.floor(v/CONTACT_CELL);
+const contactRoadCells=new Map();
+for(const road of CONTACT_ROADS){
+ for(let x=contactCell(road.minX);x<=contactCell(road.maxX);x++){
+  let column=contactRoadCells.get(x);
+  if(!column){column=new Map();contactRoadCells.set(x,column);}
+  for(let n=contactCell(road.minN);n<=contactCell(road.maxN);n++){
+   let entries=column.get(n);
+   if(!entries){entries=[];column.set(n,entries);}
+   entries.push(road);
+  }
+ }
+}
+const NO_CONTACT_ROADS=Object.freeze([]);
 // The mounted cap is an eight-segment inscribed semicircle, not a disc.
 // Use its chord radius so an alpha patch cannot float over the clipped edge.
 function contactCapContains(out,side,half){
@@ -235,7 +252,7 @@ export function contactSurfaceHeight(x,n,h){
  let top=-Infinity;
  const offer=(y,offset)=>{if(Math.abs(y-floor)<.025)top=Math.max(top,y+offset);};
  for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2&&Math.abs(n-c.n)<=c.d/2)offer(c.h,.065);
- for(const road of CONTACT_ROADS){
+ for(const road of contactRoadCells.get(contactCell(x))?.get(contactCell(n))??NO_CONTACT_ROADS){
   const {a,b,len,half,ux,un,caps,offset,minX,maxX,minN,maxN}=road;
   if(!len||x<minX||x>maxX||n<minN||n>maxN)continue;
   const dx=x-a[0],dn=n-a[1],along=dx*ux+dn*un,side=dn*ux-dx*un;
@@ -257,11 +274,21 @@ export function contactSurfaceHeight(x,n,h){
 export function contactShadowPlan(x,n,h,radius=.72){
  if(![x,n,h,radius].every(Number.isFinite)||radius<=0||radius>1)throw RangeError('Invalid contact patch');
  const positions=[],colors=[],center=contactSurfaceHeight(x,n,h),count=16;
+ // Shared edges in the fixed fan have identical midpoint queries. Cache
+ // lazily for this patch only, including rejected/null heights. No spatial
+ // approximation, frame-to-frame reuse or change to the gap rejection.
+ const midpoints=new Map();
+ let pointId=0;
+ const midpoint=(u,v)=>{
+  const key=Math.min(u.id,v.id)*(2*count+1)+Math.max(u.id,v.id);
+  if(!midpoints.has(key))midpoints.set(key,contactSurfaceHeight((u.x+v.x)/2,(u.n+v.n)/2,h));
+  return midpoints.get(key);
+ };
  const sample=(r,i,alpha)=>{
   const angle=2*Math.PI*i/count,px=x+Math.cos(angle)*r,pn=n+Math.sin(angle)*r;
-  return {x:px,n:pn,y:contactSurfaceHeight(px,pn,h),alpha};
+  return {id:++pointId,x:px,n:pn,y:contactSurfaceHeight(px,pn,h),alpha};
  };
- const c={x,n,y:center,alpha:.33};
+ const c={id:0,x,n,y:center,alpha:.33};
  const inner=Array.from({length:count},(_,i)=>sample(radius*.48,i,.20));
  const outer=Array.from({length:count},(_,i)=>sample(radius,i,0));
  const triangle=(a,b,d)=>{
@@ -270,7 +297,7 @@ export function contactShadowPlan(x,n,h,radius=.72){
   const points=[a,b,d];let valid=points.every(p=>p.y!==null);
   if(valid){
    for(const [u,v] of [[a,b],[b,d],[d,a]]){
-    const y=contactSurfaceHeight((u.x+v.x)/2,(u.n+v.n)/2,h);
+    const y=midpoint(u,v);
     if(y===null||Math.abs(y-(u.y+v.y)/2)>.06){valid=false;break;}
    }
   }
