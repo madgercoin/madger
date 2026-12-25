@@ -421,3 +421,75 @@ test('both arms have closed rounded shoulders and wrists at the original triangl
   }
  }finally{hero.dispose();}
 });
+
+test('rigid hero indices preserve every triangle corner, coat seam and blink target',async()=>{
+ const {mergeGeometries}=await import('../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js');
+ const hero=new MadgerHero(new THREE.Scene(),()=>0);
+ const bits=a=>new Uint32Array(a.array.buffer,a.array.byteOffset,a.array.length);
+ const payload=g=>Object.values(g.attributes).reduce((n,a)=>n+a.array.byteLength,0)
+  +(g.index?.array.byteLength??0)+Object.values(g.morphAttributes).flat().reduce((n,a)=>n+a.array.byteLength,0);
+ let corners=0,vertices=0,before=0,after=0,blinkCorners=0;
+ try{
+  hero.root.updateMatrixWorld(true);
+  hero.root.traverse(mesh=>{
+   if(!mesh.isMesh||!mesh.visible||!mesh.userData.rigidBatch)return;
+   const group=mesh.parent,inverse=group.matrixWorld.clone().invert(),parts=[];
+   let expected,expanded;
+   try{
+    for(const source of group.children){
+     if(!source.userData.batchedSource||source.material!==mesh.material)continue;
+     let g=source.geometry.clone();g.applyMatrix4(inverse.clone().multiply(source.matrixWorld));
+     if(g.index){const flat=g.toNonIndexed();g.dispose();g=flat;}
+     parts.push(g);
+    }
+    expected=mergeGeometries(parts,false);assert(expected);
+    const actual=mesh.geometry;expanded=actual.index?actual.toNonIndexed():actual;
+    assert.deepEqual(Object.keys(expanded.attributes),Object.keys(expected.attributes));
+    for(const name of Object.keys(expected.attributes))assert.deepEqual(bits(expanded.attributes[name]),bits(expected.attributes[name]),mesh.name+' '+name);
+    corners+=expected.attributes.position.count;vertices+=actual.attributes.position.count;
+    before+=payload(expected);after+=payload(actual);
+    if(hero.eyes.includes(mesh)){
+     const closed=expected.attributes.position.clone();
+     for(let i=0;i<closed.count;i++){
+      if(closed.getY(i)<-.21)continue;
+      const x=closed.getX(i);closed.setXYZ(i,x,-.038+.084*(Math.abs(x)-.22),-.314);
+     }
+     assert.deepEqual(bits(expanded.morphAttributes.position[0]),bits(closed));
+     before+=closed.array.byteLength;blinkCorners+=closed.count;
+    }
+   }finally{parts.forEach(g=>g.dispose());expected?.dispose();if(expanded&&expanded!==mesh.geometry)expanded.dispose();}
+  });
+  assert.equal(corners,hero.triangles*3);assert(blinkCorners>0);
+  assert(vertices<corners*.5,'retain exact shared corners rather than expanded triangle arrays');
+  assert(after<before*.5,'indexed vertex, morph and index payload should be smaller');
+ }finally{hero.dispose();}
+});
+
+
+test('rigid indexing never treats a hash collision as an equal vertex',()=>{
+ // These custom attribute words are intentionally distinct but share the
+ // same initial slot in a 256-entry hash table. Position bits are all zero.
+ const bucket=v=>{
+  let h=2166136261;
+  for(const w of [0,0,0,v])h=Math.imul(h^w,16777619);
+  h=Math.imul(h^(h>>>16),0x85ebca6b);h=Math.imul(h^(h>>>13),0xc2b2ae35);
+  return (h^(h>>>16))&255;
+ };
+ const words=[0,0x80000000,0x7fc00001,0x7fc00002];
+ for(let v=1;words.length<16;v++)if(bucket(v)===bucket(1))words.push(v);
+ assert.equal(new Set(words.slice(4).map(bucket)).size,1);
+ const group=new THREE.Group(),material=new THREE.MeshStandardMaterial(),g=new THREE.BufferGeometry();
+ const count=96,custom=new Float32Array(count),raw=new Uint32Array(custom.buffer);
+ for(let i=0;i<count;i++)raw[i]=words[i%words.length];
+ g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(count*3),3));
+ g.setAttribute('custom',new THREE.BufferAttribute(custom,1));
+ group.add(new THREE.Mesh(g,material));
+ try{
+  batchRigidParts(group);
+  const actual=group.children[1].geometry,attribute=actual.attributes.custom;
+  assert.equal(actual.attributes.position.count,words.length);
+  assert.deepEqual([...new Uint32Array(attribute.array.buffer,attribute.array.byteOffset,attribute.array.length)],words);
+  assert.deepEqual([...actual.index.array],Array.from({length:count},(_,i)=>i%words.length));
+  assert.deepEqual([...new Uint32Array(raw.buffer)],Array.from({length:count},(_,i)=>words[i%words.length]));
+ }finally{for(const object of group.children)object.geometry.dispose();material.dispose();}
+});

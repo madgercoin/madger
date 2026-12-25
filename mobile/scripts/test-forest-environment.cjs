@@ -39,3 +39,90 @@ test('forest pack contains identical binary LOD trees, roots and grasses with no
  }
  assert(pack.length<30*1024*1024,'Web foliage package grew beyond agreed mobile download cap');
 });
+
+
+// CPU-only audit of the authored PBR primitive path, using shipped Three and
+// the actual generated game geometry. No WebGL or Android FPS claim.
+test('PBR primitive clipping preserves every visible transform and colour',async()=>{
+ const {pathToFileURL}=require('node:url');
+ const T=await import(pathToFileURL(path.join(root,'vendor/build/three.module.js')).href);
+ const oldWindow=globalThis.window;globalThis.window={};
+ let ForestRenderer,frameExpeditionLobby;
+ try{({ForestRenderer,frameExpeditionLobby}=await import(pathToFileURL(path.join(root,'renderer.mjs')).href));}
+ finally{if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;}
+ const charSource=fs.readFileSync(path.join(root,'characters.mjs'),'utf8');
+ const anchor='fresh:require("core").freshExpedition,';
+ assert(charSource.includes(anchor));
+ // Expose the real seeded course to this fixture only. No production hook.
+ const {legacyCharacters}=await import('data:text/javascript;base64,'+Buffer.from(charSource.replace(anchor,anchor+'freshOvergrown:require("core").freshOvergrownExpedition,course:require("core").buildOvergrownCourse,')).toString('base64'));
+ let tested=0,excluded=0,triangles=0,frames=0;
+ const bytes=array=>Buffer.from(array.buffer,array.byteOffset,array.byteLength);
+ const clip=new T.Matrix4();
+ function audit(renderer,key,batch){
+  const {mesh,count}=batch,matrices=mesh.instanceMatrix.array,colors=mesh.instanceColor?.array;
+  const original=new Float32Array(matrices.subarray(0,count*16)),tints=colors&&new Float32Array(colors.subarray(0,count*3));
+  const result=renderer.cullPrimitiveBatch(key,batch);
+  let cursor=0;
+  const g=mesh.geometry;
+  if(!g.boundingBox)g.computeBoundingBox();
+  mesh.updateWorldMatrix(true,false);
+  const {min,max}=g.boundingBox;
+  for(let i=0;i<count;i++){
+   const record=original.subarray(i*16,(i+1)*16),candidate=matrices.subarray(cursor*16,(cursor+1)*16);
+   if(cursor<result&&bytes(record).equals(bytes(candidate))&&(!colors||bytes(tints.subarray(i*3,(i+1)*3)).equals(bytes(colors.subarray(cursor*3,(cursor+1)*3))))){cursor++;continue;}
+   assert(!mesh.material.transparent&&!(renderer.sun.castShadow&&mesh.castShadow)&&!key.startsWith('tail:'),'protected batch culled');
+   const vp=new T.Matrix4().multiplyMatrices(clip,mesh.matrixWorld).multiply(new T.Matrix4().fromArray(record));
+   const corners=[];
+   for(const x of [min.x,max.x])for(const y of [min.y,max.y])for(const z of [min.z,max.z])corners.push(new T.Vector4(x,y,z,1).applyMatrix4(vp));
+   assert(["x","y","z"].some(axis=>[1,-1].some(sign=>corners.every(p=>p.w+sign*p[axis]<0))),'excluded primitive intersects clip volume');
+  }
+  assert.equal(cursor,result,'survivor order/colour/matrix changed');
+  tested+=count;excluded+=count-result;triangles+=(count-result)*(g.index?.count??g.attributes.position.count)/3;
+  return result;
+ }
+ class CpuRenderer{
+  constructor(){
+   const r=Object.assign(Object.create(ForestRenderer.prototype),{scene:new T.Scene(),batches:new Map(),geometries:new Map(),materials:new Map(),textures:[],temp:new T.Matrix4(),tint:new T.Color(),stats:{},scanFrustum:new T.Frustum(),sun:{castShadow:false},authoredWorld:true,worldReady:true,sceneryBudget:0,travel:{value:0}});
+   r.render=(eye,target)=>{
+    const camera=new T.PerspectiveCamera(T.MathUtils.radToDeg(2*Math.atan(Math.max(Math.tan(33*Math.PI/180),Math.tan(17*Math.PI/180)/(r.aspect)))),r.aspect,.1,176);
+    frameExpeditionLobby(camera,r.run.mode==='ready',r.aspect*960,960,960);
+    camera.position.fromArray(eye);camera.lookAt(new T.Vector3().fromArray(target));camera.updateMatrixWorld(true);
+    clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);r.scanFrustum.setFromProjectionMatrix(clip);
+    for(const [key,batch] of r.batches)audit(r,key,batch);
+    frames++;
+   };
+   return r;
+  }
+ }
+ const bridge=legacyCharacters(CpuRenderer);
+ for(const aspect of [.5,2])for(const [route,major,distance] of [['main',undefined,0],['main',undefined,99],['rootway','rootway',180],['mosswalk','rootway',538],['ridge','ridge',360],['deep','deep',380],['crystal-vein','deep',700],['causeway','ridge',820]]){
+  const scene=new bridge.Scene({}),run=bridge.freshOvergrown(1369200837,'cpu-fixture');
+  Object.assign(run,{mode:distance?'running':'ready',distance,route,majorPath:major,time:distance/10});
+  scene.setCourse(bridge.course(run.seed,2));scene.renderer.run=run;scene.renderer.aspect=aspect;
+  // The authored hero has a separate rig; the real production wrapper omits legacy hero primitives.
+  scene.madger=()=>{};
+  const before=JSON.stringify(run);scene.draw(run,run.time,true);assert.equal(JSON.stringify(run),before);
+  for(const {mesh} of scene.renderer.batches.values())mesh.dispose();
+  for(const geometry of scene.renderer.geometries.values())geometry.dispose();
+  for(const material of scene.renderer.materials.values())material.dispose();
+  for(const texture of scene.renderer.textures)texture.dispose();
+ }
+ assert.equal(frames,16);assert(excluded>0&&tested>excluded&&triangles>0);
+ console.log(JSON.stringify({frames,primitiveInstances:tested,excluded,trianglesExcluded:triangles}));
+ // Real generated box geometry and an explicit camera: edge, mirror/shear,
+ // malformed and transparent/shadow/tail cases must fail open when needed.
+ const r=new CpuRenderer(),g=r.geometry('box'),mesh=new T.InstancedMesh(g,new T.MeshBasicMaterial(),6);
+ r.scene.add(mesh);mesh.castShadow=true;
+ const camera=new T.PerspectiveCamera(66,1,.1,176);camera.updateMatrixWorld(true);
+ clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);r.scanFrustum.setFromProjectionMatrix(clip);
+ const matrices=[new T.Matrix4().makeTranslation(0,0,-6),new T.Matrix4().makeTranslation(30,0,-6),new T.Matrix4().makeTranslation(0,0,6),new T.Matrix4().makeScale(-30,1,1).setPosition(10,0,-6),new T.Matrix4().makeTranslation(0,0,-6),new T.Matrix4().makeTranslation(50,0,-6)];
+ matrices[4].elements[4]=3;matrices[5].elements[3]=.1;
+ const refill=()=>{matrices.forEach((m,i)=>{mesh.setMatrixAt(i,m);mesh.setColorAt(i,new T.Color(i/6,1-i/6,.2));});};
+ const batch={mesh,count:6};refill();assert.equal(r.cullPrimitiveBatch('box:plain',batch),4);
+ refill();r.sun.castShadow=true;assert.equal(r.cullPrimitiveBatch('box:plain',batch),6);
+ r.sun.castShadow=false;mesh.material.transparent=true;assert.equal(r.cullPrimitiveBatch('box:plain',batch),6);
+ mesh.material.transparent=false;assert.equal(r.cullPrimitiveBatch('tail:tail',batch),6);
+ // A translated parent brings the previously offscreen primitive into view.
+ refill();mesh.position.x=-30;const one={mesh,count:1};mesh.setMatrixAt(0,matrices[1]);assert.equal(r.cullPrimitiveBatch('box:plain',one),1);
+ mesh.dispose();mesh.material.dispose();g.dispose();
+});

@@ -996,12 +996,47 @@ function transitRoadLaneHint(s, course) {
     const open = ['LEFT', 'CENTRE', 'RIGHT'].filter((_, index) => !(blocked & (1 << index)));
     return { distance, blocked, label: open.join('/') + ' OPEN' };
 }
+/** Advise only a verified adjacent bypass of three closely spaced visible
+ * barricades. One jump need not clear the whole cluster. No course edits,
+ * secret-cache lookup, automatic steering or progression change. */
+function barricadeClusterLaneHint(s, course, distance) {
+    if (s.courseRevision !== 2 || s.transitBoard)
+        return null;
+    const path = PATH_GEOMETRY.get(s.route);
+    if (!path || s.distance < path.start + 24 || Math.abs(s.x - s.lane * exports.LANE_WIDTH) > .3)
+        return null;
+    const first = course.find(item => item.route === s.route && item.kind === 'crate' && item.lane === s.lane &&
+        item.d - s.distance === distance && !s.used.includes(item.id));
+    if (!first || first.d + 8 >= path.end - 24)
+        return null;
+    if (![3, 6].every(offset => course.some(item => item.route === s.route && item.kind === 'crate' &&
+        item.lane === first.lane && item.d === first.d + offset && !s.used.includes(item.id))))
+        return null;
+    let blocked = 1 << (first.lane + 1);
+    for (const item of course) {
+        if (item.route !== s.route || item.d < s.distance - 2 || item.d > first.d + 8)
+            continue;
+        // Moving rockfalls, chamber transitions and raised platforms can change
+        // the safe corridor. Decline advice instead of guessing around them.
+        if (item.kind === 'boulder' || item.kind === 'chamber-door' || item.kind === 'bonus-ledge')
+            return null;
+        if (!exports.HAZARDS.has(item.kind) || (item.kind !== 'gap' && s.used.includes(item.id)))
+            continue;
+        if (item.kind === 'gap' && item.lane === first.lane && item.d < first.d)
+            return null;
+        blocked |= 1 << (item.lane + 1);
+    }
+    const open = ['LEFT', 'CENTRE', 'RIGHT'].filter((_, index) => Math.abs(index - 1 - first.lane) === 1 && !(blocked & (1 << index)));
+    return open.length ? open.join('/') + ' OPEN' : null;
+}
 function nearbyHint(s, course) {
     if (s.board === 'overgrown') {
         const gate = upcomingChallenge(s, course), roadLane = transitRoadLaneHint(s, course);
         if (gate) {
             const name = { roots: 'LOW ROOT CANOPY', drone: 'LOW FLYING DRONE', gap: 'BROKEN TRAIL', mud: 'DEEP MUD', boulder: 'ROLLING BOULDER', saw: 'SPINNING SAW', steam: 'STEAM VENT', crate: 'BARRICADE' };
-            return name[gate.kind] + ' · ' + (gate.action === 'burrow' ? 'BURROW' : gate.action === 'jump' ? 'JUMP' : 'JUMP OR BURST') + ' · ' + Math.ceil(gate.distance) + 'm' + (roadLane && roadLane.distance === gate.distance ? ' · ' + roadLane.label : '');
+            const bypass = roadLane && roadLane.distance === gate.distance ? roadLane.label :
+                gate.kind === 'crate' ? barricadeClusterLaneHint(s, course, gate.distance) : null;
+            return name[gate.kind] + ' · ' + (gate.action === 'burrow' ? 'BURROW' : gate.action === 'jump' ? 'JUMP' : 'JUMP OR BURST') + ' · ' + Math.ceil(gate.distance) + 'm' + (bypass ? ' · ' + bypass : '');
         }
         const bonus = course.find(i => i.kind === 'bonus-ledge' && i.route === s.route && i.d - s.distance > 0 && i.d - s.distance < 22);
         if (bonus)
