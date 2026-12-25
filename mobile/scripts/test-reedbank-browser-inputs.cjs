@@ -143,9 +143,31 @@ test('a stalled remote release is identified separately from a failed reading, w
 
 test('same-document atlas rotation archives the prior renderer and retains monotonic trusted input receipts',()=>withPage(({observer,frame,callbacks,listeners})=>{
  frame(draw());frame(draw({renderedFrames:21,frameAt:1016}));const target={getAttribute:()=>null,textContent:'Close world map'};const click=()=>listeners.get('click')({type:'click',isTrusted:true,target:{closest:()=>target},clientX:15,clientY:30});click();const before=observer.cursor();
- assert.throws(()=>observer.rotateScene('foreign'),/foreign scene/);const archived=observer.rotateScene('kitchen-a');assert.equal(archived.observedSamples,2);assert.equal(archived.sessionId,'kitchen-a');assert.equal(callbacks.size,1);assert.equal(listeners.size,4);
+ assert.throws(()=>observer.rotateScene('foreign'),/foreign scene/);const archived=observer.rotateScene('kitchen-a');assert.equal(archived.observedSamples,2);assert.equal(archived.sessionId,'kitchen-a');assert.equal(archived.inputCursorAtRotation,before);assert.equal(callbacks.size,1);assert.equal(listeners.size,4);
  frame(draw({renderedFrames:22,frameAt:1032}));assert.equal(observer.performance().observedSamples,0);frame(draw({sessionId:'fresh',renderedFrames:2,frameAt:1048}),4000);assert.equal(observer.performance().observedSamples,0);
  frame(draw({sessionId:'fresh',renderedFrames:3,frameAt:4016}));assert.equal(observer.performance().sessionId,'fresh');assert.equal(observer.performance().observedSamples,1);assert.equal(observer.performance().excludedObservations.identity,1);assert.equal(observer.performance().excludedObservations.stale,1);
  click();assert.equal(observer.read(before).receipts.length,1);assert.equal(observer.read(before).receipts[0].sequence,before+1);assert.equal(archived.rawSamples.length,2);assert.equal(archived.rawSamples[0].renderedFrames,20);assert.throws(()=>observer.rotateScene('kitchen-a'),/foreign scene/);
 }));
 test('atlas rotation fails before a valid renderer has been bound',()=>withPage(({observer})=>{assert.throws(()=>observer.rotateScene('kitchen-a'),/foreign scene/);}));
+
+test('the rotated input cursor needs no second transport read and accepts only a new trusted Close world map receipt',async()=>{
+ const label='Close world map',before=17;
+ const old={sequence:before,type:'click',trusted:true,label},fresh={...old,sequence:before+1};
+ const attempt=async(events,prior=before)=>{
+  const result={inputs:[]},counts={cursor:0,click:0,read:0,record:0};
+  const run=K.clickKitchenButton({label,before:prior,cursor:async()=>{counts.cursor++;throw Error('Redundant input cursor RPC');},click:async(name,timeout)=>{counts.click++;assert.equal(name,label);assert.equal(timeout,10000);},receipts:async(n)=>{counts.read++;assert.equal(n,before);return events;},remaining:n=>n,result,record:()=>counts.record++});
+  return {run,result,counts};
+ };
+ const good=await attempt([old,fresh]);await good.run;assert.deepEqual(good.counts,{cursor:0,click:1,read:1,record:2});assert.equal(good.result.inputs[0].attempt,1);
+ for(const receipts of [[old],[{...fresh,trusted:false}],[{...fresh,label:'Enter Reedbank Kitchen'}],[{...fresh,type:'pointerup'}],[{...fresh,sequence:NaN}]]){
+  const bad=await attempt(receipts);await assert.rejects(bad.run,/lacks a trusted click/);assert.equal(bad.counts.cursor,0);assert.equal(bad.counts.click,1);assert.equal(bad.counts.read,1);
+ }
+ const invalid=await attempt([fresh],-1);await assert.rejects(invalid.run,/Invalid Kitchen input cursor/);assert.equal(invalid.counts.click,0);
+});
+test('ordinary Kitchen clicks still read a current cursor and propagate cursor/receipt errors without a retry',async()=>{
+ const label='LEAVE KITCHEN';let reads=0,clicks=0;
+ const args={label,cursor:async()=>{reads++;return 3;},click:async()=>{clicks++;},receipts:async n=>[{sequence:n+1,type:'click',trusted:true,label}],remaining:n=>n,result:{inputs:[]},record(){}};
+ await K.clickKitchenButton(args);assert.equal(reads,1);assert.equal(clicks,1);
+ await assert.rejects(K.clickKitchenButton({...args,cursor:async()=>{throw Error('cursor deadline');}}),/cursor deadline/);assert.equal(clicks,1);
+ await assert.rejects(K.clickKitchenButton({...args,receipts:async()=>{throw Error('receipt deadline');}}),/receipt deadline/);assert.equal(clicks,2);
+});
