@@ -464,3 +464,32 @@ test('rigid hero indices preserve every triangle corner, coat seam and blink tar
   assert(after<before*.5,'indexed vertex, morph and index payload should be smaller');
  }finally{hero.dispose();}
 });
+
+
+test('rigid indexing never treats a hash collision as an equal vertex',()=>{
+ // These custom attribute words are intentionally distinct but share the
+ // same initial slot in a 256-entry hash table. Position bits are all zero.
+ const bucket=v=>{
+  let h=2166136261;
+  for(const w of [0,0,0,v])h=Math.imul(h^w,16777619);
+  h=Math.imul(h^(h>>>16),0x85ebca6b);h=Math.imul(h^(h>>>13),0xc2b2ae35);
+  return (h^(h>>>16))&255;
+ };
+ const words=[0,0x80000000,0x7fc00001,0x7fc00002];
+ for(let v=1;words.length<16;v++)if(bucket(v)===bucket(1))words.push(v);
+ assert.equal(new Set(words.slice(4).map(bucket)).size,1);
+ const group=new THREE.Group(),material=new THREE.MeshStandardMaterial(),g=new THREE.BufferGeometry();
+ const count=96,custom=new Float32Array(count),raw=new Uint32Array(custom.buffer);
+ for(let i=0;i<count;i++)raw[i]=words[i%words.length];
+ g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(count*3),3));
+ g.setAttribute('custom',new THREE.BufferAttribute(custom,1));
+ group.add(new THREE.Mesh(g,material));
+ try{
+  batchRigidParts(group);
+  const actual=group.children[1].geometry,attribute=actual.attributes.custom;
+  assert.equal(actual.attributes.position.count,words.length);
+  assert.deepEqual([...new Uint32Array(attribute.array.buffer,attribute.array.byteOffset,attribute.array.length)],words);
+  assert.deepEqual([...actual.index.array],Array.from({length:count},(_,i)=>i%words.length));
+  assert.deepEqual([...new Uint32Array(raw.buffer)],Array.from({length:count},(_,i)=>words[i%words.length]));
+ }finally{for(const object of group.children)object.geometry.dispose();material.dispose();}
+});

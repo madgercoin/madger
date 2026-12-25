@@ -244,14 +244,34 @@ function indexRigidCorners(geometry){
     Object.keys(geometry.morphAttributes).length||attributes.some(([,a])=>a.isInterleavedBufferAttribute||a.isInstancedBufferAttribute||
       !(a.array instanceof Float32Array)||a.normalized||a.count!==count))return;
  const streams=attributes.map(([name,a])=>({name,a,bits:new Uint32Array(a.array.buffer,a.array.byteOffset,a.array.length)}));
- const seen=new Map(),first=[],indices=new Uint32Array(count),keyParts=[];
+ // Numeric open addressing avoids allocating a decimal string for every
+ // corner. A hash only selects the starting slot: all raw bits must match
+ // before sharing, including signed zero, NaN payloads and UV/coat seams.
+ if(!count||count>0x10000000)return;
+ let capacity=1;while(capacity<count*2)capacity*=2;
+ const slots=new Uint32Array(capacity),mask=capacity-1;
+ const first=[],indices=new Uint32Array(count);
  let stride=0;for(const {a} of streams)stride+=a.itemSize*4;
  for(let i=0;i<count;i++){
-  keyParts.length=0;
-  for(const {a,bits} of streams)for(let c=0;c<a.itemSize;c++)keyParts.push(bits[i*a.itemSize+c]);
-  const key=keyParts.join(',');let index=seen.get(key);
-  if(index===undefined){index=first.length;first.push(i);seen.set(key,index);}
-  indices[i]=index;
+  let h=2166136261;
+  for(const {a,bits} of streams){
+   const offset=i*a.itemSize;
+   for(let c=0;c<a.itemSize;c++)h=Math.imul(h^bits[offset+c],16777619);
+  }
+  h=Math.imul(h^(h>>>16),0x85ebca6b);h=Math.imul(h^(h>>>13),0xc2b2ae35);
+  let slot=(h^(h>>>16))&mask;
+  while(slots[slot]){
+   const source=first[slots[slot]-1];let equal=true;
+   for(const {a,bits} of streams){
+    const left=i*a.itemSize,right=source*a.itemSize;
+    for(let c=0;c<a.itemSize;c++)if(bits[left+c]!==bits[right+c]){equal=false;break;}
+    if(!equal)break;
+   }
+   if(equal)break;
+   slot=(slot+1)&mask;
+  }
+  if(!slots[slot]){first.push(i);slots[slot]=first.length;}
+  indices[i]=slots[slot]-1;
  }
  const Index=first.length<=65535?Uint16Array:Uint32Array;
  if(first.length*stride+count*Index.BYTES_PER_ELEMENT>=count*stride)return;
