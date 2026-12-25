@@ -432,3 +432,25 @@ test('earned road choice waits through the exact save barrier and rejects altern
  const late=setup(['running'],2000);await assert.rejects(waitForChoiceContinuation(current,late),/did not resume/);
  const direct=setup(['running']);assert.equal((await waitForChoiceContinuation(current,direct)).mode,'running');assert.equal(direct.reads(),1);
 });
+
+
+ // Execute the actual WAY-01 departure block with mocked transport. This is
+ // sequencing evidence, not a substitute for a real browser journey.
+ async function simulateWay01Departure(failInstall=false){
+  const fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+  const source=fs.readFileSync(path.join(__dirname,'world-journey-browser-smoke.cjs'),'utf8');
+  const start=source.indexOf('await walk(target);'),travel="await click('Travel to Latchford');",end=source.indexOf(travel,start);
+  assert(start>=0&&end>start,'Missing actual WAY-01 departure block');
+  const block=source.slice(start+'await walk(target);'.length,end+travel.length);
+  const events=[],original=Error('observer transport deadline'),report={activeTarget:[288,0],checks:[]};
+  const click=async label=>{events.push(label);};
+  const getByText=label=>({waitFor:async()=>{events.push(label);}});
+  const page={getByText,getByRole:()=>({getByText})};
+  const owner={install:async()=>{events.push('install');if(failInstall)throw original;}};
+  const shot=async label=>{events.push(label);},record=()=>{};
+  const run=()=>vm.runInNewContext('(async()=>{'+block+'})()', {click,page,owner,shot,record,report});
+  if(failInstall){await assert.rejects(run(),error=>error===original);assert.deepEqual(events,['install']);assert.deepEqual(report.checks,[]);}
+  else {await run();assert.deepEqual(events,['install','Interact with East Gate','Departures from The Burrow','02-east-gate-departure','Select Millmere','Follow outward river itinerary','FIRST LEG OF SELECTED ROUTE','Travel to Latchford']);assert.equal(report.checks.length,1);assert.equal(report.activeTarget,null);}
+ }
+ test('WAY01 installs its observer before opening the departure atlas',()=>simulateWay01Departure());
+ test('WAY01 failed observer install cannot open the atlas or depart',()=>simulateWay01Departure(true));

@@ -158,6 +158,10 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
    assert.equal(report.provisions?.status,'PASS','Requested real provisions acceptance is incomplete');
   }else await click('SPRINT');
   for(const target of [[10,-9],[10,0],[45,0],[132,0],[164,0],[176,0],[225,0],[270,0],[288,0]])await walk(target);
+  // Install while still in the measured hub, before atlas layout, capture and
+  // itinerary selection compete for the same renderer/main thread. Keep the
+  // 2s install/read deadlines and all post-input producer-age checks unchanged.
+  await owner.install();
   await click('Interact with East Gate');
   await page.getByText('Departures from The Burrow',{exact:true}).waitFor({timeout:10000});
   await shot('02-east-gate-departure');
@@ -165,7 +169,6 @@ const brief=observation=>({at:observation.at,receivedAt:observation.receivedAt,r
   // Choose the actual multi-leg itinerary before physical travel. This does not grant any progression.
   await click('Select Millmere');await click('Follow outward river itinerary');
   await page.getByRole('button',{name:'Travel to Latchford',exact:true}).getByText('FIRST LEG OF SELECTED ROUTE',{exact:true}).waitFor();
-  await owner.install();
   await click('Travel to Latchford');
   await page.getByText('The Burrow → Latchford',{exact:true}).waitFor({timeout:30000});
   const departureDeadline=performance.now()+30000;
