@@ -37,18 +37,42 @@ test('original canvas weave is deterministic, opaque, mipmap friendly and bounde
  assert.equal(tones.size,4);
 });
 test('stone paving has deterministic independent relief, broad stone faces and continuous periodic grout',()=>{
- const a=marketPavingTexture(),b=marketPavingTexture();assert.equal(a.size,256);
- assert.deepEqual(a,b);assert.equal(a.albedo.length,256*256*4);assert.equal(a.relief.length,a.albedo.length);
+ const a=marketPavingTexture(),b=marketPavingTexture(),size=a.size;assert.equal(size,512);
+ assert.deepEqual(a,b);assert.equal(a.albedo.length,size*size*4);assert.equal(a.relief.length,a.albedo.length);
  let low=0,high=0;const tone=new Set();
  for(let i=0;i<a.relief.length;i+=4){
   assert.equal(a.albedo[i+3],255);assert.equal(a.relief[i+3],255);
   assert.equal(a.relief[i],a.relief[i+1]);assert.equal(a.relief[i],a.relief[i+2]);
   if(a.relief[i]<70)low++;if(a.relief[i]>170)high++;tone.add(a.albedo[i]);
  }
- assert.ok(low>2000&&high>30000&&tone.size>60);
- let seam=0;
- for(let y=0;y<256;y++){const i=y*256*4;seam+=Math.abs(a.relief[i]-a.relief[i+255*4]);}
- assert.ok(seam/256<24,'Periodic horizontal stone seam must not introduce a broad discontinuity');
+ assert.ok(low>8000&&high>120000&&tone.size>60);
+ let seamX=0,seamY=0,maxX=0,maxY=0;
+ for(let k=0;k<size;k++){
+  seamX+=Math.abs(a.relief[k*size*4]-a.relief[(k*size+size-1)*4]);
+  seamY+=Math.abs(a.relief[k*4]-a.relief[((size-1)*size+k)*4]);
+ }
+ for(let k=1;k<size;k++){
+  let x=0,y=0;
+  for(let n=0;n<size;n++){
+   x+=Math.abs(a.relief[(n*size+k)*4]-a.relief[(n*size+k-1)*4]);
+   y+=Math.abs(a.relief[(k*size+n)*4]-a.relief[((k-1)*size+n)*4]);
+  }
+  maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+ }
+ assert.ok(seamX/size<24&&seamX<=maxX,'Horizontal wrap cannot introduce a new dominant seam');
+ assert.ok(seamY<=maxY,'Vertical wrap cannot introduce a new dominant seam');
+ let different=0;
+ for(let y=0;y<size;y++)for(let x=0;x<size/2;x++)if(a.relief[(y*size+x)*4]!==a.relief[(y*size+x+size/2)*4])different++;
+ assert.ok(different>size*size*.25);
+});
+test('mounted paving keeps existing world UV scale and registered color/relief repeats',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ assert(source.includes('pavingColor.repeat.set(.5,.5);pavingRelief.repeat.set(.5,.5);'));
+ assert(source.includes('uv.setXY(i,(p.getX(i)+x)/4,(-p.getZ(i)+n)/4);'));
+ const {size,albedo,relief}=marketPavingTexture();
+ const maps=[albedo,relief].map(data=>new T.DataTexture(data,size,size,T.RGBAFormat));
+ try{for(const map of maps){map.repeat.set(.5,.5);map.updateMatrix();const u=new T.Vector2(8/4,4/4).applyMatrix3(map.matrix);assert.deepEqual(u.toArray(),[1,.5]);}}
+ finally{maps.forEach(m=>m.dispose());}
 });
 import {readFileSync} from 'node:fs';import * as T from '../public/blackroot/vendor/build/three.module.js';
 

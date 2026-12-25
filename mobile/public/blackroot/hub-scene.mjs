@@ -959,6 +959,7 @@ export async function mountBurrowHub(host,options,signal){
  const paving=marketPavingTexture();
  const pavingMap=(data,color,size=paving.size)=>{const t=new T.DataTexture(data,size,size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=aniso;if(color)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
  const pavingColor=pavingMap(paving.albedo,true),pavingRelief=pavingMap(paving.relief,false);
+ pavingColor.repeat.set(.5,.5);pavingRelief.repeat.set(.5,.5);
  // Dedicated irregular masonry: independent 6 m albedo and relief repeats.
  const walls=retainingWallTexture(),wallColor=pavingMap(walls.albedo,true,walls.size),wallRelief=pavingMap(walls.relief,false,walls.size);
  wallColor.repeat.set(.5,.5);wallRelief.repeat.set(.5,.5);
