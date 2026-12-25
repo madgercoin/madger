@@ -1055,6 +1055,14 @@ class Smoke:
         input_s = sorted(clicks)[len(clicks) // 2] if clicks else .1
         lead_s = (.3 if cue["control"] == "BURROW" else .4) + input_s
         remaining_m = cue["remaining_m"] - .5 - speed * frame_age_s
+        # Build49 observed a genuine jump before a fatal barricade. The
+        # 120 Hz physics clear window at y > .66 is only 11..75 ticks.
+        # For this static hazard, plan against its near contact edge, not
+        # its centre; target a later jump while preserving real proof.
+        # The denser post-draw warning heartbeat permits rechecking.
+        if cue["name"] == "BARRICADE":
+            remaining_m -= .62
+            lead_s = .22 + input_s
         if remaining_m > speed * lead_s or state["action"] != "running":
             return False
         if remaining_m <= .5:
@@ -1579,6 +1587,24 @@ def self_test_frame_observer():
         assert tap.call_count == wait.call_count == 2
     assert [response["lane"] for response in smoke.road_responses] == [0, 1]
     checks += 6
+    # Replay the actual Build49 316m warning and recorded latency inputs.
+    # It must wait for a nearer fresh observation, not send an early jump.
+    smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 18.41929199997594}
+    smoke.report["automation_calls"] = [
+        {"name": "click:BURROW", "duration_ms": 541.82},
+        {"name": "click:JUMP", "duration_ms": 515.85},
+        {"name": "click:JUMP", "duration_ms": 344.35}]
+    early = road_observation("BARRICADE · JUMP OR BURST · 12m", 316)
+    early["age_upper_ms"] = 136.617
+    nearer = road_observation("BARRICADE · JUMP OR BURST · 8m", 320)
+    nearer["age_upper_ms"] = 136.617
+    with patch.object(smoke, "observed_road_speed", return_value=11.236), patch.object(smoke, "observed_cue_closing_speed", return_value=11.236), patch.object(smoke, "tap") as tap, patch.object(smoke, "wait_hud") as wait:
+        assert not smoke.respond_to_visible_road_cue(early)
+        tap.assert_not_called()
+        assert smoke.respond_to_visible_road_cue(nearer)
+        assert not smoke.respond_to_visible_road_cue(nearer)
+        tap.assert_called_once_with("JUMP"); wait.assert_called_once()
+        checks += 3
     # CI #228's delayed input reached the junction before burrowing. Test
     # dispatch timing separately from the unchanged real gameplay proof.
     tunnel = road_observation("BROKEN STONE RISES AHEAD", 129)
