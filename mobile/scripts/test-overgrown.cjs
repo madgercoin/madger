@@ -396,3 +396,32 @@ test('Build46 Mosswalk barricade cluster offers only a clear adjacent bypass',()
  s.courseRevision=1;
  assert.equal(G.nearbyHint(s,course),'BARRICADE · JUMP OR BURST · 21m');
 });
+
+test('generated browser bridge agrees with native barricade guidance, including blocked bypasses',async()=>{
+ const bundle=fs.readFileSync(path.join(__dirname,'../public/blackroot/characters.mjs'),'utf8');
+ const anchor='return {Scene:require("scene").ExpeditionScene,';
+ assert.equal(bundle.split(anchor).length,2,'test must expose the actual generated core factory exactly once');
+ // Only the temporary test copy exposes the private factory. Production exports are unchanged.
+ const generated=path.join(dir,'bridge-parity.mjs');
+ fs.writeFileSync(generated,bundle.replace(anchor,'return {core:require("core"),Scene:require("scene").ExpeditionScene,'));
+ const {legacyCharacters}=await import(require('node:url').pathToFileURL(generated).href);
+ const B=legacyCharacters(class Renderer {}).core;
+ const s=run(1369200837),course=G.buildOvergrownCourse(s.seed,2);
+ Object.assign(s,{route:'mosswalk',distance:512,lane:0,x:0});
+ assert.deepEqual(B.buildOvergrownCourse(s.seed,2),course);
+ const before=JSON.stringify({s,course}),hint='BARRICADE · JUMP OR BURST · 21m';
+ const gap={id:9999,route:'mosswalk',kind:'gap',lane:-1,d:535,phase:0};
+ function check(state,items,expected){
+  const snapshot=JSON.stringify({state,items});
+  assert.equal(G.nearbyHint(state,items),expected);
+  assert.equal(B.nearbyHint(state,items),expected);
+  assert.equal(JSON.stringify({state,items}),snapshot);
+ }
+ check(s,course,hint+' · LEFT/RIGHT OPEN');
+ assert.equal(JSON.stringify({s,course}),before);
+ s.used.push(gap.id);
+ check(s,[...course,gap],hint+' · RIGHT OPEN');
+ check(s,[...course,gap,{...gap,id:10000,lane:1}],hint);
+ check(s,[...course,{...gap,id:10001,kind:'boulder',lane:1}],hint);
+ check({...s,courseRevision:1},course,hint);
+});
