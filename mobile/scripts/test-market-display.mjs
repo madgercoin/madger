@@ -487,3 +487,24 @@ test('pottery has a real open mouth, inner base, outward rim and bounded triangl
   finally{fruit.dispose();sphere.dispose();}
  }finally{g.dispose();mat.dispose();}
 });
+
+test('fixed contact fan topology preserves exact output across deterministic arbitrary positions and radius limits',()=>{
+ const points=[];let state=173;
+ const rand=()=>((state=Math.imul(state,1664525)+1013904223|0)>>>0)/4294967296;
+ for(const route of CANON.routes){
+  const a=CANON.nodes[route.a],b=CANON.nodes[route.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(let j=0;j<140;j++){
+   const t=rand()*1.2-.1,off=(rand()-.5)*(route.width+2),x=a[0]+dx*t-dn/len*off,n=a[1]+dn*t+dx/len*off,h=a[2]+(b[2]-a[2])*Math.max(0,Math.min(1,t));
+   points.push([x,n,h,[.58,.72,1][j%3]]);
+  }
+ }
+ for(const c of PUBLIC_COURTS)for(let j=0;j<300;j++)points.push([c.x+(rand()-.5)*(c.w+3),c.n+(rand()-.5)*(c.d+3),c.h,.72]);
+ for(let j=0;j<1000;j++){const x=rand()*600-300,n=rand()*440-220;points.push([x,n,groundAt(x,n,0,0)??0,.72]);}
+ let visible=0;
+ for(const p of points){
+  const actual=contactShadowPlan(...p);assert.deepEqual(actual,exhaustiveContactPatch(...p),JSON.stringify(p));
+  if(actual.colors.some((v,i)=>i%4===3&&v>0))visible++;
+ }
+ assert.equal(points.length,7620);assert.equal(visible,5220);
+ for(const p of [[NaN,0,0],[0,0,0,0],[0,0,0,2]])assert.throws(()=>contactShadowPlan(...p),RangeError);
+});
