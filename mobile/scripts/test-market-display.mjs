@@ -37,18 +37,42 @@ test('original canvas weave is deterministic, opaque, mipmap friendly and bounde
  assert.equal(tones.size,4);
 });
 test('stone paving has deterministic independent relief, broad stone faces and continuous periodic grout',()=>{
- const a=marketPavingTexture(),b=marketPavingTexture();assert.equal(a.size,256);
- assert.deepEqual(a,b);assert.equal(a.albedo.length,256*256*4);assert.equal(a.relief.length,a.albedo.length);
+ const a=marketPavingTexture(),b=marketPavingTexture(),size=a.size;assert.equal(size,512);
+ assert.deepEqual(a,b);assert.equal(a.albedo.length,size*size*4);assert.equal(a.relief.length,a.albedo.length);
  let low=0,high=0;const tone=new Set();
  for(let i=0;i<a.relief.length;i+=4){
   assert.equal(a.albedo[i+3],255);assert.equal(a.relief[i+3],255);
   assert.equal(a.relief[i],a.relief[i+1]);assert.equal(a.relief[i],a.relief[i+2]);
   if(a.relief[i]<70)low++;if(a.relief[i]>170)high++;tone.add(a.albedo[i]);
  }
- assert.ok(low>2000&&high>30000&&tone.size>60);
- let seam=0;
- for(let y=0;y<256;y++){const i=y*256*4;seam+=Math.abs(a.relief[i]-a.relief[i+255*4]);}
- assert.ok(seam/256<24,'Periodic horizontal stone seam must not introduce a broad discontinuity');
+ assert.ok(low>8000&&high>120000&&tone.size>60);
+ let seamX=0,seamY=0,maxX=0,maxY=0;
+ for(let k=0;k<size;k++){
+  seamX+=Math.abs(a.relief[k*size*4]-a.relief[(k*size+size-1)*4]);
+  seamY+=Math.abs(a.relief[k*4]-a.relief[((size-1)*size+k)*4]);
+ }
+ for(let k=1;k<size;k++){
+  let x=0,y=0;
+  for(let n=0;n<size;n++){
+   x+=Math.abs(a.relief[(n*size+k)*4]-a.relief[(n*size+k-1)*4]);
+   y+=Math.abs(a.relief[(k*size+n)*4]-a.relief[((k-1)*size+n)*4]);
+  }
+  maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+ }
+ assert.ok(seamX/size<24&&seamX<=maxX,'Horizontal wrap cannot introduce a new dominant seam');
+ assert.ok(seamY<=maxY,'Vertical wrap cannot introduce a new dominant seam');
+ let different=0;
+ for(let y=0;y<size;y++)for(let x=0;x<size/2;x++)if(a.relief[(y*size+x)*4]!==a.relief[(y*size+x+size/2)*4])different++;
+ assert.ok(different>size*size*.25);
+});
+test('mounted paving keeps existing world UV scale and registered color/relief repeats',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ assert(source.includes('pavingColor.repeat.set(.5,.5);pavingRelief.repeat.set(.5,.5);'));
+ assert(source.includes('uv.setXY(i,(p.getX(i)+x)/4,(-p.getZ(i)+n)/4);'));
+ const {size,albedo,relief}=marketPavingTexture();
+ const maps=[albedo,relief].map(data=>new T.DataTexture(data,size,size,T.RGBAFormat));
+ try{for(const map of maps){map.repeat.set(.5,.5);map.updateMatrix();const u=new T.Vector2(8/4,4/4).applyMatrix3(map.matrix);assert.deepEqual(u.toArray(),[1,.5]);}}
+ finally{maps.forEach(m=>m.dispose());}
 });
 import {readFileSync} from 'node:fs';import * as T from '../public/blackroot/vendor/build/three.module.js';
 
@@ -486,4 +510,25 @@ test('pottery has a real open mouth, inner base, outward rim and bounded triangl
   try{assert.equal(fruit.index.count,sphere.index.count);assert.notDeepEqual(fruit.attributes.position.array,sphere.attributes.position.array);assert(fruit.attributes.color.array.every(Number.isFinite));assert(fruit.boundingBox.max.length()<Math.sqrt(3));}
   finally{fruit.dispose();sphere.dispose();}
  }finally{g.dispose();mat.dispose();}
+});
+
+test('fixed contact fan topology preserves exact output across deterministic arbitrary positions and radius limits',()=>{
+ const points=[];let state=173;
+ const rand=()=>((state=Math.imul(state,1664525)+1013904223|0)>>>0)/4294967296;
+ for(const route of CANON.routes){
+  const a=CANON.nodes[route.a],b=CANON.nodes[route.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(let j=0;j<140;j++){
+   const t=rand()*1.2-.1,off=(rand()-.5)*(route.width+2),x=a[0]+dx*t-dn/len*off,n=a[1]+dn*t+dx/len*off,h=a[2]+(b[2]-a[2])*Math.max(0,Math.min(1,t));
+   points.push([x,n,h,[.58,.72,1][j%3]]);
+  }
+ }
+ for(const c of PUBLIC_COURTS)for(let j=0;j<300;j++)points.push([c.x+(rand()-.5)*(c.w+3),c.n+(rand()-.5)*(c.d+3),c.h,.72]);
+ for(let j=0;j<1000;j++){const x=rand()*600-300,n=rand()*440-220;points.push([x,n,groundAt(x,n,0,0)??0,.72]);}
+ let visible=0;
+ for(const p of points){
+  const actual=contactShadowPlan(...p);assert.deepEqual(actual,exhaustiveContactPatch(...p),JSON.stringify(p));
+  if(actual.colors.some((v,i)=>i%4===3&&v>0))visible++;
+ }
+ assert.equal(points.length,7620);assert.equal(visible,5220);
+ for(const p of [[NaN,0,0],[0,0,0,0],[0,0,0,2]])assert.throws(()=>contactShadowPlan(...p),RangeError);
 });

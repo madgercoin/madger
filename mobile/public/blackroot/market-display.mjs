@@ -73,28 +73,51 @@ export function marketCanvasWeave(){
  }
  return {size,data};
 }
-// Tileable original weathered stone setts. Albedo and relief are independent,
-// so the public circulation reads as laid masonry instead of grassy terrain.
-// One 4 m repeat is shared by plaza and road UVs; no geometric trip hazards.
+// Original dressed-stone paving: a larger eight-metre period with irregular
+// courses, staggered unequal setts and periodic mineral/weathering detail.
+// Existing world UVs are retained; mount both maps at the same half repeat.
+// This changes only material, not the measured surface or collision.
 export function marketPavingTexture(){
- const size=256,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length);
- const wrap=(n,m)=>((n%m)+m)%m;
+ const size=512,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length),tau=2*Math.PI;
+ const wrap=(n,m)=>((n%m)+m)%m,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
  const hash=(a,b)=>{let v=Math.imul(a+13,374761393)^Math.imul(b+19,668265263);v=Math.imul(v^(v>>>13),1274126177);return ((v^(v>>>16))>>>0)/4294967295;};
- const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+ const smooth=v=>{v=clamp(v,0,1);return v*v*(3-2*v);};
+ const rows=16,weights=Array.from({length:rows},(_,r)=>.78+.44*hash(71,r)),total=weights.reduce((a,b)=>a+b,0);
+ let edge=0;const courses=[0,...weights.map(w=>edge+=w/total)];courses[rows]=1;
+ const stones=weights.map((_,r)=>{
+  const count=11+r%3,widths=Array.from({length:count},(_,c)=>.72+.56*hash(c,r)),sum=widths.reduce((a,b)=>a+b,0);
+  let t=0;const edges=[0,...widths.map(w=>t+=w/sum)];edges[count]=1;
+  return {count,edges,shift:hash(57,r),tones:widths.map((_,c)=>hash(c+41,r))};
+ });
+ // Periodic smooth lattice noise, precomputed separately along both axes.
+ // Reusing coordinates and samples avoids repeated hashing for each pixel.
+ function noiseField(k,salt){
+  const lattice=new Float32Array(k*k),indices=new Uint16Array(size),mix=new Float32Array(size);
+  for(let y=0;y<k;y++)for(let x=0;x<k;x++)lattice[y*k+x]=hash(x+salt,y+salt*3);
+  for(let i=0;i<size;i++){const v=(i+.5)/size*k;indices[i]=Math.floor(v);mix[i]=smooth(v-indices[i]);}
+  return (x,y)=>{const a=indices[x],b=indices[y],c=(a+1)%k,d=(b+1)%k,fx=mix[x],fy=mix[y];
+   const p=lattice[b*k+a]*(1-fx)+lattice[b*k+c]*fx,q=lattice[d*k+a]*(1-fx)+lattice[d*k+c]*fx;return p*(1-fy)+q*fy;};
+ }
+ const mineral=noiseField(16,37),grain=noiseField(96,19),chips=noiseField(128,73),weather=noiseField(4,29);
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  // Periodic deviations keep the mortar continuous across texture boundaries.
   const u=(x+.5)/size,v=(y+.5)/size;
-  const py=v*8+.035*Math.sin(2*Math.PI*u*4),row=Math.floor(py),fy=wrap(py,1);
-  const px=u*6+(wrap(row,2)? .5:0)+.035*Math.sin(2*Math.PI*v*8),col=Math.floor(px),fx=wrap(px,1);
-  const r=wrap(row,8),c=wrap(col,6),stone=hash(c,r);
-  const edge=Math.min(fx,1-fx,fy,1-fy);
-  const noise=hash(x,y),grain=(noise-.5)*18;
-  const face=clamp((edge-.028)/.045,0,1),bevel=face*face*(3-2*face);
-  const light=125+stone*35+grain+5*Math.sin((u*19+v*13)*Math.PI*2);
-  const mortar=77+grain*.6,base=mortar+(light-mortar)*bevel;
+  const py=wrap(v+.0025*Math.sin(tau*(u*7+v*2))+.001*Math.sin(tau*u*19),1);
+  let row=0;while(row<rows-1&&py>=courses[row+1])row++;
+  const {count,edges,shift,tones}=stones[row];
+  const px=wrap(u+shift+.002*Math.sin(tau*(v*11+u*3))+.001*Math.sin(tau*v*23),1);
+  let col=0;while(col<count-1&&px>=edges[col+1])col++;
+  const dx=Math.min(px-edges[col],edges[col+1]-px)*count,dy=Math.min(py-courses[row],courses[row+1]-py)*rows;
+  // Rounded chipped corners; small joint width is always preserved.
+  const corner=dx<.07&&dy<.07?.07-Math.hypot(.07-dx,.07-dy):Math.min(dx,dy);
+  const d=Math.min(dx,dy,corner),chip=chips(x,y),face=smooth((d-.025-.018*chip)/.054),rim=smooth(d/.12);
+  const tone=tones[col],strata=mineral(x,y)-.5,detail=grain(x,y)-.5,noise=hash(x,y)-.5,wet=weather(x,y),damp=smooth((wet-.35)*1.5);
+  const patina=smooth((wet-.61)*3)*(.24+.76*(1-rim));
+  const light=131+tone*47+strata*30+detail*24+noise*7-damp*18-8*(1-rim);
+  const mortar=72+detail*10+noise*4-damp*10,base=mortar+(light-mortar)*face;
   const i=(y*size+x)*4;
-  albedo.set([clamp(Math.round(base*1.06),0,255),clamp(Math.round(base*1.02),0,255),clamp(Math.round(base*.94),0,255),255],i);
-  const h=Math.round(28+bevel*(176+noise*20));relief.set([h,h,h,255],i);
+  albedo[i]=Math.round(clamp(base*(1.10-.23*patina),0,255));albedo[i+1]=Math.round(clamp(base*(1.02+.08*patina),0,255));albedo[i+2]=Math.round(clamp(base*(.88-.08*patina),0,255));albedo[i+3]=255;
+  const h=Math.round(clamp(28+face*(172+tone*19+strata*20+detail*18+noise*8)-patina*5,0,255));
+  relief[i]=relief[i+1]=relief[i+2]=h;relief[i+3]=255;
  }
  return {size,albedo,relief};
 }
@@ -272,41 +295,42 @@ export function contactSurfaceHeight(x,n,h){
 // A fixed 16-sector feathered patch, no texture or shadow-map pass. Unsupported
 // sectors collapse to transparent degenerate triangles instead of bridging a
 // void. Positions are world-space to simplify static batching and dynamic update.
+// Fixed fan topology is shared across patches, not the sampled terrain heights.
+// Number the undirected edges once, preserving the original traversal order.
+const CONTACT_SECTORS=16;
+const CONTACT_DIRECTIONS=Array.from({length:CONTACT_SECTORS},(_,i)=>{
+ const angle=2*Math.PI*i/CONTACT_SECTORS;return [Math.cos(angle),Math.sin(angle)];
+});
+const CONTACT_TRIANGLES=[],contactEdgeIds=new Map();
+function contactEdgeId(a,b){
+ const key=Math.min(a,b)*(2*CONTACT_SECTORS+1)+Math.max(a,b);
+ if(!contactEdgeIds.has(key))contactEdgeIds.set(key,contactEdgeIds.size);
+ return contactEdgeIds.get(key);
+}
+function contactTriangle(a,b,c){
+ CONTACT_TRIANGLES.push([a,b,c,contactEdgeId(a,b),contactEdgeId(b,c),contactEdgeId(c,a)]);
+}
+for(let i=0;i<CONTACT_SECTORS;i++){
+ const j=(i+1)%CONTACT_SECTORS,a=1+i,b=1+j,c=1+CONTACT_SECTORS+i,d=1+CONTACT_SECTORS+j;
+ contactTriangle(0,a,b);contactTriangle(a,c,d);contactTriangle(a,d,b);
+}
 export function contactShadowPlan(x,n,h,radius=.72){
  if(![x,n,h,radius].every(Number.isFinite)||radius<=0||radius>1)throw RangeError('Invalid contact patch');
- const positions=[],colors=[],center=contactSurfaceHeight(x,n,h),count=16;
- // Shared edges in the fixed fan have identical midpoint queries. Cache
- // lazily for this patch only, including rejected/null heights. No spatial
- // approximation, frame-to-frame reuse or change to the gap rejection.
- const midpoints=new Map();
- let pointId=0;
- const midpoint=(u,v)=>{
-  const key=Math.min(u.id,v.id)*(2*count+1)+Math.max(u.id,v.id);
-  if(!midpoints.has(key))midpoints.set(key,contactSurfaceHeight((u.x+v.x)/2,(u.n+v.n)/2,h));
-  return midpoints.get(key);
+ const px=[x],pn=[n],py=[contactSurfaceHeight(x,n,h)],alpha=[.33];
+ for(const [r,opacity] of [[radius*.48,.20],[radius,0]])for(const [dx,dn] of CONTACT_DIRECTIONS){
+  const sx=x+dx*r,sn=n+dn*r;px.push(sx);pn.push(sn);py.push(contactSurfaceHeight(sx,sn,h));alpha.push(opacity);
+ }
+ // The compact edge cache is local to this exact patch, including rejected
+ // null heights. No approximation or reuse across player positions.
+ const edges=new Array(contactEdgeIds.size);
+ const edgeValid=(a,b,id)=>{
+  let y=edges[id];if(y===undefined){y=contactSurfaceHeight((px[a]+px[b])/2,(pn[a]+pn[b])/2,h);edges[id]=y;}
+  return y!==null&&Math.abs(y-(py[a]+py[b])/2)<=.06;
  };
- const sample=(r,i,alpha)=>{
-  const angle=2*Math.PI*i/count,px=x+Math.cos(angle)*r,pn=n+Math.sin(angle)*r;
-  return {id:++pointId,x:px,n:pn,y:contactSurfaceHeight(px,pn,h),alpha};
- };
- const c={id:0,x,n,y:center,alpha:.33};
- const inner=Array.from({length:count},(_,i)=>sample(radius*.48,i,.20));
- const outer=Array.from({length:count},(_,i)=>sample(radius,i,0));
- const triangle=(a,b,d)=>{
-  // A midpoint check also rejects triangles across a small gap or
-  // abrupt level transition even when their corner samples are valid.
-  const points=[a,b,d];let valid=points.every(p=>p.y!==null);
-  if(valid){
-   for(const [u,v] of [[a,b],[b,d],[d,a]]){
-    const y=midpoint(u,v);
-    if(y===null||Math.abs(y-(u.y+v.y)/2)>.06){valid=false;break;}
-   }
-  }
-  for(const p of points){positions.push(valid?p.x:x,valid?p.y:h,-(valid?p.n:n));colors.push(.025,.035,.028,valid?p.alpha:0);}
- };
- for(let i=0;i<count;i++){
-  const j=(i+1)%count;
-  triangle(c,inner[i],inner[j]);triangle(inner[i],outer[i],outer[j]);triangle(inner[i],outer[j],inner[j]);
+ const positions=[],colors=[];
+ for(const [a,b,c,ab,bc,ca] of CONTACT_TRIANGLES){
+  const valid=py[a]!==null&&py[b]!==null&&py[c]!==null&&edgeValid(a,b,ab)&&edgeValid(b,c,bc)&&edgeValid(c,a,ca);
+  for(const i of [a,b,c]){positions.push(valid?px[i]:x,valid?py[i]:h,-(valid?pn[i]:n));colors.push(.025,.035,.028,valid?alpha[i]:0);}
  }
  return {positions,colors};
 }
