@@ -69,32 +69,47 @@ export class CausewayEnvironment {
   this.position.set(x,y,z);this.scale.set(sx,sy,sz);this.euler.set(0,ry,0);this.quaternion.setFromEuler(this.euler);
   this.matrix.compose(this.position,this.quaternion,this.scale);batch.mesh.setMatrixAt(batch.count++,this.matrix);
  }
+ uploadBatch(b){
+  b.mesh.count=b.count;b.mesh.instanceMatrix.clearUpdateRanges();if(b.count){b.mesh.instanceMatrix.addUpdateRange(0,b.count*16);b.mesh.instanceMatrix.needsUpdate=true;}
+ }
+ rebuildReeds(anchor,tier,curveAt=curve){
+  const from=anchor-18,to=from+CAUSEWAY_VIEW_LENGTH;this.reeds.count=0;
+  for(let d=Math.ceil(from/18)*18;d<to;d+=18){
+   if(!tier&&d-anchor>=48)continue;
+   for(const side of [-1,1])for(let reed=0;reed<4;reed++){
+    const spread=hash(d+side*7+reed),rx=curveAt(d)+side*(8+spread*6),z=anchor-d;
+    this.add(this.reeds,rx,-2.3+spread*.18,z+reed*1.3,1,1+spread*.5,1,spread*3);
+   }
+  }
+  this.uploadBatch(this.reeds);
+ }
  rebuild(course,anchor,quality){
   const from=anchor-18,to=from+CAUSEWAY_VIEW_LENGTH,rects=this.surfaceRects(course,from,to);
   if(rects.length*6>CAUSEWAY_VERTEX_LIMIT)throw Error('Causeway road vertex budget exceeded.');
+  // All pavement corners and bank/marker rows share this exact longitudinal
+  // profile. Cache only for this rebuild; no route or rewind state survives.
+  const rows=new Map(),profile=d=>{
+   let row=rows.get(d);if(!row){const slope=.12/34*Math.cos(d/34),ny=1/Math.hypot(1,slope);row={x:curve(d),y:causewayFloor(d),ny,nz:slope*ny};rows.set(d,row);}return row;
+  };
   const p=this.roadGeometry.attributes.position,n=this.roadGeometry.attributes.normal,uv=this.roadGeometry.attributes.uv;let vertex=0;
   for(const r of rects){
    const corners=[[r.minX,r.from],[r.maxX,r.from],[r.maxX,r.to],[r.minX,r.to]];
    for(const index of [0,1,2,0,2,3]){
-    const [x,d]=corners[index],slope=.12/34*Math.cos(d/34),ny=1/Math.hypot(1,slope);
-    p.setXYZ(vertex,x+curve(d),causewayFloor(d),anchor-d);n.setXYZ(vertex,0,ny,slope*ny);uv.setXY(vertex,x*.35,d*.35);vertex++;
+    const [x,d]=corners[index],row=profile(d);
+    p.setXYZ(vertex,x+row.x,row.y,anchor-d);n.setXYZ(vertex,0,row.ny,row.nz);uv.setXY(vertex,x*.35,d*.35);vertex++;
    }
   }
   this.roadGeometry.setDrawRange(0,vertex);for(const a of [p,n,uv]){a.clearUpdateRanges();a.addUpdateRange(0,vertex*a.itemSize);a.needsUpdate=true;}
   for(const b of this.batches)b.count=0;
   for(let d=Math.ceil(from/3)*3;d<to;d+=3)for(const side of [-1,1]){
-   const x=curve(d),y=causewayFloor(d),z=anchor-d;
+   const {x,y}=profile(d),z=anchor-d;
    this.add(this.bank,x+side*4.7,y-1.35,z,2.9,2.7,3.04);
    this.add(this.kerb,x+side*3.39,y+.09,z,.24,.18,3.03);
   }
   for(let d=Math.ceil(from/18)*18;d<to;d+=18)for(const side of [-1,1]){
-   const x=curve(d)+side*3.8,y=causewayFloor(d),z=anchor-d;
+   const row=profile(d),x=row.x+side*3.8,y=row.y,z=anchor-d;
    this.add(this.timber,x,y+.65,z,.14,1.3,.14);
    for(let mark=0;mark<3;mark++)this.add(this.marks,x,y+.20+mark*.29,z+.078,.16,.06,.018);
-   if(quality>.5||d-anchor<48)for(let reed=0;reed<4;reed++){
-    const spread=hash(d+side*7+reed),rx=curve(d)+side*(8+spread*6);
-    this.add(this.reeds,rx,-2.3+spread*.18,z+reed*1.3,1,1+spread*.5,1,spread*3);
-   }
   }
   // Departure cargo stays beyond the playable corridor; these are movable
   // staging props, not additional Latchford roads, named buildings or NPCs.
@@ -112,18 +127,27 @@ export class CausewayEnvironment {
    this.add(this.timber,cx,1.2,z+depth/2+.9,width+1,.20,2.1);
    for(let step=0;step<7;step++)this.add(this.timber,cx+width/2+1,1.08-step*.3,z+depth/2+step*.42,1.5,.24,.46);
   }
-  for(const b of this.batches){b.mesh.count=b.count;b.mesh.instanceMatrix.clearUpdateRanges();if(b.count){b.mesh.instanceMatrix.addUpdateRange(0,b.count*16);b.mesh.instanceMatrix.needsUpdate=true;}}
+  for(const b of this.batches)if(b!==this.reeds)this.uploadBatch(b);
+  this.rebuildReeds(anchor,quality>.5?1:0,d=>profile(d).x);
   this.water.position.set(curve(anchor),-2.9,-60);
   this.stats={surfaceRects:rects.length,pavementTriangles:vertex/3,stagedReedbankHouses:houses,
    riverTriangles:this.water.geometry.index.count/3,instances:this.batches.reduce((sum,b)=>sum+b.count,0)};
  }
  update(run,course,quality=1){
   if(this.dead)return;const distance=Number.isFinite(run.distance)?run.distance:0,anchor=Math.floor(distance/6)*6,tier=quality>.5?1:0;
-  if(this.course!==course||this.anchor!==anchor||this.tier!==tier){
+  if(this.course!==course||this.anchor!==anchor){
    // Streaming writes into reused buffers. Invalidate the old cache before
    // the first write so an interrupted rebuild cannot masquerade as a hit.
    this.course=null;this.anchor=null;this.tier=null;this.stats={};
    this.rebuild(course,anchor,quality);this.course=course;this.anchor=anchor;this.tier=tier;
+  }else if(this.tier!==tier){
+   // Only reeds differ by tier. Avoid re-planning and re-uploading the
+   // collision-matched road, banks, stairs and houses on adaptive transitions.
+   // Invalidate before writes: any interrupted upload requires a full rebuild.
+   const stats=this.stats;this.course=null;this.anchor=null;this.tier=null;this.stats={};
+   this.rebuildReeds(anchor,tier);
+   this.stats={...stats,instances:this.batches.reduce((sum,b)=>sum+b.count,0)};
+   this.course=course;this.anchor=anchor;this.tier=tier;
   }
   this.root.position.set(-curve(distance),0,distance-anchor);this.waterTime.value=Number.isFinite(run.time)?run.time:0;
  }
