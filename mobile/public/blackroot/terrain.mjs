@@ -34,7 +34,8 @@ export function terrainHeight(profile, x, distance, roadCentre, isGap = false) {
   // The authored main road has no strata. Avoid evaluating a zero-amplitude
   // wave, but keep the original NaN behavior for malformed non-finite inputs.
   const finiteSample = Number.isFinite(distance) && Number.isFinite(x);
-  const undulation = ripple === 0 && finiteSample ? 0 : Math.sin(distance * frequency + x * .2) * ripple;
+  const phase = distance * frequency + x * .2;
+  const undulation = ripple === 0 && Number.isFinite(phase) ? 0 : Math.sin(phase) * ripple;
   const layered = strata === 0 && finiteSample ? 0 : Math.cos(distance * .067 + x * .16) * strata;
   const h = -.33 + shoulder * Math.max(.2, base + undulation + layered);
   return Math.max(-.33, Math.min(5, h));

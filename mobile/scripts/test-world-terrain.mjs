@@ -228,3 +228,9 @@ test('terrain sampling fast paths preserve original exact height and nearest-roa
  const tied=[{centre:2},{centre:-2},{centre:2}];
  assert.equal(nearestRoad(tied,0),tied[0]);assert.equal(nearestRoad(tied,NaN),tied[0]);assert.equal(nearestRoad([],0),undefined);
 });
+
+test('zero amplitude still propagates overflowed malformed terrain phase',()=>{
+ const profile={bank:1,ripple:0,strata:0,frequency:Number.MAX_VALUE};
+ assert(Number.isNaN(terrainHeight(profile,10,3,0)));
+ assert(Number.isNaN(terrainSurfaceHeight(profile,10,3,0)));
+});
