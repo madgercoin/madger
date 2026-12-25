@@ -469,8 +469,7 @@ export class ForestRenderer {
       this.terrain.visible=false;this.trees.count=0;this.shafts.count=0;
       for(const {mesh} of this.scanBatches)mesh.count=0;
       this.cavernVault.update(s,travel,road,curve);this.ruins.update(s,travel,road,curve,()=>0,s.time||0,this.sceneryQuality);
-      this.backdrop.update({biome:'ruins',travel,time:s.time||0,quality:this.sceneryQuality,chamber:false,centre:d=>curve(d)-curve(travel),banks:()=>[-8,8]});
-      this.backdrop.hills.count=0;this.backdrop.stats.landforms=0;
+      this.backdrop.update({biome:'ruins',travel,time:s.time||0,quality:this.sceneryQuality,chamber:false,centre:d=>curve(d)-curve(travel),landforms:false});
       if(causeway)this.causeway.update(s,this.course||[],this.sceneryQuality);
       else this.canalRoad.update(s,this.sceneryQuality);
       const sky=canalRoad?'#c7d2c0':'#b6cdd0';
