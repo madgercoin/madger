@@ -430,3 +430,60 @@ test('contact patch preserves exact fan output on measured routes, gaps, residen
  for(let x=-288;x<=288;x+=24)for(let n=-216;n<=216;n+=24)for(const h of [0,6,12])check(x,n,h,.72);
  assert.equal(count,5136);assert.equal(visible,3645);
 });
+
+// Mount actual production geometry with the shipped Three build; no GPU or
+// screenshot acceptance is implied by these structural tests.
+test('joined market counters preserve every surveyed footprint and top while batching real textured cabinet geometry',async()=>{
+ const old=globalThis.window;globalThis.window={};let hub;
+ try{hub=await import('../public/blackroot/hub-scene.mjs');}finally{if(old===undefined)delete globalThis.window;else globalThis.window=old;}
+ const scene=new T.Scene(),m=new Proxy({},{get:(o,k)=>o[k]??=new T.MeshStandardMaterial({name:k})});
+ const before=structuredClone(STALLS);
+ try{
+  hub.buildTown(scene,m,()=>0);
+  const counters=scene.children.filter(o=>o.name==='Sunwell market joined timber counters');
+  assert.equal(counters.length,4);assert.equal(counters.reduce((n,o)=>n+o.count,0),STALLS.length);
+  assert.equal(new Set(counters.map(o=>o.geometry)).size,1);assert.equal(new Set(counters.map(o=>o.material)).size,1);
+  let triangles=0;const locations=[];
+  for(const mesh of counters){
+   const g=mesh.geometry;assert(mesh.castShadow&&mesh.receiveShadow&&mesh.material.vertexColors);
+   assert(g.attributes.position.array.every(Number.isFinite)&&g.attributes.normal.array.every(Number.isFinite));
+   assert.equal(g.attributes.color.count,g.attributes.position.count);
+   assert(new Set(g.attributes.color.array).size>10);
+   triangles+=g.index.count/3*mesh.count;
+   for(let i=0;i<mesh.count;i++){
+    const matrix=new T.Matrix4();mesh.getMatrixAt(i,matrix);
+    const box=g.boundingBox.clone().applyMatrix4(matrix),[x,,z]=new T.Vector3().setFromMatrixPosition(matrix).toArray();
+    const stall=STALLS.find(s=>s[0]===x&&s[1]===-z);assert(stall);
+    const [,,w,d]=stall;assert(box.min.distanceTo(new T.Vector3(x-w/2,0,z-d/2))<1e-6);
+    assert(box.max.distanceTo(new T.Vector3(x+w/2,1.1,z+d/2))<1e-6);locations.push([x,-z]);
+   }
+  }
+  assert.equal(new Set(locations.map(p=>p.join(','))).size,STALLS.length);assert(triangles>STALLS.length*12&&triangles<=6000);
+  const fruit=scene.getObjectByName('Sunwell sculpted fruit'),pot=scene.getObjectByName('Sunwell hollow pottery');
+  assert(fruit.isInstancedMesh&&pot.isInstancedMesh&&fruit.material.vertexColors&&pot.material.vertexColors);
+  const goods=marketDisplayPlan();assert.equal(fruit.count,goods.produce.length);assert.equal(pot.count,goods.pots.length);
+  for(const mesh of [fruit,pot])for(let i=0;i<mesh.count;i++){
+   const matrix=new T.Matrix4();mesh.getMatrixAt(i,matrix);
+   const box=mesh.geometry.boundingBox.clone().applyMatrix4(matrix);assert(Math.abs(box.min.y-1.20)<1e-6);
+  }
+  assert.deepEqual(STALLS,before);
+ }finally{
+  const geometries=new Set(),materials=new Set();scene.traverse(o=>{if(o.geometry)geometries.add(o.geometry);if(o.material)for(const mat of [o.material].flat())materials.add(mat);if(o.isInstancedMesh)o.dispose();});
+  const textures=new Set();for(const mat of materials)for(const v of Object.values(mat))if(v?.isTexture)textures.add(v);
+  geometries.forEach(g=>g.dispose());textures.forEach(t=>t.dispose());materials.forEach(mat=>mat.dispose());
+ }
+});
+test('pottery has a real open mouth, inner base, outward rim and bounded triangle cost',async()=>{
+ const old=globalThis.window;globalThis.window={};let hub;
+ try{hub=await import('../public/blackroot/hub-scene.mjs');}finally{if(old===undefined)delete globalThis.window;else globalThis.window=old;}
+ const g=hub.marketPotteryGeometry(),mat=new T.MeshStandardMaterial(),mesh=new T.Mesh(g,mat);
+ try{
+  const ray=(x,z)=>new T.Raycaster(new T.Vector3(x,2,z),new T.Vector3(0,-1,0)).intersectObject(mesh)[0];
+  assert(ray(0,0).point.y<-.35,'A central downward ray must enter the pot instead of hitting a lid');
+  assert(Math.abs(ray(.50,0).point.y-.5)<1e-6,'Rim has real horizontal surface');
+  assert(g.attributes.normal.array.every(Number.isFinite));assert(g.index.count/3<=600);
+  const fruit=hub.marketFruitGeometry(),sphere=new T.SphereGeometry(1,12,8);
+  try{assert.equal(fruit.index.count,sphere.index.count);assert.notDeepEqual(fruit.attributes.position.array,sphere.attributes.position.array);assert(fruit.attributes.color.array.every(Number.isFinite));assert(fruit.boundingBox.max.length()<Math.sqrt(3));}
+  finally{fruit.dispose();sphere.dispose();}
+ }finally{g.dispose();mat.dispose();}
+});
