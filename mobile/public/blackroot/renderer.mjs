@@ -805,8 +805,12 @@ export class ForestRenderer {
     this.scene.fog.color.copy(this.lightState.fog);this.scene.background.copy(this.lightState.fog);this.fill.color.copy(this.lightState.fill);
     this.stats.highDetail=this.detailTier.high;
     this.stats.scanCpuMs=Math.round((performance.now()-sceneryStart)*10)/10;
-    for(const {mesh,count} of this.batches.values()){
-      mesh.count=count;
+    this.stats.culledPrimitiveInstances=0;this.stats.culledPrimitiveTriangles=0;
+    for(const [key,batch] of this.batches){
+      const {mesh}=batch,count=this.cullPrimitiveBatch(key,batch),removed=batch.count-count;
+      batch.count=mesh.count=count;
+      this.stats.culledPrimitiveInstances+=removed;
+      this.stats.culledPrimitiveTriangles+=removed*(mesh.geometry.index?.count??mesh.geometry.attributes.position.count)/3;
       if(count){mesh.instanceMatrix.clearUpdateRanges();mesh.instanceMatrix.addUpdateRange(0,count*16);mesh.instanceMatrix.needsUpdate=true;
         if(mesh.instanceColor){mesh.instanceColor.clearUpdateRanges();mesh.instanceColor.addUpdateRange(0,count*3);mesh.instanceColor.needsUpdate=true;}}
       this.stats.instances+=count;
@@ -832,8 +836,38 @@ export class ForestRenderer {
     this.stats.backgroundLandforms=this.backdrop.stats.landforms;
     this.stats.animatedSky=this.backdrop.stats.skyAnimated;
     this.stats.skyVisible=this.backdrop.stats.skyVisible;
-    if(typeof window!=='undefined')window.madgerForestDiagnostics={submittedAt,runId:this.run?.id??null,transitBoard:this.stats.transitBoard,causeway:this.stats.causeway,canalRoad:this.stats.canalRoad,compactScanBatches:this.stats.compactScanBatches,culledScanInstances:this.stats.culledScanInstances,culledScanTriangles:this.stats.culledScanTriangles,photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.stats.resolutionScale,baseResolutionScale:this.quality,pressureScale:this.stats.pressureScale,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.stats.terrainMaterial,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
+    if(typeof window!=='undefined')window.madgerForestDiagnostics={submittedAt,runId:this.run?.id??null,transitBoard:this.stats.transitBoard,causeway:this.stats.causeway,canalRoad:this.stats.canalRoad,compactScanBatches:this.stats.compactScanBatches,culledScanInstances:this.stats.culledScanInstances,culledScanTriangles:this.stats.culledScanTriangles,culledPrimitiveInstances:this.stats.culledPrimitiveInstances,culledPrimitiveTriangles:this.stats.culledPrimitiveTriangles,photoscannedTrees:this.stats.photoscannedTrees,photoscannedRoots:this.stats.photoscannedRoots,photoscannedGrasses:this.stats.photoscannedGrasses,terrainVertices:this.stats.terrainVertices,drawCalls:this.stats.drawCalls,triangles:this.stats.triangles,scanCpuMs:this.stats.scanCpuMs,webglSubmitMs:this.stats.webglSubmitMs,resolutionScale:this.stats.resolutionScale,baseResolutionScale:this.quality,pressureScale:this.stats.pressureScale,sceneryBudget:this.budget.scenery,bufferWidth:this.width,bufferHeight:this.height,dynamicShadows:this.stats.dynamicShadows,route:this.stats.route,biome:this.stats.biome,terrainProfileLoaded:this.stats.terrainProfileLoaded,sceneryProfileLoaded:this.stats.sceneryProfileLoaded,atmosphereProfileLoaded:this.stats.atmosphereProfileLoaded,sunbeamPrimitives:this.shafts.count,backgroundLandforms:this.stats.backgroundLandforms,animatedSky:this.stats.animatedSky,skyVisible:this.stats.skyVisible,groundedSceneryInstances:this.stats.groundedSceneryInstances,terrainMaterial:this.stats.terrainMaterial,cavernVaultTriangles:this.stats.cavernVaultTriangles,cavernFormationInstances:this.stats.cavernFormationInstances,cavernMineralInstances:this.stats.cavernMineralInstances,cavernFormationTriangles:this.stats.cavernFormationTriangles,ruinArchStones:this.stats.ruinArchStones,ruinPierBlocks:this.stats.ruinPierBlocks,ruinRubbleStones:this.stats.ruinRubbleStones,ruinTowerCourses:this.stats.ruinTowerCourses,ruinGears:this.stats.ruinGears,madgerRig:this.stats.madgerRig,madgerMeshCount:this.stats.madgerMeshCount};
     if(!this.logged){this.logged=true;console.info('MADGER_FOREST_RENDER',JSON.stringify(this.stats));}
+  }
+  cullPrimitiveBatch(key,batch){
+    // The authored PBR renderer previously uploaded every gameplay primitive,
+    // even behind the camera. Scene.draw rebuilds these batches each frame.
+    // Keep shadow casters, transparent effects and mutable tail geometry intact.
+    const {mesh,count}=batch;
+    if(!count||key.startsWith('tail:')||Array.isArray(mesh.material)||mesh.material.transparent||
+      (this.sun.castShadow&&mesh.castShadow))return count;
+    const geometry=mesh.geometry;
+    if(!geometry.boundingBox)geometry.computeBoundingBox();
+    const local=geometry.boundingBox;
+    if(!local||local.isEmpty()||!local.min.toArray().every(Number.isFinite)||!local.max.toArray().every(Number.isFinite))return count;
+    const matrices=mesh.instanceMatrix.array,colors=mesh.instanceColor?.array;
+    if(colors&&mesh.instanceColor.itemSize!==3)return count;
+    const model=this.primitiveCullMatrix??=new T.Matrix4(),box=this.primitiveCullBox??=new T.Box3();
+    mesh.updateWorldMatrix(true,false);
+    let kept=0;
+    for(let i=0;i<count;i++){
+      model.fromArray(matrices,i*16).premultiply(mesh.matrixWorld);
+      const e=model.elements;
+      // Fail open on projective or malformed transforms. The world AABB
+      // encloses all eight transformed corners, including mirrored/sheared models.
+      if(e[3]===0&&e[7]===0&&e[11]===0&&e[15]===1&&e.every(Number.isFinite)){
+        box.copy(local).applyMatrix4(model).expandByScalar(.35);
+        if(!this.scanFrustum.intersectsBox(box))continue;
+      }
+      if(kept!==i){matrices.copyWithin(kept*16,i*16,(i+1)*16);if(colors)colors.copyWithin(kept*3,i*3,(i+1)*3);}
+      kept++;
+    }
+    return kept;
   }
   cullOffscreenScans(){
     // Instanced scans disable whole-mesh frustum culling. Cull each invisible
