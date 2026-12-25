@@ -532,3 +532,50 @@ test('fixed contact fan topology preserves exact output across deterministic arb
  assert.equal(points.length,7620);assert.equal(visible,5220);
  for(const p of [[NaN,0,0],[0,0,0,0],[0,0,0,2]])assert.throws(()=>contactShadowPlan(...p),RangeError);
 });
+
+test('mounted town camera uses per-instance solid bounds rather than an opaque aggregate',async()=>{
+ const old=globalThis.window;globalThis.window={};let hub;
+ try{hub=await import('../public/blackroot/hub-scene.mjs');}finally{if(old===undefined)delete globalThis.window;else globalThis.window=old;}
+ const {hubCameraClearance,createHubCameraBroadphase}=await import('../public/blackroot/hub-layout.mjs');
+ const scene=new T.Scene(),m=new Proxy({},{get:(o,k)=>o[k]??=new T.MeshStandardMaterial({name:k})});
+ try{
+  hub.buildTown(scene,m,()=>0);scene.updateMatrixWorld(true);
+  const oldBoxes=scene.children.filter(o=>o.isMesh&&!o.isInstancedMesh&&o.material!==m.water&&o.geometry?.type!=='TorusGeometry').map(o=>{const b=new T.Box3().setFromObject(o);return {min:b.min.toArray(),max:b.max.toArray()};});
+  const boxes=hub.townInstanceCameraSolids?.(scene.children)??[],query=createHubCameraBroadphase(boxes);
+  const mounted=[...oldBoxes,...boxes],mountedQuery=createHubCameraBroadphase(mounted);
+  for(const [x,n,w,d] of STALLS)for(const sx of [-1,1])for(const sz of [-1,1]){
+   const px=x+sx*(w/2-.25),pz=-n+sz*(d/2-.25),a=[px+sx*1,1.45,pz],b=[a[0]-sx*7.5,2.8,pz];
+   assert.equal(hubCameraClearance(a,b,oldBoxes).fraction,1,'Retain the original missed post ray as a reproduction');
+   assert(hubCameraClearance(a,b,mountedQuery(a,b)).fraction<1,'Real low orbit must stop before the mounted post');
+  }
+  const tagged=scene.children.filter(o=>o.isInstancedMesh&&o.userData.cameraSolidInstances===true);
+  assert.equal(tagged.filter(o=>o.name==='Sunwell market joined timber counters').reduce((sum,o)=>sum+o.count,0),STALLS.length);
+  assert.equal(tagged.filter(o=>o.name==='Burrow solid timber supports').length,1);
+  assert.equal(boxes.length,tagged.reduce((sum,o)=>sum+o.count,0));
+  const matrix=new T.Matrix4(),world=new T.Matrix4(),expected=[];
+  for(const o of tagged){o.geometry.computeBoundingBox();for(let i=0;i<o.count;i++){o.getMatrixAt(i,matrix);world.multiplyMatrices(o.matrixWorld,matrix);const b=o.geometry.boundingBox.clone().applyMatrix4(world);expected.push({min:b.min.toArray(),max:b.max.toArray()});}}
+  assert.deepEqual(boxes,expected);
+  for(const [x,n,w,d] of STALLS){
+   for(const sx of [-1,1])for(const sz of [-1,1]){
+    const px=x+sx*(w/2-.25),pz=-n+sz*(d/2-.25);
+    const a=[px+sx*1,2,pz],b=[px-sx*2,2,pz];
+    const hit=hubCameraClearance(a,b,query(a,b));
+    assert(hit.fraction>0&&hit.fraction<1);assert.equal(hit.inside,0);
+    const eye=a[0]+(b[0]-a[0])*hit.fraction;
+    assert(sx*(eye-px)>.07999,'Eye must remain before real timber face');
+    const away=[px+sx*2,2,pz];assert.equal(hubCameraClearance(a,away,query(a,away)).fraction,1);
+   }
+   const a=[x,2,-n-d/2-1],b=[x,2,-n+d/2+1];
+   assert.equal(hubCameraClearance(a,b,query(a,b)).fraction,1,'Do not close the open stall with aggregate bounds');
+  }
+  for(let i=0;i<2000;i++){
+   const [x,n]=STALLS[i%STALLS.length],a=[x+Math.sin(i*.71)*6,1.45+Math.sin(i*.19),-n+Math.cos(i*.71)*6],b=[a[0]+Math.sin(i*1.31)*12,2.8+Math.sin(i*.17)*.8,a[2]+Math.cos(i*1.31)*12];
+   assert.deepEqual(hubCameraClearance(a,b,query(a,b)),hubCameraClearance(a,b,boxes));
+  }
+  assert(readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8').includes('cameraSolids.push(...townInstanceCameraSolids(scene.children.slice(townStart)));'));
+ }finally{
+  const geometries=new Set(),materials=new Set();scene.traverse(o=>{if(o.geometry)geometries.add(o.geometry);if(o.material)for(const mat of [o.material].flat())materials.add(mat);if(o.isInstancedMesh)o.dispose();});
+  const textures=new Set();for(const mat of materials)for(const v of Object.values(mat))if(v?.isTexture)textures.add(v);
+  geometries.forEach(g=>g.dispose());textures.forEach(t=>t.dispose());materials.forEach(mat=>mat.dispose());
+ }
+});
