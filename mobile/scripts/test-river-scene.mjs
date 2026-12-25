@@ -5,7 +5,7 @@ import {mkdtempSync,readFileSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {RiverScene} from '../public/blackroot/river-scene.mjs';
+import {RiverScene,riverReedGeometry,riverCanopyGeometry} from '../public/blackroot/river-scene.mjs';
 import {riverStickInput,riverHelmReadout,riverBerthHint,riverNavigationHint,RIVER_BERTH_CREEP} from '../public/blackroot/river-voyage.mjs';
 import {createSettlementFrameLoop,hubRenderDensity} from '../public/blackroot/hub-layout.mjs';
 const require=createRequire(import.meta.url),ts=require('typescript'),dir=mkdtempSync(join(tmpdir(),'madger-river-scene-'));
@@ -1482,4 +1482,48 @@ test('pickup and damage silhouettes retain one mesh apiece and separate reusable
    assert(scene.materials.has(mat));
   }
  }finally{scene.dispose();}
+});
+
+test('river vegetation replaces primitive cones and crowns without increasing triangle budgets',()=>{
+ const old=[new T.ConeGeometry(.15,1,5),new T.IcosahedronGeometry(1,1)];
+ const fresh=[riverReedGeometry(),riverCanopyGeometry()],repeat=[riverReedGeometry(),riverCanopyGeometry()];
+ const count=g=>(g.index?.count??g.attributes.position.count)/3;
+ try{
+  for(let j=0;j<fresh.length;j++){
+   const g=fresh[j],{position,normal,color}=g.attributes;
+   assert(count(g)<=count(old[j]));assert.equal(position.count,normal.count);assert.equal(position.count,color.count);
+   for(const name of ['position','normal','color'])assert.deepEqual(g.attributes[name].array,repeat[j].attributes[name].array);
+   assert(new Set(color.array).size>5);
+   for(let i=0;i<position.count;i++){
+    const x=position.getX(i),y=position.getY(i),z=position.getZ(i);
+    assert([x,y,z].every(Number.isFinite));
+    assert(j===0?Math.hypot(x,z)<=.150001&&Math.abs(y)<=.500001:Math.max(Math.abs(x),Math.abs(y),Math.abs(z))<=1.000001);
+    assert(Math.abs(Math.hypot(normal.getX(i),normal.getY(i),normal.getZ(i))-1)<1e-5);
+   }
+  }
+ }finally{for(const g of [...old,...fresh,...repeat])g.dispose();}
+});
+
+test('authored river plants use the existing shared batches and stay clear of the water and berth',()=>{
+ const vertex=new T.Vector3(),matrix=new T.Matrix4();let checked=0;
+ for(const seed of [1,42,97]){
+  const scene=new RiverScene(new T.Scene(),P,seed),shared=new Map();
+  try{
+   for(const batch of scene.bankBatches){
+    const kind=batch.name.split('_')[1];if(kind==='TRUNKS')continue;
+    assert(batch.material.vertexColors);
+    if(shared.has(kind))assert.equal(batch.geometry,shared.get(kind));else shared.set(kind,batch.geometry);
+    const position=batch.geometry.attributes.position;
+    for(let i=0;i<batch.count;i++){
+     batch.getMatrixAt(i,matrix);
+     for(let j=0;j<position.count;j++){
+      vertex.fromBufferAttribute(position,j).applyMatrix4(matrix);const d=-vertex.z,channel=P.riverChannel(d);
+      assert(Math.abs(vertex.x-channel.centre)>channel.halfWidth);assert(d<W.berthStart);checked++;
+     }
+    }
+   }
+   assert.equal(shared.size,2);
+  }finally{scene.dispose();}
+ }
+ assert(checked>10000);
 });

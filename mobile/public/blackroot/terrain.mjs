@@ -31,8 +31,12 @@ export function terrainHeight(profile, x, distance, roadCentre, isGap = false) {
   const ripple = finite(profile?.ripple, .9);
   const frequency = finite(profile?.frequency, .13);
   const strata = finite(profile?.strata, 0);
-  const undulation = Math.sin(distance * frequency + x * .2) * ripple;
-  const layered = Math.cos(distance * .067 + x * .16) * strata;
+  // The authored main road has no strata. Avoid evaluating a zero-amplitude
+  // wave, but keep the original NaN behavior for malformed non-finite inputs.
+  const finiteSample = Number.isFinite(distance) && Number.isFinite(x);
+  const phase = distance * frequency + x * .2;
+  const undulation = ripple === 0 && Number.isFinite(phase) ? 0 : Math.sin(phase) * ripple;
+  const layered = strata === 0 && finiteSample ? 0 : Math.cos(distance * .067 + x * .16) * strata;
   const h = -.33 + shoulder * Math.max(.2, base + undulation + layered);
   return Math.max(-.33, Math.min(5, h));
 }
@@ -51,6 +55,9 @@ export function terrainSurfaceHeight(profile, x, distance, roadCentre, isGap = f
   if (isGap) return base;
   const lateral = Math.abs(x - roadCentre);
   const shoulder = smooth((lateral - 3.5) / 3.8);
+  // Flat protected lanes need no fine-relief waves. For finite coordinates
+  // their former zero-amplitude contribution is exactly zero.
+  if (shoulder === 0 && Number.isFinite(distance) && Number.isFinite(x)) return base;
   const fineRelief = shoulder * (
     Math.sin(distance * .31 + x * .37) * .16
     + Math.sin(distance * .67 - x * .21) * .08
@@ -136,7 +143,16 @@ export function visibleRoads(run,distance,pathOffset=()=>0,pathHeight=()=>0,path
 export function nearestRoad(roads,x){
  // Compare centres, not distance outside each width: the broad lower catch
  // road overlaps the raised fork at entry and must not win every inside tie.
- return roads.reduce((best,road)=>Math.abs(x-road.centre)<Math.abs(x-best.centre)?road:best,roads[0]);
+ // Single-road stretches dominate the terrain grid. Avoid allocating a
+ // reducer per sample and recomputing the current best distance on forks.
+ let best=roads[0];
+ if(roads.length<2)return best;
+ let bestDistance=Math.abs(x-best.centre);
+ for(let i=1;i<roads.length;i++){
+   const road=roads[i],distance=Math.abs(x-road.centre);
+   if(distance<bestDistance){best=road;bestDistance=distance;}
+ }
+ return best;
 }
 
 /** One shoulder-height definition for both the mesh and every scan anchor. */

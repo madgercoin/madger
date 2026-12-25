@@ -121,3 +121,100 @@ test('low detail removes only distant terrain, while caverns and chambers hide s
   }finally{b.dispose();}
   assert.equal(scene.children.length,0,'scene resources leak between runs');
 });
+
+
+// Independent prior gradient oracle. The static sky sample cache may only
+// change CPU work, not the uploaded animation colours or palette transitions.
+test('cached sky preserves exact animated gradients while avoiding static trigonometry',()=>{
+  const b=make(),p=b.skyGeometry.attributes.position;
+  const palettes={forest:['#29506a','#86afb6','#d9d4b2','#e4e9d6'],ruins:['#354d63','#a3ac9d','#dfcaab','#d8ddcc']};
+  const clamp=v=>Math.max(0,Math.min(1,v));
+  const smooth=v=>{const x=clamp(v);return x*x*(3-2*x);};
+  const atan=Math.atan2;let calls=0;
+  try{
+    for(const biome of ['forest','ruins','forest','unknown'])for(const time of [0,.18,4.2,180.5,-3.1]){
+      const [high,mid,low,cloud]=(palettes[biome]||palettes.forest).map(x=>new T.Color(x));
+      const expected=new Float32Array(p.count*3),c=new T.Color();
+      for(let i=0;i<p.count;i++){
+        const elevation=clamp((p.getY(i)/138+.07)*1.7);
+        c.copy(low).lerp(mid,smooth(elevation*1.7));c.lerp(high,smooth((elevation-.38)*1.36));
+        const direction=atan(p.getZ(i),p.getX(i)),drift=time*.032;
+        const cloudBand=smooth((elevation-.16)*5)*smooth((.82-elevation)*4);
+        const wave=Math.sin(direction*10+drift+Math.sin(elevation*15)*.8)*Math.sin(direction*4.4-time*.017+elevation*19);
+        c.lerp(cloud,cloudBand*smooth((wave+.3)*1.7)*.29);expected.set([c.r,c.g,c.b],i*3);
+      }
+      Math.atan2=(...args)=>{calls++;return atan(...args);};
+      try{b.colorSky(biome,time);}finally{Math.atan2=atan;}
+      assert.deepEqual(b.skyGeometry.attributes.color.array,expected,biome+' '+time);
+    }
+    assert.equal(calls,0,'static sphere directions must not be recomputed during animation');
+  }finally{Math.atan2=atan;b.dispose();}
+});
+
+test('far hills carry slope-dependent rock and moss tint with unchanged indexed geometry budget',()=>{
+  const b=make();
+  try{
+    const g=b.hills.geometry,p=g.attributes.position,n=g.attributes.normal,c=g.attributes.color;
+    assert.equal(b.hills.material.vertexColors,true);assert.equal(c.count,p.count);
+    assert.equal(g.index.count,30*18*6);
+    assert(c.array.every(v=>Number.isFinite(v)&&v>=.75&&v<=1.05));
+    let moss=0,rock=0;
+    for(let i=0;i<p.count;i++){
+      if(c.getY(i)>c.getX(i)+.02)moss++;
+      if(c.getX(i)>c.getY(i)+.02)rock++;
+      assert(p.getY(i)>=0&&Math.abs(p.getX(i))<=1&&Math.abs(p.getZ(i))<=1);
+      assert(Number.isFinite(n.getY(i)));
+    }
+    assert(moss>100&&rock>20,'both vegetated and exposed slopes must be visible in the mesh');
+  }finally{b.dispose();}
+});
+
+test('custom transit retains animated sky without updating hidden hill buffers',()=>{
+  const b=make();
+  try{
+    const stateAt=state(345,5,'ruins');
+    b.update(stateAt);
+    const sky=Array.from(b.skyGeometry.attributes.color.array);
+    const matrices=b.hills.instanceMatrix.version,colors=b.hills.instanceColor.version;
+    const fail=()=>{throw Error('hidden landform bounds queried');};
+    b.update({...stateAt,time:7,landforms:false,banks:fail});
+    assert(b.sky.visible&&!b.hills.visible);
+    assert.equal(b.hills.count,0);assert.equal(b.stats.landforms,0);
+    assert.equal(b.hills.instanceMatrix.version,matrices);
+    assert.equal(b.hills.instanceColor.version,colors);
+    assert.notDeepEqual(Array.from(b.skyGeometry.attributes.color.array),sky);
+    assert.equal(b.stats.skyAnimated,true);
+    b.update({...stateAt,time:8});
+    assert(b.hills.visible&&b.hills.count>0);
+    assert(b.hills.instanceMatrix.version>matrices);
+    assert(b.hills.instanceColor.version>colors);
+  }finally{b.dispose();}
+});
+
+test('outdoor hill bounds are evaluated once per visible absolute-distance row',()=>{
+  const b=make(),rows=new Set();
+  try{
+    b.update({...state(312.06,12,'forest'),banks:d=>{
+      assert(!rows.has(d),'duplicate bank bounds query');rows.add(d);
+      return [centre(d)-9,centre(d)+9];
+    }});
+    assert.equal(rows.size*2,b.hills.count);
+    assert(b.hills.count<=BACKDROP_INSTANCE_LIMIT);
+  }finally{b.dispose();}
+});
+
+test('sky animation evaluates only the two dynamic waves inside the cloud band',()=>{
+  const b=make(),sin=Math.sin;let calls=0;
+  try{
+    const p=b.skyGeometry.attributes.position;let active=0;
+    for(let i=0;i<p.count;i++){
+      const e=Math.max(0,Math.min(1,(p.getY(i)/138+.07)*1.7));
+      if(e>.16&&e<.82)active++;
+    }
+    Math.sin=(...args)=>{calls++;return sin(...args);};
+    try{b.colorSky('forest',17.25);}finally{Math.sin=sin;}
+    assert.equal(calls,active*2);
+    assert(calls<2*p.count);
+    assert(b.skyGeometry.attributes.color.array.every(Number.isFinite));
+  }finally{Math.sin=sin;b.dispose();}
+});

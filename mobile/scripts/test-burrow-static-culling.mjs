@@ -128,3 +128,66 @@ test('spatial bins preserve measured terrain index order with fewer plane tests 
   cull.restore();assert.deepEqual(g.index.array,original);assert.equal(g.drawRange.count,Infinity);
  }finally{T.Plane.prototype.distanceToPoint=distance;cull.dispose();g.dispose();m.ground.dispose();}
 });
+
+
+test('ordered static blocks retain exact sphere-plane selections and reduce work across real Burrow views',async()=>{
+ const {createLatchfordStaticCulling,LATCHFORD_STATIC_CULL_MARGIN}=await import('../public/blackroot/latchford-scene.mjs');
+ const {STATIONS}=await import('../public/blackroot/hub-layout.mjs');
+ const scene=new T.Scene(),m=new Proxy({},{get:(o,k)=>o[k]??=new T.MeshStandardMaterial({name:k})});
+ buildTown(scene,m,buildGround(scene,m));
+ const batches=scene.children.filter(o=>o.isInstancedMesh&&o.count>1&&!o.castShadow&&!Array.isArray(o.material)&&!o.material.transparent);
+ const originals=batches.map(mesh=>({mesh,count:mesh.count,matrix:mesh.instanceMatrix.array.slice(),color:mesh.instanceColor?.array.slice()}));
+ const cull=createLatchfordStaticCulling(batches),matrix=new T.Matrix4(),world=new T.Matrix4(),box=new T.Box3(),sphere=new T.Sphere();
+ let baseline=0,actual=0,poses=0,track=false;
+ const project=T.Frustum.prototype.setFromProjectionMatrix;
+ T.Frustum.prototype.setFromProjectionMatrix=function(...args){
+  const result=project.apply(this,args);
+  for(const plane of this.planes)if(!Object.getOwnPropertyDescriptor(plane,'normal').get){
+   const normal=plane.normal;Object.defineProperty(plane,'normal',{configurable:true,get(){if(track)actual++;return normal;}});
+  }
+  return result;
+ };
+ function check(camera){
+  camera.updateWorldMatrix(true,false);scene.updateMatrixWorld(true);const view=frustum(camera);
+  const expected=originals.map(({mesh,count,matrix:source})=>{
+   const selected=[];
+   for(let i=0;i<count;i++){
+    matrix.fromArray(source,i*16);world.multiplyMatrices(mesh.matrixWorld,matrix);
+    box.copy(mesh.geometry.boundingBox).applyMatrix4(world).getBoundingSphere(sphere);
+    const {x,y,z}=sphere.center,r=sphere.radius+LATCHFORD_STATIC_CULL_MARGIN;
+    if(view.planes.every(plane=>{baseline++;const n=plane.normal;return !(n.x*x+n.y*y+n.z*z+plane.constant < -r);}))selected.push(i);
+   }
+   return selected;
+  });
+  track=true;try{cull.update(camera);}finally{track=false;}
+  for(const [k,{mesh,matrix:source,color}] of originals.entries()){
+   assert.equal(mesh.count,expected[k].length);
+   for(const [slot,index] of expected[k].entries()){
+    assert.deepEqual(mesh.instanceMatrix.array.subarray(slot*16,slot*16+16),source.subarray(index*16,index*16+16));
+    if(color)assert.deepEqual(mesh.instanceColor.array.subarray(slot*3,slot*3+3),color.subarray(index*3,index*3+3));
+   }
+  }
+  assert.equal(cull.update(camera),false);poses++;
+ }
+ try{
+  const camera=new T.PerspectiveCamera(58,.47,.08,650);
+  for(const st of STATIONS)for(const aspect of [.35,.47,1.77])for(let i=0;i<8;i++){
+   const [x,n,h]=st.at,a=i*Math.PI/4;camera.aspect=aspect;camera.updateProjectionMatrix();
+   camera.position.set(x+Math.sin(a)*10.4,h+5.2,-n+Math.cos(a)*10.4);camera.lookAt(x,h+1.3,-n);check(camera);
+  }
+  const wide=new T.OrthographicCamera(-1000,1000,1000,-1000,.01,3000);
+  for(const x of [0,5000,0]){wide.position.set(x,1000,0);wide.lookAt(x,0,0);check(wide);}
+  scene.position.set(12,3,-4);scene.rotation.y=.4;scene.scale.set(1.3,.9,.8);
+  for(let i=0;i<8;i++){const a=i*Math.PI/4;camera.position.set(Math.sin(a)*12,6,Math.cos(a)*12);camera.lookAt(0,1,0);check(camera);}
+  assert.equal(poses,STATIONS.length*24+11);assert(originals.reduce((n,o)=>n+o.count,0)>5000);
+  assert(actual<baseline*.65,`Expected at least 35% fewer static plane reads; ${actual}/${baseline}`);
+  camera.projectionMatrix.elements[0]=NaN;cull.update(camera);
+  for(const {mesh,count,matrix:source,color} of originals){assert.equal(mesh.count,count);assert.deepEqual(mesh.instanceMatrix.array,source);if(color)assert.deepEqual(mesh.instanceColor.array,color);}
+  console.log('Static block culling: '+JSON.stringify({poses,baseline,actual}));
+ }finally{
+  T.Frustum.prototype.setFromProjectionMatrix=project;cull.dispose();const geoms=new Set(),mats=new Set(),textures=new Set();
+  scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geoms.add(o.geometry);if(o.material)for(const mat of [o.material].flat())mats.add(mat);});
+  for(const mat of mats)for(const v of Object.values(mat))if(v?.isTexture)textures.add(v);
+  geoms.forEach(g=>g.dispose());textures.forEach(t=>t.dispose());mats.forEach(mat=>mat.dispose());
+ }
+});

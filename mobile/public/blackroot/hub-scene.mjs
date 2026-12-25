@@ -169,6 +169,61 @@ function sunwellMasonry(scene,m,profile){
  for(let i=0;i<=segments;i++)for(let j=0;j<profile.length;j++)uv.setXY(i*profile.length+j,i/segments*repeat,arc[j]/4);
  const mesh=new T.Mesh(g,m);mesh.castShadow=true;mesh.receiveShadow=true;scene.add(mesh);
 }
+// The counter is a solid collision-matched cabinet, not an accessible void.
+// Recessed individual boards, stiles, a plinth and a cap share one instanced
+// mesh and the original wood PBR maps. All detail stays inside the old box.
+export function marketCounterGeometry(w,d){
+ if(!Number.isFinite(w)||!Number.isFinite(d)||w<1||d<1)throw RangeError('Invalid market counter');
+ const parts=[];
+ const part=(x,y,z,sx,sy,sz,tone)=>{
+  const g=boxGeometry(sx,sy,sz),rgb=new Float32Array(g.attributes.position.count*3).fill(tone);
+  g.translate(x,y,z);g.setAttribute('color',new T.BufferAttribute(rgb,3));parts.push(g);
+ };
+ part(0,.55,0,w-.16,.88,d-.16,.66); // backing behind shallow board seams
+ part(0,.055,0,w,.11,d,.76);
+ part(0,1.045,0,w,.11,d,1);
+ const boardRun=(span,other,axis)=>{
+  const count=Math.ceil((span-.18)/.48),width=(span-.18)/count;
+  for(const sign of [-1,1]){
+   for(let i=0;i<count;i++){
+    const u=-span/2+.09+(i+.5)*width,v=sign*(other/2-.055),tone=.76+.18*hash(i*17+axis*29+sign*11);
+    if(axis===0)part(u,.55,v,width-.016,.88,.07,tone);
+    else part(v,.55,u,.07,.88,width-.016,tone);
+   }
+   for(const edge of [-1,1]){
+    const u=edge*(span/2-.09),v=sign*(other/2-.04);
+    if(axis===0)part(u,.55,v,.14,.88,.08,.91);
+    else part(v,.55,u,.08,.88,.14,.91);
+   }
+  }
+ };
+ boardRun(w,d,0);boardRun(d,w,1);
+ const g=mergeGeometries(parts,false);parts.forEach(p=>p.dispose());g.computeBoundingBox();g.computeBoundingSphere();return g;
+}
+// A shallow lobed fruit retains the previous unit radius and uses the same
+// segment budget. The colour variation is multiplied by each produce tint.
+export function marketFruitGeometry(){
+ const g=new T.SphereGeometry(1,12,8),p=g.attributes.position,c=[];
+ for(let i=0;i<p.count;i++){
+  const x=p.getX(i),y=p.getY(i),z=p.getZ(i),angle=Math.atan2(z,x),r=Math.hypot(x,z);
+  const lobes=.94+.06*Math.cos(angle*5)*r;
+  p.setXYZ(i,x*lobes,y*(.93+.035*Math.cos(angle*5)*r),z*lobes);
+  const v=.83+.12*(y+1)/2+.04*Math.cos(angle*3)*r;c.push(v,v,v*.97);
+ }
+ g.setAttribute('color',new T.Float32BufferAttribute(c,3));g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();return g;
+}
+// Hand-thrown storage vessels: the profile doubles back down the inside of
+// the mouth, so the rim and dark interior are geometry, not a painted lid.
+export function marketPotteryGeometry(){
+ const profile=[[0,-.5],[.46,-.5],[.54,-.44],[.74,-.36],[.91,-.18],[.95,.02],[.84,.22],[.57,.34],[.50,.40],[.58,.45],[.58,.5],[.43,.5],[.40,.43],[.43,.34],[.65,.19],[.76,.02],[.71,-.16],[.52,-.32],[0,-.39]];
+ const segments=16,g=new T.LatheGeometry(profile.map(p=>new T.Vector2(...p)),segments),c=[];
+ for(let i=0;i<=segments;i++)for(let j=0;j<profile.length;j++){
+  const [r,y]=profile[j],inner=j>=11,band=y>-.28&&y<-.13?.84:1;
+  const v=(inner?.43+.10*(y+.5):.84+.12*hash(j*19))*band;
+  c.push(v,v*.96,v*.91);
+ }
+ g.setAttribute('color',new T.Float32BufferAttribute(c,3));g.computeBoundingBox();g.computeBoundingSphere();return g;
+}
 function boxGeometry(w,h,d){
  const g=new T.BoxGeometry(w,h,d),uv=g.attributes.uv,s=[[d,h],[d,h],[w,d],[w,d],[w,h],[w,h]];
  for(let i=0;i<uv.count;i++){const [a,b]=s[Math.floor(i/4)];uv.setXY(i,uv.getX(i)*a/3,uv.getY(i)*b/3);}return g;
@@ -430,12 +485,14 @@ function buildTown(scene,m,terrainHeight){
  const {size,data}=marketCanvasWeave(),canvasWeave=new T.DataTexture(data,size,size,T.RGBAFormat);
  canvasWeave.wrapS=canvasWeave.wrapT=T.RepeatWrapping;canvasWeave.colorSpace=T.SRGBColorSpace;
  canvasWeave.magFilter=T.LinearFilter;canvasWeave.minFilter=T.LinearMipmapLinearFilter;canvasWeave.generateMipmaps=true;canvasWeave.needsUpdate=true;
- const canopyGeometries=new Map();
+ const canopyGeometries=new Map(),counterGroups=new Map(),counterGeometries=new Map();
  const sunwell=sunwellMasonryProfiles();
  sunwellMasonry(scene,m.paving,sunwell.basin);waterDisc(scene,m.water,.7675,3.42);
  sunwellMasonry(scene,m.paving,sunwell.pedestal);waterDisc(scene,m.water,2.13,.80);
  STALLS.forEach(([x,n,w,d],i)=>{
-  box(scene,m.wood,x,.55,-n,w,1.1,d);
+  const counterKey=w+':'+d+':'+Math.sign(x)+':'+Math.sign(n);
+  if(!counterGroups.has(counterKey))counterGroups.set(counterKey,{w,d,records:[]});
+  counterGroups.get(counterKey).records.push({p:[x,0,-n],s:[1,1,1]});
   for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(w/2-.25),1.85,-n+sz*(d/2-.25)],s:[.16,3.7,.16]});
   const mat=m.cloth.clone();mat.color.set(['#b97951','#4a836c','#c9ad66','#6f8e9d'][i%4]);
   mat.map=canvasWeave;mat.vertexColors=true;mat.side=T.DoubleSide;mat.roughness=.94;
@@ -453,12 +510,19 @@ function buildTown(scene,m,terrainHeight){
   canopy.castShadow=true;canopy.receiveShadow=true;scene.add(canopy);
 
  });
+ const counterMaterial=m.wood.clone();counterMaterial.vertexColors=true;
+ for(const {w,d,records} of counterGroups.values()){
+  const key=w+':'+d;
+  if(!counterGeometries.has(key))counterGeometries.set(key,marketCounterGeometry(w,d));
+  const counter=batch(scene,counterGeometries.get(key),counterMaterial,records);
+  counter.name='Sunwell market joined timber counters';counter.castShadow=true;
+ }
  // Instanced merchandise on existing counter tops: four batches, no new
  // navigation obstacles. White base materials retain individual instance colors.
- const goods=marketDisplayPlan(),finish=new T.MeshStandardMaterial({color:0xffffff,roughness:.82}),fruitFinish=new T.MeshStandardMaterial({color:0xffffff,roughness:.62});
+ const goods=marketDisplayPlan(),finish=new T.MeshStandardMaterial({color:0xffffff,roughness:.82}),fruitFinish=new T.MeshStandardMaterial({color:0xffffff,roughness:.62,vertexColors:true}),potteryFinish=new T.MeshStandardMaterial({color:0xffffff,roughness:.88,vertexColors:true});
  batch(scene,new T.BoxGeometry(1,1,1),finish,goods.boxes);
- batch(scene,new T.SphereGeometry(1,12,8),fruitFinish,goods.produce);
- batch(scene,new T.CylinderGeometry(.8,1,1,12),finish,goods.pots);
+ batch(scene,marketFruitGeometry(),fruitFinish,goods.produce).name='Sunwell sculpted fruit';
+ batch(scene,marketPotteryGeometry(),potteryFinish,goods.pots).name='Sunwell hollow pottery';
  batch(scene,new T.CylinderGeometry(.6,1,1,6),finish,goods.leaves);
  // The 16 fixed footprints are retained; non-public building shells are
  // provisional massing. Public approaches are open, not invented doors.
