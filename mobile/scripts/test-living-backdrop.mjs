@@ -121,3 +121,50 @@ test('low detail removes only distant terrain, while caverns and chambers hide s
   }finally{b.dispose();}
   assert.equal(scene.children.length,0,'scene resources leak between runs');
 });
+
+
+// Independent prior gradient oracle. The static sky sample cache may only
+// change CPU work, not the uploaded animation colours or palette transitions.
+test('cached sky preserves exact animated gradients while avoiding static trigonometry',()=>{
+  const b=make(),p=b.skyGeometry.attributes.position;
+  const palettes={forest:['#29506a','#86afb6','#d9d4b2','#e4e9d6'],ruins:['#354d63','#a3ac9d','#dfcaab','#d8ddcc']};
+  const clamp=v=>Math.max(0,Math.min(1,v));
+  const smooth=v=>{const x=clamp(v);return x*x*(3-2*x);};
+  const atan=Math.atan2;let calls=0;
+  try{
+    for(const biome of ['forest','ruins','forest','unknown'])for(const time of [0,.18,4.2,180.5,-3.1]){
+      const [high,mid,low,cloud]=(palettes[biome]||palettes.forest).map(x=>new T.Color(x));
+      const expected=new Float32Array(p.count*3),c=new T.Color();
+      for(let i=0;i<p.count;i++){
+        const elevation=clamp((p.getY(i)/138+.07)*1.7);
+        c.copy(low).lerp(mid,smooth(elevation*1.7));c.lerp(high,smooth((elevation-.38)*1.36));
+        const direction=atan(p.getZ(i),p.getX(i)),drift=time*.032;
+        const cloudBand=smooth((elevation-.16)*5)*smooth((.82-elevation)*4);
+        const wave=Math.sin(direction*10+drift+Math.sin(elevation*15)*.8)*Math.sin(direction*4.4-time*.017+elevation*19);
+        c.lerp(cloud,cloudBand*smooth((wave+.3)*1.7)*.29);expected.set([c.r,c.g,c.b],i*3);
+      }
+      Math.atan2=(...args)=>{calls++;return atan(...args);};
+      try{b.colorSky(biome,time);}finally{Math.atan2=atan;}
+      assert.deepEqual(b.skyGeometry.attributes.color.array,expected,biome+' '+time);
+    }
+    assert.equal(calls,0,'static sphere directions must not be recomputed during animation');
+  }finally{Math.atan2=atan;b.dispose();}
+});
+
+test('far hills carry slope-dependent rock and moss tint with unchanged indexed geometry budget',()=>{
+  const b=make();
+  try{
+    const g=b.hills.geometry,p=g.attributes.position,n=g.attributes.normal,c=g.attributes.color;
+    assert.equal(b.hills.material.vertexColors,true);assert.equal(c.count,p.count);
+    assert.equal(g.index.count,30*18*6);
+    assert(c.array.every(v=>Number.isFinite(v)&&v>=.75&&v<=1.05));
+    let moss=0,rock=0;
+    for(let i=0;i<p.count;i++){
+      if(c.getY(i)>c.getX(i)+.02)moss++;
+      if(c.getX(i)>c.getY(i)+.02)rock++;
+      assert(p.getY(i)>=0&&Math.abs(p.getX(i))<=1&&Math.abs(p.getZ(i))<=1);
+      assert(Number.isFinite(n.getY(i)));
+    }
+    assert(moss>100&&rock>20,'both vegetated and exposed slopes must be visible in the mesh');
+  }finally{b.dispose();}
+});

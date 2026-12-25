@@ -46,7 +46,20 @@ function hillGeometry() {
     const y=Math.max(0,shoulder*(ridge+erosion));
     p.setY(i,y);uv.setXY(i,(x+1)*2.3,(z+1)*2.3);
   }
-  p.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();return g;
+  p.needsUpdate=true;g.computeVertexNormals();g.computeBoundingSphere();
+  // Slope-driven exposed rock and vegetated shoulders share the existing
+  // indexed PBR draw. No new material groups or silhouette/collision changes.
+  const normal=g.attributes.normal,colors=new Float32Array(p.count*3);
+  for(let i=0;i<p.count;i++){
+    const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+    const exposed=smooth((.82-normal.getY(i))*2.6)*smooth(y*5);
+    const weather=.5+.5*Math.sin(x*13.1+z*9.7)*Math.cos(z*6.2-x*5.4);
+    const moss=.86+.13*weather,rock=.93+.07*weather;
+    colors[i*3]=moss+(rock+.025-moss)*exposed;
+    colors[i*3+1]=moss+.035+(rock-.035-moss-.035)*exposed;
+    colors[i*3+2]=moss-.035+(rock-.025-moss+.035)*exposed;
+  }
+  g.setAttribute('color',new T.BufferAttribute(colors,3));return g;
 }
 export class LivingBackdrop {
   constructor(scene,stonePbr) {
@@ -60,7 +73,7 @@ export class LivingBackdrop {
     this.sky.name='LIVING_WORLD_LAYERED_SKY';this.sky.renderOrder=-200;
     scene.add(this.sky);
     this.hills=new T.InstancedMesh(hillGeometry(),new T.MeshStandardMaterial({
-      ...stonePbr,color:'#adb4a1',roughness:.97,metalness:0,envMapIntensity:.3
+      ...stonePbr,color:'#adb4a1',vertexColors:true,roughness:.97,metalness:0,envMapIntensity:.3
     }),BACKDROP_INSTANCE_LIMIT);
     this.hills.name='LIVING_WORLD_PBR_HILLS';
     this.hills.count=0;this.hills.frustumCulled=false;
@@ -72,6 +85,20 @@ export class LivingBackdrop {
     this.high=new T.Color();this.mid=new T.Color();
     this.low=new T.Color();this.cloud=new T.Color();
     this.skyBiome=null;this.lastSkyTime=-Infinity;
+    // A fixed sphere never changes direction or elevation. Cache the static
+    // cloud coordinates and per-palette gradient weights once, in doubles to
+    // preserve the exact previous Float32 upload at every animation sample.
+    const p=this.skyGeometry.attributes.position;
+    this.skySamples=new Float64Array(p.count*5);
+    for(let i=0;i<p.count;i++){
+      const elevation=clamp((p.getY(i)/138+.07)*1.7),k=i*5;
+      this.skySamples[k]=Math.atan2(p.getZ(i),p.getX(i));
+      this.skySamples[k+1]=elevation;
+      this.skySamples[k+2]=smooth(elevation*1.7);
+      this.skySamples[k+3]=smooth((elevation-.38)*1.36);
+      this.skySamples[k+4]=smooth((elevation-.16)*5)*smooth((.82-elevation)*4);
+    }
+    this.skyBase=new Float64Array(p.count*3);this.skyPalette=null;
     this.hills.setColorAt(0,new T.Color('#ffffff')); // shader variant prewarm
     scene.add(this.hills);
     this.stats={landforms:0,skyAnimated:false,skyVisible:false,skyColorUpdates:0};
@@ -81,16 +108,22 @@ export class LivingBackdrop {
     const palette=SKY[biome]||SKY.forest;
     this.high.set(palette.zenith);this.mid.set(palette.middle);
     this.low.set(palette.horizon);this.cloud.set(palette.cloud);
-    const p=this.skyGeometry.attributes.position,c=this.skyGeometry.attributes.color;
-    for(let i=0;i<p.count;i++){
-      const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
-      const elevation=clamp((y/138+.07)*1.7);
-      this.scratchColor.copy(this.low).lerp(this.mid,smooth(elevation*1.7));
-      this.scratchColor.lerp(this.high,smooth((elevation-.38)*1.36));
+    const c=this.skyGeometry.attributes.color,samples=this.skySamples,base=this.skyBase;
+    if(this.skyPalette!==palette){
+      for(let i=0;i<c.count;i++){
+        const k=i*5,j=i*3;
+        this.scratchColor.copy(this.low).lerp(this.mid,samples[k+2]);
+        this.scratchColor.lerp(this.high,samples[k+3]);
+        base[j]=this.scratchColor.r;base[j+1]=this.scratchColor.g;base[j+2]=this.scratchColor.b;
+      }
+      this.skyPalette=palette;
+    }
+    const drift=time*.032;
+    for(let i=0;i<c.count;i++){
+      const k=i*5,j=i*3,direction=samples[k],elevation=samples[k+1],cloudBand=samples[k+4];
+      this.scratchColor.setRGB(base[j],base[j+1],base[j+2]);
       // Wispy cloud banks move slowly, coherently, without new textures,
       // per-pixel noise shaders or costly transparent planes over the phone.
-      const direction=Math.atan2(z,x),drift=time*.032;
-      const cloudBand=smooth((elevation-.16)*5)*smooth((.82-elevation)*4);
       const wave=Math.sin(direction*10.0+drift+Math.sin(elevation*15)*.8)
         *Math.sin(direction*4.4-time*.017+elevation*19);
       const opacity=cloudBand*smooth((wave+.3)*1.7)*.29;
