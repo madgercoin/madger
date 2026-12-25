@@ -380,3 +380,19 @@ test('capacitor chamber rejects falls, stale jumps and guardian recovery bounces
   assert.equal(s.mode,'chamber');assert(s.used.includes(door.id));
  }
 });
+
+test('Build46 Mosswalk barricade cluster offers only a clear adjacent bypass',()=>{
+ const s=run(1369200837),course=G.buildOvergrownCourse(s.seed,2);
+ Object.assign(s,{route:'mosswalk',distance:512,lane:0,x:0});
+ assert.deepEqual(course.filter(i=>i.route==='mosswalk'&&i.kind==='crate'&&i.lane===0&&i.d>=533&&i.d<=539).map(i=>i.d).sort((a,b)=>a-b),[533,536,539]);
+ const before=JSON.stringify({s,course});
+ assert.equal(G.nearbyHint(s,course),'BARRICADE · JUMP OR BURST · 21m · LEFT/RIGHT OPEN');
+ assert.equal(JSON.stringify({s,course}),before);
+ const gap={id:9999,route:'mosswalk',kind:'gap',lane:-1,d:535,phase:0};
+ s.used.push(gap.id); // consumed gap still cuts the path
+ assert.equal(G.nearbyHint(s,[...course,gap]),'BARRICADE · JUMP OR BURST · 21m · RIGHT OPEN');
+ assert.equal(G.nearbyHint(s,[...course,gap,{...gap,id:10000,lane:1}]),'BARRICADE · JUMP OR BURST · 21m');
+ assert.equal(G.nearbyHint(s,[...course,{...gap,id:10001,kind:'boulder',lane:1}]),'BARRICADE · JUMP OR BURST · 21m');
+ s.courseRevision=1;
+ assert.equal(G.nearbyHint(s,course),'BARRICADE · JUMP OR BURST · 21m');
+});

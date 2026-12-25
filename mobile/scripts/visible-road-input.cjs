@@ -84,6 +84,18 @@ function createRoadPlanner(){
    // caused early jumps on the software-rendered run.
    const decisionHudAgeMs=current.at-current.hudAt+hostNow-current.receivedAt;
    const remaining=cue.remaining-.5-speed*decisionHudAgeMs/1000;
+   // A non-main barricade warning with a public open-lane suffix is the
+   // explicit cluster bypass. Keep ordinary single-hazard timing unchanged.
+   if(cue.name==='BARRICADE'&&hud.route!=='main'&&cue.text.split(' · ').length===4){
+    const laneNames={LEFT:-1,CENTRE:0,RIGHT:1};
+    const open=cue.text.split(' · ')[3].slice(0,-5).split('/').map(name=>laneNames[name]);
+    if(open.includes(hud.lane))return null; // already steering into that lane
+    const target=open.find(lane=>Math.abs(lane-hud.lane)===1);
+    assert(target!==undefined,'Barricade bypass requires an adjacent public lane');
+    const leadSeconds=.5+inputSeconds;
+    assert(remaining>speed*leadSeconds+.5,'Missed visible barricade bypass window: '+cue.text);
+    return {...cue,control:target<hud.lane?'LEFT':'RIGHT',key,row,runId,speed,remainingAdjusted:remaining,inputSeconds,leadSeconds,decisionHudAgeMs,before:current};
+   }
    const leadSeconds=(cue.control==='BURROW'?.3:.4)+inputSeconds;
    if(remaining>speed*leadSeconds)return null;
    assert(remaining>.5,'Missed visible road response window: '+cue.text);

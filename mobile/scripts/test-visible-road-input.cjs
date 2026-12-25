@@ -454,3 +454,23 @@ test('earned road choice waits through the exact save barrier and rejects altern
  }
  test('WAY01 installs its observer before opening the departure atlas',()=>simulateWay01Departure());
  test('WAY01 failed observer install cannot open the atlas or depart',()=>simulateWay01Departure(true));
+
+test('visible branch cluster bypass uses one early physical steer, not repeated jumps',()=>{
+ const p=createRoadPlanner();
+ const first=sample(1000,506,null,{hint:'BARRICADE · JUMP OR BURST · 27m · LEFT/RIGHT OPEN'});
+ const second=sample(1500,512,null,{hint:'BARRICADE · JUMP OR BURST · 21m · LEFT/RIGHT OPEN'});
+ assert.equal(p.decide(first),null);
+ const plan=p.decide(second);
+ assert.equal(plan.control,'LEFT');p.dispatched(plan);
+ const settled=sample(2000,518,null,{hint:second.hint,hud:{...second.hud,distance:518,lane:-1}});
+ assert.equal(p.decide(settled),null);
+});
+test('barricade bypass preserves the stale observation and missed-window failures',()=>{
+ const first=sample(1000,506,null,{hint:'BARRICADE · JUMP OR BURST · 27m · LEFT/RIGHT OPEN'});
+ const late=sample(3500,532,null,{hint:'BARRICADE · JUMP OR BURST · 1m · LEFT/RIGHT OPEN'});
+ const p=createRoadPlanner();p.decide(first);
+ p.decide(sample(3000,526,null,{hint:'BARRICADE · JUMP OR BURST · 7m'})); // ordinary warning retains action timing
+ assert.throws(()=>p.decide(late),/Missed visible barricade bypass window/);
+ const stale=createRoadPlanner();stale.decide(first);
+ assert.throws(()=>stale.decide({...first,roundTripMs:2001}),/stale/);
+});
