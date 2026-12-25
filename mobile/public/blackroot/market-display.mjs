@@ -272,41 +272,42 @@ export function contactSurfaceHeight(x,n,h){
 // A fixed 16-sector feathered patch, no texture or shadow-map pass. Unsupported
 // sectors collapse to transparent degenerate triangles instead of bridging a
 // void. Positions are world-space to simplify static batching and dynamic update.
+// Fixed fan topology is shared across patches, not the sampled terrain heights.
+// Number the undirected edges once, preserving the original traversal order.
+const CONTACT_SECTORS=16;
+const CONTACT_DIRECTIONS=Array.from({length:CONTACT_SECTORS},(_,i)=>{
+ const angle=2*Math.PI*i/CONTACT_SECTORS;return [Math.cos(angle),Math.sin(angle)];
+});
+const CONTACT_TRIANGLES=[],contactEdgeIds=new Map();
+function contactEdgeId(a,b){
+ const key=Math.min(a,b)*(2*CONTACT_SECTORS+1)+Math.max(a,b);
+ if(!contactEdgeIds.has(key))contactEdgeIds.set(key,contactEdgeIds.size);
+ return contactEdgeIds.get(key);
+}
+function contactTriangle(a,b,c){
+ CONTACT_TRIANGLES.push([a,b,c,contactEdgeId(a,b),contactEdgeId(b,c),contactEdgeId(c,a)]);
+}
+for(let i=0;i<CONTACT_SECTORS;i++){
+ const j=(i+1)%CONTACT_SECTORS,a=1+i,b=1+j,c=1+CONTACT_SECTORS+i,d=1+CONTACT_SECTORS+j;
+ contactTriangle(0,a,b);contactTriangle(a,c,d);contactTriangle(a,d,b);
+}
 export function contactShadowPlan(x,n,h,radius=.72){
  if(![x,n,h,radius].every(Number.isFinite)||radius<=0||radius>1)throw RangeError('Invalid contact patch');
- const positions=[],colors=[],center=contactSurfaceHeight(x,n,h),count=16;
- // Shared edges in the fixed fan have identical midpoint queries. Cache
- // lazily for this patch only, including rejected/null heights. No spatial
- // approximation, frame-to-frame reuse or change to the gap rejection.
- const midpoints=new Map();
- let pointId=0;
- const midpoint=(u,v)=>{
-  const key=Math.min(u.id,v.id)*(2*count+1)+Math.max(u.id,v.id);
-  if(!midpoints.has(key))midpoints.set(key,contactSurfaceHeight((u.x+v.x)/2,(u.n+v.n)/2,h));
-  return midpoints.get(key);
+ const px=[x],pn=[n],py=[contactSurfaceHeight(x,n,h)],alpha=[.33];
+ for(const [r,opacity] of [[radius*.48,.20],[radius,0]])for(const [dx,dn] of CONTACT_DIRECTIONS){
+  const sx=x+dx*r,sn=n+dn*r;px.push(sx);pn.push(sn);py.push(contactSurfaceHeight(sx,sn,h));alpha.push(opacity);
+ }
+ // The compact edge cache is local to this exact patch, including rejected
+ // null heights. No approximation or reuse across player positions.
+ const edges=new Array(contactEdgeIds.size);
+ const edgeValid=(a,b,id)=>{
+  let y=edges[id];if(y===undefined){y=contactSurfaceHeight((px[a]+px[b])/2,(pn[a]+pn[b])/2,h);edges[id]=y;}
+  return y!==null&&Math.abs(y-(py[a]+py[b])/2)<=.06;
  };
- const sample=(r,i,alpha)=>{
-  const angle=2*Math.PI*i/count,px=x+Math.cos(angle)*r,pn=n+Math.sin(angle)*r;
-  return {id:++pointId,x:px,n:pn,y:contactSurfaceHeight(px,pn,h),alpha};
- };
- const c={id:0,x,n,y:center,alpha:.33};
- const inner=Array.from({length:count},(_,i)=>sample(radius*.48,i,.20));
- const outer=Array.from({length:count},(_,i)=>sample(radius,i,0));
- const triangle=(a,b,d)=>{
-  // A midpoint check also rejects triangles across a small gap or
-  // abrupt level transition even when their corner samples are valid.
-  const points=[a,b,d];let valid=points.every(p=>p.y!==null);
-  if(valid){
-   for(const [u,v] of [[a,b],[b,d],[d,a]]){
-    const y=midpoint(u,v);
-    if(y===null||Math.abs(y-(u.y+v.y)/2)>.06){valid=false;break;}
-   }
-  }
-  for(const p of points){positions.push(valid?p.x:x,valid?p.y:h,-(valid?p.n:n));colors.push(.025,.035,.028,valid?p.alpha:0);}
- };
- for(let i=0;i<count;i++){
-  const j=(i+1)%count;
-  triangle(c,inner[i],inner[j]);triangle(inner[i],outer[i],outer[j]);triangle(inner[i],outer[j],inner[j]);
+ const positions=[],colors=[];
+ for(const [a,b,c,ab,bc,ca] of CONTACT_TRIANGLES){
+  const valid=py[a]!==null&&py[b]!==null&&py[c]!==null&&edgeValid(a,b,ab)&&edgeValid(b,c,bc)&&edgeValid(c,a,ca);
+  for(const i of [a,b,c]){positions.push(valid?px[i]:x,valid?py[i]:h,-(valid?pn[i]:n));colors.push(.025,.035,.028,valid?alpha[i]:0);}
  }
  return {positions,colors};
 }
