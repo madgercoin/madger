@@ -39,6 +39,43 @@ function finishRiverTimber(material,kind){
  return material;
 }
 
+// Original low-poly floodplain vegetation. These meshes replace the cone and
+// single spherical crown within the same local bounds and triangle budgets.
+// They share the existing per-strip instance batches; no extra draws or RNG.
+export function riverReedGeometry(){
+ const p=[],c=[],idx=[];
+ for(let i=0;i<3;i++){
+  const angle=i*2*Math.PI/3,dx=Math.cos(angle),dz=Math.sin(angle),sx=-dz,sz=dx;
+  const tip=.5-i*.09,base=p.length/3;
+  for(const [r,y,w,shade] of [[.015,-.5,-.022,.64],[.015,-.5,.022,.64],[.063,.04,-.032,.91],[.063,.04,.032,.96],[.137,tip,0,1.17]]){
+   p.push(dx*r+sx*w,y,dz*r+sz*w);c.push(shade*.97,shade,shade*.91);
+  }
+  idx.push(base,base+1,base+2,base+1,base+3,base+2,base+2,base+3,base+4);
+ }
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('color',new T.Float32BufferAttribute(c,3));g.setIndex(idx);g.computeVertexNormals();g.computeBoundingSphere();return g;
+}
+export function riverCanopyGeometry(){
+ // Four overlapping lobes: a central crown and three uneven outer clusters.
+ // A detail-zero icosahedron has twenty faces, so this is the same eighty
+ // triangles as the previous detail-one crown. Vertex colours add depth.
+ const p=[],n=[],c=[];
+ const lobes=[[0,.29,0,.62,.65,.62],[-.32,-.14,.08,.61,.58,.62],[.30,-.12,.20,.63,.56,.60],[.06,-.19,-.34,.61,.57,.61]];
+ const source=new T.IcosahedronGeometry(1,0),pos=source.attributes.position,norm=source.attributes.normal;
+ try{
+  for(const [ox,oy,oz,sx,sy,sz] of lobes){
+   for(let i=0;i<pos.count;i++){
+    const x=pos.getX(i),y=pos.getY(i),z=pos.getZ(i),height=oy+y*sy;
+    p.push(ox+x*sx,height,oz+z*sz);
+    const nx=norm.getX(i)/sx,ny=norm.getY(i)/sy,nz=norm.getZ(i)/sz,l=Math.hypot(nx,ny,nz);
+    n.push(nx/l,ny/l,nz/l);
+    const shade=.70+.33*(height+1)/2+.09*Math.sin(x*7.3+z*4.1+ox*8);
+    c.push(shade*.94,shade,shade*.88);
+   }
+  }
+ }finally{source.dispose();}
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('normal',new T.Float32BufferAttribute(n,3));g.setAttribute('color',new T.Float32BufferAttribute(c,3));g.computeBoundingSphere();return g;
+}
+
 // All dimensions below are game staging. The physics adapter is the sole
 // authority for collision geometry, moving hazards and the earned berth.
 export class RiverScene {
@@ -124,9 +161,10 @@ export class RiverScene {
   // Staged floodplain vegetation, not mapped geography. Separate spatial
   // batches give Three.js conservative frustum bounds without per-plant draws.
   // Keep every plant outside the navigable channel and marked wharf.
-  const reeds=own(new T.ConeGeometry(.15,1,5)),trunk=own(new T.CylinderGeometry(.10,.16,1,6));
-  const canopy=own(new T.IcosahedronGeometry(1,1));
+  const reeds=own(riverReedGeometry()),trunk=own(new T.CylinderGeometry(.10,.16,1,6));
+  const canopy=own(riverCanopyGeometry());
   const reedMat=mat('#8c9c51'),bark=mat('#594632'),leaf=mat('#536e39');
+  reedMat.vertexColors=true;reedMat.side=T.DoubleSide;leaf.vertexColors=true;
   let random=(seed^0x5ca1ab1e)>>>0;
   const rand=()=>((random=(Math.imul(random,1664525)+1013904223)>>>0)/4294967296);
   const o=new T.Object3D(),color=new T.Color();
