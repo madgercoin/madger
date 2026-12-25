@@ -470,6 +470,8 @@ export class ForestRenderer {
       for(const {mesh} of this.scanBatches)mesh.count=0;
       this.cavernVault.update(s,travel,road,curve);this.ruins.update(s,travel,road,curve,()=>0,s.time||0,this.sceneryQuality);
       this.backdrop.update({biome:'ruins',travel,time:s.time||0,quality:this.sceneryQuality,chamber:false,centre:d=>curve(d)-curve(travel),landforms:false});
+      // The board owns its environment, even with an injected sky adapter.
+      this.backdrop.hills.count=0;this.backdrop.stats.landforms=0;
       if(causeway)this.causeway.update(s,this.course||[],this.sceneryQuality);
       else this.canalRoad.update(s,this.sceneryQuality);
       const sky=canalRoad?'#c7d2c0':'#b6cdd0';
