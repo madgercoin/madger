@@ -233,6 +233,41 @@ export function settlementGaitBlend(previous,speed,dt){
  const next=target+(weight-target)*Math.exp(-Math.min(dt,.25)*(target>weight?14:18));
  return Math.abs(next-target)<.001?target:next;
 }
+// The merged rig previously expanded every indexed source into independent
+// triangle corners. Restore exact sharing before blink morphs are built.
+// Compare raw float bits for EVERY attribute, including coat shader data:
+// no tolerance welding, normal averaging, UV seam loss or triangle reordering.
+function indexRigidCorners(geometry){
+ const attributes=Object.entries(geometry.attributes);
+ const count=geometry.attributes.position.count;
+ if(geometry.index||geometry.groups.length||geometry.drawRange.start!==0||geometry.drawRange.count!==Infinity||
+    Object.keys(geometry.morphAttributes).length||attributes.some(([,a])=>a.isInterleavedBufferAttribute||a.isInstancedBufferAttribute||
+      !(a.array instanceof Float32Array)||a.normalized||a.count!==count))return;
+ const streams=attributes.map(([name,a])=>({name,a,bits:new Uint32Array(a.array.buffer,a.array.byteOffset,a.array.length)}));
+ const seen=new Map(),first=[],indices=new Uint32Array(count),keyParts=[];
+ let stride=0;for(const {a} of streams)stride+=a.itemSize*4;
+ for(let i=0;i<count;i++){
+  keyParts.length=0;
+  for(const {a,bits} of streams)for(let c=0;c<a.itemSize;c++)keyParts.push(bits[i*a.itemSize+c]);
+  const key=keyParts.join(',');let index=seen.get(key);
+  if(index===undefined){index=first.length;first.push(i);seen.set(key,index);}
+  indices[i]=index;
+ }
+ const Index=first.length<=65535?Uint16Array:Uint32Array;
+ if(first.length*stride+count*Index.BYTES_PER_ELEMENT>=count*stride)return;
+ // Preserve exact bit patterns and the original attribute metadata. Stage all
+ // replacement arrays before publishing them to the not-yet-attached mesh.
+ const compact=streams.map(({name,a,bits})=>{
+  const array=new Float32Array(first.length*a.itemSize),out=new Uint32Array(array.buffer);
+  for(let i=0;i<first.length;i++)for(let c=0;c<a.itemSize;c++)out[i*a.itemSize+c]=bits[first[i]*a.itemSize+c];
+  const attribute=new T.BufferAttribute(array,a.itemSize,a.normalized).setUsage(a.usage);
+  attribute.name=a.name;attribute.gpuType=a.gpuType;
+  return [name,attribute];
+ });
+ const index=new T.BufferAttribute(new Index(indices),1);
+ for(const [name,a] of compact)geometry.setAttribute(name,a);
+ geometry.setIndex(index);
+}
 export function batchRigidParts(group){
  group.updateMatrixWorld(true);const inverse=group.matrixWorld.clone().invert(),byMaterial=new Map();
  const temporary=new Set(),combinedGeometries=new Set(),batches=[],sources=[];
@@ -254,6 +289,7 @@ export function batchRigidParts(group){
    const combined=mergeGeometries(parts,false);
    if(!combined)throw new Error('Incompatible rigid hero geometry');
    combinedGeometries.add(combined);
+   indexRigidCorners(combined);
    const object=new T.Mesh(combined,material);batches.push(object);
    object.name=group.name+'-rigid-batch';object.castShadow=true;object.receiveShadow=true;object.userData.rigidBatch=true;
    group.add(object);
