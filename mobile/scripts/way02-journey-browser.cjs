@@ -124,9 +124,18 @@ function validatePerformanceSessions(sessions,runId,beforeDocument,afterDocument
 }
 /** In-page read only. No hidden course/seed is returned to the input policy. */
 function readWay02Page(observer,spec){
- const value=observer.read(true),g=window.madgerForestDiagnostics;
- return {...value,documentAt:window.performance.timeOrigin,draw:window.madgerRenderedExpedition??null,
-  renderInfo:g?{transitBoard:g.transitBoard,route:g.route,biome:g.biome,terrainMaterial:g.terrainMaterial,madgerRig:g.madgerRig,causeway:g.causeway,...(spec?.id==='WAY-04'?{canalRoad:g.canalRoad,runId:g.runId,submittedAt:g.submittedAt}: {})}:null};
+ const read=()=>{
+  const value=observer.read(true),g=window.madgerForestDiagnostics;
+  return {...value,documentAt:window.performance.timeOrigin,draw:window.madgerRenderedExpedition??null,
+   renderInfo:g?{transitBoard:g.transitBoard,route:g.route,biome:g.biome,terrainMaterial:g.terrainMaterial,madgerRig:g.madgerRig,causeway:g.causeway,...(spec?.id==='WAY-04'?{canalRoad:g.canalRoad,runId:g.runId,submittedAt:g.submittedAt}: {})}:null};
+ };
+ // Sample Resume on the next real animation callback, rather than repeatedly
+ // reading just after a deferred HUD commit. No draw or state change is made
+ // here; the host's existing deadline and subsequent producer-time gates stay.
+ if(spec?.afterFrame!==true)return read();
+ return new Promise((resolve,reject)=>window.requestAnimationFrame(()=>{
+  try{resolve(read());}catch(error){reject(error);}
+ }));
 }
 /** Opaque full-checkpoint digest is proof only; its seed/course are never exposed. */
 async function readWay02SavedProof({priorRunId,runId}){
@@ -223,7 +232,7 @@ async function resumeWay02Journey({page,sample,paused,entry,record,clock=perform
   entry.inputReturnedAt=clock.now();entry.inputDurationMs=entry.inputReturnedAt-entry.inputStartedAt;deadline=entry.inputReturnedAt+2000;
   entry.receipt=await bounded(()=>handle.evaluate(o=>o.read()));click=validateWay02ResumeReceipt(entry.receipt,paused);record();
   while(clock.now()<deadline){
-   const current=await bounded(sample),now=clock.now();entry.observations.push(brief(current));
+   const current=await bounded(()=>sample({afterFrame:true})),now=clock.now();entry.observations.push(brief(current));
    assert.equal(current.runId,paused.runId,'Resume changed run');assert.equal(current.documentAt,paused.documentAt,'Resume changed browser document');
    assert(current.focused===true&&current.hidden===false,'Resume requires the visible focused document');
    assert(['paused','running'].includes(current.mode)&&['paused','running'].includes(current.draw?.mode),'Resume lost or left its paused/running journey');
@@ -321,7 +330,7 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
  const telemetry=createObserverTelemetry(page,result,spec.id);
  let observer=null,metrics=null,runId=null,last=null;
  const save=()=>observeWithDeadline(()=>page.evaluate(readWay02SavedProof,{priorRunId,runId}));
- const sample=async()=>{const began=performance.now(),raw=await telemetry.observe(spec.key+'.journey-observer.read',()=>observer.evaluate(readWay02Page,spec)),receivedAt=performance.now();last={...raw,receivedAt,roundTripMs:receivedAt-began,hud:raw.hudLabel?parseHud(raw.hudLabel,raw.scoreLabel):null};assert(!last.error,'Visible save/render recovery error');assertHealthy();return last;};
+ const sample=async({afterFrame=false}={})=>{const began=performance.now(),raw=await telemetry.observe(spec.key+'.journey-observer.'+(afterFrame?'read-on-frame':'read'),()=>observer.evaluate(readWay02Page,afterFrame?{...spec,afterFrame:true}:spec)),receivedAt=performance.now();last={...raw,receivedAt,roundTripMs:receivedAt-began,hud:raw.hudLabel?parseHud(raw.hudLabel,raw.scoreLabel):null};assert(!last.error,'Visible save/render recovery error');assertHealthy();return last;};
  const install=async()=>{observer=await telemetry.observeHandle(spec.key+'.journey-observer.install',()=>installJourneyObserver(page));if(runId)metrics=await telemetry.observeHandle(spec.key+'.performance-observer.install',()=>page.evaluateHandle(installWay02PerformanceObserver,{runId,board:spec.board.id,biome:spec.biome}));};
  const remove=async()=>{
   const ownedMetrics=metrics,ownedObserver=observer;metrics=null;observer=null;

@@ -4,6 +4,7 @@
 const assert=require('node:assert/strict');
 const {chromium}=require('playwright');
 const {installJourneyObserver}=require('./visible-road-input.cjs');
+const {readWay02Page}=require('./way02-journey-browser.cjs');
 (async()=>{
  const browser=await chromium.launch({headless:true,...(process.env.MADGER_CHROME?{executablePath:process.env.MADGER_CHROME}:{})});
  try{
@@ -156,6 +157,36 @@ const {installJourneyObserver}=require('./visible-road-input.cjs');
   receipt=await drawObserver.evaluate(o=>o.read());assert.equal(receipt.drawAt,fresh);assert.equal(receipt.graphics.drawCalls,2);
   await drawPage.evaluate(()=>{delete window.madgerForestDiagnostics;});
   receipt=await drawObserver.evaluate(o=>o.read());assert.equal(receipt.drawAt,null);assert.equal(receipt.graphics,null);
+  // Actual trusted click and real canvas callback in an isolated DOM fixture.
+  // Reproduce CI Build47's draw-before-deferred-HUD order; no gameplay or
+  // checkpoint is fabricated outside this fixture.
+  await drawPage.addScriptTag({content:readWay02Page.toString()+';window.readWay02Page=readWay02Page;'});
+  await drawPage.evaluate(()=>{
+   document.body.innerHTML='<button aria-label="Resume expedition">Resume</button><div id="resume-hud" aria-label="Expedition distance 384 meters; lane 0; running; route main"></div><div aria-label="Current expedition score 0"></div><canvas width="32" height="32"></canvas>';
+   const hud=document.querySelector('#resume-hud'),ctx=document.querySelector('canvas').getContext('2d');let frame=2;
+   window.fixtureDraw=(mode,distance)=>{ctx.fillStyle=frame%2?'red':'green';ctx.fillRect(0,0,32,32);const submittedAt=performance.now();
+    window.madgerForestDiagnostics={runId:'fixture-run',submittedAt,route:'main',drawCalls:1,triangles:2};
+    window.madgerRenderedExpedition={runId:'fixture-run',mode,distance_m:distance,frameAt:performance.now(),renderedFrames:++frame,contextGeneration:1};};
+   window.fixtureDraw('paused',384);
+   document.querySelector('button').addEventListener('click',e=>{window.fixtureTrusted=e.isTrusted;window.fixtureClickAt=performance.now();window.fixtureDraw('running',385);
+    setTimeout(()=>{hud.setAttribute('aria-label','Expedition distance 385 meters; lane 0; running; route main');window.fixtureHudCommitted=true;},30);});
+  });
+  await drawObserver.evaluate(o=>o.read());
+  await drawPage.getByRole('button',{name:'Resume expedition',exact:true}).click();
+  await drawPage.waitForFunction(()=>window.fixtureHudCommitted===true,null,{timeout:2000});
+  const phase=await drawObserver.evaluate(async o=>{
+   const before=window.readWay02Page(o,{id:'WAY-02'});
+   requestAnimationFrame(()=>window.fixtureDraw('running',385));
+   const after=await window.readWay02Page(o,{id:'WAY-02',afterFrame:true});
+   const idle=await window.readWay02Page(o,{id:'WAY-02',afterFrame:true});
+   return {trusted:window.fixtureTrusted,clickAt:window.fixtureClickAt,before,after,idle};
+  });
+  assert(phase.trusted&&phase.before.hudAt>phase.before.draw.frameAt,'Fixture did not reproduce the observed draw/HUD order');
+  assert(phase.after.hudAt>phase.clickAt&&phase.after.draw.frameAt>=phase.after.hudAt&&phase.after.draw.renderedFrames>phase.before.draw.renderedFrames);
+  assert(phase.after.at-phase.clickAt<=2000,'Fixture exceeded the existing resume budget');
+  assert.equal(phase.after.runId,'fixture-run');assert.equal(phase.after.draw.runId,'fixture-run');
+  assert.deepEqual(phase.idle.draw,phase.after.draw);assert.equal(phase.idle.hudAt,phase.after.hudAt);assert.equal(phase.idle.drawAt,phase.after.drawAt);
+  console.log('PASS trusted resume fixture: frame-aligned read, original HUD mutation time, unchanged producer receipt');
   await drawObserver.evaluate(o=>o.dispose());await drawObserver.dispose();await drawPage.close();
   console.log('PASS producer-timed draw freshness, run isolation and invalid/removed receipt rejection');
 

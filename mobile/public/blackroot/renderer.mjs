@@ -697,8 +697,8 @@ export class ForestRenderer {
     const terrainAnchor=Math.floor(travel/(205/96))*(205/96);
     const terrainFamily=s.route==='hollow'||s.route==='grotto'?s.route:s.majorPath||visibleRoads(s,455)[0].route;
     if(this.terrainRoute!==terrainFamily||this.terrainD!==terrainAnchor){
-    this.terrainRoute=terrainFamily;this.terrainD=terrainAnchor;
-    const gapRows=new Map(),worldRows=new Map(),routeStyles=new Map(),travelCurve=curve(travel);
+    this.terrainD=undefined;
+    const routeStyles=new Map(),travelCurve=curve(travel);
     const styleFor=route=>{
       if(!routeStyles.has(route)){
         const biome=terrainBiome(this.worldPresets,route);
@@ -710,13 +710,22 @@ export class ForestRenderer {
     };
     const vertices=this.terrain.geometry.attributes.position,uv=this.terrain.geometry.attributes.uv,tint=this.terrain.geometry.attributes.color;
 
+    // PlaneGeometry vertices are ordered along each longitudinal row. Resolve
+    // road descriptors and the active gap list once when its exact distance
+    // changes, rather than performing four map lookups per vertex. Preserve
+    // the original floating-point operation order and nearest-road tie rule.
+    let rowDistance=null,paths,rowGaps,previousRoad=null,style;
     for(let i=0;i<vertices.count;i++){
       const x=vertices.getX(i),z=vertices.getZ(i)-84,d=terrainAnchor-z;
-      if(!worldRows.has(d))worldRows.set(d,roadsAt(d).map(r=>({...r,centre:r.centre+travelCurve})));
-      const paths=worldRows.get(d),near=nearestRoad(paths,x),centre=near.centre,lateral=Math.abs(x-centre),style=styleFor(near.route);
+      if(d!==rowDistance){
+        rowDistance=d;paths=roadsAt(d).map(r=>({...r,centre:r.centre+travelCurve}));
+        rowGaps=(this.gaps||[]).filter(o=>Math.abs(o.d-d)<2.8);previousRoad=null;
+      }
+      const near=nearestRoad(paths,x),centre=near.centre,lateral=Math.abs(x-centre);
+      if(near!==previousRoad){style=styleFor(near.route);previousRoad=near;}
       const shoulder=Math.max(0,lateral-near.halfWidth);
-      if(!gapRows.has(d))gapRows.set(d,(this.gaps||[]).filter(o=>Math.abs(o.d-d)<2.8));
-      const inGap=gapRows.get(d).some(o=>o.route===near.route&&Math.abs(x-centre-o.lane*2.15)<1.55);
+      let inGap=false;
+      for(const o of rowGaps)if(o.route===near.route&&Math.abs(x-centre-o.lane*2.15)<1.55){inGap=true;break;}
       // Authored profiles shape each route while preserving the three flat
       // gameplay lanes and original collision gap depth.
       vertices.setY(i,roadSurfaceHeight(style.profile,near,x,d,Boolean(inGap)));
@@ -726,6 +735,7 @@ export class ForestRenderer {
       tint.setXYZ(i,this.soilTint.r,this.soilTint.g,this.soilTint.b);
     }
     vertices.needsUpdate=uv.needsUpdate=tint.needsUpdate=true;this.terrain.geometry.computeVertexNormals();
+    this.terrainRoute=terrainFamily;this.terrainD=terrainAnchor;
     }
     this.terrain.position.set(-curve(travel),0,travel-terrainAnchor-84);
     // Previous opaque cone beams appeared as giant solid spikes in screenshots.

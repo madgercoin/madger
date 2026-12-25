@@ -58,3 +58,23 @@ test('a partially written chunk cannot be reused as the prior successful viewpor
  env.update({distance:300,time:3},c,1);assert.deepEqual(capture(),before);assert.equal(env.waterTime.value,3);
  env.dispose();
 });
+
+test('adaptive reeds retain the exact static chunk and avoid its planner and uploads',()=>{
+ let plans=0;const env=new CausewayEnvironment(new T.Scene(),{},{},(...args)=>{plans++;return rects(...args)}),c=[];
+ const staticState=()=>({road:Object.values(env.roadGeometry.attributes).map(a=>[a.version,Array.from(a.array.slice(0,env.roadGeometry.drawRange.count*a.itemSize))]),
+  batches:env.batches.filter(b=>b!==env.reeds).map(b=>[b.mesh.count,b.mesh.instanceMatrix.version,Array.from(b.mesh.instanceMatrix.array.slice(0,b.mesh.count*16))]),water:env.water.position.toArray()});
+ env.update({distance:1000,time:1},c,1);const full=staticState(),stats={...env.stats},reedCount=env.reeds.mesh.count,reedVersion=env.reeds.mesh.instanceMatrix.version;
+ env.update({distance:1001,time:2},c,.44);assert.equal(plans,1);assert.deepEqual(staticState(),full);assert(env.reeds.mesh.count<reedCount);assert(env.reeds.mesh.instanceMatrix.version>reedVersion);assert.equal(env.waterTime.value,2);
+ env.update({distance:1000,time:3},c,1);assert.equal(plans,1);assert.deepEqual(staticState(),full);assert.equal(env.reeds.mesh.count,reedCount);assert.deepEqual(env.stats,stats);
+ env.update({distance:1006,time:4},c,1);assert.equal(plans,2);assert.notDeepEqual(staticState(),full);
+ env.update({distance:1006,time:5},[],1);assert.equal(plans,3,'changed course must rebuild even at the same anchor');env.dispose();
+});
+test('failed adaptive reed upload invalidates the whole cached causeway chunk',()=>{
+ let plans=0;const env=new CausewayEnvironment(new T.Scene(),{},{},(...args)=>{plans++;return rects(...args)}),c=[];
+ env.update({distance:300,time:1},c,1);const before=Array.from(env.reeds.mesh.instanceMatrix.array.slice(0,env.reeds.mesh.count*16)),stats={...env.stats};
+ const marker=new Error('interrupted adaptive reeds'),set=env.reeds.mesh.setMatrixAt;let calls=0;
+ env.reeds.mesh.setMatrixAt=function(...args){set.apply(this,args);if(++calls===2)throw marker;};
+ try{assert.throws(()=>env.update({distance:300,time:2},c,.44),error=>error===marker);}finally{env.reeds.mesh.setMatrixAt=set;}
+ assert.equal(env.course,null);assert.equal(env.anchor,null);assert.equal(env.tier,null);assert.deepEqual(env.stats,{});assert.equal(plans,1);
+ env.update({distance:300,time:3},c,1);assert.equal(plans,2);assert.deepEqual(Array.from(env.reeds.mesh.instanceMatrix.array.slice(0,env.reeds.mesh.count*16)),before);assert.deepEqual(env.stats,stats);env.dispose();
+});

@@ -212,7 +212,8 @@ async function exerciseResumeHandshake({neverAdvance=false,extraReceipt=false,la
  const paused=clone(trace.restoredPausedObservation),initial=JSON.stringify(paused),events=[];
  let now=paused.at+20,clickAt=null,clicks=0,reads=0,disposed=0,step=0;
  const clock={now:()=>now},runId=paused.runId;
- const sample=async()=>{
+ const sample=async options=>{
+  assert.equal(options?.afterFrame,true,'Resume must observe inside a real animation callback');
   step++;now=step===1?trace.resumedLastBrief.at:now+(lateRead?2100:70);
   const fresh=step>1&&!neverAdvance,o=clone(paused);
   Object.assign(o,{at:now,receivedAt:now,roundTripMs:0,mode:'running',drawAt:now-10,drawFrames:step+2,
@@ -535,3 +536,22 @@ for(const spec of [W.WAY02,W.WAY04])for(const failure of ['install','atlas','hea
   assert.equal(Boolean(report[spec.key].departureInput),failure==='departure');
  });
 }
+
+test('resume frame reads wait for the real callback without refreshing an unchanged producer receipt',async()=>{
+ const previous=Object.getOwnPropertyDescriptor(globalThis,'window'),callbacks=[];let reads=0;
+ const stale={runId:'actual-run',frameAt:100,renderedFrames:4},fresh={...stale,frameAt:220,renderedFrames:5};
+ const window={performance:{timeOrigin:1700000000000},madgerRenderedExpedition:stale,madgerForestDiagnostics:{runId:'actual-run',submittedAt:99,biome:'river'},requestAnimationFrame:fn=>callbacks.push(fn)};
+ const observer={read(binding){assert.equal(binding,true);reads++;return {at:230,hudAt:180,hudVersion:2};}};
+ try{
+  Object.defineProperty(globalThis,'window',{configurable:true,value:window});
+  assert.equal(W.readWay02Page(observer,W.WAY02).draw,stale);assert.equal(reads,1);
+  const pending=W.readWay02Page(observer,{...W.WAY02,afterFrame:true});
+  assert.equal(reads,1);assert.equal(callbacks.length,1);
+  window.madgerRenderedExpedition=fresh;callbacks.shift()();
+  const actual=await pending;assert.equal(actual.draw,fresh);assert.equal(actual.hudAt,180);assert.equal(reads,2);
+  const idle=W.readWay02Page(observer,{...W.WAY02,afterFrame:true});callbacks.shift()();
+  assert.equal((await idle).draw,fresh);assert.equal(reads,3);
+  const failure=Error('original observer error'),failed=W.readWay02Page({read(){throw failure;}},{...W.WAY02,afterFrame:true});
+  callbacks.shift()();await assert.rejects(failed,e=>e===failure);
+ }finally{if(previous)Object.defineProperty(globalThis,'window',previous);else delete globalThis.window;}
+});

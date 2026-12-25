@@ -6,7 +6,7 @@ const source=fs.readFileSync(process.env.MADGER_RENDERER_SOURCE||path.join(root,
 // Frozen pre-cache loop from commit 004fc8c5b2867c7101d787a2063455815806d985.
 // Independent reference prevents the candidate implementation redefining its oracle.
 const referenceBody="    const gapRows=new Map();\n    const vertices=this.terrain.geometry.attributes.position,uv=this.terrain.geometry.attributes.uv,tint=this.terrain.geometry.attributes.color;\n\n    for(let i=0;i<vertices.count;i++){\n      const x=vertices.getX(i),z=vertices.getZ(i)-84,d=terrainAnchor-z;\n      const paths=roadsAt(d).map(r=>({...r,centre:r.centre+curve(travel)})),near=nearestRoad(paths,x),centre=near.centre,lateral=Math.abs(x-centre);\n      const localBiome=terrainBiome(this.worldPresets,near.route);\n      this.trailTint.set(localBiome==='cavern'?'#80746D':localBiome==='ruins'?'#A19782':'#B5A184');\n      this.mossTint.set(localBiome==='cavern'?'#52605D':localBiome==='ruins'?'#6A7967':'#4C6648');\n      const shoulder=Math.max(0,lateral-near.halfWidth);\n      if(!gapRows.has(d))gapRows.set(d,(this.gaps||[]).filter(o=>Math.abs(o.d-d)<2.8));\n      const inGap=gapRows.get(d).some(o=>o.route===near.route&&Math.abs(x-centre-o.lane*2.15)<1.55);\n      // Authored profiles shape each route while preserving the three flat\n      // gameplay lanes and original collision gap depth.\n      vertices.setY(i,roadSurfaceHeight(terrainProfile(this.worldPresets,near.route),near,x,d,Boolean(inGap)));\n      uv.setXY(i,x*.18,d*.18);\n      this.soilTint.copy(this.trailTint).lerp(this.mossTint,smooth(shoulder/1.7));\n      this.soilTint.multiplyScalar(.94+.055*Math.sin(d*.63+x*.55)+.035*Math.cos(x*.36-d*.29));\n      tint.setXYZ(i,this.soilTint.r,this.soilTint.g,this.soilTint.b);\n    }\n";
-const start=source.indexOf('    const gapRows=new Map()'),end=source.indexOf('    vertices.needsUpdate=uv.needsUpdate=tint.needsUpdate=true;',start);
+const start=source.indexOf('    const routeStyles=new Map()'),end=source.indexOf('    vertices.needsUpdate=uv.needsUpdate=tint.needsUpdate=true;',start);
 assert(start>=0&&end>start,'Terrain update block exists');
 const parameters=['travel','terrainAnchor','roadsAt','curve','nearestRoad','terrainBiome','terrainProfile','roadSurfaceHeight','smooth','T'];
 const reference=new Function(...parameters,referenceBody),candidate=new Function(...parameters,source.slice(start,end));
@@ -19,7 +19,7 @@ test('terrain row cache preserves exact Three geometry and colors across routes 
  const bridge=legacyCharacters(class {});
  const originalPresets=JSON.parse(fs.readFileSync(path.join(root,'world-presets.json'),'utf8'));
  const families={rootway:['rootway','mosswalk','root-arch','log-crossing'],ridge:['ridge','causeway','watchtower','gearworks'],deep:['deep','mudslide','crystal-vein','ancient-vault']};
- const distances=[0,119,134,139,139.9,140,140.1,150,218,449.9,450,454.9,455,455.1,479,480,680,899.9,900];
+ const distances=[0,53,63,82,119,134,139,139.9,140,140.1,150,218,449.9,450,454.9,455,455.1,479,480,680,899.9,900,1079];
  let cases=0,beforeRoads=0,afterRoads=0,beforeProfiles=0,afterProfiles=0;
  function fixture(){
   const geometry=new T.PlaneGeometry(100,205,56,96);geometry.rotateX(-Math.PI/2);
@@ -59,4 +59,25 @@ test('terrain row cache preserves exact Three geometry and colors across routes 
  }
  assert(afterRoads*57===beforeRoads);assert(afterProfiles<beforeProfiles/100);
  console.log(JSON.stringify({terrainCacheEquivalence:{cases,vertices:5529,rows:97,beforeRoads,afterRoads,beforeProfiles,afterProfiles,exactAttributes:['position','normal','uv','color'],nativeFrameRateClaim:false}}));
+});
+
+test('failed terrain normal rebuild cannot retain a previously successful anchor',async()=>{
+ const T=await import(pathToFileURL(path.join(root,'vendor/build/three.core.js')).href);
+ const originalWindow=globalThis.window;
+ globalThis.window={};
+ let geometry,material;
+ try{
+  const {ForestRenderer}=await import(pathToFileURL(process.env.MADGER_RENDERER_SOURCE||path.join(root,'renderer.mjs')).href);
+  geometry=new T.PlaneGeometry(100,205,56,96);geometry.rotateX(-Math.PI/2);
+  geometry.setAttribute('color',new T.BufferAttribute(new Float32Array(geometry.attributes.position.count*3),3));
+  material=new T.MeshStandardMaterial();const mesh=new T.Mesh(geometry,material),scene=new T.Scene();
+  scene.fog=new T.FogExp2();scene.background=new T.Color();
+  const fixture={run:{board:'overgrown',route:'main',majorPath:'rootway',mode:'running',time:0},stats:{},terrain:mesh,soilTint:new T.Color(),worldPresets:{},gaps:[],ground:{normalScale:new T.Vector2(1,1)},stone:{normalScale:new T.Vector2(1,1)},trees:{count:0},shafts:{count:0},scanBatches:[],cavernVault:{update(){}},ruins:{update(){}},backdrop:{update(){}},scene,hemi:{},sun:new T.DirectionalLight(),fill:new T.PointLight(),gpu:{},budget:{scenery:0},sceneryQuality:.44};
+  const scan=ForestRenderer.prototype.scans,capture=()=>Object.fromEntries(['position','normal','uv','color'].map(k=>[k,geometry.attributes[k].array.slice()]));
+  scan.call(fixture,82);const before=capture(),prior=fixture.terrainD,normal=geometry.computeVertexNormals;
+  const fail=new Error('injected normals failure');geometry.computeVertexNormals=()=>{throw fail;};
+  try{assert.throws(()=>scan.call(fixture,119),e=>e===fail);}finally{geometry.computeVertexNormals=normal;}
+  assert.equal(fixture.terrainD,undefined);assert.notDeepEqual(capture().position,before.position);
+  scan.call(fixture,82);assert.equal(fixture.terrainD,prior);assert.deepEqual(capture(),before);
+ }finally{geometry?.dispose();material?.dispose();if(originalWindow===undefined)delete globalThis.window;else globalThis.window=originalWindow;}
 });
