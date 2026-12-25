@@ -22,6 +22,26 @@ export async function loadLatchfordMaterialMaps(loader,name,resources,aniso){
  return {map:textures[0],normalMap:textures[1],roughnessMap:textures[2]};
 }
 export const LATCHFORD_STATIC_CULL_MARGIN=.5;
+const STATIC_CULL_BLOCK=32;
+// Original-order blocks enclose the same expanded per-instance spheres.
+// They are rebuilt only with the world matrix, never as the camera moves.
+function classifyStaticBlock(bounds,b,planes){
+ const lx=bounds[b],ly=bounds[b+1],lz=bounds[b+2],hx=bounds[b+3],hy=bounds[b+4],hz=bounds[b+5],minR=bounds[b+6],maxR=bounds[b+7];
+ if(!Number.isFinite(lx+ly+lz+hx+hy+hz+minR+maxR))return 0;
+ let inside=true;
+ for(const plane of planes){
+  const {x,y,z}=plane.normal,c=plane.constant;
+  const hi=x*(x>=0?hx:lx)+y*(y>=0?hy:ly)+z*(z>=0?hz:lz)+c;
+  const lo=x*(x>=0?lx:hx)+y*(y>=0?ly:hy)+z*(z>=0?lz:hz)+c;
+  // Fall back at numerical boundaries or nonfinite arithmetic. The original
+  // sphere-plane predicate decides every ambiguous instance individually.
+  const epsilon=1e-9*(1+Math.abs(c)+Math.abs(x)*Math.max(Math.abs(lx),Math.abs(hx))+Math.abs(y)*Math.max(Math.abs(ly),Math.abs(hy))+Math.abs(z)*Math.max(Math.abs(lz),Math.abs(hz))+maxR);
+  if(!Number.isFinite(hi+lo+epsilon))return 0;
+  if(hi+maxR < -epsilon)return -1;
+  if(lo+minR <= epsilon)inside=false;
+ }
+ return inside?1:0;
+}
 /** These opaque town instances never move independently. Keep every original
  * matrix/color and the full aggregate bounds; only compact the submitted slots.
  * A sphere enclosing the transformed geometry box, plus an outward half-metre,
@@ -32,7 +52,7 @@ export function createLatchfordStaticCulling(meshes){
   if(mesh.boundingSphere===null)mesh.computeBoundingSphere();
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);mesh.instanceColor?.setUsage(T.DynamicDrawUsage);
   const count=mesh.count,slots=new Uint32Array(count);for(let i=0;i<count;i++)slots[i]=i;
-  return {mesh,count,slots,matrices:mesh.instanceMatrix.array.slice(),colors:mesh.instanceColor?.array.slice(),bounds:new Float64Array(count*4),world:new T.Matrix4(),valid:false};
+  return {mesh,count,slots,matrices:mesh.instanceMatrix.array.slice(),colors:mesh.instanceColor?.array.slice(),bounds:new Float64Array(count*4),blocks:new Float64Array(count>=STATIC_CULL_BLOCK?Math.ceil(count/STATIC_CULL_BLOCK)*8:0),world:new T.Matrix4(),valid:false};
  });
  const projection=new T.Matrix4(),previous=new T.Matrix4(),matrix=new T.Matrix4(),worldMatrix=new T.Matrix4(),box=new T.Box3(),sphere=new T.Sphere(),frustum=new T.Frustum();let ready=false,dead=false,coordinates,reversed;
  const copySlot=(entry,slot,original)=>{
@@ -60,14 +80,30 @@ export function createLatchfordStaticCulling(meshes){
    if(!projection.elements.every(Number.isFinite))return restore();
    const viewChanged=!ready||!previous.equals(projection)||coordinates!==camera.coordinateSystem||reversed!==camera.reversedDepth;
    if(viewChanged){frustum.setFromProjectionMatrix(projection,camera.coordinateSystem,camera.reversedDepth);previous.copy(projection);coordinates=camera.coordinateSystem;reversed=camera.reversedDepth;ready=true;}
-   let changed=false;for(const entry of entries){const {mesh,bounds}=entry;mesh.updateWorldMatrix(true,false);const worldChanged=!entry.valid||!entry.world.equals(mesh.matrixWorld);
+   let changed=false;for(const entry of entries){const {mesh,bounds,blocks}=entry;mesh.updateWorldMatrix(true,false);const worldChanged=!entry.valid||!entry.world.equals(mesh.matrixWorld);
     if(worldChanged){
      for(let i=0;i<entry.count;i++){matrix.fromArray(entry.matrices,i*16);worldMatrix.multiplyMatrices(mesh.matrixWorld,matrix);box.copy(mesh.geometry.boundingBox).applyMatrix4(worldMatrix).getBoundingSphere(sphere);const b=i*4;bounds[b]=sphere.center.x;bounds[b+1]=sphere.center.y;bounds[b+2]=sphere.center.z;bounds[b+3]=sphere.radius+LATCHFORD_STATIC_CULL_MARGIN;}
+     for(let b=0;b<blocks.length;b+=8){
+      const start=b/8*STATIC_CULL_BLOCK,end=Math.min(start+STATIC_CULL_BLOCK,entry.count);
+      let lx=Infinity,ly=Infinity,lz=Infinity,hx=-Infinity,hy=-Infinity,hz=-Infinity,minR=Infinity,maxR=0;
+      for(let i=start;i<end;i++){
+       const k=i*4,x=bounds[k],y=bounds[k+1],z=bounds[k+2],r=bounds[k+3];
+       lx=Math.min(lx,x);ly=Math.min(ly,y);lz=Math.min(lz,z);hx=Math.max(hx,x);hy=Math.max(hy,y);hz=Math.max(hz,z);minR=Math.min(minR,r);maxR=Math.max(maxR,r);
+      }
+      blocks.set([lx,ly,lz,hx,hy,hz,minR,maxR],b);
+     }
      entry.world.copy(mesh.matrixWorld);entry.valid=true;
     }
     if(!viewChanged&&!worldChanged)continue;let count=0,first=entry.count,last=-1;
-    for(let i=0;i<entry.count;i++){const b=i*4;let visible=true;for(const plane of frustum.planes){const n=plane.normal;if(n.x*bounds[b]+n.y*bounds[b+1]+n.z*bounds[b+2]+plane.constant < -bounds[b+3]){visible=false;break;}}
-     if(visible){if(entry.slots[count]!==i){copySlot(entry,count,i);first=Math.min(first,count);last=count;}count++;}
+    const stride=blocks.length?STATIC_CULL_BLOCK:Math.max(1,entry.count);
+    for(let start=0;start<entry.count;start+=stride){
+     const classification=blocks.length?classifyStaticBlock(blocks,start/STATIC_CULL_BLOCK*8,frustum.planes):0;
+     if(classification===-1)continue;
+     for(let i=start,end=Math.min(start+stride,entry.count);i<end;i++){
+      const b=i*4;let visible=true;
+      if(classification===0)for(const plane of frustum.planes){const n=plane.normal;if(n.x*bounds[b]+n.y*bounds[b+1]+n.z*bounds[b+2]+plane.constant < -bounds[b+3]){visible=false;break;}}
+      if(visible){if(entry.slots[count]!==i){copySlot(entry,count,i);first=Math.min(first,count);last=count;}count++;}
+     }
     }
     const copied=last>=first;if(copied)upload(entry,first,last);changed=changed||copied||mesh.count!==count;mesh.count=count;
    }return changed;
