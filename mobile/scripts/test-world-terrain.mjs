@@ -198,3 +198,33 @@ test('legacy tunnels retain their own floor without changing modern branch geogr
  assert(source.includes("const terrainFamily=s.route==='hollow'||s.route==='grotto'?s.route:s.majorPath"));
  assert(source.includes('this.terrainRoute!==terrainFamily'),'same-distance legacy checkpoint invalidates modern mesh cache');
 });
+
+
+test('terrain sampling fast paths preserve original exact height and nearest-road ties',async()=>{
+ const {roadSurfaceHeight,visibleRoads,nearestRoad}=await import('../public/blackroot/terrain.mjs');
+ const smooth=v=>{const x=Math.max(0,Math.min(1,v));return x*x*(3-2*x);};
+ // Frozen pre-optimization formula, independent of production helpers.
+ const reference=(profile,x,d,centre,gap)=>{
+  if(gap)return -2.4;
+  const shoulder=smooth((Math.abs(x-centre)-3.5)/6);
+  const base=!shoulder?-.33:Math.max(-.33,Math.min(5,-.33+shoulder*Math.max(.2,profile.bank+Math.sin(d*profile.frequency+x*.2)*profile.ripple+Math.cos(d*.067+x*.16)*profile.strata)));
+  const fine=smooth((Math.abs(x-centre)-3.5)/3.8)*(Math.sin(d*.31+x*.37)*.16+Math.sin(d*.67-x*.21)*.08);
+  return Math.max(-.33,Math.min(5,base+fine));
+ };
+ const profiles=[...routes.map(r=>terrainProfile(presets,r)),{bank:0,ripple:0,frequency:.5,strata:0}];
+ for(const profile of profiles)for(const d of [-18,0,139.9,140,455,900,1080,Infinity,NaN])for(const centre of [-8.5,0,8.5])for(const x of [-50,-8.5,-3.5,-0,0,3.5,8.5,50,Infinity,NaN])for(const gap of [false,true])
+  assert.equal(terrainSurfaceHeight(profile,x,d,centre,gap),reference(profile,x,d,centre,gap));
+ for(const route of routes)for(const d of [0,139.9,140,455,680,900]){
+  const roads=visibleRoads({route},d,r=>routes.indexOf(r)-7);
+  for(let x=-50;x<=50;x+=.25){
+   const original=roads.reduce((best,road)=>Math.abs(x-road.centre)<Math.abs(x-best.centre)?road:best,roads[0]);
+   const actual=nearestRoad(roads,x);assert.equal(actual,original);
+   const profile=terrainProfile(presets,actual.route);
+   const shoulder=Math.max(0,Math.abs(x-actual.centre)-actual.halfWidth);
+   const sample=actual.centre+Math.sign(x-actual.centre)*(shoulder+3.5);
+   assert.equal(roadSurfaceHeight(profile,actual,x,d),reference(profile,sample,d,actual.centre,false)+actual.height);
+  }
+ }
+ const tied=[{centre:2},{centre:-2},{centre:2}];
+ assert.equal(nearestRoad(tied,0),tied[0]);assert.equal(nearestRoad(tied,NaN),tied[0]);assert.equal(nearestRoad([],0),undefined);
+});
