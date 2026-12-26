@@ -65,3 +65,19 @@ test('flat roads and legacy checkpoints preserve the original action labels',()=
   assert.equal(renderSnapshot(s).action,expected);assert.equal(renderObservationKey(s),'run-1:running:0:'+expected);
  }
 });
+
+test('only an already-rendered close Deep barricade increases native cadence',()=>{
+ const s={...state(),transitBoard:undefined,route:'deep',distance:316};
+ for(const metres of [1,8,12,18])assert.equal(renderObservationInterval(s,`BARRICADE · JUMP OR BURST · ${metres}m`),100);
+ for(const hint of [undefined,'BARRICADE · JUMP OR BURST · 19m','BARRICADE · JUMP OR BURST · 0m','BARRICADE · JUMP · 12m','BROKEN TRAIL · JUMP · 12m','FRESH CLAW MARKS UNDER THE BANK'])assert.equal(renderObservationInterval(s,hint),500);
+ assert.equal(renderObservationInterval(s,'BARRICADE · JUMP OR BURST · 12m · LEFT OPEN'),100);
+ for(const change of [{mode:'paused'},{mode:'lost'},{route:'rootway'},{board:undefined}])assert.equal(renderObservationInterval({...s,...change},'BARRICADE · JUMP OR BURST · 12m'),500);
+ assert.equal(renderObservationInterval({...s,distance:130,route:'main'}),80);
+ // Exercise the actual native frame block: an existing completed draw can
+ // trigger emission at 100ms but never a newly minted rendered timestamp.
+ const records=[],rendered={current:{at:17,runId:s.id,hint:'BARRICADE · JUMP OR BURST · 12m'}};
+ const context=vm.createContext({s,renderedSnapshot:rendered,lastObservation:{current:0},lastObservedAction:{current:renderObservationKey(s)},courseRef:{current:[]},nativeGameHost:()=>true,renderObservationKey,renderObservationInterval,renderSnapshot,nearbyHint:()=>rendered.current.hint,Date:{now:()=>12345},console:{info:(...args)=>records.push(args)}});
+ for(const timestamp of [99,100,199,200]){context.timestamp=timestamp;execute.runInContext(context);}
+ assert.equal(records.length,2);
+ assert(records.every(record=>JSON.parse(record[1]).rendered.at===17));
+});

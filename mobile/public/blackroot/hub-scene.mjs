@@ -87,6 +87,25 @@ function createGroundCulling(mesh){
 // waypoint. Shadow casters must remain complete for their separate camera.
 // Camera clipping is shared by normal, reduced-cost and cinematic frames.
 export {buildGround,buildTown};
+// Instancing is a draw optimization, not permission for the camera to pass
+// through solid architecture. Snapshot each opted-in static instance before
+// culling can compact its slots. Never use the aggregate batch AABB: that
+// would make the open space between stall posts an invisible camera wall.
+export function townInstanceCameraSolids(meshes){
+ const solids=[],instance=new T.Matrix4(),world=new T.Matrix4(),bounds=new T.Box3();
+ for(const mesh of meshes){
+  if(!mesh.isInstancedMesh||mesh.userData.cameraSolidInstances!==true)continue;
+  if(mesh.geometry.boundingBox===null)mesh.geometry.computeBoundingBox();
+  mesh.updateWorldMatrix(true,false);
+  for(let i=0;i<mesh.count;i++){
+   mesh.getMatrixAt(i,instance);world.multiplyMatrices(mesh.matrixWorld,instance);
+   bounds.copy(mesh.geometry.boundingBox).applyMatrix4(world);
+   const min=bounds.min.toArray(),max=bounds.max.toArray();
+   if([...min,...max].every(Number.isFinite))solids.push({min,max});
+  }
+ }
+ return solids;
+}
 export function createBurrowCulling(scene,m){
  const instances=createLatchfordStaticCulling(scene.children.filter(o=>
   o.isInstancedMesh&&o.count>1&&!o.castShadow&&!Array.isArray(o.material)&&!o.material.transparent));
@@ -515,7 +534,7 @@ function buildTown(scene,m,terrainHeight){
   const key=w+':'+d;
   if(!counterGeometries.has(key))counterGeometries.set(key,marketCounterGeometry(w,d));
   const counter=batch(scene,counterGeometries.get(key),counterMaterial,records);
-  counter.name='Sunwell market joined timber counters';counter.castShadow=true;
+  counter.name='Sunwell market joined timber counters';counter.castShadow=true;counter.userData.cameraSolidInstances=true;
  }
  // Instanced merchandise on existing counter tops: four batches, no new
  // navigation obstacles. White base materials retain individual instance colors.
@@ -572,7 +591,7 @@ function buildTown(scene,m,terrainHeight){
   const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
   for(let d=9;d<len-7;d+=25){const t=d/len,x=a[0]+t*dx-dn/len*(r.width/2+.5),n=a[1]+t*dn+dx/len*(r.width/2+.5),h=a[2]+t*(b[2]-a[2]);if(groundAt(x,n,h,.1)!==null||waterAt(x,n).d<4)continue;posts.push({p:[x,h+1.45,-n],s:[.15,2.9,.15]});lights.push({p:[x,h+2.8,-n],s:[.31,.38,.31]});}
  }
- batch(scene,new T.BoxGeometry(1,1,1),m.wood,posts);batch(scene,new T.BoxGeometry(1,1,1),m.window,windows);batch(scene,new T.SphereGeometry(1,12,8),m.lantern,lights);batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,plants);
+ const timber=batch(scene,new T.BoxGeometry(1,1,1),m.wood,posts);timber.name='Burrow solid timber supports';timber.userData.cameraSolidInstances=true;batch(scene,new T.BoxGeometry(1,1,1),m.window,windows);batch(scene,new T.SphereGeometry(1,12,8),m.lantern,lights);batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,plants);
  for(let i=0;i<100;i++){const a=i/100*Math.PI*2,j=hash(i),x=Math.cos(a)*(292-j*9),n=Math.sin(a)*(212-j*9),h=40+j*14;
   // Keep decorative rock out of the vestibule and its line of sight.
   if(x>265&&Math.abs(n)<24)continue;
@@ -991,6 +1010,7 @@ export async function mountBurrowHub(host,options,signal){
  const cameraSolids=scene.children.slice(townStart).filter(o=>o.isMesh&&!o.isInstancedMesh&&o.material!==m.water&&o.geometry?.type!=='TorusGeometry').map(o=>{
   const b=new T.Box3().setFromObject(o);return {min:b.min.toArray(),max:b.max.toArray()};
  }).filter(b=>[...b.min,...b.max].every(Number.isFinite));
+ cameraSolids.push(...townInstanceCameraSolids(scene.children.slice(townStart)));
  const cameraCandidates=createHubCameraBroadphase(cameraSolids);
  const npcs=STATIONS.map((st,i)=>resident(scene,st,i,m));
  // Presentation time remains continuous across films without advancing the game clock.

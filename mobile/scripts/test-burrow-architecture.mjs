@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON,PUBLIC_COURTS,waterAt,groundAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
@@ -223,4 +224,13 @@ test('mounted opaque shells leave the measured public approaches clear',()=>{
  }
  assert(samples>90000);assert(minimum>=.37);
  console.log('Burrow shell clearance:',JSON.stringify({samples,minimum}));
+});
+
+test('retaining masonry load optimization preserves exact approved maps and independent buffers',()=>{
+ const digest=t=>createHash('sha256').update(t.albedo).update(t.relief).digest('hex');
+ const expected='e279dc346e50e1601d1e061f0dd5b779da5ae5d38dc6c6d2e1ea3d074ed0c733';
+ const first=retainingWallTexture(),second=retainingWallTexture();
+ assert.equal(first.size,512);assert.equal(digest(first),expected);assert.equal(digest(second),expected);
+ assert.notEqual(first.albedo.buffer,second.albedo.buffer);assert.notEqual(first.relief.buffer,second.relief.buffer);
+ first.albedo.fill(0);first.relief.fill(0);assert.equal(digest(second),expected);assert.equal(digest(retainingWallTexture()),expected);
 });

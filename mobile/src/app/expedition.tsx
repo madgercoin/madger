@@ -356,7 +356,7 @@ export default function ExpeditionScreen(){
    // scenes; live acceptance still requires fresh actual draw and pixel evidence.
    // Frozen geometry is reused between actual draws; a heartbeat never claims to be a draw.
    if(nativeGameHost()&&renderedSnapshot.current){const key=renderObservationKey(s);
-    if(timestamp-lastObservation.current>=renderObservationInterval(s)||key!==lastObservedAction.current){lastObservation.current=timestamp;lastObservedAction.current=key;try{const current=renderSnapshot(s,nearbyHint(s,courseRef.current));console.info('MADGER_OFFLINE_FRAME',JSON.stringify({observedAt:Date.now(),rendered:renderedSnapshot.current,current}));}catch{/* Never invent a receipt or stop the animation loop for a failed diagnostic. */}}
+    if(timestamp-lastObservation.current>=renderObservationInterval(s,renderedSnapshot.current.hint)||key!==lastObservedAction.current){lastObservation.current=timestamp;lastObservedAction.current=key;try{const current=renderSnapshot(s,nearbyHint(s,courseRef.current));console.info('MADGER_OFFLINE_FRAME',JSON.stringify({observedAt:Date.now(),rendered:renderedSnapshot.current,current}));}catch{/* Never invent a receipt or stop the animation loop for a failed diagnostic. */}}
    }
   }
   scheduleFrame();

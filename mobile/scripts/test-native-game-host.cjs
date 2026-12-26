@@ -209,8 +209,14 @@ test('ordinary rendered frame rates retain entrance samples across heartbeat pha
   assert.ok(seen,`No entrance sample at ${hz}Hz / ${phase}ms phase`);
  }
  const source=fs.readFileSync(path.join(root,'src/app/expedition.tsx'),'utf8');
- assert.match(source,/timestamp-lastObservation\.current>=renderObservationInterval\(s\)/);
- assert.ok(source.indexOf('sceneRef.current.draw(s,visualTime.current,calm)')<source.indexOf('>=renderObservationInterval(s)'));
+ // Cadence now also reads the last completed draw's hint for close Deep
+ // barricades. Retain the actual draw-before-observation and native-only
+ // requirements; reject a missing draw, synthetic hint, or pre-draw read.
+ assert.match(source,/timestamp-lastObservation\.current>=renderObservationInterval\(s,renderedSnapshot\.current\.hint\)/);
+ const drawAt=source.indexOf('sceneRef.current.draw(s,visualTime.current,calm)');
+ const snapshotAt=source.indexOf('renderedSnapshot.current={at:Date.now(),...renderSnapshot(s,nearbyHint(s,courseRef.current))}');
+ const observationAt=source.indexOf('>=renderObservationInterval(s,renderedSnapshot.current.hint)');
+ assert.ok(drawAt>=0&&snapshotAt>drawAt&&observationAt>snapshotAt,'The cadence must read a completed draw, not a synthetic or pre-draw hint');
  assert.match(source,/if\(nativeGameHost\(\)&&renderedSnapshot\.current\)/);
 });
 
