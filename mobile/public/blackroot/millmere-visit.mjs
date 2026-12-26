@@ -161,8 +161,8 @@ export async function mountMillmere(host,options,signal){
    const pressure=hubRenderPressure(pressureHistory,raw);if(pressure!==null){const next=hubRenderDensity(density,pressure,renderer.getPixelRatio());if(next!==density){density=next;size();}}
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=s.distance;
    if(dt>0)stepMillmere(s,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt,layout);
-   hero.update({id:'millmere',board:'overgrown',route:'main',mode:s.distance-before>.0008?'running':'ready',distance:s.distance,x:0,vx:0,y:0,speed:Math.hypot(s.vx,s.vn),slide:0,slideAge:0,time:s.clock},s.clock,options.calm);
-   hero.root.position.set(s.x,F-.125,-s.n);hero.root.rotation.y=s.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(s.x,F+.025,-s.n);
+   hero.update({id:'millmere',board:'overgrown',route:'main',mode:s.distance-before>.0008?'running':'ready',distance:s.distance,x:0,vx:0,y:0,speed:Math.hypot(s.vx,s.vn),slide:0,slideAge:0,time:s.clock,hubGaitDelta:dt,hubGaitSpeed:dt>0?Math.max(0,s.distance-before)/dt:0},s.clock,options.calm,true);
+   hero.root.position.set(s.x,F-.125,-s.n);hero.root.rotation.y=s.heading;hero.shadow.position.set(s.x,F+.025,-s.n);
    updateObjectiveMarkers(stage);
    const f=cameraDamping(dt);desired.set(s.x+Math.sin(orbit)*zoom,F+pitch,-s.n+Math.cos(orbit)*zoom);target.set(s.x+s.vx*.12,F+1.25,-s.n-s.vn*.12);camera.position.lerp(desired,f);look.lerp(target,f);camera.lookAt(look);const cutaway=records.upper.update(camera,s);const doorCutaway=records.upperDoors.update(camera,s);renderer.render(scene,camera);frames++;const renderedAt=Date.now();
    // Reuse this frame's station receipt for the visible interaction and diagnostics.

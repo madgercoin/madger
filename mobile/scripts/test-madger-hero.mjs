@@ -493,3 +493,37 @@ test('rigid indexing never treats a hash collision as an equal vertex',()=>{
   assert.deepEqual([...new Uint32Array(raw.buffer)],Array.from({length:count},(_,i)=>words[i%words.length]));
  }finally{for(const object of group.children)object.geometry.dispose();material.dispose();}
 });
+
+test('all settlement rigs blend measured gait and defer only redundant world-matrix passes',()=>{
+ for(const id of ['hub','latchford','reedbank','millmere']){
+  const eagerScene=new THREE.Scene(),deferredScene=new THREE.Scene();
+  const eager=new MadgerHero(eagerScene,()=>0),deferred=new MadgerHero(deferredScene,()=>0);
+  const instrument=hero=>{let calls=0;hero.root.traverse(node=>{const update=node.updateMatrixWorld;node.updateMatrixWorld=function(force){calls++;return update.call(this,force);};});return ()=>calls;};
+  const eagerCalls=instrument(eager),deferredCalls=instrument(deferred);
+  const pose=hero=>{const matrices=[];hero.root.traverse(node=>matrices.push([...node.matrixWorld.elements]));return matrices;};
+  let distance=0,time=0;
+  try{
+   for(let i=0;i<240;i++){
+    const dt=[1/60,1/30,0,1/120,1/20][i%5];
+    const speed=i<20?0:i<50?.35:i<120?2:i<145?.05:0;
+    distance+=dt*speed;time+=dt;
+    const state={id,board:'overgrown',route:'main',mode:dt*speed>.0008?'running':'ready',distance,x:0,vx:0,y:0,speed,slide:0,slideAge:0,time,hubGaitDelta:dt,hubGaitSpeed:speed};
+    const before=structuredClone(state),calm=i%47===0;
+    eager.update({...state,id:'hub'},time,calm);deferred.update(state,time,calm,true);
+    for(const h of [eager,deferred]){h.root.position.set(Math.sin(i*.05)*5,Math.sin(i*.02)*.2-.125,Math.cos(i*.04)*7);h.root.rotation.y=i*.023;}
+    eager.root.updateMatrixWorld(true);
+    // WebGLRenderer updates the scene hierarchy before its culling/draw pass.
+    eagerScene.updateMatrixWorld();deferredScene.updateMatrixWorld();
+    assert.deepEqual(state,before);assert.deepEqual(deferred.lastPose,eager.lastPose);assert.equal(deferred.hubGaitWeight,eager.hubGaitWeight);
+    assert.deepEqual(pose(deferred),pose(eager));
+    if(i===50)assert(deferred.hubGaitWeight>0&&deferred.hubGaitWeight<1);
+   }
+   assert.equal(deferred.hubGaitWeight,0);
+   assert.equal(eagerCalls(),3*deferredCalls());
+   // Non-settlement callers still publish current matrices immediately.
+   deferred.update(fixture({id:'route',distance:90,x:2}),10);
+   assert.equal(deferred.hubGaitWeight,undefined);
+   assert.equal(deferred.root.matrixWorld.elements[12],2);
+  }finally{eager.dispose();deferred.dispose();}
+ }
+});
