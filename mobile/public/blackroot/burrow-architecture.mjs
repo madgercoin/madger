@@ -26,19 +26,29 @@ export function roofTileTexture(){
  const wrap=(x,m)=>((x%m)+m)%m;
  const hash=(x,y)=>{let n=Math.imul(x+17,374761393)^Math.imul(y+31,668265263);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967295;};
  const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
- for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const u=(x+.5)/size,v=(y+.5)/size,py=v*8,row=Math.floor(py),fy=wrap(py,1);
-  const px=u*8+(row%2)*.5,col=Math.floor(px),fx=wrap(px,1),tile=hash(wrap(col,8),wrap(row,8));
-  const seam=clamp(Math.min(fx,1-fx)/.05,0,1);
+ // The repeat has two staggered column patterns and eight tile rows.
+ // Cache only invariant terms; keep per-pixel grain and operation order.
+ const columns=[0,1].map(parity=>Array.from({length:size},(_,x)=>{
+  const u=(x+.5)/size,px=u*8+parity*.5,col=Math.floor(px),fx=wrap(px,1);
+  return {col:wrap(col,8),seam:clamp(Math.min(fx,1-fx)/.05,0,1),crown:Math.sin(Math.PI*fx)**.7};
+ }));
+ const tiles=Array.from({length:8},(_,row)=>Array.from({length:8},(_,col)=>hash(col,row)));
+ // Integer frequencies at power-of-two texel centres form an exact phase
+ // lattice. The byte-level regression guards the periodic sine reduction.
+ const weatherTable=Array.from({length:size},(_,k)=>4*Math.sin(2*Math.PI*((k+2.5)/size)));
+ for(let y=0;y<size;y++){
+  const v=(y+.5)/size,py=v*8,row=Math.floor(py),fy=wrap(py,1),pattern=columns[row%2],tileRow=tiles[row];
   const nose=clamp(fy/.065,0,1),lap=clamp((1-fy)/.035,0,1);
-  const crown=Math.sin(Math.PI*fx)**.7,grain=(hash(x,y)-.5)*12;
-  const weather=4*Math.sin(2*Math.PI*(u*3+v*2));
-  const shade=.54+.46*seam*nose*lap;
-  const base=(118+35*tile+16*crown+weather+grain)*shade;
-  const h=Math.round(25+seam*nose*lap*(70+85*crown+42*(1-fy)));
-  const i=(y*size+x)*4;
-  albedo.set([Math.round(base),Math.round(base*.58),Math.round(base*.41),255],i);
-  relief.set([h,h,h,255],i);
+  for(let x=0;x<size;x++){
+   const {col,seam,crown}=pattern[x],tile=tileRow[col],grain=(hash(x,y)-.5)*12;
+   const weather=weatherTable[(3*x+2*y)%size];
+   const shade=.54+.46*seam*nose*lap;
+   const base=(118+35*tile+16*crown+weather+grain)*shade;
+   const h=Math.round(25+seam*nose*lap*(70+85*crown+42*(1-fy)));
+   const i=(y*size+x)*4;
+   albedo[i]=Math.round(base);albedo[i+1]=Math.round(base*.58);albedo[i+2]=Math.round(base*.41);albedo[i+3]=255;
+   relief[i]=h;relief[i+1]=h;relief[i+2]=h;relief[i+3]=255;
+  }
  }
  return {size,albedo,relief};
 }

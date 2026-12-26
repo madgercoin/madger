@@ -1,3 +1,4 @@
+import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRacePlan} from '../public/blackroot/burrow-water.mjs';
@@ -85,4 +86,14 @@ test('mounted ground constructs a single joined water mesh with upward normals',
   const n=water[0].geometry.attributes.normal;
   for(let i=0;i<n.count;i++)assert.ok(n.getY(i)>.99);
  }finally{scene.traverse(o=>o.geometry?.dispose());Object.values(m).forEach(v=>v.dispose());}
+});
+
+test('ripple phase cache preserves every Build 52 authored texture byte and independent output buffers',()=>{
+ const digest=b=>createHash('sha256').update(b).digest('hex');
+ const a=waterRippleTexture(),b=waterRippleTexture();
+ assert.equal(digest(a.normal),'a72bd57bbda2a3007fbadcdd8e2edd72b8e0bbc099f2c8613dabf52c248ca17a');
+ assert.equal(digest(a.color),'9de27d0cb47273996a4722fdec641c67050f32f605467fe823b343ebc4679052');
+ a.normal.fill(0);a.color.fill(0);
+ assert.equal(digest(b.normal),'a72bd57bbda2a3007fbadcdd8e2edd72b8e0bbc099f2c8613dabf52c248ca17a');
+ assert.equal(digest(b.color),'9de27d0cb47273996a4722fdec641c67050f32f605467fe823b343ebc4679052');
 });

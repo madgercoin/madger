@@ -13,18 +13,27 @@ export function waterOffsets(phase){
 }
 export function waterRippleTexture(){
  const size=128,normal=new Uint8Array(size*size*4),color=new Uint8Array(normal.length),tau=Math.PI*2;
- const waves=[[2,3,.19],[4,-2,.12],[7,5,.055],[1,-4,.10]];
+ // Integer wave frequencies repeat on the texel-centre phase lattice.
+ // Store the original Float64 derivative terms for one period per wave;
+ // preserve accumulation order and the exact authored RGBA8 output.
+ const waves=[[2,3,.19],[4,-2,.12],[7,5,.055],[1,-4,.10]].map(([a,b,amp])=>{
+  const len=Math.hypot(a,b),phase=new Float64Array(size*3);
+  for(let k=0;k<size;k++){
+   const angle=tau*((k+(a+b)/2)/size),s=amp*Math.cos(angle),i=k*3;
+   phase[i]=s*a/len;phase[i+1]=s*b/len;phase[i+2]=amp*Math.sin(angle);
+  }
+  return {a,b,phase};
+ });
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const u=(x+.5)/size,v=(y+.5)/size;
   let dx=0,dy=0,h=0;
-  for(const [a,b,amp] of waves){
-   const angle=tau*(a*u+b*v),len=Math.hypot(a,b),s=amp*Math.cos(angle);
-   dx+=s*a/len;dy+=s*b/len;h+=amp*Math.sin(angle);
+  for(const {a,b,phase} of waves){
+   const i=((a*x+b*y)&(size-1))*3;
+   dx+=phase[i];dy+=phase[i+1];h+=phase[i+2];
   }
   const l=Math.hypot(dx,dy,1),i=(y*size+x)*4;
-  normal.set([Math.round(127.5*(1-dx/l)),Math.round(127.5*(1-dy/l)),Math.round(127.5*(1+1/l)),255],i);
+  normal[i]=Math.round(127.5*(1-dx/l));normal[i+1]=Math.round(127.5*(1-dy/l));normal[i+2]=Math.round(127.5*(1+1/l));normal[i+3]=255;
   const tone=Math.round(211+h*52);
-  color.set([tone-8,tone,tone+5,255],i);
+  color[i]=tone-8;color[i+1]=tone;color[i+2]=tone+5;color[i+3]=255;
  }
  return {size,normal,color};
 }
