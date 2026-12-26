@@ -62,15 +62,23 @@ export function createReedbankLayout(source){
  let stage=0;
  const setStage=value=>{if(!Number.isInteger(value)||value<0||value>5)throw Error('Unsupported Reedbank carry stage.');stage=value;};
  const solids=(atStage=stage)=>[...wallSegments.map(w=>({id:'wall',box:w.box})),...closedDoors,...furnishings.filter(p=>!p.id.endsWith('-P04')||!reedbankCarry(atStage))];
+ // The measured collider envelopes are fixed for this mount. Index their
+ // conservative padded bounds once; the carry phase still selects the same
+ // basket collider at query time. Larger custom radii keep exhaustive checks.
+ const colliders=[...wallSegments.map(w=>({id:'wall',box:w.box})),...closedDoors,...furnishings].map(c=>({...c,carryHidden:c.id.endsWith('-P04')}));
+ const columns=13,rows=11,cell=2,maxIndexedRadius=.52,pad=maxIndexedRadius+1e-8;
+ const cellX=x=>Math.floor((x+132)/cell),cellN=n=>Math.floor((n+10)/cell);
+ const collisionCells=Array.from({length:columns*rows},()=>[]);
+ for(const c of colliders){
+  const [x,n,w,d]=c.box;
+  for(let ix=Math.max(0,cellX(x-w/2-pad));ix<=Math.min(columns-1,cellX(x+w/2+pad));ix++)
+   for(let iz=Math.max(0,cellN(n-d/2-pad));iz<=Math.min(rows-1,cellN(n+d/2+pad));iz++)collisionCells[iz*columns+ix].push(c);
+ }
  const groundAt=(x,n,h=REEDBANK_FLOOR,radius=reedbankRadius(stage),ignoreProp=null)=>{
   if(![x,n,h,radius].every(Number.isFinite)||radius<0||h!==REEDBANK_FLOOR||x< -132+radius||x> -108-radius||n< -10+radius||n>10-radius||!REEDBANK_ROOMS.includes(roomAt(x,n)))return null;
-  // Physics and station sightlines query this repeatedly. Walk the actual
-  // collider groups without constructing a new flattened list on every query.
-  // The portable basket is still included/excluded from the current carry phase.
-  if(ignoreProp!=='wall')for(const w of wallSegments)if(reedbankOverlaps(x,n,radius,w.box))return null;
-  for(const d of closedDoors)if(d.id!==ignoreProp&&reedbankOverlaps(x,n,radius,d.box))return null;
+  const candidates=radius<=maxIndexedRadius?collisionCells[cellN(n)*columns+cellX(x)]:colliders;
   const carrying=reedbankCarry(stage);
-  for(const p of furnishings)if(p.id!==ignoreProp&&(!carrying||!p.id.endsWith('-P04'))&&reedbankOverlaps(x,n,radius,p.box))return null;
+  for(const c of candidates)if(c.id!==ignoreProp&&(!carrying||!c.carryHidden)&&reedbankOverlaps(x,n,radius,c.box))return null;
   return REEDBANK_FLOOR;
  };
  const traceClear=(a,b,ignoreProp=null)=>{
