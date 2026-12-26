@@ -81,12 +81,17 @@ export function retainingWallTexture(){
  const wave=(u,v,a,b)=>Math.sin(tau*(a*u+b*v));
  // Periodic lattice noise gives the stone face continuous multiscale mineral
  // variation, rather than independent pixel speckles or painted smooth tiles.
- const noise=(u,v,k,salt)=>{
-  const x=u*k,y=v*k,ix=Math.floor(x),iy=Math.floor(y),a=smooth(x-ix),b=smooth(y-iy);
-  const at=(i,j)=>hash(((i%k+k)%k)+salt,((j%k+k)%k)+salt*3);
-  const p=at(ix,iy)*(1-a)+at(ix+1,iy)*a,q=at(ix,iy+1)*(1-a)+at(ix+1,iy+1)*a;
-  return p*(1-b)+q*b;
- };
+ // Each lattice value and axis interpolation weight is invariant within this
+ // texture. Float64 preserves the original hash/interpolation arithmetic.
+ function noiseField(k,salt){
+  const lattice=new Float64Array(k*k),lower=new Uint16Array(size),upper=new Uint16Array(size),mix=new Float64Array(size);
+  for(let j=0;j<k;j++)for(let i=0;i<k;i++)lattice[j*k+i]=hash(i+salt,j+salt*3);
+  for(let i=0;i<size;i++){const p=(i+.5)/size*k;lower[i]=Math.floor(p);upper[i]=(lower[i]+1)%k;mix[i]=smooth(p-lower[i]);}
+  return (x,y)=>{const ix=lower[x],jx=upper[x],iy=lower[y]*k,jy=upper[y]*k,a=mix[x],b=mix[y];
+   const p=lattice[iy+ix]*(1-a)+lattice[iy+jx]*a,q=lattice[jy+ix]*(1-a)+lattice[jy+jx]*a;
+   return p*(1-b)+q*b;};
+ }
+ const chipField=noiseField(96,13),strataField=noiseField(14,31),grainField=noiseField(64,71),microField=noiseField(192,43);
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
   const u=(x+.5)/size,v=(y+.5)/size;
   const py=wrap(v+.006*wave(u,v,3,2)+.003*wave(u,v,7,-3));
@@ -94,8 +99,8 @@ export function retainingWallTexture(){
   const {edges,shift}=rows[r],px=wrap(u+shift+.006*wave(u,v,2,5)+.003*wave(u,v,11,-7));
   let c=0;while(c<edges.length-2&&px>=edges[c+1])c++;
   const d=Math.min(py-course[r],course[r+1]-py,px-edges[c],edges[c+1]-px);
-  const chips=noise(u,v,96,13),face=smooth((d-.0025-.004*chips)/.007),rim=smooth(d/.014),seed=hash(c,r);
-  const strata=noise(u,v,14,31)-.5,stoneGrain=noise(u,v,64,71)-.5,micro=noise(u,v,192,43)-.5;
+  const chips=chipField(x,y),face=smooth((d-.0025-.004*chips)/.007),rim=smooth(d/.014),seed=hash(c,r);
+  const strata=strataField(x,y)-.5,stoneGrain=grainField(x,y)-.5,micro=microField(x,y)-.5;
   const grain=(hash(x,y)-.5)*7+strata*28+stoneGrain*22+micro*13,vein=wave(u,v,12,9)*3+wave(u,v,27,-17)*2;
   const cloud=.5+.24*wave(u,v,2,3)+.16*wave(u,v,5,-4)+.10*wave(u,v,13,11);
   const damp=smooth((cloud-.40)*2.0),moss=smooth((cloud-.66)*4)*(.24+.76*(1-rim));
@@ -104,8 +109,8 @@ export function retainingWallTexture(){
   const pit=smooth((.27-chips)*5)*24;
   const height=Math.round(clamp(28+face*(153+seed*28+strata*18+stoneGrain*28+micro*14-pit+vein*.6)-moss*7,0,255));
   const i=(y*size+x)*4;
-  albedo.set([Math.round(clamp(base*(1.07-.26*moss),0,255)),Math.round(clamp(base*(1.01+.14*moss),0,255)),Math.round(clamp(base*(.92-.18*moss),0,255)),255],i);
-  relief.set([height,height,height,255],i);
+  albedo[i]=Math.round(clamp(base*(1.07-.26*moss),0,255));albedo[i+1]=Math.round(clamp(base*(1.01+.14*moss),0,255));albedo[i+2]=Math.round(clamp(base*(.92-.18*moss),0,255));albedo[i+3]=255;
+  relief[i]=relief[i+1]=relief[i+2]=height;relief[i+3]=255;
  }
  return {size,albedo,relief};
 }
