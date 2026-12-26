@@ -407,3 +407,50 @@ test('discrete camera changes retire an active drag without stale pan or tap',()
   assert.equal(f.transforms.length,draws);f.checkPin([12,-12,0]);
  }
 });
+
+test('metric scale stays within its intended width on deeply zoomed tablet and desktop maps',()=>{
+ for(const [w,h] of [[296,400],[776,190],[1600,1000],[1920,1080],[3840,2160]])for(const zoom of [1,1.5,3,6]){
+  const {k}=mapTransform(w,h,zoom),scale=districtScale(k,w);
+  assert.equal(scale.pixels,scale.metres*k);
+  assert(scale.pixels<=Math.min(100,w*.32)+1e-9,`${w}x${h} at ${zoom}`);
+ }
+});
+test('the map reticle reserves label space across surveyed camera centers',()=>{
+ let checked=0;
+ for(const [w,h] of [[296,400],[776,190],[456,650]])for(const zoom of [1,1.5,3,6])for(const center of CANON.landmarks.map(l=>l.at.slice(0,2))){
+  const t=mapTransform(w,h,zoom,center),measure=text=>text.length*7;
+  const labels=districtLabelLayout(w,h,zoom,t.toPixel,measure,{player:[10,0],waypoint:[12,-12,0],aim:true});
+  for(const {bounds:[l,top,r,b]} of labels){
+   assert(r+3<=w/2-13||l>=w/2+16||b+3<=h/2-13||top>=h/2+16);
+   checked++;
+  }
+ }
+ assert(checked>100);
+});
+test('explicit center waypoint uses the live panned camera, retires contacts and keeps locomotion unchanged',()=>{
+ const f=mountedMap(2,{},true);f.map.open();
+ const pinButton=f.nodes.find(e=>e.textContent==='Pin center');assert(pinButton);
+ const select=f.nodes.find(e=>e.tag==='select');select.value='garden';select.emit('change',{isTrusted:true});f.checkPin([0,135,12]);
+ // The initial fountain is not accessible, so the selected landmark survives.
+ pinButton.emit('click',{isTrusted:true});f.checkPin([0,135,12]);assert.equal(select.value,'garden');
+ f.nodes.find(e=>e.textContent==='+').emit('click',{isTrusted:true});
+ const k=mapTransform(320,450,1.5).k;
+ f.send('pointerdown',1,[160,225]);f.send('pointermove',1,[160-12*k,225-12*k]);
+ assert.equal(f.frames.size,1);
+ pinButton.emit('click',{isTrusted:true});f.checkPin([12,-12,0]);assert.equal(select.value,'');
+ assert.equal(f.frames.size,0);assert.equal(f.captures.size,0);
+ f.send('pointerup',1,[180,240]);f.checkPin([12,-12,0]);
+ f.win.emit('madger-native-lifecycle',{detail:{active:false}});
+ f.nodes.find(e=>e.textContent==='Center player').emit('click',{isTrusted:true});pinButton.emit('click',{isTrusted:true});f.checkPin([12,-12,0]);
+});
+test('keyboard map aiming can select a public point at one-metre precision without an accidental tap',()=>{
+ const f=mountedMap(2,{},true);f.map.open();const panel=f.nodes.find(e=>e.tag==='section');
+ const key=(key,extra={})=>panel.emit('keydown',{key,target:f.canvas,isTrusted:true,preventDefault(){},stopPropagation(){},...extra});
+ f.nodes.find(e=>e.textContent==='Center player').emit('click',{isTrusted:true});
+ key('ArrowRight',{shiftKey:true});key('ArrowRight',{shiftKey:true});key('ArrowDown',{shiftKey:true});
+ assert.equal(f.map.getWaypoint(),null);
+ key('Enter',{isTrusted:false});assert.equal(f.map.getWaypoint(),null);
+ key('Enter',{repeat:true});assert.equal(f.map.getWaypoint(),null);
+ key('Enter');f.checkPin([2,-10,0]);
+ key('ArrowLeft',{shiftKey:true});key(' ');f.checkPin([1,-10,0]);
+});
