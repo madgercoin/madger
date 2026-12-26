@@ -166,14 +166,24 @@ test('fixed geometry has feathered alpha and positive winding on flat and slopin
 });
 test('static contacts batch once, dynamic contact retains buffers and fades under sun shadow budget',()=>{
  const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
- const start=source.indexOf('function createContactShading('),end=source.indexOf('function resident(',start);
+ const start=source.indexOf('export function marketAmbientContactPlan('),end=source.indexOf('function resident(',start);
  assert(start>=0&&end>start);
- const make=new Function('T','contactShadowPlan',source.slice(start,end)+';return createContactShading;')(T,contactShadowPlan);
+ const mounted=source.slice(start,end).replace('export function marketAmbientContactPlan(', 'function marketAmbientContactPlan(');
+ const {make,marketAmbientContactPlan}=new Function('T','contactShadowPlan','STALLS','PUBLIC_COURTS','waterAt',mounted+';return {make:createContactShading,marketAmbientContactPlan};')(T,contactShadowPlan,STALLS,PUBLIC_COURTS,waterAt);
  const scene=new T.Scene(),mat=new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,toneMapped:false}),s={x:12,n:-12,h:0};
  const before=structuredClone(s),npcs=[{anchor:{at:[12,-12,0]}},{anchor:{at:[0,135,12]}}];
  const update=make(scene,s,npcs,mat),[staticPatch,dynamic]=scene.children;
  try{
-  assert.equal(scene.children.length,2);assert.equal(staticPatch.geometry.attributes.position.count,288);assert.equal(dynamic.geometry.attributes.color.itemSize,4);
+  assert.equal(scene.children.length,2);
+  const market=marketAmbientContactPlan();
+  assert.equal(STALLS.length,8);
+  for(const stall of STALLS){const patch=marketAmbientContactPlan([stall]);assert.equal(patch.positions.length,120*3);assert.equal(patch.colors.length,120*4);}
+  assert.equal(market.positions.length,960*3);assert.equal(market.colors.length,960*4);
+  const residents=npcs.map(npc=>contactShadowPlan(...npc.anchor.at,.58));
+  assert.equal(staticPatch.geometry.attributes.position.count,1248);assert.equal(staticPatch.geometry.attributes.color.count,1248);
+  assert.deepEqual(staticPatch.geometry.attributes.position.array,Float32Array.from([...market.positions,...residents.flatMap(p=>p.positions)]));
+  assert.deepEqual(staticPatch.geometry.attributes.color.array,Float32Array.from([...market.colors,...residents.flatMap(p=>p.colors)]));
+  assert.equal(dynamic.geometry.attributes.color.itemSize,4);
   const p=dynamic.geometry.attributes.position,c=dynamic.geometry.attributes.color,old=p.array.slice(),version=p.version;
   update(s,true);assert.equal(mat.opacity,.42);assert.equal(p.version,version);assert.deepEqual(s,before);
   update({...s,x:13},false);assert.equal(mat.opacity,1);assert.equal(dynamic.geometry.attributes.position,p);assert.equal(dynamic.geometry.attributes.color,c);assert(p.version>version);assert.notDeepEqual(p.array,old);
