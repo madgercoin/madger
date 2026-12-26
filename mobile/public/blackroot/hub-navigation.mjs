@@ -79,15 +79,22 @@ export function hubObjectiveRoutes(state,ids){
  return ids.map(id=>{
   const f=fieldFor(id);
   if(!f)return null;
-  const candidates=[];
-  for(const {i,d} of near)if(Number.isFinite(f.costs[i]))candidates.push({i,cost:d+f.costs[i]});
-  candidates.sort((a,b)=>a.cost-b.cost||a.i-b.i);
-  // Each live edge still uses the same swept public surface. Cache both
-  // acceptance and rejection only within this exact synchronous sample.
-  const best=candidates.find(({i})=>{
-   if(!visibility.has(i))visibility.set(i,hubNavigationSegment(start,points[i]));
-   return visibility.get(i);
-  });
+  // Choose the same least-cost/ascending-ID entry without sorting a fresh
+  // candidate list for every objective. An invalid live edge can never win
+  // another objective in this synchronous sample. Every unknown edge still
+  // receives the original swept collision check before it can be selected.
+  let best=null;
+  for(let attempt=0;attempt<near.length;attempt++){
+   let index=-1,cost=Infinity;
+   for(const {i,d} of near){
+    if(visibility.get(i)===false||!Number.isFinite(f.costs[i]))continue;
+    const c=d+f.costs[i];
+    if(c<cost||(c===cost&&i<index)){index=i;cost=c;}
+   }
+   if(index<0)break;
+   if(!visibility.has(index))visibility.set(index,hubNavigationSegment(start,points[index]));
+   if(visibility.get(index)){best={i:index,cost};break;}
+  }
   if(!best)return null;
   const path=[[...start]];
   let i=best.i;

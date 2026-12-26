@@ -895,18 +895,26 @@ function routesNear(x,n,margin){
 /** Never accept a fourth crossing, wall shortcut, private gate relay or
  * external threshold. Elevation comes from the closest reachable road surface. */
 export function groundAt(x,n,previousHeight=0,margin=.37){
- if(![x,n,previousHeight].every(Number.isFinite)||x>292.7||x*x/90000+n*n/48400>1)return null;
+ if(!Number.isFinite(x)||!Number.isFinite(n)||!Number.isFinite(previousHeight)||x>292.7||x*x/90000+n*n/48400>1)return null;
  if(!bridgeAt(x,n,margin)&&waterWithin(x,n,3+margin))return null;
  if(Math.hypot(x,n)<4+margin)return null;
- if(STALLS.some(([sx,sn,w,d])=>Math.abs(x-sx)<w/2+margin&&Math.abs(n-sn)<d/2+margin))return null;
+ for(const [sx,sn,w,d] of STALLS)if(Math.abs(x-sx)<w/2+margin&&Math.abs(n-sn)<d/2+margin)return null;
  let best=null,cost=Infinity;
- const offer=(h,d)=>{const c=Math.abs(h-previousHeight)*4+d*.04;if(c<cost){best=h;cost=c;}};
- for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin)offer(c.h,0);
+ for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin){
+  const candidate=Math.abs(c.h-previousHeight)*4;
+  if(candidate<cost){best=c.h;cost=candidate;}
+ }
  for(const e of routesNear(x,n,margin)){
   const a=CANON.nodes[e.a],b=CANON.nodes[e.b],reach=e.width/2-margin;
   if(!segmentMayReach(x,n,a,b,reach))continue;
-  const p=project(x,n,a,b);
-  if(p.d<=reach)offer(p.h,p.d);
+  // Keep project() arithmetic and strict source-order ties, but avoid a
+  // temporary projection object and height work for rejected road edges.
+  const dx=b[0]-a[0],dn=b[1]-a[1],t=clamp(((x-a[0])*dx+(n-a[1])*dn)/(dx*dx+dn*dn||1),0,1);
+  const d=Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t);
+  if(d<=reach){
+   const h=a[2]+(b[2]-a[2])*t,candidate=Math.abs(h-previousHeight)*4+d*.04;
+   if(candidate<cost){best=h;cost=candidate;}
+  }
  }
  // An overlapping upper path is not a teleport elevator.
  return best!==null&&Math.abs(best-previousHeight)<1.1?best:null;

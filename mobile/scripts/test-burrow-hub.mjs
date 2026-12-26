@@ -620,6 +620,12 @@ test('Burrow broad phase preserves exhaustive measured surface decisions',()=>{
   }
  }
  for(const [x,n,h] of CANON.crossings.map(c=>c.at))for(let dx=-7;dx<=7;dx+=.5)for(let dn=-7;dn<=7;dn+=.5)check(x+dx,n+dn,h,.37);
+ // Every authored navigation attachment, including unusually expanded or
+ // invalid margins, must retain the original surface and elevation result.
+ for(const [x,n,h] of HUB_NAV_POINTS)for(const d of [-1,-.37,0,.37,1])for(const m of [-1,0,.37,.52,2,8,Infinity,NaN])check(x+d,n-d,h,m);
+ for(const invalid of [NaN,Infinity,-Infinity,null,'0']){
+  check(invalid,0,0,.37);check(0,invalid,0,.37);check(10,0,invalid,.37);
+ }
 });
 
 test('derived Burrow guide matches measured public surfaces and all stations',()=>{
@@ -1916,5 +1922,41 @@ test('LEAVE HUB drops dragged, cancelled, foreign and interrupted touches before
   if(action==='untrusted')end.isTrusted=false;
   fire('touchend',end);check(0);
   fire('click',{pointerType:'touch',detail:1});check(0);
+ }
+});
+
+test('Burrow multi-objective entry selection matches sorted swept-edge oracle across the measured graph',()=>{
+ const points=HUB_NAV_POINTS,ids=STATIONS.map(s=>s.id),distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+ const edges=points.map(()=>[]);
+ for(const [i,j] of HUB_NAV_LINKS){const d=distance(points[i],points[j]);edges[i].push([j,d]);edges[j].push([i,d]);}
+ const fields=STATIONS.map(st=>buildHubNavigationField(edges,points.findIndex(p=>distance(p,st.at)<1e-5&&Math.abs(p[2]-st.at[2])<.05)));
+ const expected=(pose)=>{
+  const start=[...pose],h=groundAt(...start);
+  if(h===null||Math.abs(h-start[2])>.05)return ids.map(()=>null);
+  start[2]=h;
+  const near=points.map((p,i)=>({i,d:distance(start,p)})).filter(c=>c.d<=9);
+  const visible=new Map();
+  return fields.map(f=>{
+   const candidates=near.filter(c=>Number.isFinite(f.costs[c.i])).map(c=>({i:c.i,cost:c.d+f.costs[c.i]})).sort((a,b)=>a.cost-b.cost||a.i-b.i);
+   const best=candidates.find(({i})=>{
+    if(!visible.has(i))visible.set(i,hubNavigationSegment(start,points[i]));
+    return visible.get(i);
+   });
+   if(!best)return null;
+   const path=[[...start]];let i=best.i;
+   for(let count=0;count<points.length&&i>=0;count++){
+    const p=points[i],last=path.at(-1);
+    if(distance(last,p)>1e-8||Math.abs(last[2]-p[2])>1e-8)path.push([...p]);
+    if(i===f.goal)return {points:path,distance:best.cost};
+    i=f.next[i];
+   }
+   return null;
+  });
+ };
+ const poses=[...points,...points.filter((_,i)=>i%7===0).flatMap(([x,n,h])=>[[x+.71,n+.49,h],[x-.69,n+.43,h]])];
+ for(const pose of poses){
+  const [x,n,h]=pose,state={x,n,h},want=expected(pose);
+  assert.deepEqual(hubObjectiveRoutes(state,ids),want,String(pose));
+  assert.deepEqual(hubObjectiveRoutes(state,[...ids].reverse()),[...want].reverse(),String(pose));
  }
 });
