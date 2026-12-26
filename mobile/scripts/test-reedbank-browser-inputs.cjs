@@ -171,3 +171,25 @@ test('ordinary Kitchen clicks still read a current cursor and propagate cursor/r
  await assert.rejects(K.clickKitchenButton({...args,cursor:async()=>{throw Error('cursor deadline');}}),/cursor deadline/);assert.equal(clicks,1);
  await assert.rejects(K.clickKitchenButton({...args,receipts:async()=>{throw Error('receipt deadline');}}),/receipt deadline/);assert.equal(clicks,2);
 });
+
+const chainReceipt=(sequence,label,type='click',trusted=true)=>({sequence,label,type,trusted});
+test('Build50 close-to-entry handoff uses last verified click and no redundant RPC',async()=>{
+ const result={inputs:[]},reads=[],clicks=[];let cursorCalls=0;
+ const args={before:528,cursor:async()=>{cursorCalls++;throw Error('Redundant input cursor RPC');},click:async(label,timeout)=>{clicks.push([label,timeout]);},receipts:async(n)=>{reads.push(n);return n===528?[chainReceipt(529,'Close world map','pointerdown'),chainReceipt(530,'Close world map','pointerup'),chainReceipt(531,'Close world map')]:[chainReceipt(532,'Enter Reedbank Kitchen','pointerdown'),chainReceipt(533,'Enter Reedbank Kitchen','pointerup'),chainReceipt(534,'Enter Reedbank Kitchen')];},remaining:n=>n,result,record(){}};
+ const closed=await K.clickKitchenButton({...args,label:'Close world map',handoff:true});assert.equal(closed,531);
+ await K.clickKitchenButton({...args,label:'Enter Reedbank Kitchen',timeout:90000,before:closed});
+ assert.equal(cursorCalls,0);assert.deepEqual(reads,[528,531]);assert.deepEqual(clicks,[['Close world map',10000],['Enter Reedbank Kitchen',90000]]);assert.equal(result.inputs[0].handoffCursor,531);
+ const source=fs.readFileSync(path.join(__dirname,'reedbank-kitchen-browser.cjs'),'utf8');
+ assert(source.includes("const closed=await clickObserved('Close world map',10000,previousStats.inputCursorAtRotation,true);const reentered=await enter(closed);"));
+ assert(source.includes("await clickObserved('Enter Reedbank Kitchen',90000,before);"));
+});
+test('later or malformed receipts fail the chained handoff without further input',async()=>{
+ for(const events of [[chainReceipt(531,'Close world map'),chainReceipt(532,'Other')],[chainReceipt(531,'Close world map'),chainReceipt(530,'Close world map')],[chainReceipt(531,'Close world map'),chainReceipt(532,'Close world map','click',false)],[chainReceipt(531,'Close world map'),chainReceipt(NaN,'Other')]]){
+  let clicks=0;await assert.rejects(K.clickKitchenButton({label:'Close world map',before:528,handoff:true,cursor:async()=>{throw Error('redundant');},click:async()=>{clicks++;},receipts:async()=>events,remaining:n=>n,result:{inputs:[]},record(){}}),/terminal trusted click/);assert.equal(clicks,1);
+ }
+});
+test('chained entry still requires a strictly newer trusted click for the actual entry control',async()=>{
+ for(const events of [[chainReceipt(531,'Enter Reedbank Kitchen')],[chainReceipt(532,'Enter Reedbank Kitchen','click',false)],[chainReceipt(532,'Close world map')]]){
+  let clicks=0;await assert.rejects(K.clickKitchenButton({label:'Enter Reedbank Kitchen',before:531,cursor:async()=>{throw Error('redundant');},click:async()=>{clicks++;},receipts:async()=>events,remaining:n=>n,result:{inputs:[]},record(){}}),/lacks a trusted click/);assert.equal(clicks,1);
+ }
+});
