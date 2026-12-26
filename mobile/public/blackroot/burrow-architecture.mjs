@@ -88,7 +88,11 @@ export function retainingWallTexture(){
   const count=6+r%3,weights=Array.from({length:count},(_,c)=>.65+hash(c,r)*.85),sum=weights.reduce((a,b)=>a+b,0);
   let t=0;return {edges:[0,...weights.map(w=>t+=w/sum)],shift:wrap(.083+r*.381966)};
  });
- const wave=(u,v,a,b)=>Math.sin(tau*(a*u+b*v));
+ // One Float64 period per authored integer-frequency wave, sampled at
+ // the original half-texel centres. No texture buffer is shared.
+ const phase=(a,b)=>Float64Array.from({length:size},(_,k)=>Math.sin(tau*((k+(a+b)/2)/size)));
+ const w32=phase(3,2),w7n3=phase(7,-3),w25=phase(2,5),w11n7=phase(11,-7),
+  w129=phase(12,9),w27n17=phase(27,-17),w23=phase(2,3),w5n4=phase(5,-4),w1311=phase(13,11);
  // Periodic lattice noise gives the stone face continuous multiscale mineral
  // variation, rather than independent pixel speckles or painted smooth tiles.
  // Each lattice value and axis interpolation weight is invariant within this
@@ -104,15 +108,15 @@ export function retainingWallTexture(){
  const chipField=noiseField(96,13),strataField=noiseField(14,31),grainField=noiseField(64,71),microField=noiseField(192,43);
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
   const u=(x+.5)/size,v=(y+.5)/size;
-  const py=wrap(v+.006*wave(u,v,3,2)+.003*wave(u,v,7,-3));
+  const py=wrap(v+.006*w32[(3*x+2*y)&(size-1)]+.003*w7n3[(7*x-3*y)&(size-1)]);
   let r=0;while(r<7&&py>=course[r+1])r++;
-  const {edges,shift}=rows[r],px=wrap(u+shift+.006*wave(u,v,2,5)+.003*wave(u,v,11,-7));
+  const {edges,shift}=rows[r],px=wrap(u+shift+.006*w25[(2*x+5*y)&(size-1)]+.003*w11n7[(11*x-7*y)&(size-1)]);
   let c=0;while(c<edges.length-2&&px>=edges[c+1])c++;
   const d=Math.min(py-course[r],course[r+1]-py,px-edges[c],edges[c+1]-px);
   const chips=chipField(x,y),face=smooth((d-.0025-.004*chips)/.007),rim=smooth(d/.014),seed=hash(c,r);
   const strata=strataField(x,y)-.5,stoneGrain=grainField(x,y)-.5,micro=microField(x,y)-.5;
-  const grain=(hash(x,y)-.5)*7+strata*28+stoneGrain*22+micro*13,vein=wave(u,v,12,9)*3+wave(u,v,27,-17)*2;
-  const cloud=.5+.24*wave(u,v,2,3)+.16*wave(u,v,5,-4)+.10*wave(u,v,13,11);
+  const grain=(hash(x,y)-.5)*7+strata*28+stoneGrain*22+micro*13,vein=w129[(12*x+9*y)&(size-1)]*3+w27n17[(27*x-17*y)&(size-1)]*2;
+  const cloud=.5+.24*w23[(2*x+3*y)&(size-1)]+.16*w5n4[(5*x-4*y)&(size-1)]+.10*w1311[(13*x+11*y)&(size-1)];
   const damp=smooth((cloud-.40)*2.0),moss=smooth((cloud-.66)*4)*(.24+.76*(1-rim));
   const stone=113+seed*47+grain+vein-17*damp-8*(1-rim);
   const mortar=66+grain*.55-9*damp,base=mortar+(stone-mortar)*face;
