@@ -230,3 +230,19 @@ test('Reedbank sampled marker supports held walking and sprint touches through m
  assert.equal(settlementGuideStick(via,p,false,eye,look,orbit).strength,.225,'Other settlements retain their existing gain');
  assert.equal(settlementGuideStick(via,p,false,eye,look,orbit,false,L.REEDBANK_GUIDE_INTERMEDIATE_GAIN).strength,.125);
 });
+test('indexed Reedbank collision matches exhaustive measured solids across all carry phases and custom radii',()=>{
+ const layout=L.createReedbankLayout(source);
+ const points=[];
+ for(let x=-132;x<=-108;x+=.5)for(let n=-10;n<=10;n+=.5)points.push([x,n]);
+ for(const {box:[x,n,w,d]} of layout.solids())for(const radius of [0,.05,.37,.52,.52000001,1])for(const sign of [-1,1])for(const delta of [-1e-9,0,1e-9]){
+  points.push([x+sign*(w/2+radius+delta),n],[x,n+sign*(d/2+radius+delta)]);
+ }
+ for(let stage=0;stage<=5;stage++){
+  layout.setStage(stage);const solids=layout.solids(stage);
+  for(const [x,n] of points)for(const radius of [0,.05,.37,.52,.52000001,1,3])for(const ignore of [null,'wall','INT-EXT-01-B01-P04']){
+   const inside=x>=-132+radius&&x<=-108-radius&&n>=-10+radius&&n<=10-radius&&L.REEDBANK_ROOMS.includes(layout.roomAt(x,n));
+   const expected=inside&&!solids.some(c=>c.id!==ignore&&L.reedbankOverlaps(x,n,radius,c.box))?2.4:null;
+   assert.equal(layout.groundAt(x,n,2.4,radius,ignore),expected);
+  }
+ }
+});
