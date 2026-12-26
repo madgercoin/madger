@@ -226,7 +226,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const doc=parent.ownerDocument,win=doc.defaultView;
  const on=listen??((target,type,fn,options)=>target.addEventListener(type,fn,options));
  const el=(tag,text,style)=>{const e=doc.createElement(tag);e.textContent=text;e.style.cssText=style;return e;};
- const control=(text,fn)=>{const b=el('button',text,'min-height:44px;min-width:44px;background:#214439;color:#f8eed0;border:1px solid #9bb49b;border-radius:8px;font-weight:700;padding:8px;');b.type='button';on(b,'click',e=>{if(interactive()&&!e.defaultPrevented)fn();});return b;};
+ const control=(text,fn)=>{const b=el('button',text,'min-height:44px;min-width:44px;background:#214439;color:#f8eed0;border:1px solid #9bb49b;border-radius:8px;font-weight:700;padding:8px;');b.type='button';on(b,'click',e=>{if(interactive()&&!e.defaultPrevented){clearGesture();fn();}});return b;};
  const panel=el('section','','position:absolute;inset:0;z-index:30;background:#142c25;color:#f8eed0;display:none;flex-direction:column;padding:12px;gap:8px;box-sizing:border-box;touch-action:none;');
  panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Burrow district map');panel.setAttribute('aria-modal','true');
  const header=el('div','','display:flex;align-items:center;justify-content:space-between;gap:8px;');
@@ -289,7 +289,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const close=()=>{if(!open)return;open=false;suspendGesture();gestureDirty=false;panel.style.display='none';onClose();};
  const openMap=()=>{if(open)return;clearGesture();open=true;panel.style.display='flex';onOpen();render();closeButton.focus();};
  const closeButton=control('Return to world',close);header.append(title,closeButton);
- const zoomBy=f=>{zoom=clamp(zoom*f,1,6);render();};
+ const zoomBy=f=>{clearGesture();zoom=clamp(zoom*f,1,6);render();};
  controls.append(control('−',()=>zoomBy(1/1.5)),control('+',()=>zoomBy(1.5)),control('Center player',()=>{const s=readState();center=[s.x,s.n];render();}),control('Clear pin',()=>{waypoint=null;invalid=false;selectedLandmark='';select.value='';render();}));
  panel.append(header,canvas,controls,select,status);parent.append(panel);
  function render(){
@@ -391,7 +391,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   // A rejected tap must retain the previous pin AND its landmark label.
   select.value=selectedLandmark;render();
  }
- on(select,'change',()=>{if(!interactive()){select.value=selectedLandmark;return;}const st=STATIONS.find(s=>s.id===select.value);if(st)choose(...st.at,st.id);else select.value=selectedLandmark;});
+ on(select,'change',()=>{if(!interactive()){select.value=selectedLandmark;return;}const st=STATIONS.find(s=>s.id===select.value);if(st){clearGesture();choose(...st.at,st.id);}else select.value=selectedLandmark;});
  // Pointer coordinates are mapped into canvas pixels, including CSS borders.
  const local=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left-canvas.clientLeft,e.clientY-r.top-canvas.clientTop];};
  const pair=()=>{const [a,b]=pointers.values();return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],span:Math.hypot(a[0]-b[0],a[1]-b[1])};};
@@ -433,10 +433,21 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const finish=(e,tap)=>{
   if(!e.isTrusted||!pointers.has(e.pointerId))return;
   if(!geometryCurrent()){render();return;}
-  const p=tap&&interactive()?local(e):null;
-  if(p?.every(Number.isFinite))updateContact(e.pointerId,p,()=>{gestureDirty=true;});
+  if(!interactive()){suspendGesture();return;}
+  const p=tap?local(e):null;
+  // Cancellation/lost capture retires the entire gesture. A stale surviving
+  // contact must not pan or select after the input stream was interrupted.
+  if(!p?.every(Number.isFinite)){clearGesture();flushGesture();return;}
+  updateContact(e.pointerId,p,()=>{gestureDirty=true;});
   const d=drag,single=pointers.size===1;
   pointers.delete(e.pointerId);drag=null;pinch=null;if(!pointers.size)firstType=null;
+  // A normal pinch lift rebases the remaining finger at the exact camera
+  // produced by the final two-contact sample. It can pan immediately but
+  // is permanently ineligible for a tap until all contacts are released.
+  if(!single&&pointers.size===1){
+   const [id,point]=pointers.entries().next().value;
+   drag={id,p:point,center:[...center],moved:true};
+  }
   release(e.pointerId);
   // Pinches, cancellations and interrupted contacts can never become taps.
   if(p?.every(Number.isFinite)&&single&&d?.id===e.pointerId&&!d.moved){
@@ -461,7 +472,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   if(!interactive()){e.stopPropagation();return;}
   if(e.key==='Escape'){e.preventDefault();close();}
   if(e.key==='Tab'){const items=[...panel.querySelectorAll('button,select,canvas')];const i=items.indexOf(doc.activeElement);if((e.shiftKey&&i===0)||(!e.shiftKey&&i===items.length-1)){e.preventDefault();items[e.shiftKey?items.length-1:0].focus();}}
-  if(e.target===canvas&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();const amount=30/zoom;center=[clamp(center[0]+(e.key==='ArrowRight'?amount:e.key==='ArrowLeft'?-amount:0),-300,300),clamp(center[1]+(e.key==='ArrowUp'?amount:e.key==='ArrowDown'?-amount:0),-220,220)];render();}
+  if(e.target===canvas&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();clearGesture();const amount=30/zoom;center=[clamp(center[0]+(e.key==='ArrowRight'?amount:e.key==='ArrowLeft'?-amount:0),-300,300),clamp(center[1]+(e.key==='ArrowUp'?amount:e.key==='ArrowDown'?-amount:0),-220,220)];render();}
   e.stopPropagation();
  });
  return {open:openMap,close,render,isOpen:()=>open,getWaypoint:()=>waypoint&&[...waypoint],dispose:()=>{open=false;relief=null;routeSample=null;suspendGesture();gestureDirty=false;panel.remove();}};

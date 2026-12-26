@@ -361,3 +361,49 @@ test('pinch consumes the final release coordinate but cancellation retains only 
   f.tap(mapTransform(320,450,v.zoom,v.center).toPixel([12,-12]));f.checkPin([12,-12,0]);
  }
 });
+
+test('lifting either pinch finger hands off continuous pan without an accidental waypoint',()=>{
+ for(const released of [1,2])for(const deferred of [false,true]){
+  const f=mountedMap(2,{},deferred);f.map.open();
+  f.tap(mapTransform(320,450).toPixel([12,-12]),9);f.checkPin([12,-12,0]);
+  f.send('pointerdown',1,[120,225]);f.send('pointerdown',2,[200,225]);
+  f.send('pointermove',1,[80,225]);f.send('pointermove',2,[240,225]);
+  const remain=3-released,start=remain===1?[80,225]:[240,225];
+  f.send('pointerup',released,released===1?[80,225]:[240,225]);
+  assert.deepEqual([...f.captures],[remain]);f.checkPin([12,-12,0]);
+  const before=f.transforms.length;
+  f.send('pointermove',remain,[start[0]+12,start[1]-9]);
+  if(deferred){assert.equal(f.frames.size,1);assert.equal(f.transforms.length,before);}
+  else assert.equal(f.transforms.length,before+1);
+  f.send('pointerup',remain,[start[0]+20,start[1]-15]);
+  assert.equal(f.frames.size,0);assert.equal(f.captures.size,0);f.checkPin([12,-12,0]);
+  const k=mapTransform(320,450,2).k;
+  f.tap(mapTransform(320,450,2,[-20/k,-15/k]).toPixel([-12,-12]),9);f.checkPin([-12,-12,0]);
+ }
+});
+test('a cancelled or lost pinch retires both contacts and consumes no late input',()=>{
+ for(const ending of ['pointercancel','lostpointercapture']){
+  const f=mountedMap(2,{},true);f.map.open();f.tap(mapTransform(320,450).toPixel([12,-12]),9);
+  f.send('pointerdown',1,[120,225]);f.send('pointerdown',2,[200,225]);f.send('pointermove',2,[220,225]);
+  f.send(ending,2,[240,225]);assert.equal(f.captures.size,0);assert.equal(f.frames.size,0);
+  const draws=f.transforms.length;
+  f.send('pointermove',1,[160,250]);f.send('pointerup',1,[170,260]);
+  assert.equal(f.transforms.length,draws);f.checkPin([12,-12,0]);
+  const v=pinchMap(320,450,1,[0,0],[160,225],[170,225],1.25);
+  f.tap(mapTransform(320,450,v.zoom,v.center).toPixel([-12,-12]),9);f.checkPin([-12,-12,0]);
+ }
+});
+test('discrete camera changes retire an active drag without stale pan or tap',()=>{
+ for(const action of ['zoom','center','wheel','keyboard']){
+  const f=mountedMap(2,{},true);f.map.open();f.tap(mapTransform(320,450).toPixel([12,-12]),9);
+  f.send('pointerdown',1,[160,225]);f.send('pointermove',1,[180,225]);
+  assert.equal(f.frames.size,1);
+  if(action==='zoom'||action==='center')f.nodes.find(e=>e.textContent===(action==='zoom'?'+':'Center player')).emit('click',{isTrusted:true});
+  else if(action==='wheel')f.canvas.emit('wheel',{isTrusted:true,cancelable:true,deltaY:-10,preventDefault(){}});
+  else f.nodes.find(e=>e.tag==='section').emit('keydown',{key:'ArrowRight',target:f.canvas,preventDefault(){},stopPropagation(){}});
+  assert.equal(f.captures.size,0);assert.equal(f.frames.size,0);
+  const draws=f.transforms.length;
+  f.send('pointermove',1,[190,240]);f.send('pointerup',1,[190,240]);
+  assert.equal(f.transforms.length,draws);f.checkPin([12,-12,0]);
+ }
+});
