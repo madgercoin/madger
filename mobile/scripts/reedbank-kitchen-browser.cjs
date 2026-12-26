@@ -139,12 +139,21 @@ async function disposeKitchenObserver(observer,onStats,timeoutMs=2000,reportTimi
 // The rotation RPC can provide the input cursor atomically with its archived
 // renderer stats. No second transport read is required before the one click.
 // A receipt must still be trusted, correctly labelled and strictly newer.
-async function clickKitchenButton({label,timeout=10000,before,cursor,receipts,click,remaining,result,record}){
+async function clickKitchenButton({label,timeout=10000,before,cursor,receipts,click,remaining,result,record,handoff=false}){
  const prior=before===undefined?await cursor():before;
  assert(Number.isSafeInteger(prior)&&prior>=0,'Invalid Kitchen input cursor');
  const entry={kind:'button',label,attempt:1,requestedAt:new Date().toISOString()};result.inputs.push(entry);record();
  await click(label,remaining(timeout));entry.receipts=await receipts(prior);
- assert(entry.receipts.some(e=>Number.isSafeInteger(e.sequence)&&e.sequence>prior&&e.type==='click'&&e.trusted===true&&e.label===label),'Visible button lacks a trusted click receipt: '+label);record();
+ const matches=e=>Number.isSafeInteger(e.sequence)&&e.sequence>prior&&e.type==='click'&&e.trusted===true&&e.label===label;
+ assert(entry.receipts.some(matches),'Visible button lacks a trusted click receipt: '+label);
+ // For a chained input, the receipt batch must end with this verified click.
+ // Any later event invalidates the handoff; never carry a cursor past it.
+ if(handoff){
+  const terminal=entry.receipts.at(-1);
+  assert(matches(terminal)&&entry.receipts.every((e,i)=>Number.isSafeInteger(e.sequence)&&e.sequence>(i?entry.receipts[i-1].sequence:prior)),'Kitchen chained input lacks a terminal trusted click: '+label);
+  entry.handoffCursor=terminal.sequence;
+ }
+ record();return entry.handoffCursor;
 }
 async function verifyReedbankKitchen({page,report,record,click,shot,assertHealthy}){
  assert.equal(typeof assertHealthy,'function','The original error/stall gate must remain installed');
@@ -165,7 +174,7 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
  const remove=async()=>{if(!observer)return;const old=observer;observer=null;await disposeKitchenObserver(old,s=>{result.performanceSessions.push(s);record();},remaining(2000),trace);};
  const cursor=()=>observe(()=>observer.evaluate(o=>o.cursor()),'read-input-cursor');
  const receipts=async sequence=>(await observe(()=>observer.evaluate((o,n)=>o.read(n),sequence),'read-input-receipts')).receipts;
- const clickObserved=(label,timeout=10000,before)=>clickKitchenButton({label,timeout,before,cursor,receipts,click,remaining,result,record});
+ const clickObserved=(label,timeout=10000,before,handoff=false)=>clickKitchenButton({label,timeout,before,cursor,receipts,click,remaining,result,record,handoff});
  const capture=async name=>{const before=await sample();await shot(name);const after=await sample();assert.equal(after.documentAt,before.documentAt);assert.equal(after.draw.sessionId,before.draw.sessionId);assert(after.draw.renderedFrames>=before.draw.renderedFrames);result.screenshots.push({name,before,after});record();return after;};
  const verifyWalkingGuidance=async(stage)=>{
   const proof=await observe(()=>page.evaluate(()=>{
@@ -186,8 +195,8 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
   else{assert(proof.text.endsWith('Free exploration'));assert.equal(proof.gold,0,'Completed carry retained objective gold');}
   (result.walkingGuidance??=[]).push(proof);record();
  };
- const enter=async()=>{
-  assert(observer,'Observe the real entry input before mounting');await clickObserved('Enter Reedbank Kitchen',90000);await page.getByLabel('3D Reedbank Kitchen',{exact:true}).waitFor({timeout:remaining(90000)});
+ const enter=async(before)=>{
+  assert(observer,'Observe the real entry input before mounting');await clickObserved('Enter Reedbank Kitchen',90000,before);await page.getByLabel('3D Reedbank Kitchen',{exact:true}).waitFor({timeout:remaining(90000)});
   await page.waitForFunction(()=>{const d=window.madgerSettlementDiagnostics;return d?.place==='reedbank'&&d.renderedFrames>=2;},null,{timeout:remaining(90000)});
   await page.getByText('Entering Reedbank Kitchen',{exact:true}).waitFor({state:'hidden',timeout:remaining(90000)});await page.getByRole('button',{name:'Return to Expedition',exact:true}).waitFor({state:'hidden',timeout:remaining(90000)});
   const dismissed=await read();validateKitchenSample(dismissed);const entry={dismissed,status:'FAIL'};result.entries.push(entry);record();
@@ -234,7 +243,7 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
    // the old renderer's samples and exclude its session from the new epoch.
    // Build 44 timed out installing a redundant handle here, before any close input.
    const previousStats=await observe(()=>observer.evaluate((o,id)=>o.rotateScene(id),beforeAtlas.draw.sessionId),'rotate-atlas-observer');
-   result.performanceSessions.push(previousStats);record();await clickObserved('Close world map',10000,previousStats.inputCursorAtRotation);const reentered=await enter();validateKitchenReentry(beforeAtlas,reentered,atlas);result.reentries.push({kind:'atlas-reentry',before:beforeAtlas,after:reentered,saved:atlas});await capture('33-kitchen-exact-atlas-reentry');
+   result.performanceSessions.push(previousStats);record();const closed=await clickObserved('Close world map',10000,previousStats.inputCursorAtRotation,true);const reentered=await enter(closed);validateKitchenReentry(beforeAtlas,reentered,atlas);result.reentries.push({kind:'atlas-reentry',before:beforeAtlas,after:reentered,saved:atlas});await capture('33-kitchen-exact-atlas-reentry');
   await clickObserved('LEAVE KITCHEN');await page.getByRole('button',{name:'Enter Reedbank Kitchen',exact:true}).waitFor({timeout:remaining(90000)});await remove();result.final=await saveRead();validateKitchenSave(result.final,baseline,5);assert.deepEqual(result.final.profile,atlas.profile,'Leaving/reentering changed the complete saved profile');
   assert.equal(result.performanceSessions.length,3);for(const s of result.performanceSessions){assert(s.observedSamples>=2&&s.observedSpanMs>0&&s.first&&s.last&&s.rawSamples.length<=600,'Missing bounded actual Kitchen draw evidence');assert(s.metrics.drawCalls.min>0&&s.metrics.triangles.min>0);}
   result.checks.push('Atlas reentry restores the exact completed position in a fresh scene; original hub/Latchford saves, travel totals, result banking and all other profile fields remain unchanged');assertHealthy();remaining(1);result.status='PASS';result.durationSeconds=(performance.now()-began)/1000;result.completedAt=new Date().toISOString();record();return result;

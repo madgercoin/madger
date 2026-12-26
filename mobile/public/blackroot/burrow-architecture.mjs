@@ -157,18 +157,29 @@ export function sculptCliffGeometry(g,variant=0){
 export function createBurrowTerrainField(canon,courts,waterAt){
  const routes=canon.routes.map(r=>{
   const a=canon.nodes[r.a],b=canon.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1];
-  return {a,dx,dn,len2:dx*dx+dn*dn,width:r.width};
+  const reach=46+r.width/2+1e-7;
+  return {a,dx,dn,len2:dx*dx+dn*dn,width:r.width,minX:Math.min(a[0],b[0])-reach,maxX:Math.max(a[0],b[0])+reach,minN:Math.min(a[1],b[1])-reach,maxN:Math.max(a[1],b[1])+reach};
  });
  const footprints=[...canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),...courts];
  const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
  return (x,n)=>{
   const river=waterAt(x,n),bank=smooth((river.d-2.1)/3),base=(river.h-.65)*(1-bank)+(-.26+.16*Math.sin(x*.05)*Math.cos(n*.055))*bank;
   let clearance=river.d-8;
+  // Relief is exactly zero at clearance <=22 and saturated at >=46.
+  // Reject only routes whose entire expanded bounding box misses the point;
+  // the precise projection stays unchanged for all potentially relevant routes.
   for(const r of routes){
+   if(clearance<=22)break;
+   if(x<r.minX||x>r.maxX||n<r.minN||n>r.maxN)continue;
    const t=clamp(((x-r.a[0])*r.dx+(n-r.a[1])*r.dn)/(r.len2||1));
    clearance=Math.min(clearance,Math.hypot(x-r.a[0]-r.dx*t,n-r.a[1]-r.dn*t)-r.width/2);
   }
-  for(const b of footprints)clearance=Math.min(clearance,Math.hypot(Math.max(0,Math.abs(x-b.x)-b.w/2),Math.max(0,Math.abs(n-b.n)-b.d/2)));
+  for(const b of footprints){
+   if(clearance<=22)break;
+   const dx=Math.max(0,Math.abs(x-b.x)-b.w/2),dn=Math.max(0,Math.abs(n-b.n)-b.d/2);
+   if(dx>46||dn>46)continue;
+   clearance=Math.min(clearance,Math.hypot(dx,dn));
+  }
   // The 22m untouched buffer exceeds the maximum 17m orbit and the
   // 4.3m grid-cell diagonal, so raised scenery cannot cut through public decks.
   const envelope=smooth((clearance-22)/24);

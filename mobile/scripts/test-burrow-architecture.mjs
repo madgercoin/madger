@@ -234,3 +234,45 @@ test('retaining masonry load optimization preserves exact approved maps and inde
  assert.notEqual(first.albedo.buffer,second.albedo.buffer);assert.notEqual(first.relief.buffer,second.relief.buffer);
  first.albedo.fill(0);first.relief.fill(0);assert.equal(digest(second),expected);assert.equal(digest(retainingWallTexture()),expected);
 });
+
+// Independent exhaustive reference: retain the original unpruned clearance computation.
+function unprunedTerrainField(canon,courts,waterAt){
+ const routes=canon.routes.map(r=>{
+  const a=canon.nodes[r.a],b=canon.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1];
+  return {a,dx,dn,len2:dx*dx+dn*dn,width:r.width};
+ });
+ const footprints=[...canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),...courts];
+ const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
+ return (x,n)=>{
+  const river=waterAt(x,n),bank=smooth((river.d-2.1)/3),base=(river.h-.65)*(1-bank)+(-.26+.16*Math.sin(x*.05)*Math.cos(n*.055))*bank;
+  let clearance=river.d-8;
+  for(const r of routes){
+   const t=clamp(((x-r.a[0])*r.dx+(n-r.a[1])*r.dn)/(r.len2||1));
+   clearance=Math.min(clearance,Math.hypot(x-r.a[0]-r.dx*t,n-r.a[1]-r.dn*t)-r.width/2);
+  }
+  for(const b of footprints)clearance=Math.min(clearance,Math.hypot(Math.max(0,Math.abs(x-b.x)-b.w/2),Math.max(0,Math.abs(n-b.n)-b.d/2)));
+  // The 22m untouched buffer exceeds the maximum 17m orbit and the
+  // 4.3m grid-cell diagonal, so raised scenery cannot cut through public decks.
+  const envelope=smooth((clearance-22)/24);
+  const broad=.5+.5*Math.sin(.029*x+.018*n+.7)*Math.cos(.022*n-.014*x);
+  const detail=.5+.5*Math.sin(.11*x+.036*n)*Math.cos(.083*n-.029*x);
+  const height=base+envelope*(4.2*broad*broad+.8*detail);
+  const damp=1-smooth((river.d-3)/24),soil=.5+.5*Math.sin(.043*x-.071*n+1.6*Math.sin(.022*n));
+  return {height,damp,soil,relief:envelope};
+ };
+}
+
+
+test('terrain broadphase preserves every grid point and saturation boundary exactly',()=>{
+ const old=unprunedTerrainField(CANON,PUBLIC_COURTS,waterAt),next=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt);
+ const check=(x,n)=>assert.deepEqual(next(x,n),old(x,n),`${x}, ${n}`);
+ for(let j=0;j<=146;j++)for(let i=0;i<=200;i++)check(-300+600*i/200,220-440*j/146);
+ for(const r of CANON.routes){
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(const t of [-.2,0,.25,.5,.75,1,1.2])for(const sign of [-1,1])for(const d of [0,22-1e-7,22,22+1e-7,34,46-1e-7,46,46+1e-7,80]){
+   const h=sign*(r.width/2+d);check(a[0]+t*dx-h*dn/len,a[1]+t*dn+h*dx/len);
+  }
+ }
+ let seed=20261226;const random=()=>((seed=Math.imul(seed,1664525)+1013904223|0)>>>0)/4294967296;
+ for(let i=0;i<20000;i++)check((random()-.5)*1000,(random()-.5)*800);
+});

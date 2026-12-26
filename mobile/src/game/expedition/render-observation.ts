@@ -23,18 +23,18 @@ export type RenderedSnapshot = ReturnType<typeof renderSnapshot> & {at:number};
 
 /** Keep live entrance input visible to external observers without changing play.
  * The usual 500ms heartbeat can skip a three-metre input approach entirely.
- * Fork approaches and a live Deep barricade warning need denser post-draw evidence.
+ * Fork approaches and live Deep barricade/gap warnings need denser post-draw evidence.
  * This schedules diagnostics only: it never advances, pauses or steers a run.
  */
 export function renderObservationInterval(s: Pick<Expedition,'board'|'mode'|'distance'|'route'>, renderedHint?: string) {
   const nearEntrance=(s.distance>=120&&s.distance<141)||(s.distance>=435&&s.distance<456);
   if(s.board!=='overgrown'||s.mode!=='running')return 500;
   if(nearEntrance)return 80;
-  // At 120 Hz a normal jump clears a crate for only about 0.53 s.
+  // At 120 Hz a normal jump stays above .66 m for only about 0.53 s.
   // The 500 ms heartbeat can skip most of that window. Use ONLY the
   // already-rendered warning, not a course lookup or synthetic frame.
-  const barricade=s.route==='deep'&&/^BARRICADE · JUMP OR BURST · (?:[1-9]|1[0-8])m(?: · (?:LEFT|CENTRE|RIGHT|LEFT\/CENTRE|LEFT\/RIGHT|CENTRE\/RIGHT) OPEN)?$/.test(renderedHint??'');
-  return barricade?100:500;
+  const closeJump=s.route==='deep'&&/^(?:BARRICADE · JUMP OR BURST|BROKEN TRAIL · JUMP) · (?:[1-9]|1[0-8])m(?: · (?:LEFT|CENTRE|RIGHT|LEFT\/CENTRE|LEFT\/RIGHT|CENTRE\/RIGHT) OPEN)?$/.test(renderedHint??'');
+  return closeJump?100:500;
 }
 
 /** A paused versioned road still presents a live physical viewport. Refresh the actual

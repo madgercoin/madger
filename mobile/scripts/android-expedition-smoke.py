@@ -1063,6 +1063,16 @@ class Smoke:
         if cue["name"] == "BARRICADE":
             remaining_m -= .62
             lead_s = .22 + input_s
+        elif cue["name"] == "BROKEN TRAIL" and state["route"] == "deep":
+            # Build50's 288m/14m warning was answered, then a real jump was
+            # observed at 297m and the run lost at 302m. The core checks
+            # clearance throughout a 3.1m gap, not just at its centre.
+            # Aim .22s before the near contact edge; the denser completed
+            # draw heartbeat allows another observation rather than guessing
+            # the missing frame. This is a controller hypothesis, not a
+            # collision change or evidence of successful native traversal.
+            remaining_m -= 1.55
+            lead_s = .22 + input_s
         if remaining_m > speed * lead_s or state["action"] != "running":
             return False
         if remaining_m <= .5:
@@ -1598,6 +1608,25 @@ def self_test_frame_observer():
     early["age_upper_ms"] = 136.617
     nearer = road_observation("BARRICADE · JUMP OR BURST · 8m", 320)
     nearer["age_upper_ms"] = 136.617
+    with patch.object(smoke, "observed_road_speed", return_value=11.236), patch.object(smoke, "observed_cue_closing_speed", return_value=11.236), patch.object(smoke, "tap") as tap, patch.object(smoke, "wait_hud") as wait:
+        assert not smoke.respond_to_visible_road_cue(early)
+        tap.assert_not_called()
+        assert smoke.respond_to_visible_road_cue(nearer)
+        assert not smoke.respond_to_visible_road_cue(nearer)
+        tap.assert_called_once_with("JUMP"); wait.assert_called_once()
+        checks += 3
+    # Replay the exact Build50 Deep gap warning and its measured latency
+    # inputs; the old centre estimate sent JUMP on this frame. The candidate
+    # waits for a nearer observation (the second sample below is synthetic).
+    smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 24.550819999944906}
+    smoke.report["automation_calls"] = [
+        {"name": "click:JUMP", "duration_ms": 439.94},
+        {"name": "click:BURROW", "duration_ms": 403.21},
+        {"name": "click:BURROW", "duration_ms": 481.06}]
+    early = road_observation("BROKEN TRAIL · JUMP · 14m", 288)
+    early["age_upper_ms"] = 383.698
+    nearer = road_observation("BROKEN TRAIL · JUMP · 10m", 292)
+    nearer["age_upper_ms"] = 100
     with patch.object(smoke, "observed_road_speed", return_value=11.236), patch.object(smoke, "observed_cue_closing_speed", return_value=11.236), patch.object(smoke, "tap") as tap, patch.object(smoke, "wait_hud") as wait:
         assert not smoke.respond_to_visible_road_cue(early)
         tap.assert_not_called()
