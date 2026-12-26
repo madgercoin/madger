@@ -22,25 +22,26 @@ export async function loadLatchfordMaterialMaps(loader,name,resources,aniso){
  return {map:textures[0],normalMap:textures[1],roughnessMap:textures[2]};
 }
 export const LATCHFORD_STATIC_CULL_MARGIN=.5;
-const STATIC_CULL_BLOCK=32;
+const STATIC_CULL_BLOCK=32,ALL_STATIC_PLANES=63;
 // Original-order blocks enclose the same expanded per-instance spheres.
 // They are rebuilt only with the world matrix, never as the camera moves.
 function classifyStaticBlock(bounds,b,planes){
  const lx=bounds[b],ly=bounds[b+1],lz=bounds[b+2],hx=bounds[b+3],hy=bounds[b+4],hz=bounds[b+5],minR=bounds[b+6],maxR=bounds[b+7];
- if(!Number.isFinite(lx+ly+lz+hx+hy+hz+minR+maxR))return 0;
- let inside=true;
- for(const plane of planes){
+ if(!Number.isFinite(lx+ly+lz+hx+hy+hz+minR+maxR))return ALL_STATIC_PLANES;
+ let mask=0;
+ for(let i=0;i<planes.length;i++){
+  const plane=planes[i];
   const {x,y,z}=plane.normal,c=plane.constant;
   const hi=x*(x>=0?hx:lx)+y*(y>=0?hy:ly)+z*(z>=0?hz:lz)+c;
   const lo=x*(x>=0?lx:hx)+y*(y>=0?ly:hy)+z*(z>=0?lz:hz)+c;
   // Fall back at numerical boundaries or nonfinite arithmetic. The original
   // sphere-plane predicate decides every ambiguous instance individually.
   const epsilon=1e-9*(1+Math.abs(c)+Math.abs(x)*Math.max(Math.abs(lx),Math.abs(hx))+Math.abs(y)*Math.max(Math.abs(ly),Math.abs(hy))+Math.abs(z)*Math.max(Math.abs(lz),Math.abs(hz))+maxR);
-  if(!Number.isFinite(hi+lo+epsilon))return 0;
+  if(!Number.isFinite(hi+lo+epsilon))return ALL_STATIC_PLANES;
   if(hi+maxR < -epsilon)return -1;
-  if(lo+minR <= epsilon)inside=false;
+  if(lo+minR <= epsilon)mask|=1<<i;
  }
- return inside?1:0;
+ return mask;
 }
 /** These opaque town instances never move independently. Keep every original
  * matrix/color and the full aggregate bounds; only compact the submitted slots.
@@ -97,11 +98,13 @@ export function createLatchfordStaticCulling(meshes){
     if(!viewChanged&&!worldChanged)continue;let count=0,first=entry.count,last=-1;
     const stride=blocks.length?STATIC_CULL_BLOCK:Math.max(1,entry.count);
     for(let start=0;start<entry.count;start+=stride){
-     const classification=blocks.length?classifyStaticBlock(blocks,start/STATIC_CULL_BLOCK*8,frustum.planes):0;
-     if(classification===-1)continue;
+     // A block entirely inside a plane need not test that plane for
+     // each sphere. Keep the original predicate for every unresolved plane.
+     const mask=blocks.length?classifyStaticBlock(blocks,start/STATIC_CULL_BLOCK*8,frustum.planes):ALL_STATIC_PLANES;
+     if(mask===-1)continue;
      for(let i=start,end=Math.min(start+stride,entry.count);i<end;i++){
       const b=i*4;let visible=true;
-      if(classification===0)for(const plane of frustum.planes){const n=plane.normal;if(n.x*bounds[b]+n.y*bounds[b+1]+n.z*bounds[b+2]+plane.constant < -bounds[b+3]){visible=false;break;}}
+      for(let bits=mask;bits;bits&=bits-1){const plane=frustum.planes[31-Math.clz32(bits&-bits)],n=plane.normal;if(n.x*bounds[b]+n.y*bounds[b+1]+n.z*bounds[b+2]+plane.constant < -bounds[b+3]){visible=false;break;}}
       if(visible){if(entry.slots[count]!==i){copySlot(entry,count,i);first=Math.min(first,count);last=count;}count++;}
      }
     }

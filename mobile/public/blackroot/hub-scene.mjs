@@ -34,24 +34,53 @@ function createGroundCulling(mesh){
  }
  // Spatial bins collect nearby strips across rows. Test their union once
  // before scanning the original index order. Rejecting a bin cannot reject
- // a visible strip, and surviving strips keep their exact previous test.
+ // a visible strip. Surviving strips test only unresolved bin planes.
  const bins=new Map();
  for(const strip of strips){
   const {min,max}=strip.box,key=Math.floor((min.x+max.x)/120)+','+Math.floor((min.z+max.z)/120);
   let bin=bins.get(key);
-  if(!bin){bin={box:new T.Box3(),visible:true};bins.set(key,bin);}
+  if(!bin){bin={box:new T.Box3(),mask:63};bins.set(key,bin);}
   bin.box.union(strip.box);strip.bin=bin;
  }
  const blocks=[...bins.values()];
  index.setUsage(T.DynamicDrawUsage);
- const local=new T.Matrix4(),previous=new T.Matrix4(),frustum=new T.Frustum();
+ const local=new T.Matrix4(),previous=new T.Matrix4(),frustum=new T.Frustum(),corner=new T.Vector3();
+ // A bin wholly on the visible side of a plane proves the same for every
+ // strip it encloses. Keep only unresolved planes for the exact strip test.
+ // Use the same support point and distance arithmetic as Three's box test.
+ function supportDistance(box,plane,positive){
+  const {min,max}=box,n=plane.normal;
+  corner.set((n.x>0)===positive?max.x:min.x,(n.y>0)===positive?max.y:min.y,(n.z>0)===positive?max.z:min.z);
+  return plane.distanceToPoint(corner);
+ }
+ function binMask(box){
+  let mask=0;
+  for(let i=0;i<6;i++){
+   const plane=frustum.planes[i];
+   const upper=supportDistance(box,plane,true);
+   if(upper<0)return -1;
+   const lower=supportDistance(box,plane,false);
+   if(!Number.isFinite(upper)||!Number.isFinite(lower)||lower<0)mask|=1<<i;
+  }
+  return mask;
+ }
+ function stripVisible(strip){
+  let mask=strip.bin.mask;
+  if(mask===-1)return false;
+  while(mask){
+   const bit=mask&-mask,i=31-Math.clz32(bit);
+   if(supportDistance(strip.box,frustum.planes[i],true)<0)return false;
+   mask^=bit;
+  }
+  return true;
+ }
  let ready=false,system,reversed;
  function submit(all){
   let count=0,slot=0,start=original.length,end=0;
-  if(!all)for(const block of blocks)block.visible=frustum.intersectsBox(block.box);
+  if(!all)for(const block of blocks)block.mask=binMask(block.box);
   for(let i=0;i<length;i++){
    const strip=strips[i];
-   if(!all&&(!strip.bin.visible||!frustum.intersectsBox(strip.box)))continue;
+   if(!all&&!stripVisible(strip))continue;
    if(slots[slot]!==i){
     slots[slot]=i;index.array.set(strip.source,count);
     start=Math.min(start,count);end=count+strip.source.length;

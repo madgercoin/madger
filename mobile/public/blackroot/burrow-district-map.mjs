@@ -32,12 +32,13 @@ const stationLandmarks={market:'BRW-01',workshop:'BRW-07',records:'BRW-09',train
 const shortNames={'BRW-02':'Common House','BRW-07':'GW Workshop','BRW-10':'Trading Court','BRW-13':'Arrival Court','BRW-15':'Gate Relay','BRW-16':'Makers & Archive'};
 const overlaps=(a,b)=>a[0]<b[2]+3&&a[2]+3>b[0]&&a[1]<b[3]+3&&a[3]+3>b[1];
 export function districtScale(k,w){
- const metres=[10,20,50,100,200,500].filter(m=>m*k<=Math.min(100,w*.32)).at(-1)??10;
+ const metres=[1,2,5,10,20,50,100,200,500].filter(m=>m*k<=Math.min(100,w*.32)).at(-1)??1;
  return {metres,pixels:metres*k};
 }
-export function districtLabelLayout(w,h,zoom,project,measure,{player=null,waypoint=null,selected=''}={}){
+export function districtLabelLayout(w,h,zoom,project,measure,{player=null,waypoint=null,selected='',aim=false}={}){
  const occupied=[[3,2,34,22],[3,h-36,Math.max(44,districtScale(project([1,0])[0]-project([0,0])[0],w).pixels+13),h-7]];
  for(const pin of [player,waypoint])if(pin){const [x,y]=project(pin);occupied.push([x-11,y-12,x+11,y+12]);}
+ if(aim)occupied.push([w/2-13,h/2-13,w/2+13,h/2+13]);
  const chosen=stationLandmarks[selected];
  const priority=id=>id===chosen?-2:id==='BRW-01'?-1:overviewIds.includes(id)?overviewIds.indexOf(id):20;
  const candidates=CANON.landmarks.filter(l=>zoom>=1.5||overviewIds.includes(l.id)||l.id===chosen).sort((a,b)=>priority(a.id)-priority(b.id));
@@ -226,13 +227,13 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const doc=parent.ownerDocument,win=doc.defaultView;
  const on=listen??((target,type,fn,options)=>target.addEventListener(type,fn,options));
  const el=(tag,text,style)=>{const e=doc.createElement(tag);e.textContent=text;e.style.cssText=style;return e;};
- const control=(text,fn)=>{const b=el('button',text,'min-height:44px;min-width:44px;background:#214439;color:#f8eed0;border:1px solid #9bb49b;border-radius:8px;font-weight:700;padding:8px;');b.type='button';on(b,'click',e=>{if(interactive()&&!e.defaultPrevented)fn();});return b;};
+ const control=(text,fn)=>{const b=el('button',text,'min-height:44px;min-width:44px;background:#214439;color:#f8eed0;border:1px solid #9bb49b;border-radius:8px;font-weight:700;padding:8px;');b.type='button';on(b,'click',e=>{if(interactive()&&!e.defaultPrevented){clearGesture();fn();}});return b;};
  const panel=el('section','','position:absolute;inset:0;z-index:30;background:#142c25;color:#f8eed0;display:none;flex-direction:column;padding:12px;gap:8px;box-sizing:border-box;touch-action:none;');
  panel.setAttribute('role','dialog');panel.setAttribute('aria-label','Burrow district map');panel.setAttribute('aria-modal','true');
  const header=el('div','','display:flex;align-items:center;justify-content:space-between;gap:8px;');
  const title=el('strong','The Burrow • district map','font-size:18px;');
  const canvas=el('canvas','','width:100%;min-height:0;flex:1;display:block;background:#233f32;touch-action:none;border:1px solid #728b73;border-radius:8px;');
- canvas.setAttribute('aria-label','Geographical map: tap public ground to set waypoint; drag to pan');canvas.tabIndex=0;canvas.setAttribute('aria-description','Pinch with two fingers to zoom around the midpoint.');
+ canvas.setAttribute('aria-label','Geographical map: tap public ground to set waypoint; drag to pan');canvas.tabIndex=0;canvas.setAttribute('aria-description','Pinch to zoom; arrow keys pan, Shift plus arrow moves one metre, Enter sets a waypoint at the center crosshair.');
  const status=el('div','Tap accessible ground or choose a landmark.','font-size:13px;min-height:38px;');status.setAttribute('role','status');
  const controls=el('div','','display:flex;gap:6px;flex-wrap:wrap;');
  const select=el('select','','max-width:100%;min-height:44px;color:#f8eed0;background:#214439;border:1px solid #9bb49b;border-radius:6px;font-size:14px;');
@@ -289,8 +290,8 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const close=()=>{if(!open)return;open=false;suspendGesture();gestureDirty=false;panel.style.display='none';onClose();};
  const openMap=()=>{if(open)return;clearGesture();open=true;panel.style.display='flex';onOpen();render();closeButton.focus();};
  const closeButton=control('Return to world',close);header.append(title,closeButton);
- const zoomBy=f=>{zoom=clamp(zoom*f,1,6);render();};
- controls.append(control('−',()=>zoomBy(1/1.5)),control('+',()=>zoomBy(1.5)),control('Center player',()=>{const s=readState();center=[s.x,s.n];render();}),control('Clear pin',()=>{waypoint=null;invalid=false;selectedLandmark='';select.value='';render();}));
+ const zoomBy=f=>{clearGesture();zoom=clamp(zoom*f,1,6);render();};
+ controls.append(control('−',()=>zoomBy(1/1.5)),control('+',()=>zoomBy(1.5)),control('Center player',()=>{const s=readState();center=[s.x,s.n];render();}),control('Pin center',()=>chooseCenter()),control('Clear pin',()=>{waypoint=null;invalid=false;selectedLandmark='';select.value='';render();}));
  panel.append(header,canvas,controls,select,status);parent.append(panel);
  function render(){
   if(!open)return;
@@ -355,7 +356,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
    g.restore();
   }
   g.font='600 11px system-ui';g.textAlign='left';g.textBaseline='middle';
-  const labels=districtLabelLayout(w,h,zoom,p,label=>g.measureText(label).width,{player:[s.x,s.n],waypoint,selected:select.value});
+  const labels=districtLabelLayout(w,h,zoom,p,label=>g.measureText(label).width,{player:[s.x,s.n],waypoint,selected:select.value,aim:true});
   for(const label of labels){
    const [x,y]=label.anchor,[left,top,right,bottom]=label.bounds;
    const tx=clamp(x,left,right),ty=clamp(y,top,bottom);
@@ -380,8 +381,15 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   const [x,y]=p([s.x,s.n]);g.save();g.translate(x,y);g.rotate(-s.heading);
   disc(0,0,11,'#134a54');disc(0,0,9.5,'#238892');
   g.fillStyle='#f5ffff';g.strokeStyle='#133845';g.lineWidth=1.5;g.beginPath();g.moveTo(0,-9);g.lineTo(6,7);g.lineTo(0,4);g.lineTo(-6,7);g.closePath();g.fill();g.stroke();g.restore();
+  // A screen-space reticle identifies the exact world point chosen by the
+  // explicit center action. It remains separate from the player and pin.
+  g.save();g.lineCap='round';g.beginPath();
+  for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+   g.moveTo(w/2+dx*7,h/2+dy*7);g.lineTo(w/2+dx*12,h/2+dy*12);
+  }
+  g.strokeStyle='#142c25';g.lineWidth=3;g.stroke();g.strokeStyle='#fff4d9';g.lineWidth=1.2;g.stroke();g.restore();
   drawMapKey(g,w,h,t);
-  const text=invalid?'That location is not accessible public ground. Your previous pin is unchanged.':waypoint?('Waypoint: '+Math.round(waypointDistance(s,waypoint))+' m direct distance · elevation '+Math.round(waypoint[2])+' m. '+(walking?Math.round(walking.distance)+' m advisory walk along surveyed paths.':'No surveyed walking route; dashed bearing only.')):'Tap public ground or choose a landmark. Tan: paths; brown: structures; green blocks: gardens; dashed outlines: districts.';
+  const text=invalid?'That location is not accessible public ground. Your previous pin is unchanged.':waypoint?('Waypoint: '+Math.round(waypointDistance(s,waypoint))+' m direct distance · elevation '+Math.round(waypoint[2])+' m. '+(walking?Math.round(walking.distance)+' m advisory walk along surveyed paths.':'No surveyed walking route; dashed bearing only.')):'Tap ground, choose a landmark, or use Pin center. Tan: paths; brown: structures; green: gardens; dashes: districts.';
   if(text!==lastStatus){status.textContent=text;lastStatus=text;}
  }
  let selectedLandmark='';
@@ -391,7 +399,8 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   // A rejected tap must retain the previous pin AND its landmark label.
   select.value=selectedLandmark;render();
  }
- on(select,'change',()=>{if(!interactive()){select.value=selectedLandmark;return;}const st=STATIONS.find(s=>s.id===select.value);if(st)choose(...st.at,st.id);else select.value=selectedLandmark;});
+ function chooseCenter(){clearGesture();choose(center[0],center[1],readState().h);}
+ on(select,'change',()=>{if(!interactive()){select.value=selectedLandmark;return;}const st=STATIONS.find(s=>s.id===select.value);if(st){clearGesture();choose(...st.at,st.id);}else select.value=selectedLandmark;});
  // Pointer coordinates are mapped into canvas pixels, including CSS borders.
  const local=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left-canvas.clientLeft,e.clientY-r.top-canvas.clientTop];};
  const pair=()=>{const [a,b]=pointers.values();return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],span:Math.hypot(a[0]-b[0],a[1]-b[1])};};
@@ -433,10 +442,21 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  const finish=(e,tap)=>{
   if(!e.isTrusted||!pointers.has(e.pointerId))return;
   if(!geometryCurrent()){render();return;}
-  const p=tap&&interactive()?local(e):null;
-  if(p?.every(Number.isFinite))updateContact(e.pointerId,p,()=>{gestureDirty=true;});
+  if(!interactive()){suspendGesture();return;}
+  const p=tap?local(e):null;
+  // Cancellation/lost capture retires the entire gesture. A stale surviving
+  // contact must not pan or select after the input stream was interrupted.
+  if(!p?.every(Number.isFinite)){clearGesture();flushGesture();return;}
+  updateContact(e.pointerId,p,()=>{gestureDirty=true;});
   const d=drag,single=pointers.size===1;
   pointers.delete(e.pointerId);drag=null;pinch=null;if(!pointers.size)firstType=null;
+  // A normal pinch lift rebases the remaining finger at the exact camera
+  // produced by the final two-contact sample. It can pan immediately but
+  // is permanently ineligible for a tap until all contacts are released.
+  if(!single&&pointers.size===1){
+   const [id,point]=pointers.entries().next().value;
+   drag={id,p:point,center:[...center],moved:true};
+  }
   release(e.pointerId);
   // Pinches, cancellations and interrupted contacts can never become taps.
   if(p?.every(Number.isFinite)&&single&&d?.id===e.pointerId&&!d.moved){
@@ -461,7 +481,8 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   if(!interactive()){e.stopPropagation();return;}
   if(e.key==='Escape'){e.preventDefault();close();}
   if(e.key==='Tab'){const items=[...panel.querySelectorAll('button,select,canvas')];const i=items.indexOf(doc.activeElement);if((e.shiftKey&&i===0)||(!e.shiftKey&&i===items.length-1)){e.preventDefault();items[e.shiftKey?items.length-1:0].focus();}}
-  if(e.target===canvas&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();const amount=30/zoom;center=[clamp(center[0]+(e.key==='ArrowRight'?amount:e.key==='ArrowLeft'?-amount:0),-300,300),clamp(center[1]+(e.key==='ArrowUp'?amount:e.key==='ArrowDown'?-amount:0),-220,220)];render();}
+  if(e.target===canvas&&['ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();clearGesture();const amount=e.shiftKey?1:30/zoom;center=[clamp(center[0]+(e.key==='ArrowRight'?amount:e.key==='ArrowLeft'?-amount:0),-300,300),clamp(center[1]+(e.key==='ArrowUp'?amount:e.key==='ArrowDown'?-amount:0),-220,220)];render();}
+  if(e.target===canvas&&['Enter',' '].includes(e.key)&&e.isTrusted&&!e.defaultPrevented){e.preventDefault();if(!e.repeat)chooseCenter();}
   e.stopPropagation();
  });
  return {open:openMap,close,render,isOpen:()=>open,getWaypoint:()=>waypoint&&[...waypoint],dispose:()=>{open=false;relief=null;routeSample=null;suspendGesture();gestureDirty=false;panel.remove();}};

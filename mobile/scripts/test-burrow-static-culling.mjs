@@ -90,7 +90,7 @@ test('every rejected terrain triangle lies outside a common clip plane, buffers 
  cull.dispose();assert.equal(cull.update(pose(.5)),false);
 });
 
-test('spatial bins preserve measured terrain index order with fewer plane tests at every surveyed pose',()=>{
+test('spatial plane masks preserve measured terrain index order with fewer plane tests at every surveyed pose',()=>{
  const scene=new T.Scene(),m={ground:new T.MeshStandardMaterial()};
  const g=new T.PlaneGeometry(600,440,200,146).rotateX(-Math.PI/2),p=g.attributes.position;
  const field=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt);
@@ -102,8 +102,15 @@ test('spatial bins preserve measured terrain index order with fewer plane tests 
   for(const id of source)box.expandByPoint(v.fromBufferAttribute(p,id));
   strips.push({source,box:box.expandByScalar(.5)});
  }
+ // Reproduce the previously shipped boolean-bin culling as a comparison.
+ const bins=new Map();
+ for(const strip of strips){
+  const {min,max}=strip.box,key=Math.floor((min.x+max.x)/120)+','+Math.floor((min.z+max.z)/120);
+  let bin=bins.get(key);if(!bin){bin={box:new T.Box3(),visible:true};bins.set(key,bin);}
+  bin.box.union(strip.box);strip.bin=bin;
+ }
  const cull=createBurrowCulling(scene,m);
- let checks=0,baselineTotal=0,actualTotal=0,poses=0;
+ let checks=0,baselineTotal=0,binnedTotal=0,actualTotal=0,poses=0;
  const distance=T.Plane.prototype.distanceToPoint;
  T.Plane.prototype.distanceToPoint=function(point){checks++;return distance.call(this,point);};
  try{
@@ -113,6 +120,9 @@ test('spatial bins preserve measured terrain index order with fewer plane tests 
    camera.lookAt(x,h+1.45,-n);camera.updateMatrixWorld(true);
    const view=frustum(camera);checks=0;
    const expected=strips.filter(s=>view.intersectsBox(s.box)),baseline=checks;
+   checks=0;for(const bin of bins.values())bin.visible=view.intersectsBox(bin.box);
+   const binned=strips.filter(s=>s.bin.visible&&view.intersectsBox(s.box));binnedTotal+=checks;
+   assert.deepEqual(binned,expected);
    checks=0;cull.update(camera);const actual=checks;
    let cursor=0;
    for(const strip of expected)for(const id of strip.source){
@@ -125,6 +135,7 @@ test('spatial bins preserve measured terrain index order with fewer plane tests 
   }
   assert.equal(poses,Object.keys(CANON.nodes).length*24);
   assert(actualTotal<baselineTotal*.6,'expected at least 40% fewer plane evaluations');
+  assert(actualTotal<binnedTotal*.55,`expected at least 45% fewer plane evaluations than boolean bins; ${actualTotal}/${binnedTotal}`);
   cull.restore();assert.deepEqual(g.index.array,original);assert.equal(g.drawRange.count,Infinity);
  }finally{T.Plane.prototype.distanceToPoint=distance;cull.dispose();g.dispose();m.ground.dispose();}
 });
