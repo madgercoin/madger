@@ -28,12 +28,12 @@ function signature(mesh){
  const hash=crypto.createHash('sha256');for(const name of Object.keys(mesh.geometry.attributes).sort()){hash.update(name);hash.update(Buffer.from(mesh.geometry.attributes[name].array.buffer));}
  if(mesh.geometry.index)hash.update(Buffer.from(mesh.geometry.index.array.buffer));hash.update(Buffer.from(mesh.instanceMatrix.array.buffer));if(mesh.instanceColor)hash.update(Buffer.from(mesh.instanceColor.array.buffer));return hash.digest('hex');
 }
-function fixtureTown(t,{hero=false}={}){
+function fixtureTown(t,{hero=false,createCulling=createLatchfordStaticCulling}={}){
  // Run the actual production construction functions without a WebGL context.
  // Only the canvas text sink and material textures are omitted from inventory.
  const document={createElement(){return {getContext(){return {fillRect(){},strokeRect(){},fillText(){}};}};}};
  const body=source.slice(source.indexOf('function boxGeometry('),source.indexOf('function drawMap('));
- const build=new Function('T','document','LATCHFORD_STATIONS','latchfordRoadPieces','GOLD','CREAM','createLatchfordStaticCulling',body+';return buildSettlement;')(T,document,LATCHFORD_STATIONS,latchfordRoadPieces,'#ffd37f','#f9ecd3',createLatchfordStaticCulling);
+ const build=new Function('T','document','LATCHFORD_STATIONS','latchfordRoadPieces','GOLD','CREAM','createLatchfordStaticCulling',body+';return buildSettlement;')(T,document,LATCHFORD_STATIONS,latchfordRoadPieces,'#ffd37f','#f9ecd3',createCulling);
  const layout=createLatchfordLayout(JSON.parse(fs.readFileSync(new URL('canon/latchford-3.0.json',publicRoot),'utf8')));
  const scene=new T.Scene(),textures=new Set(),materials=Object.fromEntries(['ground','paving','stone','plaster','wood','floor','roof','door','window','cloth','water','marker'].map(name=>[name,new T.MeshStandardMaterial({name,side:name==='roof'?T.DoubleSide:T.FrontSide})]));
  const town=build(scene,layout,materials,textures),batches=scene.children.filter(object=>object.isInstancedMesh),rig=hero?new MadgerHero(scene,()=>0,null,()=>0):null;
@@ -239,4 +239,47 @@ test('static culling uploads bounded dirty matrix/color ranges across moving cam
  for(let i=0;i<batches.length;i++){const mesh=batches[i];assert.equal(mesh.count,full[i].matrix.length/16);assert.deepEqual(mesh.instanceMatrix.array,full[i].matrix);if(full[i].color)assert.deepEqual(mesh.instanceColor.array,full[i].color);assert.equal(mesh.instanceMatrix.updateRanges.length,0);}
  const stats=sink.stats();t.diagnostic(JSON.stringify({scope:'Pinned Three GL byte-copy sink, not FPS',...stats}));
  assert(stats.fullBytes>0&&stats.calls>0);assert(stats.bytes<stats.fullBytes,'Moving-camera culling still uploads the entire static instance arrays');
+});
+
+
+// The block's conservative positive-plane proof must also be reusable by
+// its individual spheres. Count only actual narrow-phase plane predicates;
+// the independent oracle below still evaluates every original sphere.
+test('static block plane proofs reduce narrow-phase work without changing any selected instance',t=>{
+ const metrics={spheres:0},start=source.indexOf('export const LATCHFORD_STATIC_CULL_MARGIN'),end=source.indexOf('/** Reveal only upper walls',start);
+ assert(start>=0&&end>start);
+ const predicate='if(n.x*bounds[b]+n.y*bounds[b+1]+n.z*bounds[b+2]+plane.constant < -bounds[b+3])';
+ const raw=source.slice(start,end).replaceAll('export ','');assert.equal(raw.split(predicate).length,2);
+ const instrumented=raw.replace(predicate,predicate.replace('if(','if(++metrics.spheres&&'));
+ const createCulling=new Function('T','metrics',instrumented+';return createLatchfordStaticCulling;')(T,metrics);
+ const {layout,batches,town}=fixtureTown(t,{createCulling}),originals=batches.map(snapshot),matrix=new T.Matrix4(),world=new T.Matrix4(),box=new T.Box3(),sphere=new T.Sphere();
+ const bounds=originals.map(original=>{
+  original.mesh.updateWorldMatrix(true,false);
+  return Array.from({length:original.count},(_,i)=>{
+   matrix.fromArray(original.matrices,i*16);world.multiplyMatrices(original.mesh.matrixWorld,matrix);
+   box.copy(original.geometry.boundingBox).applyMatrix4(world).getBoundingSphere(sphere);
+   return [sphere.center.x,sphere.center.y,sphere.center.z,sphere.radius+LATCHFORD_STATIC_CULL_MARGIN];
+  });
+ });
+ let poses=0;
+ for(const [x,n] of [[-120,-11],...LATCHFORD_STATIONS.map(s=>s.at.slice(0,2)),...layout.buildings.map(b=>b.center_m)])for(const aspect of [430/920,16/9])for(let i=0;i<8;i++){
+  const angle=i*Math.PI/4,camera=new T.PerspectiveCamera(58,aspect,.08,650);
+  camera.position.set(x+10.4*Math.sin(angle),5.2,-n+10.4*Math.cos(angle));camera.lookAt(x,1.3,-n);town.staticCulling.update(camera);
+  camera.updateWorldMatrix(true,false);const planes=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth).planes;
+  for(let j=0;j<originals.length;j++){
+   const {mesh,matrices,colors}=originals[j];let slot=0;
+   for(let k=0;k<bounds[j].length;k++){
+    const [x,y,z,r]=bounds[j][k];if(planes.some(p=>p.normal.x*x+p.normal.y*y+p.normal.z*z+p.constant < -r))continue;
+    assert.deepEqual(mesh.instanceMatrix.array.subarray(slot*16,slot*16+16),matrices.subarray(k*16,k*16+16));
+    if(colors)assert.deepEqual(mesh.instanceColor.array.subarray(slot*3,slot*3+3),colors.subarray(k*3,k*3+3));slot++;
+   }
+   assert.equal(mesh.count,slot);
+  }
+  poses++;
+ }
+ assert.equal(poses,864);t.diagnostic(JSON.stringify({poses,narrowPhasePlanes:metrics.spheres}));
+ // Unchanged binary classifier: 3,060,786 tests. Keep this work limit
+ // deterministic, independent of host clock speed or rendering hardware.
+ assert(metrics.spheres<2100000,'Static blocks repeated resolved plane tests');
+ town.staticCulling.restore();for(const {mesh,matrices,colors,count} of originals){assert.equal(mesh.count,count);assert.deepEqual(mesh.instanceMatrix.array,matrices);if(colors)assert.deepEqual(mesh.instanceColor.array,colors);}
 });
