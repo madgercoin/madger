@@ -442,7 +442,7 @@ export class MadgerHero {
   }
  }
 
-  update(run,time,calm=false) {
+  update(run,time,calm=false,deferWorldMatrices=false) {
     const active=run?.board==='overgrown';
     this.root.visible=active;this.shadow.visible=active;
     if(!active)return;
@@ -460,7 +460,7 @@ export class MadgerHero {
     const burrow=run.slide>0?smooth((run.slideAge||0)/.10)*smooth(run.slide/.16)*(1-smooth(airHeight/.18))*emergence:0;
     const walking=run.mode==='running'&&distance>0;
     const lobby=run.mode==='ready';
-    const settlement=run.id==='hub'&&Number.isFinite(run.hubGaitDelta);
+    const settlement=(run.id==='hub'||run.id==='latchford'||run.id==='reedbank'||run.id==='millmere')&&Number.isFinite(run.hubGaitDelta);
     if(settlement)this.hubGaitWeight=settlementGaitBlend(this.hubGaitWeight,run.hubGaitSpeed,run.hubGaitDelta);
     else this.hubGaitWeight=undefined;
     const weight=settlement?this.hubGaitWeight:Number(walking);
@@ -523,7 +523,10 @@ export class MadgerHero {
     const shadowScale=clamp(1-airHeight*.15,.55,1)*(1-burrow*.3);
     this.shadow.scale.set(shadowScale,shadowScale,1);
     this.shadow.material.opacity=.25*(1-.8*burrow);
-    this.root.updateMatrixWorld(true);
+    // Settlement renderers set the final world-space root after posing. They
+    // can defer the hierarchy update to the renderer's scene update, before
+    // culling and drawing. All other callers retain eager world matrices.
+    if(!deferWorldMatrices)this.root.updateMatrixWorld(true);
     this.lastPose={route:run.route,phase:run.mode,
       burrowing:burrow>.05,jumping:airHeight>.08,position:[bx,this.root.position.y,0],
       triangleCount:Math.round(this.triangles),meshCount:this.meshCount,

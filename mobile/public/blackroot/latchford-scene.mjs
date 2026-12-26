@@ -342,7 +342,7 @@ export async function mountLatchford(host,options,signal){
    const ix=joy.x+(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),yn=joy.n+(keys.has('w')||keys.has('arrowup')?1:0)-(keys.has('s')||keys.has('arrowdown')?1:0),before=state.distance;
    if(dt>0)stepLatchford(state,settlementCameraInput(ix,yn,sprint||keys.has('shift'),camera.position,look,orbit),dt,layout);
    const moving=state.distance-before>.0008,velocity=Math.hypot(state.vx,state.vn),room=layout.roomAt(state.x,state.n),inside=!!room;
-   hero.update({id:'latchford',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock},state.clock,options.calm);hero.root.position.set(state.x,-.125,-state.n);hero.root.rotation.y=state.heading;hero.root.updateMatrixWorld(true);hero.shadow.position.set(state.x,.025,-state.n);
+   hero.update({id:'latchford',board:'overgrown',route:'main',mode:moving?'running':'ready',distance:state.distance,x:0,vx:0,y:0,speed:velocity,slide:0,slideAge:0,time:state.clock,hubGaitDelta:dt,hubGaitSpeed:dt>0?Math.max(0,state.distance-before)/dt:0},state.clock,options.calm,true);hero.root.position.set(state.x,-.125,-state.n);hero.root.rotation.y=state.heading;hero.shadow.position.set(state.x,.025,-state.n);
    const f=cameraDamping(dt);
    updateObjectiveMarkers(stage);if(!options.calm){const spin=state.clock*.8,height=2.25+.09*Math.sin(state.clock*2);for(const marker of town.markers){marker.notice.rotation.y=spin;marker.notice.position.y=height;}}
    for(const sign of town.signs)sign.visible=!inside;
