@@ -155,6 +155,17 @@ async function clickKitchenButton({label,timeout=10000,before,cursor,receipts,cl
  }
  record();return entry.handoffCursor;
 }
+// Near a measured doorway, a whole CSS pixel can move the actor farther
+// than the unchanged 35 mm arrival tolerance (Build51, Kitchen return).
+// Trusted PointerEvent coordinates carry quarter pixels without rounding.
+// Keep the original coarse driver outside this final approach.
+function kitchenJoystickCoordinates(cx,cy,input,distance){
+ if(distance>=.2)return joystickCoordinates(cx,cy,input);
+ const step=.25;
+ let ox=Math.round(48*input[0]/step)*step,oy=Math.round(-48*input[1]/step)*step;
+ if(ox===0&&oy===0&&Math.hypot(...input)>0){if(Math.abs(input[0])>=Math.abs(input[1]))ox=step*Math.sign(input[0]);else oy=-step*Math.sign(input[1]);}
+ const dx=ox/48,dn=-oy/48,scale=Math.max(1,Math.hypot(dx,dn));return {x:cx+ox,y:cy+oy,input:[dx/scale,dn/scale]};
+}
 async function verifyReedbankKitchen({page,report,record,click,shot,assertHealthy}){
  assert.equal(typeof assertHealthy,'function','The original error/stall gate must remain installed');
  const result=report.reedbank={status:'FAIL',scope:'One earned Reedbank Kitchen visit after actual WAY-01/Latchford/WAY-02; no native or physical-device claim',source:report.source,runId:report.way02?.runId,attempts:1,startedAt:new Date().toISOString(),budgetMs:SCOPE_MS,checks:[],entries:[],waypoints:[],inputs:[],interactions:[],rests:[],reentries:[],screenshots:[],performanceSessions:[]};record();
@@ -212,7 +223,7 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
   const time=cap=>{const left=until-performance.now();assert(left>0,'Kitchen physical waypoint timed out: '+target);return Math.max(1,Math.min(cap,left));};
   while(performance.now()<until){
    const d=current.draw,dx=target[0]-d.position[0],dn=target[1]-d.position[1],left=Math.hypot(dx,dn);if(left<.035&&Math.hypot(...d.velocity)<.08)break;
-   const plan=precisePulse(left,d.frameMs,gain),pointer=joystickCoordinates(cx,cy,left?[plan.strength*dx/left,plan.strength*dn/left]:[0,0]),input=pointer.input,prior=await cursor(),pulse={...plan,input,before:current,requestedAt:new Date().toISOString(),status:'FAIL'};waypoint.pulses.push(pulse);record();validateKitchenSample(current,sessionId,documentAt,performance.now());
+   const plan=precisePulse(left,d.frameMs,gain),pointer=kitchenJoystickCoordinates(cx,cy,left?[plan.strength*dx/left,plan.strength*dn/left]:[0,0],left),input=pointer.input,prior=await cursor(),pulse={...plan,input,before:current,requestedAt:new Date().toISOString(),status:'FAIL'};waypoint.pulses.push(pulse);record();validateKitchenSample(current,sessionId,documentAt,performance.now());
    await observe(()=>page.mouse.move(pointer.x,pointer.y));const started=performance.now();held=true;
    try{await observe(()=>page.mouse.down());await page.waitForFunction(({frame,input,id})=>{const d=window.madgerSettlementDiagnostics;return d?.sessionId===id&&d.renderedFrames>frame&&d.input.every((v,i)=>Math.abs(v-input[i])<.0005);},{frame:d.renderedFrames,input,id:sessionId},{timeout:time(20000)});const hold=plan.holdMs-(performance.now()-started);if(hold>0)await page.waitForTimeout(Math.min(hold,time(1000)));}finally{await release();}
    await page.waitForFunction(({frame,id})=>{const d=window.madgerSettlementDiagnostics;return d?.sessionId===id&&d.renderedFrames>frame&&d.input.every(v=>Math.abs(v)<.001)&&Math.hypot(...d.velocity)<.08;},{frame:d.renderedFrames,id:sessionId},{timeout:time(20000)});
@@ -250,4 +261,4 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
  }catch(error){result.failure=String(error.stack||error);result.lastObservation=last;result.durationSeconds=(performance.now()-began)/1000;record();throw error;}
  finally{if(held){try{held=false;await observeWithDeadline(()=>page.mouse.up());}catch(error){result.inputCleanupError=String(error);record();}}if(observer){try{const old=observer;observer=null;await disposeKitchenObserver(old,s=>{result.performanceSessions.push(s);record();});}catch(error){result.cleanupError=String(error);if(result.status==='PASS'){result.status='FAIL';record();throw error;}record();}}}
 }
-module.exports={SCOPE_MS,KITCHEN_ROUTE,kitchenRoom,validateKitchenSample,journeyProof,validateEarnedKitchenAccess,conservedProfile,validateKitchenSave,validateKitchenReentry,validateKitchenColdRestore,validateKitchenEntry,createKitchenStationaryObserver,readKitchenSavedProof,readKitchenPage,installKitchenObserver,disposeKitchenObserver,clickKitchenButton,verifyReedbankKitchen};
+module.exports={SCOPE_MS,KITCHEN_ROUTE,kitchenRoom,validateKitchenSample,journeyProof,validateEarnedKitchenAccess,conservedProfile,validateKitchenSave,validateKitchenReentry,validateKitchenColdRestore,validateKitchenEntry,createKitchenStationaryObserver,readKitchenSavedProof,readKitchenPage,installKitchenObserver,disposeKitchenObserver,clickKitchenButton,kitchenJoystickCoordinates,verifyReedbankKitchen};

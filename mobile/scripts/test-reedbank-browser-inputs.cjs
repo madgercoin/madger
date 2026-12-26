@@ -80,7 +80,7 @@ test('failed or never-returning observer cleanup still attempts bounded handle d
 test('the new scope retains original transport helpers, exact stage-2 direct reload and a single finite budget',()=>{
  const source=fs.readFileSync(path.join(__dirname,'reedbank-kitchen-browser.cjs'),'utf8');assert.equal(K.SCOPE_MS,360000);assert.match(source,/require\('\.\/latchford-arrival-browser\.cjs'\)/);assert.match(source,/require\('\.\/hub-joystick-pulse\.cjs'\)/);assert.match(source,/page\.reload\(\{waitUntil:'domcontentloaded'/);assert(source.indexOf("followLeg('collect')")<source.indexOf('page.reload('));assert(source.indexOf('page.reload(')<source.indexOf("clickObserved('LEAVE KITCHEN')"));assert(!/localStorage\.(?:setItem|removeItem|clear)\s*\(|\bevaluate\([^\n]*=>[^\n]*(?:setState|teleport|madgerMount)/.test(source));assert.match(source,/left<\.035/);assert.match(source,/Math\.hypot\(\.\.\.d\.velocity\)>1e-9/);assert.match(source,/getByText\('Entering Reedbank Kitchen'.*state:'hidden'/);assert.match(source,/getByRole\('button',\{name:'Return to Expedition'.*state:'hidden'/);
 });
-async function physicalItinerary(frameMs){
+async function physicalItinerary(frameMs,{fine=false,extra=1}={}){
  const {precisePulse,joystickCoordinates}=require('./latchford-arrival-browser.cjs'),{observePulse}=require('./hub-joystick-pulse.cjs');
  const {createReedbankLayout,stepReedbank,reedbankPosition}=await import('../public/blackroot/reedbank-layout.mjs'),{hubFrameSeconds}=await import('../public/blackroot/hub-layout.mjs');const source=JSON.parse(fs.readFileSync(path.join(__dirname,'../public/blackroot/canon/reedbank-kitchen-3.1.json'))),ts=require('typescript'),os=require('node:os'),dir=fs.mkdtempSync(path.join(os.tmpdir(),'reedbank-input-contract-'));
  try{for(const name of ['companions','core','canal-road-course','transit-boards','profile','river','river-journey','math'])fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);const P=require(path.join(dir,'profile.js'));
@@ -92,8 +92,8 @@ async function physicalItinerary(frameMs){
    let gain=0,elapsed=0,pulses=0;
    while(Math.hypot(target[0]-state.x,target[1]-state.n)>=.035||Math.hypot(state.vx,state.vn)>=.08){
     assert(elapsed<20000&&pulses++<80,'Quantized input did not align at '+frameMs+' ms: '+target);
-    const dx=target[0]-state.x,dn=target[1]-state.n,distance=Math.hypot(dx,dn),plan=precisePulse(distance,frameMs,gain),pointer=joystickCoordinates(81,830,distance?[plan.strength*dx/distance,plan.strength*dn/distance]:[0,0]),start=state.distance;
-    for(let i=0;i<Math.ceil(plan.holdMs/frameMs)+1;i++){step({x:pointer.input[0],n:pointer.input[1]});elapsed+=frameMs;}
+    const dx=target[0]-state.x,dn=target[1]-state.n,distance=Math.hypot(dx,dn),plan=precisePulse(distance,frameMs,gain),pointer=(fine?K.kitchenJoystickCoordinates:joystickCoordinates)(81,830,distance?[plan.strength*dx/distance,plan.strength*dn/distance]:[0,0],distance),start=state.distance;
+    for(let i=0;i<Math.ceil(plan.holdMs/frameMs)+extra;i++){step({x:pointer.input[0],n:pointer.input[1]});elapsed+=frameMs;}
     do{step({x:0,n:0});elapsed+=frameMs;}while(Math.hypot(state.vx,state.vn)>=.08);
     gain=observePulse({...plan,strength:Math.hypot(...pointer.input)},state.distance-start);
    }
@@ -192,4 +192,20 @@ test('chained entry still requires a strictly newer trusted click for the actual
  for(const events of [[chainReceipt(531,'Enter Reedbank Kitchen')],[chainReceipt(532,'Enter Reedbank Kitchen','click',false)],[chainReceipt(532,'Close world map')]]){
   let clicks=0;await assert.rejects(K.clickKitchenButton({label:'Enter Reedbank Kitchen',before:531,cursor:async()=>{throw Error('redundant');},click:async()=>{clicks++;},receipts:async()=>events,remaining:n=>n,result:{inputs:[]},record(){}}),/lacks a trusted click/);assert.equal(clicks,1);
  }
+});
+
+test('fine trusted-pointer coordinates preserve the coarse driver and its unit-vector limits',()=>{
+ const {joystickCoordinates}=require('./latchford-arrival-browser.cjs');
+ for(const input of [[0,0],[1,0],[.45,-.35],[.004,.003],[-.004,.003]]){
+  assert.deepEqual(K.kitchenJoystickCoordinates(81,830,input,.2),joystickCoordinates(81,830,input));
+  const p=K.kitchenJoystickCoordinates(81,830,input,.1);assert(Math.hypot(...p.input)<=1+1e-12);
+  const actual=[(p.x-81)/48,-(p.y-830)/48],mag=Math.max(1,Math.hypot(...actual));assert(p.input.every((v,i)=>Math.abs(v-actual[i]/mag)<1e-12));
+ }
+ const near=K.kitchenJoystickCoordinates(81,830,[.003,.003],.04);
+ assert.deepEqual([near.x,near.y],[81.25,829.75]);
+});
+test('fine approach retains all measured waypoints, carry phases and profile invariants at slow observed-like cadences',async t=>{
+ const results=[];
+ for(const [frameMs,extra] of [[150,1],[160,2],[200,2],[250,1]])results.push(await physicalItinerary(frameMs,{fine:true,extra}));
+ t.diagnostic('Production-walker model, not browser or Android acceptance: '+JSON.stringify(results));
 });

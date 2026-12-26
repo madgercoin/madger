@@ -434,5 +434,26 @@ const {readWay02Page}=require('./way02-journey-browser.cjs');
    await cdp.detach();await page.close();
    console.log('PASS trusted settlement pinch: absolute zoom, independent walking, third contact isolation, rebase, save-block recovery');
   }
+  // Real Chromium quarter-pixel pointer transport through the production
+  // capture/ownership binding. No state import or synthetic input acceptance.
+  {
+   const {kitchenJoystickCoordinates}=require('./reedbank-kitchen-browser.cjs');
+   const fs=require('node:fs'),source=fs.readFileSync(require('node:path').join(__dirname,'../public/blackroot/hub-layout.mjs'),'utf8');
+   const page=await browser.newPage({viewport:{width:430,height:920}});
+   await page.setContent('<div id="joy" style="position:absolute;left:16px;top:765px;width:126px;height:126px;border:2px solid black;touch-action:none"></div>');
+   await page.addScriptTag({type:'module',content:source+'\nconst joy=document.getElementById("joy");window.fineProof=[];const update=e=>{const r=joy.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/SETTLEMENT_GUIDE_RADIUS,dy=(e.clientY-r.top-r.height/2)/SETTLEMENT_GUIDE_RADIUS,mag=Math.max(1,Math.hypot(dx,dy));fineProof.push({input:[dx/mag,-dy/mag],trusted:e.isTrusted});};bindSettlementPointer((t,n,f,o)=>t.addEventListener(n,f,o),joy,{blocked:()=>false,start:update,move:update,end:()=>fineProof.push({release:true})});window.fineReady=true;'});
+   await page.waitForFunction(()=>window.fineReady===true);
+   const rect=await page.locator('#joy').boundingBox();assert(rect);
+   for(const input of [[.005,.005],[.01,-.005],[-.005,0],[0,-.005]]){
+    const pointer=kitchenJoystickCoordinates(rect.x+rect.width/2,rect.y+rect.height/2,input,.04);
+    await page.mouse.move(pointer.x,pointer.y);await page.mouse.down();await page.mouse.up();
+    const proof=await page.evaluate(()=>window.fineProof.slice(-2));
+    assert.equal(proof[0].trusted,true);assert(proof[0].input.every((v,i)=>Math.abs(v-pointer.input[i])<1e-8));assert.deepEqual(proof[1],{release:true});
+   }
+   const before=await page.evaluate(()=>window.fineProof.length);
+   await page.locator('#joy').evaluate(e=>e.dispatchEvent(new PointerEvent('pointerdown',{pointerId:99,pointerType:'mouse',button:0,clientX:81.25,clientY:830.25,bubbles:true})));
+   assert.equal(await page.evaluate(()=>window.fineProof.length),before);
+   await page.close();console.log('PASS trusted quarter-pixel Kitchen steering and synthetic rejection');
+  }
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
