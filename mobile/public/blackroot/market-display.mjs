@@ -99,12 +99,16 @@ export function marketPavingTexture(){
    const p=lattice[b*k+a]*(1-fx)+lattice[b*k+c]*fx,q=lattice[d*k+a]*(1-fx)+lattice[d*k+c]*fx;return p*(1-fy)+q*fy;};
  }
  const mineral=noiseField(16,37),grain=noiseField(96,19),chips=noiseField(128,73),weather=noiseField(4,29);
+ // Reuse the exact periodic texel-centre phase lattice for joint warping.
+ // Retain independent output buffers and the original arithmetic order.
+ const phase=(a,b)=>Float64Array.from({length:size},(_,k)=>Math.sin(tau*((k+(a+b)/2)/size)));
+ const rowWarp=phase(7,2),colWarp=phase(3,11),xWarp=phase(19,0),yWarp=phase(0,23);
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
   const u=(x+.5)/size,v=(y+.5)/size;
-  const py=wrap(v+.0025*Math.sin(tau*(u*7+v*2))+.001*Math.sin(tau*u*19),1);
+  const py=wrap(v+.0025*rowWarp[(7*x+2*y)&(size-1)]+.001*xWarp[(19*x)&(size-1)],1);
   let row=0;while(row<rows-1&&py>=courses[row+1])row++;
   const {count,edges,shift,tones}=stones[row];
-  const px=wrap(u+shift+.002*Math.sin(tau*(v*11+u*3))+.001*Math.sin(tau*v*23),1);
+  const px=wrap(u+shift+.002*colWarp[(3*x+11*y)&(size-1)]+.001*yWarp[(23*y)&(size-1)],1);
   let col=0;while(col<count-1&&px>=edges[col+1])col++;
   const dx=Math.min(px-edges[col],edges[col+1]-px)*count,dy=Math.min(py-courses[row],courses[row+1]-py)*rows;
   // Rounded chipped corners; small joint width is always preserved.

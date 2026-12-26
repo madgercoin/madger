@@ -282,10 +282,21 @@ function buildGround(scene,m){
  }
  g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();const terrainMesh=new T.Mesh(g,m.ground);terrainMesh.receiveShadow=true;scene.add(terrainMesh);
  const supports=[],rails=[],posts=[],deckEdges=[],pierCaps=[];
+ // Keep the original surveyed ribbons and ordered depth offsets. Join only
+ // contiguous, same-material runs, with a small cap so distant roads still
+ // leave the frustum in bounded groups. These are receivers, never casters.
+ const roadParts=[];let roadMaterial=null;
+ const flushRoads=()=>{
+  if(!roadParts.length)return;
+  const joined=roadParts.length===1?roadParts[0]:mergeGeometries(roadParts,false);
+  if(roadParts.length>1)roadParts.forEach(part=>part.dispose());
+  const road=new T.Mesh(joined,roadMaterial);road.name='Burrow surveyed road ribbons';
+  road.receiveShadow=true;scene.add(road);roadParts.length=0;
+ };
  CANON.routes.forEach((r,i)=>{
-  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],wood=r.a==='bridge_w'&&r.b==='bridge_e';
-  const road=new T.Mesh(roadGeometry(a,b,r.width,.045+i*.0004,wood),wood?m.wood:m.paving);
-  road.receiveShadow=true;scene.add(road);
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],wood=r.a==='bridge_w'&&r.b==='bridge_e',material=wood?m.wood:m.paving;
+  if(roadMaterial!==material||roadParts.length===8)flushRoads();
+  roadMaterial=material;roadParts.push(roadGeometry(a,b,r.width,.045+i*.0004,wood));
   if(a[2]>1||b[2]>1){
    const plan=raisedDeckPlan(a,b,r.width,.045+i*.0004),edge=new T.BufferGeometry();
    edge.setAttribute('position',new T.Float32BufferAttribute(plan.positions,3));edge.setAttribute('uv',new T.Float32BufferAttribute(plan.uv,2));edge.setIndex(plan.indices);edge.computeVertexNormals();deckEdges.push(edge);
@@ -298,6 +309,7 @@ function buildGround(scene,m){
    }
   }
  });
+ flushRoads();
  for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
  const race=waterRacePlan(CANON.water),raceGeometry=new T.BufferGeometry();
  raceGeometry.setAttribute('position',new T.Float32BufferAttribute(race.positions,3));
@@ -631,6 +643,37 @@ function scannedTrees(scene,asset,placements){
 // Keep character contact readable even after the expensive sun-shadow pass
 // retires. The resident patches share one geometry; the hero owns one bounded
 // dynamic buffer and only resamples after an actual pose change.
+// A low-frequency ambient contact patch grounds each canopy/counter on the
+// actual Sunwell paving even when adaptive lighting retires its shadow map.
+// This is ambient occlusion, not a directional shadow or a walkable surface.
+// The existing resident batch owns these triangles: no extra draw or texture.
+export function marketAmbientContactPlan(stalls=STALLS){
+ const positions=[],colors=[],court=PUBLIC_COURTS.find(c=>c.id==='BRW-01');
+ if(!court)return {positions,colors};
+ const rgb=[.028,.040,.032],lift=.007;
+ for(const [x,n,w,d] of stalls){
+  if(![x,n,w,d].every(Number.isFinite)||w<=0||d<=0)continue;
+  const hx=w/2,hn=d/2,outer=.9,ex=hx+outer,en=hn+outer;
+  // The entire patch must lie on this single measured court. A circumscribed
+  // radius conservatively excludes any water race or fountain intersection.
+  const radius=Math.hypot(ex,en);
+  if(Math.abs(x-court.x)+ex>court.w/2||Math.abs(n-court.n)+en>court.d/2||waterAt(x,n).d<=radius+3||Math.hypot(x,n)<=radius+4)continue;
+  const y=court.h+.065+lift;
+  const ring=(a,b,opacity)=>{
+   const cut=Math.min(.36,a/2,b/2);
+   return [[-a+cut,-b],[a-cut,-b],[a,-b+cut],[a,b-cut],[a-cut,b],[-a+cut,b],[-a,b-cut],[-a,-b+cut]].map(([dx,dn])=>[x+dx,y,-(n+dn),opacity]);
+  };
+  const inner=ring(hx*.72,hn*.68,.28),edge=ring(hx,hn,.18),fade=ring(ex,en,0);
+  const triangle=(a,b,c)=>{for(const v of [a,b,c]){positions.push(v[0],v[1],v[2]);colors.push(...rgb,v[3]);}};
+  const center=[x,y,-n,.31];
+  for(let i=0;i<8;i++){
+   const j=(i+1)%8;
+   triangle(center,inner[i],inner[j]);
+   for(const [a,b] of [[inner,edge],[edge,fade]]){triangle(a[i],b[i],b[j]);triangle(a[i],b[j],a[j]);}
+  }
+ }
+ return {positions,colors};
+}
 function createContactShading(scene,state,npcs,material){
  const meshFor=(plan,dynamic=false)=>{
   const g=new T.BufferGeometry(),p=new T.Float32BufferAttribute(plan.positions,3),c=new T.Float32BufferAttribute(plan.colors,4);
@@ -638,9 +681,9 @@ function createContactShading(scene,state,npcs,material){
   g.setAttribute('position',p);g.setAttribute('color',c);
   const mesh=new T.Mesh(g,material);mesh.frustumCulled=!dynamic;scene.add(mesh);return mesh;
  };
- const residents={positions:[],colors:[]};
+ const residents=marketAmbientContactPlan();
  for(const npc of npcs){const p=contactShadowPlan(...npc.anchor.at,.58);residents.positions.push(...p.positions);residents.colors.push(...p.colors);}
- if(npcs.length)meshFor(residents);
+ if(residents.positions.length)meshFor(residents);
  const player=meshFor(contactShadowPlan(state.x,state.n,state.h),true);
  let x=state.x,n=state.n,h=state.h;
  return (s,realShadows)=>{

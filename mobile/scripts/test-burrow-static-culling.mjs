@@ -4,7 +4,7 @@ import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {CANON,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
 import {createBurrowTerrainField} from '../public/blackroot/burrow-architecture.mjs';
 const previous=globalThis.window;globalThis.window={};
-const {buildGround,buildTown,createBurrowCulling}=await import('../public/blackroot/hub-scene.mjs');
+const {buildGround,buildTown,createBurrowCulling,marketAmbientContactPlan}=await import('../public/blackroot/hub-scene.mjs');
 if(previous===undefined)delete globalThis.window;else globalThis.window=previous;
 function pose(aspect,angle=0){
  const camera=new T.PerspectiveCamera(58,aspect,.1,360);
@@ -190,4 +190,53 @@ test('ordered static blocks retain exact sphere-plane selections and reduce work
   for(const mat of mats)for(const v of Object.values(mat))if(v?.isTexture)textures.add(v);
   geoms.forEach(g=>g.dispose());textures.forEach(t=>t.dispose());mats.forEach(mat=>mat.dispose());
  }
+});
+
+test('market ambient contact is a bounded, upward-facing, feathered part of the existing ground batch',()=>{
+ const a=marketAmbientContactPlan(),court=PUBLIC_COURTS.find(c=>c.id==='BRW-01');
+ assert.deepEqual(a,marketAmbientContactPlan());
+ assert.equal(a.positions.length,8*40*9);assert.equal(a.colors.length,8*40*12);
+ const bounds=new T.Box3();
+ for(let i=0;i<a.positions.length;i+=9){
+  const tri=[0,3,6].map(k=>new T.Vector3(...a.positions.slice(i+k,i+k+3)));
+  assert.ok(new T.Triangle(...tri).getNormal(new T.Vector3()).y>.999999);
+  for(const v of tri){
+   bounds.expandByPoint(v);assert.ok(Math.abs(v.y-(court.h+.072))<1e-9);
+   assert.ok(Math.abs(v.x-court.x)<=court.w/2&&Math.abs(-v.z-court.n)<=court.d/2);
+   assert.ok(waterAt(v.x,-v.z).d>3&&Math.hypot(v.x,v.z)>4);
+  }
+ }
+ const opacity=a.colors.filter((_,i)=>i%4===3);
+ assert.deepEqual([...new Set(opacity)].sort((a,b)=>a-b),[0,.18,.28,.31]);
+ assert.ok(bounds.min.x<-30&&bounds.max.x>31);
+ assert.deepEqual(marketAmbientContactPlan([[0,0,7,4],[100,100,7,4],[0,25,0,4],[NaN,25,7,4]]),{positions:[],colors:[]});
+});
+
+test('batched surveyed roads retain ordered triangle attributes and reduce modeled submissions',async()=>{
+ const {createHash}=await import('node:crypto');
+ const scene=new T.Scene(),m=new Proxy({},{get:(o,k)=>o[k]??=new T.MeshStandardMaterial({name:k})});
+ buildGround(scene,m);
+ const roads=scene.children.filter(o=>o.name==='Burrow surveyed road ribbons');
+ assert.equal(roads.length,7);
+ const ordered=[];
+ for(const o of roads){
+  assert.ok(o.receiveShadow&&!o.castShadow);
+  assert.ok(o.material===m.paving||o.material===m.wood);
+  const {index,attributes}=o.geometry;
+  for(const v of index.array)ordered.push([o.material.name,...['position','normal','uv'].flatMap(k=>Array.from(attributes[k].array.slice(v*attributes[k].itemSize,(v+1)*attributes[k].itemSize)))]);
+ }
+ // Reference generated from the unbatched Build52 surveyed ribbons.
+ assert.equal(ordered.length,1506);
+ assert.equal(createHash('sha256').update(JSON.stringify(ordered)).digest('hex'),'ab785e1716aa76f4a3b7a01467768c31e734bc636ff5459de8106cabed501957');
+ let calls=0,poses=0;
+ for(const [x,n,h] of Object.values(CANON.nodes))for(const aspect of [.35,.47,1.77])for(let i=0;i<8;i++){
+  const angle=i*Math.PI/4,camera=new T.PerspectiveCamera(58,aspect,.1,360);
+  camera.position.set(x+10.4*Math.sin(angle),h+4.7,-n+10.4*Math.cos(angle));
+  camera.lookAt(x,h+1.45,-n);camera.updateMatrixWorld(true);
+  const view=frustum(camera),visible=roads.filter(o=>view.intersectsObject(o));
+  calls+=visible.length;poses++;
+  assert.ok(visible.reduce((n,o)=>n+o.geometry.index.count/3,0)<=502);
+ }
+ assert.equal(poses,1008);
+ assert.ok(calls<10893*.45,'expected at least 55% fewer modeled road draws over the original surveyed poses');
 });

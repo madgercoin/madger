@@ -276,3 +276,13 @@ test('terrain broadphase preserves every grid point and saturation boundary exac
  let seed=20261226;const random=()=>((seed=Math.imul(seed,1664525)+1013904223|0)>>>0)/4294967296;
  for(let i=0;i<20000;i++)check((random()-.5)*1000,(random()-.5)*800);
 });
+
+test('roof phase cache preserves every Build 52 authored texture byte and independent output buffers',()=>{
+ const digest=b=>createHash('sha256').update(b).digest('hex');
+ const a=roofTileTexture(),b=roofTileTexture();
+ assert.equal(digest(a.albedo),'be7a18c9e803a80a087402fb28569fc8d728f093c40a79db3a6bdbd50239b3e3');
+ assert.equal(digest(a.relief),'53a6fb5fad76007f68512978cbc388dff29b2f2d52c57d09918bc532f1760dd1');
+ a.albedo.fill(0);a.relief.fill(0);
+ assert.equal(digest(b.albedo),'be7a18c9e803a80a087402fb28569fc8d728f093c40a79db3a6bdbd50239b3e3');
+ assert.equal(digest(b.relief),'53a6fb5fad76007f68512978cbc388dff29b2f2d52c57d09918bc532f1760dd1');
+});

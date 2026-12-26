@@ -37,7 +37,7 @@ export class CavernVault {
     this.mesh.receiveShadow=true;this.mesh.visible=false;
     this.scene=scene;scene.add(this.mesh);
     this.formations=new CavernFormations(scene,stonePbr);
-    this.lastTravel=-10000;this.lastRoute=null;
+    this.lastRow=null;this.lastRoute=null;this.lastRunId=null;this.lastSeed=null;
     this.triangles=indices.length/3;
   }
   update(run,travel,offset,curve) {
@@ -45,24 +45,33 @@ export class CavernVault {
     const visible=cavern&&run.mode!=='chamber'&&run.board==='overgrown';
     this.mesh.visible=visible;
     this.formations.setVisible(visible);
-    if(!visible)return;
-    if(this.lastRoute===run.route&&Math.abs(travel-this.lastTravel)<1.7)return;
-    this.lastRoute=run.route;this.lastTravel=travel;
+    if(!visible){this.lastRow=null;return;}
+    // Anchor geological samples to absolute course distance. The former
+    // camera-relative rows froze for 1.7m and then slid/jumped under the hero.
+    // Move the vault AND its hanging formations on every frame; rebuild only
+    // when entering a new world-space row or changing the run/route.
+    const spacing=2.52,firstRow=Math.floor((travel-23)/spacing);
+    const anchor=firstRow*spacing+23,anchorCurve=curve(anchor);
+    const xShift=anchorCurve-curve(travel),zShift=travel-anchor;
+    for(const mesh of [this.mesh,this.formations.stone,this.formations.quartz])
+      mesh.position.set(xShift,0,zShift);
+    if(this.lastRoute===run.route&&this.lastRow===firstRow&&
+       this.lastRunId===run.id&&this.lastSeed===run.seed)return;
+    this.lastRoute=run.route;this.lastRow=firstRow;this.lastRunId=run.id;this.lastSeed=run.seed;
     const radial=this.radial,longitudinal=this.longitudinal;
     const position=this.mesh.geometry.attributes.position;
     const tint=this.mesh.geometry.attributes.color;
     const uv=this.mesh.geometry.attributes.uv;
-    const start=travel-23;
     for(let j=0;j<=longitudinal;j++){
-      const d=start+j*2.52,z=travel-d;
-      const road=offset(run,d)+curve(d)-curve(travel);
+      const worldRow=firstRow+j,d=worldRow*spacing,z=anchor-d;
+      const road=offset(run,d)+curve(d)-anchorCurve;
       for(let i=0;i<=radial;i++){
         const k=j*(radial+1)+i;
         const a=-THREE_PI/2+THREE_PI*i/radial;
         const edge=Math.abs(Math.sin(a));
         const strata=.24*Math.sin(d*.17+a*7)
           +.18*Math.sin(d*.37-a*4.7)+.09*Math.sin(d*.63+a*15);
-        const fine=(hash(j*71+i*13)-.5)*.13;
+        const fine=(hash(worldRow*71+i*13)-.5)*.13;
         const radius=8.65+strata+fine;
         const x=road+radius*Math.sin(a);
         const crown=8.2+.28*Math.sin(d*.13);
@@ -72,7 +81,7 @@ export class CavernVault {
         position.setXYZ(k,x,y,z);
         // Damp slate walls and warm mineral highlights follow strata,
         // while keeping the traversable track and hazard edges readable.
-        const patch=.85+.07*Math.sin(d*.11+a*13)+.07*(hash(j*7+i*23)-.5);
+        const patch=.85+.07*Math.sin(d*.11+a*13)+.07*(hash(worldRow*7+i*23)-.5);
         const light=.68+.26*(1-edge);
         tint.setXYZ(k,patch*light*.68,patch*light*.77,patch*light*.79);
         uv.setXY(k,i/radial*5,d*.18);
@@ -80,7 +89,7 @@ export class CavernVault {
     }
     position.needsUpdate=tint.needsUpdate=uv.needsUpdate=true;
     this.mesh.geometry.computeVertexNormals();
-    this.formations.update(run,travel,offset,curve);
+    this.formations.update(run,anchor,offset,curve);
   }
   dispose(){
     this.formations.dispose();

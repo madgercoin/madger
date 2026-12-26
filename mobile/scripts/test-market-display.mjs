@@ -579,3 +579,16 @@ test('mounted town camera uses per-instance solid bounds rather than an opaque a
   geometries.forEach(g=>g.dispose());textures.forEach(t=>t.dispose());materials.forEach(mat=>mat.dispose());
  }
 });
+
+
+test('market paving phase cache preserves Build 52 authored pixels and independent buffers',async()=>{
+ const {createHash}=await import('node:crypto');
+ const digest=b=>createHash('sha256').update(b).digest('hex');
+ const a=marketPavingTexture(),b=marketPavingTexture();
+ assert.equal(a.size,512);assert.notEqual(a.albedo.buffer,b.albedo.buffer);assert.notEqual(a.relief.buffer,b.relief.buffer);
+ assert.equal(digest(a.albedo),'57183761aa3664bb0da0e4b1b984b42900ff363160aa95f8b73223817d8877fd');
+ assert.equal(digest(a.relief),'2ae9c7b93f15342e4db1299dcb0887c98301f3c5951070898879ad43d6141d19');
+ a.albedo.fill(0);a.relief.fill(0);
+ assert.equal(digest(b.albedo),'57183761aa3664bb0da0e4b1b984b42900ff363160aa95f8b73223817d8877fd');
+ assert.equal(digest(b.relief),'2ae9c7b93f15342e4db1299dcb0887c98301f3c5951070898879ad43d6141d19');
+});
