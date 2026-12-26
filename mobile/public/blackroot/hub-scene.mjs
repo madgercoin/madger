@@ -282,10 +282,21 @@ function buildGround(scene,m){
  }
  g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();const terrainMesh=new T.Mesh(g,m.ground);terrainMesh.receiveShadow=true;scene.add(terrainMesh);
  const supports=[],rails=[],posts=[],deckEdges=[],pierCaps=[];
+ // Keep the original surveyed ribbons and ordered depth offsets. Join only
+ // contiguous, same-material runs, with a small cap so distant roads still
+ // leave the frustum in bounded groups. These are receivers, never casters.
+ const roadParts=[];let roadMaterial=null;
+ const flushRoads=()=>{
+  if(!roadParts.length)return;
+  const joined=roadParts.length===1?roadParts[0]:mergeGeometries(roadParts,false);
+  if(roadParts.length>1)roadParts.forEach(part=>part.dispose());
+  const road=new T.Mesh(joined,roadMaterial);road.name='Burrow surveyed road ribbons';
+  road.receiveShadow=true;scene.add(road);roadParts.length=0;
+ };
  CANON.routes.forEach((r,i)=>{
-  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],wood=r.a==='bridge_w'&&r.b==='bridge_e';
-  const road=new T.Mesh(roadGeometry(a,b,r.width,.045+i*.0004,wood),wood?m.wood:m.paving);
-  road.receiveShadow=true;scene.add(road);
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],wood=r.a==='bridge_w'&&r.b==='bridge_e',material=wood?m.wood:m.paving;
+  if(roadMaterial!==material||roadParts.length===8)flushRoads();
+  roadMaterial=material;roadParts.push(roadGeometry(a,b,r.width,.045+i*.0004,wood));
   if(a[2]>1||b[2]>1){
    const plan=raisedDeckPlan(a,b,r.width,.045+i*.0004),edge=new T.BufferGeometry();
    edge.setAttribute('position',new T.Float32BufferAttribute(plan.positions,3));edge.setAttribute('uv',new T.Float32BufferAttribute(plan.uv,2));edge.setIndex(plan.indices);edge.computeVertexNormals();deckEdges.push(edge);
@@ -298,6 +309,7 @@ function buildGround(scene,m){
    }
   }
  });
+ flushRoads();
  for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
  const race=waterRacePlan(CANON.water),raceGeometry=new T.BufferGeometry();
  raceGeometry.setAttribute('position',new T.Float32BufferAttribute(race.positions,3));

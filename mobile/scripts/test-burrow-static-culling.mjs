@@ -211,3 +211,32 @@ test('market ambient contact is a bounded, upward-facing, feathered part of the 
  assert.ok(bounds.min.x<-30&&bounds.max.x>31);
  assert.deepEqual(marketAmbientContactPlan([[0,0,7,4],[100,100,7,4],[0,25,0,4],[NaN,25,7,4]]),{positions:[],colors:[]});
 });
+
+test('batched surveyed roads retain ordered triangle attributes and reduce modeled submissions',async()=>{
+ const {createHash}=await import('node:crypto');
+ const scene=new T.Scene(),m=new Proxy({},{get:(o,k)=>o[k]??=new T.MeshStandardMaterial({name:k})});
+ buildGround(scene,m);
+ const roads=scene.children.filter(o=>o.name==='Burrow surveyed road ribbons');
+ assert.equal(roads.length,7);
+ const ordered=[];
+ for(const o of roads){
+  assert.ok(o.receiveShadow&&!o.castShadow);
+  assert.ok(o.material===m.paving||o.material===m.wood);
+  const {index,attributes}=o.geometry;
+  for(const v of index.array)ordered.push([o.material.name,...['position','normal','uv'].flatMap(k=>Array.from(attributes[k].array.slice(v*attributes[k].itemSize,(v+1)*attributes[k].itemSize)))]);
+ }
+ // Reference generated from the unbatched Build52 surveyed ribbons.
+ assert.equal(ordered.length,1506);
+ assert.equal(createHash('sha256').update(JSON.stringify(ordered)).digest('hex'),'ab785e1716aa76f4a3b7a01467768c31e734bc636ff5459de8106cabed501957');
+ let calls=0,poses=0;
+ for(const [x,n,h] of Object.values(CANON.nodes))for(const aspect of [.35,.47,1.77])for(let i=0;i<8;i++){
+  const angle=i*Math.PI/4,camera=new T.PerspectiveCamera(58,aspect,.1,360);
+  camera.position.set(x+10.4*Math.sin(angle),h+4.7,-n+10.4*Math.cos(angle));
+  camera.lookAt(x,h+1.45,-n);camera.updateMatrixWorld(true);
+  const view=frustum(camera),visible=roads.filter(o=>view.intersectsObject(o));
+  calls+=visible.length;poses++;
+  assert.ok(visible.reduce((n,o)=>n+o.geometry.index.count/3,0)<=502);
+ }
+ assert.equal(poses,1008);
+ assert.ok(calls<10893*.45,'expected at least 55% fewer modeled road draws over the original surveyed poses');
+});
