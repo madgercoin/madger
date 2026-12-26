@@ -104,3 +104,35 @@ test('cavern rows and formations remain world anchored between and across rebuil
   vault.update({...s,id:'second'},c,offset,curve);assert(p.version>nextVersion);
  }finally{vault.dispose();}
 });
+
+test('all six cavern routes retain world positions across 30 successive row boundaries, no run mutation',()=>{
+ const scene=new T.Scene(),vault=new CavernVault(scene,materials());
+ const curve=d=>Math.sin(d/76)*.8+Math.sin(d/185)*1.1,offset=(_s,d)=>Math.sin(d/39)*2;
+ const p=vault.mesh.geometry.attributes.position,uv=vault.mesh.geometry.attributes.uv,col=vault.mesh.geometry.attributes.color,w=vault.radial+1;
+ let checks=0;
+ try{
+  for(const route of ['deep','mudslide','crystal-vein','ancient-vault','hollow','grotto']){
+   const s={...run(route,'running'),id:route,seed:7},snap=structuredClone(s);
+   for(let r=100;r<130;r++){
+    const a=r*2.52+23+.2,b=r*2.52+23+1.9,c=(r+1)*2.52+23+.2;
+    vault.update(s,a,offset,curve);
+    const pa=p.array.slice(),ca=col.array.slice(),ua=uv.array.slice(),ver=p.version,ax=vault.mesh.position.x+curve(a),az=vault.mesh.position.z-a;
+    vault.update(s,b,offset,curve);
+    assert.equal(p.version,ver);assert.deepEqual(p.array,pa);
+    assert.deepEqual(vault.formations.stone.position,vault.mesh.position);
+    assert.deepEqual(vault.formations.quartz.position,vault.mesh.position);
+    vault.update(s,c,offset,curve);
+    const cx=vault.mesh.position.x+curve(c),cz=vault.mesh.position.z-c;
+    for(let j=1;j<=vault.longitudinal;j++)for(let i=0;i<w;i++){
+     const old=j*w+i,now=(j-1)*w+i;
+     assert(Math.abs(pa[old*3]+ax-p.getX(now)-cx)<.00004);
+     assert.equal(pa[old*3+1],p.getY(now));
+     assert(Math.abs(pa[old*3+2]+az-p.getZ(now)-cz)<.00004);
+     assert.equal(ua[old*2+1],uv.getY(now));assert.equal(ca[old*3],col.getX(now));checks++;
+    }
+   }
+   assert.deepEqual(s,snap);
+  }
+  assert.equal(checks,413280);
+ }finally{vault.dispose();}
+});
