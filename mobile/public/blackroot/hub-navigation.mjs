@@ -2,7 +2,7 @@
  * The graph is derived offline so startup never runs the geometric survey.
  * No movement, quest or permission state is written by this module.
  */
-import {groundAt,STATIONS,hubNavigationSegment} from './hub-layout.mjs';
+import {groundAt,STATIONS,PUBLIC_COURTS,hubNavigationSegment} from './hub-layout.mjs';
 import {HUB_NAV_POINTS,HUB_NAV_LINKS} from './hub-navigation-data.mjs';
 const CELL=9,points=HUB_NAV_POINTS;
 const distance=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
@@ -134,6 +134,19 @@ export function createHubWaypointPlanner(){
   if(planned&&goal.some((v,i)=>v!==planned.goal[i]))planned=null;
   const direct=distance(start,goal);
   if(direct<=CELL&&hubNavigationSegment(start,goal))return {points:direct===0&&start[2]===goal[2]?[start]:[start,goal],distance:direct};
+  // Open courts support free diagonal walking. Prefer an exact straight
+  // advisory line over the graph's artificial detours, but never extend the
+  // existing 9 m swept-edge contract or allow a shortcut between floors.
+  if(direct>CELL&&direct<=CELL*3&&start[2]===goal[2]&&PUBLIC_COURTS.some(c=>
+   start[2]===c.h&&[start,goal].every(p=>Math.abs(p[0]-c.x)<=c.w/2&&Math.abs(p[1]-c.n)<=c.d/2))){
+   const path=[start],parts=Math.ceil(direct/(CELL-.1));
+   for(let i=1;i<=parts;i++){
+    const t=i/parts,p=i===parts?goal:[start[0]+(goal[0]-start[0])*t,start[1]+(goal[1]-start[1])*t,start[2]];
+    if(!hubNavigationSegment(path.at(-1),p))break;
+    path.push(p);
+   }
+   if(path.length===parts+1)return {points:path,distance:direct};
+  }
   const local=p=>{
    const x=Math.floor(p[0]/CELL),n=Math.floor(p[1]/CELL),result=[];
    for(let dx=-1;dx<=1;dx++)for(let dn=-1;dn<=1;dn++)

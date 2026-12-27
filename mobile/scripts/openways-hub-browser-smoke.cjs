@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),http=require('node:http'),
 const {chromium}=require('playwright');
 const {planPulse,observePulse}=require('./hub-joystick-pulse.cjs');
 const {verifyHubActionInput}=require('./hub-action-input.cjs');
+const {verifyDistrictPrecision}=require('./hub-district-input.cjs');
 const {boundedDiagnostic,observeHubInput}=require('./hub-input-observation.cjs');
 const dist=path.resolve(__dirname,'../dist'),out=path.resolve(process.env.MADGER_HUB_EVIDENCE_DIR||path.resolve(__dirname,'../expedition-evidence/openways-hub'));
 const software=process.env.MADGER_SOFTWARE_GL==='1',probe=process.env.MADGER_HUB_CONTROLLER_PROBE==='1',terraceQuest=process.env.MADGER_HUB_TERRACE_QUEST==='1';
@@ -28,7 +29,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
   const diag=()=>page.evaluate(()=>window.madgerHubDiagnostics);
   let previousHubSession=null;
   const enter=async()=>{await click('Enter the 3D Burrow');await page.getByLabel('3D Burrow settlement',{exact:true}).waitFor({timeout:90000});await page.waitForFunction(previous=>{const d=window.madgerHubDiagnostics;return typeof d?.sessionId==='string'&&d.sessionId!==previous&&d.active===true&&d.renderedFrames>=2;},previousHubSession,{timeout:90000});const d=await diag();assert(d.sessionId!==previousHubSession);previousHubSession=d.sessionId;assert.equal(d.landmarks,16);assert.equal(d.bridges,3);assert(d.scanMeshes>0&&d.triangles>0&&d.drawCalls>0,'Expected real scanned 3D scenery');return d;};
-  const walk=async(target)=>{
+  const walk=async(target,tolerance=.65)=>{
    report.activeTarget=target;record();
    const initial=await diag(),distance=Math.hypot(target[0]-initial.position[0],target[1]-initial.position[1]);
    const rect=await page.getByLabel('360 degree movement joystick',{exact:true}).boundingBox();assert(rect,'Missing physical joystick');
@@ -38,7 +39,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
    const pulses=[],remaining=()=>Math.max(1,deadline-Date.now());
    try{while(Date.now()<deadline){
     const {position}=observed,dx=target[0]-position[0],dn=target[1]-position[1],d=Math.hypot(dx,dn);
-    if(d<.65&&Math.hypot(...observed.velocity)<.12){reached=true;break;}
+    if(d<tolerance&&Math.hypot(...observed.velocity)<.12){reached=true;break;}
     const plan=planPulse(d,observed.frameMs,sprint,learnedGain),input=[plan.strength*dx/d,plan.strength*dn/d],before=observed;
     // Position before pressing, acknowledge an actual rendered movement frame,
     // then release. Never chase stale feedback with an indefinitely held stick.
@@ -51,14 +52,14 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
     await page.waitForFunction(frame=>{const s=window.madgerHubDiagnostics;return s?.renderedFrames>frame&&s.input.every(v=>Math.abs(v)<.01)&&Math.hypot(...s.velocity)<.12;},acknowledged.renderedFrames,{timeout:remaining()});
     observed=await diag();learnedGain=observePulse(plan,observed.distance-before.distance);
     const settled=Math.hypot(observed.position[0]-target[0],observed.position[1]-target[1]);
-    pulses.push({strength:plan.strength,holdMs:plan.holdMs,elapsedMs:Date.now()-began,travel:observed.distance-before.distance,remaining:settled,frameMs:observed.frameMs});
+    pulses.push({strength:plan.strength,holdMs:plan.holdMs,elapsedMs:Date.now()-began,travel:observed.distance-before.distance,remaining:settled,frameMs:observed.frameMs,position:observed.position});
     report.activePulse={target,...pulses.at(-1),position:observed.position};record();
-    if(Math.min(settled,Math.hypot(acknowledged.position[0]-target[0],acknowledged.position[1]-target[1]))<.65&&settled<1.5){reached=true;break;}
+    if(tolerance===.65?Math.min(settled,Math.hypot(acknowledged.position[0]-target[0],acknowledged.position[1]-target[1]))<.65&&settled<1.5:settled<tolerance){reached=true;break;}
    }}finally{if(held)await page.mouse.up();}
    await page.waitForTimeout(400);
    const after=await diag();report.waypoints.push({target,position:after.position,distance:after.distance,frames:after.renderedFrames,frameMs:after.frameMs,input:after.input,pixelRatio:after.pixelRatio,triangles:after.triangles,pulses});record();
    assert(reached,'Physical joystick could not reach '+JSON.stringify(target)+'; last position '+JSON.stringify(after.position));
-   assert(Math.hypot(after.position[0]-target[0],after.position[1]-target[1])<1.5,'Movement did not settle near waypoint');
+   assert(Math.hypot(after.position[0]-target[0],after.position[1]-target[1])<(tolerance===.65?1.5:.6),'Movement did not settle near waypoint');
   };
   const walkAll=async targets=>{for(const target of targets)await walk(target);};
   const expectGuidance=async(objective,longRoute=false)=>{
@@ -148,6 +149,7 @@ const server=http.createServer((req,res)=>{try{let pathname=decodeURIComponent(n
    const after=await diag();assert.equal(after.stage,before.stage);assert.equal(after.terraceErrand,before.terraceErrand);
    assert.deepEqual(after.position,before.position);
    report.checks.push('Trusted district map pin, fountain detour, invalid tap, live custom stick guidance, walking-distance update and quest guidance restoration');record();
+   await verifyDistrictPrecision(page,{diag,shot,record,report,walk});
   }
   await interact('Sunwell Market',1,'SUPPLY RUN: Take the repair requisition');await expectGuidance('workshop',true);
   await shot('02-market-requisition');report.checks.push('3D settlement, real joystick movement and market quest acceptance');
