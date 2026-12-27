@@ -101,9 +101,17 @@ async function readKitchenSavedProof(){
  if(!p||p.version!==1||p.checkpoint!==null||p.world?.journey!==null)throw Error('The real completed journey profile is unavailable');
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw));return {profile:p,sha256:Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')};
 }
-function readKitchenPage(){
+function readKitchenPage(request){
  const text=document.body.innerText,canvas=document.querySelector('[aria-label="3D Reedbank Kitchen"]'),rect=canvas?.getBoundingClientRect();
- return {at:performance.now(),documentAt:performance.timeOrigin,draw:window.madgerSettlementDiagnostics,focused:document.hasFocus(),hidden:document.hidden,error:/Settlement save interrupted|Reedbank graphics unavailable/.test(text),loadingOverlay:text.includes('Entering Reedbank Kitchen')||text.includes('Return to Expedition'),canvasVisible:Boolean(rect&&rect.width>0&&rect.height>0)};
+ const observation={at:performance.now(),documentAt:performance.timeOrigin,draw:window.madgerSettlementDiagnostics,focused:document.hasFocus(),hidden:document.hidden,error:/Settlement save interrupted|Reedbank graphics unavailable/.test(text),loadingOverlay:text.includes('Entering Reedbank Kitchen')||text.includes('Return to Expedition'),canvasVisible:Boolean(rect&&rect.width>0&&rect.height>0)};
+ if(request==null)return observation;
+ // The same transport read captures the completed draw and the existing
+ // observer's trusted input receipts after release. Never replay an input.
+ const {observer,sequence}=request;
+ if(!Number.isSafeInteger(sequence)||sequence<0||typeof observer?.read!=='function')throw Error('Invalid Kitchen pulse observation cursor');
+ const input=observer.read(sequence);
+ if(!Number.isSafeInteger(input?.sequence)||input.sequence<sequence||!Array.isArray(input.receipts)||input.receipts.some((e,i)=>!Number.isSafeInteger(e.sequence)||e.sequence<=(i?input.receipts[i-1].sequence:sequence)||e.sequence>input.sequence))throw Error('Invalid Kitchen pulse receipt sequence');
+ return {observation,input};
 }
 function installKitchenObserver(){
  const limit=600,ring=new Array(limit),receipts=[],excluded={identity:0,inactive:0,stale:0,invalid:0},metrics=Object.fromEntries(['frameMs','pixelRatio','drawCalls','triangles'].map(k=>[k,{min:Infinity,max:-Infinity,sum:0}]));
@@ -178,7 +186,7 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
  };
  const observe=(fn,operation='live-input')=>observeWithDeadline(fn,remaining(2000),t=>trace(operation,t));
  const saveRead=()=>observe(()=>page.evaluate(readKitchenSavedProof),'read-saved-profile');
- const read=async()=>{const started=performance.now(),value=await observe(()=>page.evaluate(readKitchenPage),'observe-scene');last={...value,receivedAt:performance.now(),roundTripMs:performance.now()-started};assertHealthy();return last;};
+ const read=async(sequence)=>{const started=performance.now(),value=await observe(()=>sequence===undefined?page.evaluate(readKitchenPage):page.evaluate(readKitchenPage,{observer,sequence}),sequence===undefined?'observe-scene':'observe-pulse-and-receipts');const observation=sequence===undefined?value:value.observation;last={...observation,receivedAt:performance.now(),roundTripMs:performance.now()-started};assertHealthy();return sequence===undefined?last:{observation:last,input:value.input};};
  const sample=async()=>{const s=await read();validateKitchenSample(s,sessionId,documentAt);return s;};
  const install=async()=>{assert(!observer);observer=await observeOwnedHandle(fn=>observe(fn,'install-observer'),()=>page.evaluateHandle(installKitchenObserver),
   (stage,error)=>{(result.lateCleanupErrors??=[]).push({stage,message:String(error)});record();});};
@@ -227,7 +235,7 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
    await observe(()=>page.mouse.move(pointer.x,pointer.y));const started=performance.now();held=true;
    try{await observe(()=>page.mouse.down());await page.waitForFunction(({frame,input,id})=>{const d=window.madgerSettlementDiagnostics;return d?.sessionId===id&&d.renderedFrames>frame&&d.input.every((v,i)=>Math.abs(v-input[i])<.0005);},{frame:d.renderedFrames,input,id:sessionId},{timeout:time(20000)});const hold=plan.holdMs-(performance.now()-started);if(hold>0)await page.waitForTimeout(Math.min(hold,time(1000)));}finally{await release();}
    await page.waitForFunction(({frame,id})=>{const d=window.madgerSettlementDiagnostics;return d?.sessionId===id&&d.renderedFrames>frame&&d.input.every(v=>Math.abs(v)<.001)&&Math.hypot(...d.velocity)<.08;},{frame:d.renderedFrames,id:sessionId},{timeout:time(20000)});
-   current=await sample();const events=await receipts(prior);assert(events.some(e=>e.type==='pointerdown'&&e.trusted&&e.label==='360 degree movement joystick')&&events.some(e=>e.type==='pointerup'&&e.trusted&&e.label==='360 degree movement joystick'),'Physical joystick receipts are missing');
+   const combined=await read(prior);current=combined.observation;validateKitchenSample(current,sessionId,documentAt);const events=combined.input.receipts;assert(events.some(e=>e.type==='pointerdown'&&e.trusted&&e.label==='360 degree movement joystick')&&events.some(e=>e.type==='pointerup'&&e.trusted&&e.label==='360 degree movement joystick'),'Physical joystick receipts are missing');
    const travel=current.draw.distance-d.distance;assert(travel>=0);gain=observePulse({...plan,strength:Math.hypot(...input)},travel);Object.assign(pulse,{after:current,travel,receipts:events,elapsedMs:performance.now()-started,status:'PASS'});result.inputs.push({kind:'joystick',sessionId,receipts:events});record();
   }
   current=await sample();assert(Math.hypot(current.draw.position[0]-target[0],current.draw.position[1]-target[1])<.035,'Physical movement missed the measured narrow-door alignment');assert(Math.hypot(...current.draw.velocity)<.08);assert.equal(current.draw.room,room);Object.assign(waypoint,{after:current,status:'PASS'});record();return current;
