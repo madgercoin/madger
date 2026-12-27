@@ -206,6 +206,18 @@ export function createReedbankCutaway(scene,kitchen,m,ownMaterial){
  }
  return update;
 }
+/** Cutaway setup has already captured the source bounds and index ranges.
+ * Retire only invisible rigid-batch inputs from the live scene graph; they
+ * remain owned until teardown, while the visible batches and moving basket
+ * retain their original geometry, materials and transforms. Three updates
+ * world matrices even for invisible children, so removing these redundant
+ * nodes eliminates their recurring traversal without changing a draw. */
+export function retireReedbankBatchSources(scene,own){
+ const retired=[];
+ scene.traverse(o=>{if(o.isMesh&&o.visible===false&&o.userData.batchedSource===true)retired.push(o);});
+ for(const object of retired){own(object);object.removeFromParent();}
+ return retired.length;
+}
 function drawMap(canvas,state,stage,layout,guide){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-20)/24,(h-30)/20),p=(x,n)=>[w/2+(x+120)*k,h/2-n*k];
  g.fillStyle='#102c38';g.fillRect(0,0,w,h);
@@ -255,6 +267,7 @@ export async function mountReedbank(host,options,signal){
   const std=p=>{const material=new T.MeshStandardMaterial(p);meshResources.addMaterial(material);return material;},m={plaster:std({...stone,color:'#eee4cd',roughness:.95,normalScale:new T.Vector2(.1,.1)}),cutaway:std({...stone,color:'#e9dfc6',roughness:.95,normalScale:new T.Vector2(.1,.1),transparent:true,opacity:.12,depthWrite:false}),wood:std({...wood,color:'#79634a',roughness:.9}),floor:std({...wood,color:'#b4a07e',roughness:.95,normalScale:new T.Vector2(.25,.25)}),closedFloor:std({color:'#47545a',roughness:1}),door:std({...wood,color:'#4c6870',roughness:.9}),cover:std({color:'#b7b7a0',roughness:1}),basket:std({...wood,color:'#b89564',roughness:.95}),weave:std({color:'#685237',roughness:1}),clay:std({color:'#b3753b',roughness:.8,side:T.DoubleSide}),token:std({color:'#a9362d',roughness:.75}),iron:std({color:'#3b4444',roughness:.7,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.45,roughness:.4})};
   const kitchen=buildReedbankKitchen(scene,layout,m);
   const updateCutaway=createReedbankCutaway(scene,kitchen,m,meshResources.addMaterial);
+  retireReedbankBatchSources(scene,meshResources.add);
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Reedbank loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.35;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_REEDBANK_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');
