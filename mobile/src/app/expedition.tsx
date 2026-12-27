@@ -154,6 +154,7 @@ export default function ExpeditionScreen(){
  const appActive=useRef(AppState.currentState==='active'),nativeActive=useRef(typeof window==='undefined'||window.__madgerNativeActive!==false),pageHidden=useRef(false);
  const preferences=useRef({sound:true,calm:false,music:true});
  const visualTime=useRef(0),lastFrame=useRef<number|null>(null),raf=useRef<number|null>(null),lastSnapshot=useRef(0),lastSave=useRef(0),lastFinish=useRef(-10000),finishedBanked=useRef('');
+ const terminalVisualStart=useRef<{id:string;generation:number;time:number}|null>(null);
  const frameTask=useRef<((timestamp:number)=>void)|null>(null),frameTicket=useRef(0);
  const decisionReceipt=useRef<{expected:string;acknowledged:boolean|null;mode:'running'|'countdown';kind:'choice'|'support'}|null>(null);
  // A scheduled callback belongs to exactly one live canvas and lifecycle.
@@ -325,9 +326,20 @@ export default function ExpeditionScreen(){
    if(introWarmup){try{console.info('MADGER_INTRO_GPU_WARMUP',Math.round(seconds*1000));}catch{/* Warm-up policy is independent of logging. */}}
    if(!decision&&!saveBlocked&&(was==='running'||was==='countdown'))advance(s,courseRef.current,(was==='countdown'&&seconds>.4)||introWarmup?0:seconds,clockRef.current,events);
    // The atlas can cover a banked result after a settlement visit as well
-   // as the lobby. Retain genuine bounded draws without animating the hidden
-   // terminal scene or polluting adaptive gameplay timing.
-   const atlasIdle=atlasVisible.current&&(s.mode==='ready'||s.mode==='won'||s.mode==='lost')&&typeof sceneRef.current.setAtlasIdle==='function';
+   // as the lobby. Once the final reaction has actually played, retain a
+   // quiet result backdrop even when the atlas closes. Avoid immediately
+   // restarting continuous PBR work underneath the completed result dialog.
+   // Track *visual* time, not wall time: slow frames or a covered atlas must
+   // not cut off the 1.1s reaction. A new run or renderer gets its own budget.
+   const terminal=s.finished&&(s.mode==='won'||s.mode==='lost');
+   if(terminal){
+    const presentation=terminalVisualStart.current;
+    if(!presentation||presentation.id!==s.id||presentation.generation!==contextGeneration.current)
+     terminalVisualStart.current={id:s.id,generation:contextGeneration.current,time:visualTime.current};
+   }else terminalVisualStart.current=null;
+   const settledResult=terminal&&terminalVisualStart.current!==null&&visualTime.current-terminalVisualStart.current.time>=1.25;
+   const atlasIdle=typeof sceneRef.current.setAtlasIdle==='function'&&
+    (settledResult||(atlasVisible.current&&(s.mode==='ready'||s.mode==='won'||s.mode==='lost')));
    if(!decision&&!atlasIdle&&(s.mode==='ready'||s.mode==='running'||s.mode==='countdown'||s.mode==='won'||s.mode==='lost'))visualTime.current+=Math.min(seconds,.075);
    // Let the final reaction finish; do not continue physics after completion.
    if(s.finished&&finishedBanked.current!==s.id){finishedBanked.current=s.id;lastFinish.current=timestamp;void store.finish(s);}

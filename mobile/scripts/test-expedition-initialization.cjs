@@ -193,7 +193,7 @@ test('paused causeway draws refresh without advancing, resaving or inventing fra
  const env={exports:{},mounted:ref(true),sceneRef:ref({stats:{},draw(s,time){assert.equal(s,state);assert.equal(time,.5);if(fail)throw Error('draw interrupted');draws++;}}),
  lastFrame:ref(null),runRef:ref(state),courseRef:ref([]),foreground:ref(true),focused:ref(true),visualTime:ref(.5),
  decisionReceipt:ref(null),roadForegroundNow:()=>env.foreground.current,
- finishedBanked:ref(''),lastFinish:ref(0),audioRef:ref(null),clockRef:ref({}),lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),
+ finishedBanked:ref(''),lastFinish:ref(0),terminalVisualStart:ref(null),audioRef:ref(null),clockRef:ref({}),lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),
  lastDrawn:ref({id:'',mode:null,calm:false,at:0}),needsDraw:ref(true),atlasVisible:ref(false),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),rendererEvidence:ref(''),raf:ref(null),
  window:{},performance:{now:()=>now},Date,Math,console:{warn(){},error(){}},nativeGameHost:()=>false,nearbyHint:()=>undefined,environmentZone:()=>0,
  renderSnapshot:s=>({runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance)}),pausedCausewayDrawDue:obsEnv.exports.pausedCausewayDrawDue,
@@ -257,7 +257,7 @@ function diagnosticFrameHarness(frameSource, state, options={}){
  const env={exports:{},useCallback:fn=>fn,mounted:ref(true),foreground:ref(true),focused:ref(true),
   runRef:ref(state),courseRef:ref([]),sceneRef:ref({stats:{madgerRig:'authored-3d'},setAtlasIdle(idle){this.atlasIdle=idle;},draw(){draws++;}}),
   decisionReceipt:ref(null),roadForegroundNow:()=>env.foreground.current,
-  lastFrame:ref(options.lastFrame??null),visualTime:ref(0),clockRef:ref({}),audioRef:ref(null),finishedBanked:ref(''),lastFinish:ref(0),
+  lastFrame:ref(options.lastFrame??null),visualTime:ref(0),clockRef:ref({}),audioRef:ref(null),finishedBanked:ref(''),lastFinish:ref(0),terminalVisualStart:ref(null),
   lastSave:ref(0),lastSnapshot:ref(0),preferences:ref({calm:false}),lastDrawn:ref({id:'',mode:null,calm:false,at:0}),
   needsDraw:ref(true),atlasVisible:ref(options.atlasVisible??false),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),
   rendererEvidence:ref(''),lastObservation:ref(0),lastObservedAction:ref(''),raf:ref(1),
@@ -369,6 +369,39 @@ for(const phase of ['won','lost']){
   const h=diagnosticFrameHarness(installDiagnosticFrame,state);h.env.finishedBanked.current=state.id;
   h.tick(1000);h.tick(1020);h.tick(1040);
   assert.equal(h.draws,3);assert(h.env.visualTime.current>0);assert.equal(h.env.sceneRef.current.atlasIdle,false);
+ });
+}
+for(const phase of ['won','lost']){
+ test('settled '+phase+' backdrop stays quiet across atlas close without cutting off its visual reaction',()=>{
+  const state={id:'settled-'+phase,mode:phase,finished:true,board:'overgrown',distance:110,route:'main'};
+  const h=diagnosticFrameHarness(installDiagnosticFrame,state);let banks=0;
+  h.env.store.finish=()=>{banks++;};
+  h.tick(1000);h.tick(2800);
+  // 1.8s elapsed in wall time, but the visual reaction advanced only 75ms.
+  assert.equal(h.draws,2);assert.equal(h.env.sceneRef.current.atlasIdle,false);
+  assert(h.env.visualTime.current<.1);
+  for(let time=2820;time<=5000;time+=20)h.tick(time);
+  assert(h.env.visualTime.current>=1.25);assert.equal(h.env.sceneRef.current.atlasIdle,true);
+  const frozen=h.env.visualTime.current,prior=h.draws;
+  for(let time=5020;time<=7000;time+=20)h.tick(time);
+  assert.equal(h.draws-prior,4);assert.equal(h.env.visualTime.current,frozen);
+  h.env.atlasVisible.current=true;h.env.needsDraw.current=true;h.tick(7020);
+  const openDraws=h.draws;h.env.atlasVisible.current=false;h.env.needsDraw.current=true;h.tick(7040);h.tick(7060);
+  assert.equal(h.draws,openDraws+1);assert.equal(h.env.sceneRef.current.atlasIdle,true);
+  assert.equal(h.env.window.madgerRenderedExpedition.frameAt,7040);
+  h.env.preferences.current.calm=true;h.tick(7080);
+  assert.equal(h.env.window.madgerRenderedExpedition.frameAt,7080);
+  assert.equal(h.env.visualTime.current,frozen);assert.equal(banks,1);assert.deepEqual(h.advances,[]);assert.equal(h.saves,0);
+  // Renderer replacement must retain its own terminal reaction, not inherit a
+  // stale settled flag. A subsequent run must immediately return to full draw.
+  h.env.contextGeneration.current++;h.env.needsDraw.current=true;h.tick(7100);
+  assert.equal(h.env.sceneRef.current.atlasIdle,false);
+  assert(h.env.visualTime.current>frozen);
+  state.id='new-run';state.mode='running';state.finished=false;
+  const before=h.draws;h.tick(7120);h.tick(7140);
+  assert.equal(h.draws,before+2);assert.equal(h.env.sceneRef.current.atlasIdle,false);
+  assert.equal(h.env.terminalVisualStart.current,null);assert.deepEqual(h.advances,[.02,.02]);
+  assert.equal(banks,1);
  });
 }
 for(const phase of ['running','countdown']){
