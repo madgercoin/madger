@@ -7,7 +7,7 @@ import {createReedbankLayout,reedbankRadius} from '../public/blackroot/reedbank-
 // These imports exercise the real geometry without a DOM, WebGL renderer,
 // generated game state, a browser or an emulator session.
 const oldWindow=globalThis.window;globalThis.window={};
-const {buildReedbankKitchen,updateReedbankBasket,batchReedbankRigidParts}=await import('../public/blackroot/reedbank-scene.mjs');
+const {buildReedbankKitchen,updateReedbankBasket,batchReedbankRigidParts,createReedbankCutaway,retireReedbankBatchSources}=await import('../public/blackroot/reedbank-scene.mjs');
 if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
 const source=JSON.parse(fs.readFileSync(new URL('../public/blackroot/canon/reedbank-kitchen-3.1.json',import.meta.url))),layout=createReedbankLayout(source);
 function build(){const scene=new T.Scene(),materials={};for(const key of ['floor','closedFloor','plaster','cutaway','door','wood','cover','basket','weave','clay','token','iron','marker'])materials[key]=new T.MeshStandardMaterial({color:0xabcdef,transparent:key==='cutaway',opacity:key==='cutaway'?.12:1,depthWrite:key!=='cutaway'});return {scene,materials,kitchen:buildReedbankKitchen(scene,layout,materials)};}
@@ -113,4 +113,18 @@ async function verifyReedbankStartup(source,ownership,assert){
 test('Reedbank startup retirement preserves primary failures, drains late textures and all owned resources',async()=>{
  const ownership=await import('../public/blackroot/settlement-texture-lifetime.mjs');
  await verifyReedbankStartup(mountSource,ownership,assert);
+});
+
+
+test('retiring invisible source meshes preserves all drawn matrices, cutaway partitions and owned resources',async t=>{
+ const {createSettlementMeshLifetime,createTextureLifetime}=await import('../public/blackroot/settlement-texture-lifetime.mjs');
+ function world(){const scene=new T.Scene(),m={};for(const k of ['floor','closedFloor','plaster','cutaway','door','wood','cover','basket','weave','clay','token','iron','marker'])m[k]=new T.MeshStandardMaterial({name:k,transparent:k==='cutaway',opacity:k==='cutaway'?.12:1,depthWrite:k!=='cutaway'});const kitchen=buildReedbankKitchen(scene,layout,m),owner=createSettlementMeshLifetime(createTextureLifetime()),update=createReedbankCutaway(scene,kitchen,m,owner.addMaterial);return {scene,kitchen,owner,update};}
+ function inventory(scene){let all=0,draws=0,triangles=0;scene.traverse(()=>all++);scene.traverseVisible(o=>{if(o.isMesh){draws++;triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;}});return {all,draws,triangles};}
+ function visible(scene){scene.updateMatrixWorld(true);const parts=[];scene.traverseVisible(o=>{if(o.isMesh)parts.push({name:o.name,matrix:o.matrixWorld.elements.slice(),materials:(Array.isArray(o.material)?o.material:[o.material]).map(m=>[m.name,m.opacity,m.transparent,m.depthWrite]),groups:o.geometry.groups.map(g=>({...g})),index:o.geometry.index?Array.from(o.geometry.index.array):null});});return parts;}
+ const a=world(),b=world(),before=inventory(b.scene),removed=[];b.scene.traverse(o=>{if(o.userData.batchedSource)removed.push(o);});const events=new Map();for(const o of removed)o.geometry.addEventListener('dispose',()=>events.set(o,(events.get(o)??0)+1));
+ const count=retireReedbankBatchSources(b.scene,b.owner.add),after=inventory(b.scene);assert.equal(count,removed.length);assert(count>60);assert.equal(after.all,before.all-count);assert.equal(after.draws,before.draws);assert.equal(after.triangles,before.triangles);assert(removed.every(o=>!o.parent));assert.equal(retireReedbankBatchSources(b.scene,b.owner.add),0);assert.equal(events.size,0);
+ let samples=0;
+ try{for(const stage of [0,2,3,5])for(const x of [-129,-124,-120,-116,-111])for(const n of [-8,-6,-4])for(let j=0;j<8;j++){const heading=j*Math.PI/4,state={x,n,heading},camera={position:{x:x+6*Math.sin(heading),y:7.6,z:-n+6*Math.cos(heading)}};for(const world of [a,b]){updateReedbankBasket(world.kitchen,state,stage);world.update(camera,state);}assert.deepEqual(visible(b.scene),visible(a.scene));samples++;}}
+ finally{for(const world of [a,b]){world.owner.add(world.scene);world.owner.dispose();world.owner.dispose();}}
+ assert.equal(events.size,count);assert([...events.values()].every(n=>n===1));t.diagnostic(JSON.stringify({before,after,count,samples}));
 });
