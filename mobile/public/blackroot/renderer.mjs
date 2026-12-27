@@ -72,6 +72,43 @@ function matrix(x=0,y=0,z=0,sx=1,sy=1,sz=1,rx=0,ry=0,rz=0,target=new T.Matrix4()
     a*f*sx,a*e*sy,-b*sz,y,(-d*e+c*b*f)*sx,(d*f+c*b*e)*sy,c*a*sz,z,0,0,0,1);
 }
 const writeMatrix=matrix;
+// The streamed ground uses an indexed Float32 plane. Accumulate its normals
+// directly into the existing attribute, retaining Three r180's triangle order,
+// Float32 rounding at every addition and normalization formula. No LOD or
+// terrain/collision changes. Unusual geometry or overridden methods keep the
+// original Three path (including error propagation).
+export function rebuildTerrainNormals(geometry){
+  const position=geometry.attributes.position,normal=geometry.attributes.normal,index=geometry.index;
+  if(geometry.type!=='PlaneGeometry'||geometry.computeVertexNormals!==T.BufferGeometry.prototype.computeVertexNormals||
+    !position||!normal||!index||position.itemSize!==3||normal.itemSize!==3||index.itemSize!==1||
+    position.normalized||normal.normalized||index.normalized||
+    position.isInterleavedBufferAttribute||normal.isInterleavedBufferAttribute||index.isInterleavedBufferAttribute||
+    !(position.array instanceof Float32Array)||!(normal.array instanceof Float32Array)||
+    !(index.array instanceof Uint16Array||index.array instanceof Uint32Array)||
+    normal.count!==position.count||index.count%3!==0||
+    position.count*3!==position.array.length||normal.count*3!==normal.array.length||index.count!==index.array.length)
+    return geometry.computeVertexNormals();
+  const p=position.array,n=normal.array,indices=index.array;
+  n.fill(0);
+  for(let i=0;i<indices.length;i+=3){
+    const a=indices[i]*3,b=indices[i+1]*3,c=indices[i+2]*3;
+    // Preserve Three's read-before-write behavior on degenerate/repeated
+    // indices and its behavior for invalid geometry via the generic fallback.
+    if(a===b||a===c||b===c||a>=p.length||b>=p.length||c>=p.length)
+      return geometry.computeVertexNormals();
+    const cx=p[c]-p[b],cy=p[c+1]-p[b+1],cz=p[c+2]-p[b+2];
+    const ax=p[a]-p[b],ay=p[a+1]-p[b+1],az=p[a+2]-p[b+2];
+    const x=cy*az-cz*ay,y=cz*ax-cx*az,z=cx*ay-cy*ax;
+    n[a]+=x;n[a+1]+=y;n[a+2]+=z;
+    n[b]+=x;n[b+1]+=y;n[b+2]+=z;
+    n[c]+=x;n[c+1]+=y;n[c+2]+=z;
+  }
+  for(let i=0;i<n.length;i+=3){
+    const x=n[i],y=n[i+1],z=n[i+2],scale=1/(Math.sqrt(x*x+y*y+z*z)||1);
+    n[i]=x*scale;n[i+1]=y*scale;n[i+2]=z*scale;
+  }
+  normal.needsUpdate=true;
+}
 /** Cluster dense scans at centimetre-scale in their normalized local space.
  * Retain authored UVs and normal maps; avoid drawing 100k triangles per stump.
  */
@@ -734,7 +771,7 @@ export class ForestRenderer {
       this.soilTint.multiplyScalar(.94+.055*Math.sin(d*.63+x*.55)+.035*Math.cos(x*.36-d*.29));
       tint.setXYZ(i,this.soilTint.r,this.soilTint.g,this.soilTint.b);
     }
-    vertices.needsUpdate=uv.needsUpdate=tint.needsUpdate=true;this.terrain.geometry.computeVertexNormals();
+    vertices.needsUpdate=uv.needsUpdate=tint.needsUpdate=true;rebuildTerrainNormals(this.terrain.geometry);
     this.terrainRoute=terrainFamily;this.terrainD=terrainAnchor;
     }
     this.terrain.position.set(-curve(travel),0,travel-terrainAnchor-84);
