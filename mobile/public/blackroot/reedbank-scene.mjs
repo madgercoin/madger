@@ -206,14 +206,57 @@ export function createReedbankCutaway(scene,kitchen,m,ownMaterial){
  }
  return update;
 }
-function drawMap(canvas,state,stage,layout,guide){
- const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-20)/24,(h-30)/20),p=(x,n)=>[w/2+(x+120)*k,h/2-n*k];
- g.fillStyle='#102c38';g.fillRect(0,0,w,h);
- for(const room of layout.rooms){g.fillStyle=REEDBANK_ROOMS.includes(room.name)?'#b7a17b':'#3d4a4c';g.fillRect(...p(room.x,room.n+room.d),room.w*k,room.d*k);}
- g.fillStyle='#e4dfc8';for(const {box:[x,n,bw,bd]} of layout.wallSegments)g.fillRect(...p(x-bw/2,n+bd/2),Math.max(1,bw*k),Math.max(1,bd*k));
- g.fillStyle='#557b80';for(const {box:[x,n,bw,bd]} of layout.closedDoors)g.fillRect(...p(x-bw/2,n+bd/2),Math.max(2,bw*k),Math.max(2,bd*k));
- g.fillStyle='#68523e';for(const prop of layout.furnishings){if(prop.id.endsWith('-P04')&&reedbankCarry(stage))continue;const [x,n,bw,bd]=prop.box;g.fillRect(...p(x-bw/2,n+bd/2),Math.max(1,bw*k),Math.max(1,bd*k));}
- if(guide){g.strokeStyle=GOLD;g.lineWidth=3;g.lineJoin='round';g.beginPath();guide.points.forEach(([x,n],i)=>i?g.lineTo(...p(x,n)):g.moveTo(...p(x,n)));g.stroke();g.lineWidth=1;g.fillStyle=GOLD;g.beginPath();g.arc(...p(...guide.points.at(-1)),7,0,Math.PI*2);g.fill();}g.fillStyle=CREAM;g.beginPath();g.arc(...p(state.x,state.n),4,0,Math.PI*2);g.fill();g.strokeStyle='#102c38';g.stroke();drawSettlementHeading(g,p(state.x,state.n),state.heading);g.fillStyle=CREAM;g.font='bold 13px system-ui';g.fillText('N ↑',5,14);g.font='11px system-ui';g.fillText('GROUND FLOOR · +2.4 m',5,h-6);
+/** Cutaway setup has already captured the source bounds and index ranges.
+ * Retire only invisible rigid-batch inputs from the live scene graph; they
+ * remain owned until teardown, while the visible batches and moving basket
+ * retain their original geometry, materials and transforms. Three updates
+ * world matrices even for invisible children, so removing these redundant
+ * nodes eliminates their recurring traversal without changing a draw. */
+export function retireReedbankBatchSources(scene,own){
+ const retired=[];
+ scene.traverse(o=>{if(o.isMesh&&o.visible===false&&o.userData.batchedSource===true)retired.push(o);});
+ for(const object of retired){own(object);object.removeFromParent();}
+ return retired.length;
+}
+/** Bake local transforms only after the measured cutaway has captured its
+ * bounds and redundant source parts have been retired. The kitchen root
+ * never moves. Keeping its local matrix fixed avoids forcing every descendant
+ * to rebuild its world matrix each frame. The basket group, animated notice
+ * markers, hero and any subsequently mounted objects retain live transforms;
+ * rigid basket children still inherit their moving parent's world matrix. */
+export function prepareReedbankStaticTransforms(scene,kitchen){
+ scene.updateMatrixWorld(true);
+ scene.matrixAutoUpdate=false;
+ for(const object of scene.children){
+  if(object.userData.rigidBatch===true)object.matrixAutoUpdate=false;
+ }
+ for(const object of kitchen.props.values()){
+  if(object!==kitchen.basket)object.matrixAutoUpdate=false;
+  for(const part of object.children)if(part.userData.rigidBatch===true)part.matrixAutoUpdate=false;
+ }
+ for(const {ring} of kitchen.markers)ring.matrixAutoUpdate=false;
+}
+/** The measured floor plan is static except for the basket while carried.
+ * Retain one opaque, same-resolution backing canvas per mounted Kitchen.
+ * The live route, actor and heading are still drawn on every map refresh. */
+export function createReedbankMapPainter(layout,makeCanvas=()=>document.createElement('canvas')){
+ let base=null,baseContext=null,cachedCarry=null;
+ return (canvas,state,stage,guide)=>{
+  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-20)/24,(h-30)/20),p=(x,n)=>[w/2+(x+120)*k,h/2-n*k],carried=Boolean(reedbankCarry(stage));
+  if(!base){base=makeCanvas();baseContext=base.getContext('2d');}
+  if(!baseContext||base.width!==w||base.height!==h||cachedCarry!==carried){
+   if(baseContext){base.width=w;base.height=h;}
+   const background=baseContext||g;
+   background.fillStyle='#102c38';background.fillRect(0,0,w,h);
+   for(const room of layout.rooms){background.fillStyle=REEDBANK_ROOMS.includes(room.name)?'#b7a17b':'#3d4a4c';background.fillRect(...p(room.x,room.n+room.d),room.w*k,room.d*k);}
+   background.fillStyle='#e4dfc8';for(const {box:[x,n,bw,bd]} of layout.wallSegments)background.fillRect(...p(x-bw/2,n+bd/2),Math.max(1,bw*k),Math.max(1,bd*k));
+   background.fillStyle='#557b80';for(const {box:[x,n,bw,bd]} of layout.closedDoors)background.fillRect(...p(x-bw/2,n+bd/2),Math.max(2,bw*k),Math.max(2,bd*k));
+   background.fillStyle='#68523e';for(const prop of layout.furnishings){if(prop.id.endsWith('-P04')&&carried)continue;const [x,n,bw,bd]=prop.box;background.fillRect(...p(x-bw/2,n+bd/2),Math.max(1,bw*k),Math.max(1,bd*k));}
+   cachedCarry=carried;
+  }
+  if(baseContext)g.drawImage(base,0,0);
+  if(guide){g.strokeStyle=GOLD;g.lineWidth=3;g.lineJoin='round';g.beginPath();guide.points.forEach(([x,n],i)=>i?g.lineTo(...p(x,n)):g.moveTo(...p(x,n)));g.stroke();g.lineWidth=1;g.fillStyle=GOLD;g.beginPath();g.arc(...p(...guide.points.at(-1)),7,0,Math.PI*2);g.fill();}g.fillStyle=CREAM;g.beginPath();g.arc(...p(state.x,state.n),4,0,Math.PI*2);g.fill();g.strokeStyle='#102c38';g.stroke();drawSettlementHeading(g,p(state.x,state.n),state.heading);g.fillStyle=CREAM;g.font='bold 13px system-ui';g.fillText('N ↑',5,14);g.font='11px system-ui';g.fillText('GROUND FLOOR · +2.4 m',5,h-6);
+ };
 }
 export async function mountReedbank(host,options,signal){
  if(signal.aborted)throw Error('Reedbank loading cancelled');
@@ -255,12 +298,15 @@ export async function mountReedbank(host,options,signal){
   const std=p=>{const material=new T.MeshStandardMaterial(p);meshResources.addMaterial(material);return material;},m={plaster:std({...stone,color:'#eee4cd',roughness:.95,normalScale:new T.Vector2(.1,.1)}),cutaway:std({...stone,color:'#e9dfc6',roughness:.95,normalScale:new T.Vector2(.1,.1),transparent:true,opacity:.12,depthWrite:false}),wood:std({...wood,color:'#79634a',roughness:.9}),floor:std({...wood,color:'#b4a07e',roughness:.95,normalScale:new T.Vector2(.25,.25)}),closedFloor:std({color:'#47545a',roughness:1}),door:std({...wood,color:'#4c6870',roughness:.9}),cover:std({color:'#b7b7a0',roughness:1}),basket:std({...wood,color:'#b89564',roughness:.95}),weave:std({color:'#685237',roughness:1}),clay:std({color:'#b3753b',roughness:.8,side:T.DoubleSide}),token:std({color:'#a9362d',roughness:.75}),iron:std({color:'#3b4444',roughness:.7,metalness:.25}),marker:std({color:GOLD,emissive:'#cfa24b',emissiveIntensity:.45,roughness:.4})};
   const kitchen=buildReedbankKitchen(scene,layout,m);
   const updateCutaway=createReedbankCutaway(scene,kitchen,m,meshResources.addMaterial);
+  retireReedbankBatchSources(scene,meshResources.add);
+  prepareReedbankStaticTransforms(scene,kitchen);
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Reedbank loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.35;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_REEDBANK_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');
   const quest=el('div','font-size:13px;line-height:1.35;font-weight:800;margin-top:4px;',reedbankObjective(stage).text);quest.setAttribute('aria-label','Reedbank carry objective');quest.dataset.stage=String(stage);
   const location=el('div','font-size:11px;color:'+MINT+';margin-top:5px;','Passage/stairs · +2.4 m'),progress=el('div','font-size:10px;color:'+GOLD+';margin-top:4px;');location.setAttribute('aria-label','Reedbank walking guidance');title.append(el('div','font-size:10px;font-weight:900;letter-spacing:1.6px;color:'+GOLD,'MADGER / REEDBANK KITCHEN'),quest,location,progress);
   const minimap=el('canvas','width:122px;height:110px;flex:none;border:1px solid #829b9c;border-radius:9px;box-shadow:0 3px 12px #0005;');minimap.width=244;minimap.height=220;minimap.setAttribute('aria-label','Reedbank Kitchen ground-floor minimap');header.append(title,minimap);top.append(header);
+  const drawMap=createReedbankMapPainter(layout);
   const initialRoom=layout.roomAt(state.x,state.n),initialGuidance=(stage>0?'Welcome back. ':'Reedbank reached. ')+initialRoom+' · raised ground floor +2.4 m. '+reedbankObjective(stage).text+'. This visit begins inside; guest rooms, the upper floor and exterior access are outside this scene.';
   const msg=el('div','padding:9px 11px;border-radius:11px;background:#122d39eb;border:1px solid #789797;font-size:12px;line-height:1.4;',initialGuidance);msg.setAttribute('role','status');top.append(msg);root.append(top);
   const joystick=el('div','position:absolute;left:16px;bottom:25px;width:126px;height:126px;border-radius:50%;border:2px solid #d4bc7b99;background:#102a369e;box-shadow:inset 0 0 20px #0009;touch-action:none;pointer-events:auto;');joystick.setAttribute('aria-label','360 degree movement joystick');joystick.setAttribute('role','group');const knob=el('div','position:absolute;left:40px;top:40px;width:42px;height:42px;border-radius:50%;background:linear-gradient(#c2d2c1,#617f85);border:2px solid #e4d9a2;box-shadow:0 4px 10px #0008;pointer-events:none;');joystick.append(knob);root.append(joystick);
@@ -277,7 +323,7 @@ export async function mountReedbank(host,options,signal){
    guidance={route:guide,pose,ready:Boolean(guide&&station?.id===guide.station&&guide.points.length===1),base:where};updateGuideProjection();
    const carry=reedbankCarry(stage),counter=(stage===5?'KITCHEN CARRY COMPLETE':'OPTIONAL CARRY '+stage+' / 5')+(carry?' · BASKET '+(carry==='prepared'?'PREPARED':'IN HAND'):'');if(progress.textContent!==counter)progress.textContent=counter;
    syncControls(station);const label=station?'Interact with '+station.name:'Interact with a nearby furnishing';if(interact.getAttribute('aria-label')!==label)interact.setAttribute('aria-label',label);const opacity=station?'1':'0.45';if(interact.style.opacity!==opacity)interact.style.opacity=opacity;const action=station?.id==='basket'&&(stage===1||stage===3)?(stage===1?'PICK UP':'RETURN BASKET'):station?'READ / USE':'INTERACT';if(interact.textContent!==action)interact.textContent=action;
-   if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||lastMap.w!==minimap.width||lastMap.h!==minimap.height||settlementHeadingChanged(lastMap.heading,state.heading)||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>.035){drawMap(minimap,state,stage,layout,guide);lastMap={stage,room,x:state.x,n:state.n,heading:state.heading,w:minimap.width,h:minimap.height};}
+   if(!lastMap||lastMap.stage!==stage||lastMap.room!==room||lastMap.w!==minimap.width||lastMap.h!==minimap.height||settlementHeadingChanged(lastMap.heading,state.heading)||Math.hypot(state.x-lastMap.x,state.n-lastMap.n)>.035){drawMap(minimap,state,stage,guide);lastMap={stage,room,x:state.x,n:state.n,heading:state.heading,w:minimap.width,h:minimap.height};}
   };
   const updateHud=createSettlementHudCadence(refreshHud,updateGuideProjection);
   const doInteract=()=>{try{if(pointerBlocked())return;const station=layout.nearestStation(state);if(!station||!active||state.clock-lastInteract<.25)return;lastInteract=state.clock;const reply=options.onInteract(station.id,reedbankPosition(state));if(!reply)return;stage=reply.stage??stage;layout.setStage(stage);updateHud(performance.now(),senseStation(state,layout.getStage()),true);msg.textContent=reply.message;play(audio.pickup);if(reply.open){save(true);options.onExit(reply.open);}}catch(error){frameGuard.fail(error);}};

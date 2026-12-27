@@ -7,7 +7,7 @@ import {createReedbankLayout,reedbankRadius} from '../public/blackroot/reedbank-
 // These imports exercise the real geometry without a DOM, WebGL renderer,
 // generated game state, a browser or an emulator session.
 const oldWindow=globalThis.window;globalThis.window={};
-const {buildReedbankKitchen,updateReedbankBasket,batchReedbankRigidParts}=await import('../public/blackroot/reedbank-scene.mjs');
+const {buildReedbankKitchen,updateReedbankBasket,batchReedbankRigidParts,createReedbankCutaway,retireReedbankBatchSources,prepareReedbankStaticTransforms}=await import('../public/blackroot/reedbank-scene.mjs');
 if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
 const source=JSON.parse(fs.readFileSync(new URL('../public/blackroot/canon/reedbank-kitchen-3.1.json',import.meta.url))),layout=createReedbankLayout(source);
 function build(){const scene=new T.Scene(),materials={};for(const key of ['floor','closedFloor','plaster','cutaway','door','wood','cover','basket','weave','clay','token','iron','marker'])materials[key]=new T.MeshStandardMaterial({color:0xabcdef,transparent:key==='cutaway',opacity:key==='cutaway'?.12:1,depthWrite:key!=='cutaway'});return {scene,materials,kitchen:buildReedbankKitchen(scene,layout,materials)};}
@@ -113,4 +113,59 @@ async function verifyReedbankStartup(source,ownership,assert){
 test('Reedbank startup retirement preserves primary failures, drains late textures and all owned resources',async()=>{
  const ownership=await import('../public/blackroot/settlement-texture-lifetime.mjs');
  await verifyReedbankStartup(mountSource,ownership,assert);
+});
+
+
+test('retiring invisible source meshes preserves all drawn matrices, cutaway partitions and owned resources',async t=>{
+ const {createSettlementMeshLifetime,createTextureLifetime}=await import('../public/blackroot/settlement-texture-lifetime.mjs');
+ function world(){const scene=new T.Scene(),m={};for(const k of ['floor','closedFloor','plaster','cutaway','door','wood','cover','basket','weave','clay','token','iron','marker'])m[k]=new T.MeshStandardMaterial({name:k,transparent:k==='cutaway',opacity:k==='cutaway'?.12:1,depthWrite:k!=='cutaway'});const kitchen=buildReedbankKitchen(scene,layout,m),owner=createSettlementMeshLifetime(createTextureLifetime()),update=createReedbankCutaway(scene,kitchen,m,owner.addMaterial);return {scene,kitchen,owner,update};}
+ function inventory(scene){let all=0,draws=0,triangles=0;scene.traverse(()=>all++);scene.traverseVisible(o=>{if(o.isMesh){draws++;triangles+=(o.geometry.index?.count??o.geometry.attributes.position.count)/3;}});return {all,draws,triangles};}
+ function visible(scene){scene.updateMatrixWorld(true);const parts=[];scene.traverseVisible(o=>{if(o.isMesh)parts.push({name:o.name,matrix:o.matrixWorld.elements.slice(),materials:(Array.isArray(o.material)?o.material:[o.material]).map(m=>[m.name,m.opacity,m.transparent,m.depthWrite]),groups:o.geometry.groups.map(g=>({...g})),index:o.geometry.index?Array.from(o.geometry.index.array):null});});return parts;}
+ const a=world(),b=world(),before=inventory(b.scene),removed=[];b.scene.traverse(o=>{if(o.userData.batchedSource)removed.push(o);});const events=new Map();for(const o of removed)o.geometry.addEventListener('dispose',()=>events.set(o,(events.get(o)??0)+1));
+ const count=retireReedbankBatchSources(b.scene,b.owner.add),after=inventory(b.scene);assert.equal(count,removed.length);assert(count>60);assert.equal(after.all,before.all-count);assert.equal(after.draws,before.draws);assert.equal(after.triangles,before.triangles);assert(removed.every(o=>!o.parent));assert.equal(retireReedbankBatchSources(b.scene,b.owner.add),0);assert.equal(events.size,0);
+ let samples=0;
+ try{for(const stage of [0,2,3,5])for(const x of [-129,-124,-120,-116,-111])for(const n of [-8,-6,-4])for(let j=0;j<8;j++){const heading=j*Math.PI/4,state={x,n,heading},camera={position:{x:x+6*Math.sin(heading),y:7.6,z:-n+6*Math.cos(heading)}};for(const world of [a,b]){updateReedbankBasket(world.kitchen,state,stage);world.update(camera,state);}assert.deepEqual(visible(b.scene),visible(a.scene));samples++;}}
+ finally{for(const world of [a,b]){world.owner.add(world.scene);world.owner.dispose();world.owner.dispose();}}
+ assert.equal(events.size,count);assert([...events.values()].every(n=>n===1));t.diagnostic(JSON.stringify({before,after,count,samples}));
+});
+
+test('static local matrices preserve measured geometry and dynamic world transforms without forced scene recomposition',async t=>{
+ const {createSettlementMeshLifetime,createTextureLifetime}=await import('../public/blackroot/settlement-texture-lifetime.mjs');
+ const make=(freeze)=>{const scene=new T.Scene(),materials={};for(const key of ['floor','closedFloor','plaster','cutaway','door','wood','cover','basket','weave','clay','token','iron','marker'])materials[key]=new T.MeshStandardMaterial({name:key,transparent:key==='cutaway',opacity:key==='cutaway'?.12:1,depthWrite:key!=='cutaway'});
+  const light=new T.PointLight();light.position.set(-129,5.2,8);scene.add(light);
+  const kitchen=buildReedbankKitchen(scene,layout,materials),owner=createSettlementMeshLifetime(createTextureLifetime()),cutaway=createReedbankCutaway(scene,kitchen,materials,owner.addMaterial);retireReedbankBatchSources(scene,owner.add);if(freeze)prepareReedbankStaticTransforms(scene,kitchen);
+  // A late-mounted rig must still update even though the scene root is fixed.
+  const hero=new T.Group(),paw=new T.Mesh(new T.BoxGeometry(.1,.1,.1),materials.marker);hero.add(paw);scene.add(hero);
+  const calls={compose:0,multiply:0};scene.traverse(o=>{const compose=o.matrix.compose.bind(o.matrix),multiply=o.matrixWorld.multiplyMatrices.bind(o.matrixWorld);o.matrix.compose=(...args)=>{calls.compose++;return compose(...args);};o.matrixWorld.multiplyMatrices=(...args)=>{calls.multiply++;return multiply(...args);};});return {scene,kitchen,owner,cutaway,hero,paw,calls};};
+ const a=make(false),b=make(true);let count=0;
+ const inventory=scene=>{const rows=[];scene.traverse(o=>rows.push({name:o.name,matrix:o.matrixWorld.elements.slice(),visible:o.visible,material:o.material?(Array.isArray(o.material)?o.material:[o.material]).map(m=>[m.name,m.color?.getHex(),m.opacity]):null,groups:o.geometry?.groups.map(g=>({...g})),index:o.geometry?.index?Array.from(o.geometry.index.array):null}));return rows;};
+ try{for(const stage of [0,1,2,3,4,5])for(const x of [-129,-124,-120,-116,-111])for(const n of [-8,-6,-4])for(let j=0;j<8;j++){
+  const heading=j*Math.PI/4,state={x,n,heading};const camera={position:{x:x+6*Math.sin(heading),y:7.6,z:-n+6*Math.cos(heading)}};
+  for(const w of [a,b]){updateReedbankBasket(w.kitchen,state,stage);w.cutaway(camera,state);w.hero.position.set(x,2.4,-n);w.hero.rotation.y=heading;w.paw.position.set(.1,.2+.1*Math.sin(heading),.3);for(const {notice,height} of w.kitchen.markers){notice.rotation.y=heading;notice.position.y=height+.07*Math.sin(heading);notice.scale.setScalar(j%2?.72:1.15);}w.scene.updateMatrixWorld();}
+  assert.deepEqual(inventory(b.scene),inventory(a.scene));count++;
+ }
+ assert.equal(count,720);assert(a.calls.compose>b.calls.compose);assert(a.calls.multiply>b.calls.multiply);assert.equal(b.scene.matrixAutoUpdate,false);assert.equal(b.kitchen.basket.matrixAutoUpdate,true);assert.equal(b.hero.matrixAutoUpdate,true);assert(b.kitchen.markers.every(({notice})=>notice.matrixAutoUpdate));
+ // Explicit rebase and forced world update still propagate; only local
+ // transform composition is disabled, not matrixWorldAutoUpdate.
+ for(const w of [a,b]){w.scene.position.set(1,2,3);w.scene.updateMatrix();w.scene.updateMatrixWorld(true);}assert.deepEqual(inventory(b.scene),inventory(a.scene));
+ t.diagnostic(JSON.stringify({count,baseline:a.calls,candidate:b.calls}));
+ }finally{for(const w of [a,b]){w.owner.add(w.scene);w.owner.dispose();}}
+});
+
+test('Reedbank minimap retains the measured background across movement and rebuilds for carry or size changes',async()=>{
+ const {createReedbankMapPainter}=await import('../public/blackroot/reedbank-scene.mjs');
+ function canvas(){const ops=[],ctx=new Proxy({}, {get:(o,k)=>k in o?o[k]:(...args)=>ops.push([k,...args]),set:(o,k,v)=>{o[k]=v;return true;}});return {width:244,height:220,ops,getContext:()=>ctx};}
+ const visible=canvas(),base=canvas();let allocations=0;
+ const paint=createReedbankMapPainter(layout,()=>{allocations++;return base;});
+ const state={x:-120,n:-8,heading:0},route={points:[[-120,-8,2.4],[-120,-6,2.4]]};
+ const rectCount=()=>base.ops.filter(o=>o[0]==='fillRect').length;
+ paint(visible,state,0,route);const full=rectCount();assert.equal(full,1+layout.rooms.length+layout.wallSegments.length+layout.closedDoors.length+layout.furnishings.length);
+ paint(visible,{...state,n:-7,heading:.8},1,route);assert.equal(rectCount(),full);assert.equal(visible.ops.filter(o=>o[0]==='drawImage').length,2);
+ paint(visible,state,2,route);assert.equal(rectCount(),2*full-1);
+ paint(visible,state,3,route);assert.equal(rectCount(),2*full-1);
+ paint(visible,state,4,route);assert.equal(rectCount(),3*full-1);
+ paint(visible,state,5,null);assert.equal(rectCount(),3*full-1);
+ visible.width=320;visible.height=250;paint(visible,state,5,null);assert.equal(rectCount(),4*full-1);assert.equal(base.width,320);assert.equal(base.height,250);
+ assert.equal(allocations,1);assert.equal(visible.ops.filter(o=>o[0]==='drawImage').length,7);assert.equal(visible.ops.filter(o=>o[0]==='fillText').length,14);
+ const fallbackCanvas=canvas(),fallback=createReedbankMapPainter(layout,()=>({getContext:()=>null}));fallback(fallbackCanvas,state,0,route);fallback(fallbackCanvas,state,2,route);assert.equal(fallbackCanvas.ops.filter(o=>o[0]==='fillRect').length,2*full-1);assert.equal(fallbackCanvas.ops.filter(o=>o[0]==='drawImage').length,0);
 });

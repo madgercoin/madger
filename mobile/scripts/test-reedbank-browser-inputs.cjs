@@ -209,3 +209,17 @@ test('fine approach retains all measured waypoints, carry phases and profile inv
  for(const [frameMs,extra] of [[150,1],[160,2],[200,2],[250,1]])results.push(await physicalItinerary(frameMs,{fine:true,extra}));
  t.diagnostic('Production-walker model, not browser or Android acceptance: '+JSON.stringify(results));
 });
+
+test('one post-release observation retains the exact completed draw and strictly newer trusted pulse receipts',()=>withPage(({observer,frame,document,listeners})=>{
+ document.body={innerText:''};document.querySelector=()=>({getBoundingClientRect:()=>({width:430,height:920})});frame(draw());
+ const target={getAttribute:()=> '360 degree movement joystick',textContent:'Stick'},event=type=>({type,isTrusted:true,target:{closest:()=>target},clientX:25,clientY:50});
+ const before=observer.cursor();listeners.get('pointerdown')(event('pointerdown'));listeners.get('pointerup')(event('pointerup'));
+ const plain=K.readKitchenPage(),combined=K.readKitchenPage({observer,sequence:before});
+ assert.deepEqual(combined.observation.draw,plain.draw);assert.equal(combined.observation.canvasVisible,true);assert.equal(combined.observation.loadingOverlay,false);
+ assert.deepEqual(combined.input,observer.read(before));assert.deepEqual(combined.input.receipts.map(e=>[e.type,e.trusted,e.label]),[['pointerdown',true,'360 degree movement joystick'],['pointerup',true,'360 degree movement joystick']]);
+ const cursor=combined.input.sequence;listeners.get('click')({...event('click'),isTrusted:false});assert.equal(K.readKitchenPage({observer,sequence:cursor}).input.receipts[0].trusted,false);
+ for(const sequence of [-1,1.5,cursor+999])assert.throws(()=>K.readKitchenPage({observer,sequence}),/Invalid Kitchen pulse/);
+ assert.throws(()=>K.readKitchenPage({observer:{read:()=>({sequence:3,receipts:[{sequence:1},{sequence:1}]})},sequence:0}),/Invalid Kitchen pulse receipt sequence/);
+ document.body.innerText='Entering Reedbank Kitchen';assert.equal(K.readKitchenPage({observer,sequence:cursor}).observation.loadingOverlay,true);
+ const source=fs.readFileSync(path.join(__dirname,'reedbank-kitchen-browser.cjs'),'utf8');assert.match(source,/const combined=await read\(prior\);current=combined\.observation;validateKitchenSample\(current,sessionId,documentAt\);const events=combined\.input\.receipts/);assert.match(source,/sequence===undefined\?page\.evaluate\(readKitchenPage\):page\.evaluate\(readKitchenPage,\{observer,sequence\}\)/);
+}));
