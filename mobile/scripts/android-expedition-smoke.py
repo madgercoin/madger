@@ -654,7 +654,7 @@ class Smoke:
                 key not in hud for key in ("distance_m", "lane", "action", "route", "score")):
             raise AssertionError(f"{context} must show a running phase and complete HUD; observed {observation}")
 
-    def motion_window_observation(self, not_before_host, context, expected_run_id=None):
+    def motion_window_observation(self, not_before_host, context, expected_run_id=None, record=None):
         """Require a live post-draw frame produced after the endpoint boundary."""
         calibration = self.clock_calibration
         if not calibration:
@@ -665,19 +665,38 @@ class Smoke:
             + (not_before_host - calibration["host_mid_s"]) * 1000
             + calibration["rtt_ms"] / 2)
         deadline = time.monotonic() + 2
+        record = {} if record is None else record
+        record.update(context=context, not_before_android_ms=not_before_android,
+                      deadline_host_s=deadline, attempts=0, outcome="pending")
         while True:
-            self.hud()  # Retains the existing two-second freshness and PID checks.
+            record["attempts"] += 1
+            # A failed read must not relabel the previous observation as current.
+            record["last_observation"] = None
+            try:
+                self.hud()  # Retains the existing two-second freshness and PID checks.
+            except Exception as error:
+                record.update(outcome="hud-read-failed", error=str(error))
+                raise
             observation = self.last_observation
-            self.require_running_observation(observation, context)
-            run_id = observation.get("run_id")
-            if not run_id:
-                raise AssertionError(f"{context} lacks a proven run identity")
-            if expected_run_id is not None and run_id != expected_run_id:
-                raise AssertionError(f"{context} crossed a run identity change")
-            if observation["proof"]["rendered"]["at"] >= not_before_android:
-                return observation
-            if time.monotonic() >= deadline:
-                raise AssertionError(f"{context} lacks a post-boundary frame within 2 seconds")
+            observed_host = time.monotonic()
+            record.update(last_observation=observation, observed_host_s=observed_host)
+            try:
+                self.require_running_observation(observation, context)
+                run_id = observation.get("run_id")
+                if not run_id:
+                    raise AssertionError(f"{context} lacks a proven run identity")
+                if expected_run_id is not None and run_id != expected_run_id:
+                    raise AssertionError(f"{context} crossed a run identity change")
+                # A fresh frame returned by a blocked RPC is not proof that the
+                # endpoint was observed within its existing two-second budget.
+                if observed_host >= deadline:
+                    raise AssertionError(f"{context} lacks a post-boundary frame within 2 seconds")
+                if observation["proof"]["rendered"]["at"] >= not_before_android:
+                    record["outcome"] = "accepted"
+                    return observation
+            except Exception as error:
+                record.update(outcome="rejected", error=str(error))
+                raise
             time.sleep(.06)
 
     def capture_running_window(self, name, frame_names, quiet_waits, targeted=False, decode=True):
@@ -703,7 +722,9 @@ class Smoke:
             (OUT / f"{name}-before.xml").write_text(xml, encoding="utf-8")
         # Use the same strict post-draw observer at both endpoints. A full
         # hierarchy traversal after screenshots can contend with gameplay.
-        window["before"] = self.motion_window_observation(time.monotonic(), f"Motion window {name} start")
+        window["start_endpoint"] = {}
+        window["before"] = self.motion_window_observation(time.monotonic(), f"Motion window {name} start",
+                                                           record=window["start_endpoint"])
         (OUT / f"{name}-before.json").write_text(json.dumps(window["before"], indent=2), encoding="utf-8")
         raw_frames = []
         window["sampling_start_s"] = round(time.monotonic() - self.started, 3)
@@ -714,8 +735,10 @@ class Smoke:
                 raw_frames.append((frame_name, self.capture_adb_png(frame_name)))
             capture_end = time.monotonic()
             window["sampling_end_s"] = round(capture_end - self.started, 3)
+            window["end_endpoint"] = {}
             window["after"] = self.motion_window_observation(capture_end,
-                f"Motion window {name} end", expected_run_id=window["before"]["run_id"])
+                f"Motion window {name} end", expected_run_id=window["before"]["run_id"],
+                record=window["end_endpoint"])
             (OUT / f"{name}-after.json").write_text(json.dumps(window["after"], indent=2), encoding="utf-8")
         finally:
             # Preserve raw evidence even if the final observation or capture fails.
@@ -1761,7 +1784,16 @@ def self_test_frame_observer():
                     except AssertionError as error:
                         assert case not in ("valid", "targeted", "targeted-raw"), (case, error)
                         if case == "stale-after": assert str(error) == "stale native frame"
-                        assert not smoke.report["motion_windows"][case]["phase_and_progress_passed"]
+                        failed_window = smoke.report["motion_windows"][case]
+                        assert not failed_window["phase_and_progress_passed"]
+                        if case == "paused-before":
+                            assert failed_window["start_endpoint"]["outcome"] == "rejected"
+                        if case == "paused-after":
+                            assert failed_window["end_endpoint"]["last_observation"]["phase"] == "paused"
+                            assert failed_window["end_endpoint"]["outcome"] == "rejected"
+                        if case == "stale-after":
+                            assert failed_window["end_endpoint"]["last_observation"] is None
+                            assert failed_window["end_endpoint"]["outcome"] == "hud-read-failed"
                     else:
                         assert case in ("valid", "targeted", "targeted-raw"), case
                         if case == "targeted-raw":
@@ -1832,7 +1864,7 @@ def self_test_frame_observer():
 
     # A fresh, progressed same-run proof can still predate the last capture.
     # Never accept it merely because it is younger than the freshness limit.
-    for case in ("old-endpoint", "delayed-paused", "delayed-running", "clock-uncertainty"):
+    for case in ("old-endpoint", "delayed-paused", "delayed-running", "clock-uncertainty", "late-fresh"):
         smoke = Smoke()
         smoke.clock_calibration = {"android_ms": 100000, "host_mid_s": 10, "rtt_ms": 10}
         endpoint = {"phase": "running", "run_id": "same-run",
@@ -1842,12 +1874,13 @@ def self_test_frame_observer():
         later["proof"]["rendered"]["at"] = 100200
         if case == "delayed-paused": later["phase"] = "paused"
         if case == "clock-uncertainty": endpoint["proof"]["rendered"]["at"] = 100102
+        if case == "late-fresh": endpoint["proof"]["rendered"]["at"] = 100200
         sequence = iter((endpoint, later))
         def endpoint_hud():
             smoke.last_observation = next(sequence)
             return smoke.last_observation["hud"]
         # Host boundary 10.1 maps conservatively to Android time 100105.
-        clock = (10, 12.1) if case in ("old-endpoint", "clock-uncertainty") else (10, 10.1)
+        clock = (10, 12.1) if case in ("old-endpoint", "clock-uncertainty", "late-fresh") else (10, 10.1, 10.2)
         with patch.object(smoke, "hud", side_effect=endpoint_hud), patch.object(time, "monotonic", side_effect=clock), patch.object(time, "sleep"):
             try:
                 observed = smoke.motion_window_observation(10.1, "test endpoint", expected_run_id="same-run")

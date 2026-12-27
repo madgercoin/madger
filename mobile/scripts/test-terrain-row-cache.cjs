@@ -14,6 +14,9 @@ const curve=d=>Math.sin(d/76)*.8+Math.sin(d/185)*1.1;
 const smooth=v=>{const x=Math.max(0,Math.min(1,v));return x*x*(3-2*x)};
 test('terrain row cache preserves exact Three geometry and colors across routes and changing presets',async()=>{
  const T=await import(pathToFileURL(process.env.MADGER_THREE_CORE_SOURCE||path.join(root,'vendor/build/three.core.js')).href);
+ const normalStart=source.indexOf('export function rebuildTerrainNormals('),normalEnd=source.indexOf('/** Cluster dense scans',normalStart);
+ assert(normalStart>=0&&normalEnd>normalStart);
+ const rebuildTerrainNormals=new Function('T',source.slice(normalStart,normalEnd).replace('export function','function')+'\nreturn rebuildTerrainNormals;')(T);
  const terrain=await import(pathToFileURL(path.join(root,'terrain.mjs')).href);
  const {legacyCharacters}=await import(pathToFileURL(path.join(root,'characters.mjs')).href);
  const bridge=legacyCharacters(class {});
@@ -31,7 +34,9 @@ test('terrain row cache preserves exact Three geometry and colors across routes 
   const roadsAt=d=>{counts.roads++;if(!rowCache.has(d))rowCache.set(d,terrain.visibleRoads(run,d,bridge.pathOffset,bridge.pathHeight,bridge.pathWidth).map(r=>({...r,centre:r.centre+curve(d)-curve(travel)})));return rowCache.get(d)};
   fn.call(target,travel,Math.floor(travel/(205/96))*(205/96),roadsAt,curve,terrain.nearestRoad,terrain.terrainBiome,
    (...args)=>{counts.profiles++;return terrain.terrainProfile(...args)},terrain.roadSurfaceHeight,smooth,T);
-  target.terrain.geometry.computeVertexNormals();return counts;
+  if(fn===candidate)rebuildTerrainNormals(target.terrain.geometry);
+  else target.terrain.geometry.computeVertexNormals();
+  return counts;
  }
  function compare(a,b,run,travel){
   const unchanged=JSON.stringify(run),left=execute(reference,a,run,travel),right=execute(candidate,b,run,travel);
@@ -57,6 +62,14 @@ test('terrain row cache preserves exact Three geometry and colors across routes 
   compare(a,b,{route:route==='hollow'?'grotto':route,majorPath:'ridge'},travel+2.2);
   a.terrain.geometry.dispose();b.terrain.geometry.dispose();
  }
+ // An overridden accessor is observable behavior, not a raw-array fast
+ // path. The existing independent oracle still decides every attribute.
+ const fallbackA=fixture(),fallbackB=fixture(),fallbackUV=fallbackB.terrain.geometry.attributes.uv;
+ const setXY=fallbackUV.setXY;let fallbackCalls=0;
+ fallbackUV.setXY=function(...args){fallbackCalls++;return setXY.apply(this,args);};
+ compare(fallbackA,fallbackB,{route:'main',majorPath:'rootway'},60);
+ assert.equal(fallbackCalls,5529,'overridden setter must be called for every vertex');
+ fallbackA.terrain.geometry.dispose();fallbackB.terrain.geometry.dispose();
  assert(afterRoads*57===beforeRoads);assert(afterProfiles<beforeProfiles/100);
  console.log(JSON.stringify({terrainCacheEquivalence:{cases,vertices:5529,rows:97,beforeRoads,afterRoads,beforeProfiles,afterProfiles,exactAttributes:['position','normal','uv','color'],nativeFrameRateClaim:false}}));
 });
@@ -80,4 +93,27 @@ test('failed terrain normal rebuild cannot retain a previously successful anchor
   assert.equal(fixture.terrainD,undefined);assert.notDeepEqual(capture().position,before.position);
   scan.call(fixture,82);assert.equal(fixture.terrainD,prior);assert.deepEqual(capture(),before);
  }finally{geometry?.dispose();material?.dispose();if(originalWindow===undefined)delete globalThis.window;else globalThis.window=originalWindow;}
+});
+
+// Fast-path parity includes degenerate topology and the original fallback.
+test('terrain normals preserve Float32 bits, dirty version and generic fallback',async()=>{
+ const T=await import(pathToFileURL(process.env.MADGER_THREE_CORE_SOURCE||path.join(root,'vendor/build/three.core.js')).href);
+ const a=source.indexOf('export function rebuildTerrainNormals('),b=source.indexOf('/** Cluster dense scans',a);
+ assert(a>=0&&b>a);
+ const rebuild=new Function('T',source.slice(a,b).replace('export function','function')+'\nreturn rebuildTerrainNormals;')(T);
+ const geometry=new T.PlaneGeometry(100,205,56,96);geometry.rotateX(-Math.PI/2);
+ const p=geometry.attributes.position;
+ for(let i=0;i<p.count;i++)p.setY(i,Math.sin(p.getX(i)*.31)*Math.cos(p.getZ(i)*.19));
+ const compare=()=>{
+  geometry.computeVertexNormals();
+  const expected=new Uint32Array(geometry.attributes.normal.array.buffer).slice(),version=geometry.attributes.normal.version;
+  rebuild(geometry);
+  assert.deepEqual(new Uint32Array(geometry.attributes.normal.array.buffer),expected);
+  assert.equal(geometry.attributes.normal.version,version+1);
+ };
+ compare();
+ geometry.index.array[1]=geometry.index.array[0];compare();
+ const original=geometry.computeVertexNormals;let called=0;
+ geometry.computeVertexNormals=function(){called++;return original.call(this);};
+ rebuild(geometry);assert.equal(called,1);geometry.dispose();
 });
