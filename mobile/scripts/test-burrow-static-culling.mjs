@@ -251,3 +251,54 @@ test('batched surveyed roads retain ordered triangle attributes and reduce model
  assert.equal(poses,1008);
  assert.ok(calls<10893*.45,'expected at least 55% fewer modeled road draws over the original surveyed poses');
 });
+
+
+test('stationary Burrow scenery avoids repeated transforms without changing measured draw selection or live poses',async()=>{
+ const {createHash}=await import('node:crypto');
+ const {STATIONS}=await import('../public/blackroot/hub-layout.mjs');
+ const {prepareBurrowStaticTransforms}=await import('../public/blackroot/hub-scene.mjs');
+ const scene=new T.Scene(),m=new Proxy({},{get:(o,k)=>o[k]??=new T.MeshStandardMaterial({name:k})});
+ buildTown(scene,m,buildGround(scene,m));
+ const scenery=scene.children.filter(o=>o.isMesh);
+ const dynamic=new T.Group(),child=new T.Mesh(new T.BoxGeometry(),m.wood),light=new T.DirectionalLight();
+ child.position.set(.2,1,0);dynamic.add(child);scene.add(dynamic,light,light.target);
+ const late=new T.Mesh(new T.BoxGeometry(),m.stone);scene.add(late);
+ const cull=createBurrowCulling(scene,m),camera=new T.PerspectiveCamera(58,.47,.08,650);
+ const compose=T.Matrix4.prototype.compose,multiply=T.Matrix4.prototype.multiplyMatrices;
+ const hash=a=>createHash('sha256').update(new Uint8Array(a.buffer,a.byteOffset,a.byteLength)).digest('hex');
+ function measure(){
+  let compositions=0,multiplications=0;
+  T.Matrix4.prototype.compose=function(...args){compositions++;return compose.apply(this,args);};
+  T.Matrix4.prototype.multiplyMatrices=function(...args){multiplications++;return multiply.apply(this,args);};
+  const results=[];
+  try{
+   for(const st of STATIONS)for(const aspect of [.35,.47,1.77])for(let i=0;i<8;i++){
+    const [x,n,h]=st.at,a=i*Math.PI/4;camera.aspect=aspect;camera.updateProjectionMatrix();
+    camera.position.set(x+10.4*Math.sin(a),h+4.7,-n+10.4*Math.cos(a));camera.lookAt(x,h+1.45,-n);
+    dynamic.position.set(x,h,-n);dynamic.rotation.y=a;child.rotation.x=a*.3;
+    light.position.set(x-120,h+150,-n+65);light.target.position.set(x,h,-n);late.position.set(x+1,h,-n-1);
+    m.water.map??=new T.Texture();m.water.map.offset.set(i*.01,i*.02);
+    scene.updateMatrixWorld();camera.updateMatrixWorld();cull.update(camera);
+    const state=[];scene.traverse(o=>state.push([o.matrixWorld.toArray(),o.visible,o.isInstancedMesh?o.count:null,o.isMesh?o.geometry.drawRange.count:null]));
+    const mesh=scene.children.find(o=>o.material===m.ground),count=Math.min(mesh.geometry.index.count,mesh.geometry.drawRange.count);
+    const digest=hash(mesh.geometry.index.array.subarray(0,count));
+    const instances=scene.children.filter(o=>o.isInstancedMesh).map(o=>[hash(o.instanceMatrix.array.subarray(0,o.count*16)),o.instanceColor?hash(o.instanceColor.array.subarray(0,o.count*3)):null]);
+    results.push([state,digest,instances]);
+   }
+  }finally{T.Matrix4.prototype.compose=compose;T.Matrix4.prototype.multiplyMatrices=multiply;}
+  return {results,compositions,multiplications};
+ }
+ try{
+  const before=measure();cull.restore();prepareBurrowStaticTransforms(scene,scenery);const after=measure();
+  assert.equal(before.results.length,STATIONS.length*24);assert.deepEqual(after.results,before.results);
+  assert.ok(scenery.length>100&&scenery.every(o=>!o.matrixAutoUpdate));
+  assert.ok(dynamic.matrixAutoUpdate&&child.matrixAutoUpdate&&light.matrixAutoUpdate&&light.target.matrixAutoUpdate&&late.matrixAutoUpdate);
+  assert.ok(after.compositions<before.compositions*.2);assert.ok(after.multiplications<before.multiplications*.4);
+  console.log('Static Burrow transforms: '+JSON.stringify({scenery:scenery.length,poses:before.results.length,before:{compositions:before.compositions,multiplications:before.multiplications},after:{compositions:after.compositions,multiplications:after.multiplications}}));
+ }finally{
+  cull.dispose();const geometries=new Set(),materials=new Set(),textures=new Set();
+  scene.traverse(o=>{if(o.isInstancedMesh)o.dispose();if(o.geometry)geometries.add(o.geometry);if(o.material)for(const mat of [o.material].flat())materials.add(mat);});
+  for(const mat of materials)for(const v of Object.values(mat))if(v?.isTexture)textures.add(v);
+  geometries.forEach(g=>g.dispose());textures.forEach(t=>t.dispose());materials.forEach(mat=>mat.dispose());
+ }
+});

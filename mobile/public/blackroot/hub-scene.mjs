@@ -135,6 +135,17 @@ export function townInstanceCameraSolids(meshes){
  }
  return solids;
 }
+/** Bake only the authored, stationary scenery collected before the resident
+ * and hero rigs are mounted. Water animation changes texture offsets, not
+ * mesh transforms; instance culling changes instance slots, not object poses.
+ * The fixed settlement root no longer forces every child to rebuild its
+ * world transform. Lights, residents, contact patches and guide markers
+ * retain normal live transforms, including during cinematics. */
+export function prepareBurrowStaticTransforms(scene,scenery){
+ scene.updateMatrixWorld(true);
+ scene.matrixAutoUpdate=false;
+ for(const object of scenery)if(object.parent===scene&&object.isMesh)object.matrixAutoUpdate=false;
+}
 export function createBurrowCulling(scene,m){
  const instances=createLatchfordStaticCulling(scene.children.filter(o=>
   o.isInstancedMesh&&o.count>1&&!o.castShadow&&!Array.isArray(o.material)&&!o.material.transparent));
@@ -1075,6 +1086,7 @@ export async function mountBurrowHub(host,options,signal){
  };
  Object.values(m).forEach(meshResources.addMaterial);
  const terrainHeight=buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m,terrainHeight);
+ const staticScenery=scene.children.filter(o=>o.isMesh);
  // Bound the camera against actual static solid architecture, not the map's
  // larger schematic footprints, nor batched foliage/props. No per-frame mesh
  // raycast, geometry mutation or allocation of GPU resources.
@@ -1092,7 +1104,7 @@ export async function mountBurrowHub(host,options,signal){
   residentClock+=dt;
   for(const n of npcs)updateResidentRig(n,state,dt,false,residentClock,trackPlayer);
  };
- let scanMeshes=0;
+ let scanMeshes=0;const treeStart=scene.children.length;
  try{
   const gltf=await new GLTFLoader().loadAsync(ASSET+'island_tree_02/island_tree_02_mobile.glb');
   meshResources.add(gltf.scene);
@@ -1104,6 +1116,8 @@ export async function mountBurrowHub(host,options,signal){
   batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,town.trees.map(t=>({p:[t.p[0],t.p[1]+t.height*.76,t.p[2]],s:[t.height*.25,t.height*.31,t.height*.24]})));
  }
  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(lifetime.closed){hdr.dispose();throw Error('Hub loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.62;textures.add(hdr);}catch(e){if(lifetime.closed)throw e;console.warn('MADGER_HUB_HDR_FALLBACK',String(e));}
+ staticScenery.push(...scene.children.slice(treeStart).filter(o=>o.isMesh));
+ prepareBurrowStaticTransforms(scene,staticScenery);
  staticCulling=createBurrowCulling(scene,m);
  // Use the final camera for both walking and cinematic frames, before Three builds its draw list.
  scene.onBeforeRender=(_renderer,_scene,camera)=>staticCulling.update(camera);
