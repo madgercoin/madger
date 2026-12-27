@@ -116,15 +116,13 @@ function clusterScan(source,cell,preserveSeams=false) {
   const positions=source.attributes.position,normals=source.attributes.normal,uvs=source.attributes.uv;
   const cells=new Map(),remap=[],p=[],n=[],uv=[];
   for(let i=0;i<positions.count;i++){
-    let key=[positions.getX(i),positions.getY(i),positions.getZ(i)].map(v=>Math.round(v/cell)).join(',');
+    let key=Math.round(positions.getX(i)/cell)+','+Math.round(positions.getY(i)/cell)+','+Math.round(positions.getZ(i)/cell);
     // Adaptive solid-scan LOD must not weld opposing surfaces or UV islands.
-    if(preserveSeams)key+=':'+[
-      normals.getX(i),normals.getY(i),normals.getZ(i)
-    ].map(v=>Math.round(v*2)).join(',')+':'+[
-      uvs?.getX(i)||0,uvs?.getY(i)||0
-    ].map(v=>Math.round(v*6)).join(',');
-    if(!cells.has(key)){cells.set(key,p.length/3);p.push(positions.getX(i),positions.getY(i),positions.getZ(i));n.push(normals.getX(i),normals.getY(i),normals.getZ(i));uv.push(uvs?.getX(i)||0,uvs?.getY(i)||0);}
-    remap[i]=cells.get(key);
+    if(preserveSeams)key+=':'+Math.round(normals.getX(i)*2)+','+Math.round(normals.getY(i)*2)+','+Math.round(normals.getZ(i)*2)+':'+Math.round((uvs?.getX(i)||0)*6)+','+Math.round((uvs?.getY(i)||0)*6);
+    // Cell IDs are always nonnegative integers, so undefined is an unambiguous miss.
+    let id=cells.get(key);
+    if(id===undefined){id=p.length/3;cells.set(key,id);p.push(positions.getX(i),positions.getY(i),positions.getZ(i));n.push(normals.getX(i),normals.getY(i),normals.getZ(i));uv.push(uvs?.getX(i)||0,uvs?.getY(i)||0);}
+    remap[i]=id;
   }
   const indices=[],index=source.index,count=index?index.count:positions.count;
   for(let i=0;i<count;i+=3){const a=remap[index?index.getX(i):i],b=remap[index?index.getX(i+1):i+1],c=remap[index?index.getX(i+2):i+2];if(a!==b&&a!==c&&b!==c)indices.push(a,b,c);}
@@ -918,7 +916,22 @@ export class ForestRenderer {
       // Fail open on projective or malformed transforms. The world AABB
       // encloses all eight transformed corners, including mirrored/sheared models.
       if(e[3]===0&&e[7]===0&&e[11]===0&&e[15]===1&&e.every(Number.isFinite)){
-        box.copy(local).applyMatrix4(model).expandByScalar(.35);
+        // For an affine transform, each world-axis extremum selects one
+        // corner independently. Preserve Vector3.applyMatrix4's addition
+        // order and the existing margin; avoid transforming all eight corners.
+        const lo=local.min,hi=local.max;
+        box.min.set(
+          e[0]*(e[0]>=0?lo.x:hi.x)+e[4]*(e[4]>=0?lo.y:hi.y)+e[8]*(e[8]>=0?lo.z:hi.z)+e[12],
+          e[1]*(e[1]>=0?lo.x:hi.x)+e[5]*(e[5]>=0?lo.y:hi.y)+e[9]*(e[9]>=0?lo.z:hi.z)+e[13],
+          e[2]*(e[2]>=0?lo.x:hi.x)+e[6]*(e[6]>=0?lo.y:hi.y)+e[10]*(e[10]>=0?lo.z:hi.z)+e[14]);
+        box.max.set(
+          e[0]*(e[0]>=0?hi.x:lo.x)+e[4]*(e[4]>=0?hi.y:lo.y)+e[8]*(e[8]>=0?hi.z:lo.z)+e[12],
+          e[1]*(e[1]>=0?hi.x:lo.x)+e[5]*(e[5]>=0?hi.y:lo.y)+e[9]*(e[9]>=0?hi.z:lo.z)+e[13],
+          e[2]*(e[2]>=0?hi.x:lo.x)+e[6]*(e[6]>=0?hi.y:lo.y)+e[10]*(e[10]>=0?hi.z:lo.z)+e[14]);
+        // Unusual overflow retains Three's original corner path.
+        if(!Number.isFinite(box.min.x)||!Number.isFinite(box.min.y)||!Number.isFinite(box.min.z)||
+          !Number.isFinite(box.max.x)||!Number.isFinite(box.max.y)||!Number.isFinite(box.max.z))box.copy(local).applyMatrix4(model);
+        box.expandByScalar(.35);
         if(!this.scanFrustum.intersectsBox(box))continue;
       }
       if(kept!==i){matrices.copyWithin(kept*16,i*16,(i+1)*16);if(colors)colors.copyWithin(kept*3,i*3,(i+1)*3);}
