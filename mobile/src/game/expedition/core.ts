@@ -346,8 +346,10 @@ function collisionWindow(item: CourseItem, distance: number, oldDistance: number
   }
   return null;
 }
+// Never retained across advance calls or stored in the player's checkpoint.
+type CollisionCursor = {index:number; lower:number; upper:number};
 /** Mutates only this run. fixedStep is called at 120 Hz; rendering is independent. */
-export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent[], terraces: CourseItem[]=course) {
+export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent[], terraces: CourseItem[]=course, collisionCursor?: CollisionCursor) {
   if(s.mode!=='countdown' && s.mode!=='running') return;
   s.tick++;
   // Collision uses the damped physical x, never an instantly changed lane index.
@@ -415,10 +417,23 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
   }
   const used=new Set(s.used);
   stepCompanions(s,course,used,events,terraces);
-  for(const item of course) {
+  // Retire only the contiguous prefix already proved too far behind. The
+  // frame-local cursor preserves the original early break and item ordering
+  // even for an irregular course. Reset on a backwards or invalid interval.
+  const lower=oldDistance-4, upper=s.distance+5;
+  if(collisionCursor){
+    if(!(lower>=collisionCursor.lower&&upper>=collisionCursor.upper))collisionCursor.index=0;
+    collisionCursor.lower=lower;collisionCursor.upper=upper;
+  }
+  for(let index=collisionCursor?.index??0;index<course.length;index++) {
+    const item=course[index];
     if(item.d > s.distance+5)break;
+    if(item.d < oldDistance-4){
+      if(collisionCursor&&index===collisionCursor.index&&item.d<=upper)collisionCursor.index++;
+      continue;
+    }
     if(item.kind==='bonus-ledge')continue;
-    if(item.d < oldDistance-4 || used.has(item.id) || item.route!==s.route)continue;
+    if(used.has(item.id) || item.route!==s.route)continue;
     const contact=collisionWindow(item,s.distance,oldDistance);
     if(!contact)continue;
     const pose=hazardPose(item,s.time,s.distance);
@@ -477,7 +492,10 @@ export function advance(s: Expedition, course: CourseItem[], seconds: number, cl
   // lookups. Only terrace queries share this short-lived subset; do not cache
   // it across calls, since a restored or replaced course may differ.
   const terraces=course.filter(i=>i.kind==='bonus-ledge');
-  while(clock.accumulator>=STEP-1e-9){fixedStep(s,course,events,terraces);clock.accumulator=Math.max(0,clock.accumulator-STEP);if(s.mode!=='running'&&s.mode!=='countdown'){clock.accumulator=0;break;}}
+  // Only multi-step frames can reuse a collision prefix. Companion and
+  // reward lookups still receive the complete original course.
+  const collisionCursor=clock.accumulator>=2*STEP-1e-9?{index:0,lower:-Infinity,upper:-Infinity}:undefined;
+  while(clock.accumulator>=STEP-1e-9){fixedStep(s,course,events,terraces,collisionCursor);clock.accumulator=Math.max(0,clock.accumulator-STEP);if(s.mode!=='running'&&s.mode!=='countdown'){clock.accumulator=0;break;}}
 }
 /** Visible hazards in the runner's physical corridor, never secret coordinates.
  * Warn about the landing lane of an approaching rockfall, not its distant bank.

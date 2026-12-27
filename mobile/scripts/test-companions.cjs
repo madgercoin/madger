@@ -117,3 +117,43 @@ test('the terrace subset is prepared only for advancing frames, once per frame, 
  G.advance(p,edited,G.STEP,c,[]);
  assert.equal(p.groundHeight,0);
 });
+
+
+test('frame-local collision prefix preserves ordered rewards, hazards and irregular inventories',()=>{
+ const advanceReference=(s,course,seconds,clock,events)=>{
+  if(s.mode!=='running'&&s.mode!=='countdown'){clock.accumulator=0;return;}
+  clock.accumulator+=seconds;
+  while(clock.accumulator>=G.STEP-1e-9){
+   G.fixedStep(s,course,events);
+   clock.accumulator=Math.max(0,clock.accumulator-G.STEP);
+   if(s.mode!=='running'&&s.mode!=='countdown'){clock.accumulator=0;break;}
+  }
+ };
+ const prefix=Array.from({length:80},(_,i)=>item('coin',i+1000,i*10));
+ const overlap=[item('coin',1,800),item('gem',2,800),item('crate',3,800),item('shield',4,800.2),item('gap',5,802)];
+ const ordered=[...prefix,...overlap,item('coin',6,810)];
+ const irregular=[...prefix,item('coin',6,810),...overlap];
+ for(const initial of [798.5,799.5,800,802])for(const course of [ordered,irregular,G.buildCourse(17)]){
+  const s=run(),reference=run(),a=G.createClock(),b=G.createClock(),actual=[],expected=[];
+  for(const state of [s,reference]){
+   state.distance=initial;state.immune=1.5;
+   for(const id of C.COMPANION_IDS)support(state,id);
+  }
+  const original=JSON.stringify(course);
+  for(const duration of [1/144,1/144,1/60,.05,.1,.2]){
+   G.advance(s,course,duration,a,actual);
+   advanceReference(reference,course,duration,b,expected);
+   assert.deepEqual(s,reference);
+   assert.deepEqual(a,b);
+   assert.deepEqual(actual,expected);
+  }
+  assert.equal(JSON.stringify(course),original);
+ }
+ // Replacing or editing a course between calls must not retain an old prefix.
+ const c=ordered.slice(),s=run(),reference=run(),a=G.createClock(),b=G.createClock(),actual=[],expected=[];
+ s.distance=reference.distance=799.8;
+ G.advance(s,c,.05,a,actual);advanceReference(reference,c,.05,b,expected);
+ c.unshift(item('gem',999,s.distance+.15));
+ G.advance(s,c,.05,a,actual);advanceReference(reference,c,.05,b,expected);
+ assert.deepEqual(s,reference);assert.deepEqual(a,b);assert.deepEqual(actual,expected);
+});
