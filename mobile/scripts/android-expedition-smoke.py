@@ -559,7 +559,25 @@ class Smoke:
                 raise AssertionError(f"Visible gameplay control missing: {label}")
             self.control_run_id = self.last_observation["run_id"]
             x1, y1, x2, y2 = self.control_bounds[label]
-            self.timed("click:" + label, lambda: self.device.click((x1+x2)//2, (y1+y2)//2))
+            # Keep the measured click series for road/tunnel timing, but use
+            # a single direct OS tap instead of a UIAutomator RPC that waits
+            # for accessibility acknowledgment. Post-draw action proof remains
+            # mandatory; command completion alone establishes no activation.
+            point = [(x1+x2)//2, (y1+y2)//2]
+            command = ["shell", "input", "touchscreen", "tap", str(point[0]), str(point[1])]
+            record = {"label": label, "transport": "adb input touchscreen tap",
+                      "bounds": [x1, y1, x2, y2], "point": point, "attempt": 1,
+                      "run_id": self.control_run_id, "before": self.last_observation,
+                      "command": command, "timeout_s": 2, "exit_code": None,
+                      "outcome": "invoking"}
+            self.report.setdefault("gameplay_inputs", []).append(record)
+            try:
+                self.timed("click:" + label,
+                           lambda: self.adb(*command, timeout=2, result_record=record))
+                record["outcome"] = "completed"
+            except Exception as error:
+                record.update(outcome="failed", error_type=type(error).__name__)
+                raise
             return
         bounds, _ = self.wait_label(label, timeout, clickable=True)
         x1, y1, x2, y2 = bounds
@@ -1109,10 +1127,18 @@ class Smoke:
                     "frame_age_s": round(frame_age_s, 3), "input_budget_s": round(input_s, 3),
                     "before": observation}
         self.road_responses.append(response)
-        self.tap(cue["control"])
-        expected = "burrowing" if cue["control"] == "BURROW" else "jumping"
-        self.wait_hud(lambda _: self.confirmed_road_response(observation, self.last_observation, cue["control"]),
-                      "real " + expected + " response to the visible road warning", timeout=2)
+        self.report.setdefault("visible_road_attempts", []).append(response)
+        response["outcome"] = "invoking"
+        try:
+            self.tap(cue["control"])
+            expected = "burrowing" if cue["control"] == "BURROW" else "jumping"
+            self.wait_hud(lambda _: self.confirmed_road_response(observation, self.last_observation, cue["control"]),
+                          "real " + expected + " response to the visible road warning", timeout=2)
+        except Exception as error:
+            response.update(outcome="failed", error_type=type(error).__name__,
+                            last_observation=self.last_observation)
+            raise
+        response["outcome"] = "confirmed"
         response["after"] = self.last_observation
         self.report.setdefault("visible_road_responses", []).append(response)
         self.mark("Deep visible road response", warning=cue["visible_text"], control=cue["control"],
@@ -1556,6 +1582,61 @@ def self_test_frame_observer():
                 "hud": {"distance_m": distance, "lane": 0, "action": "running", "route": "deep", "score": 100},
                 "age_upper_ms": 100, "proof": {"rendered": {"at": 100000, "jumpAt": -100},
                                                  "current": {"jumpAt": -100}}}
+    # Build58's gap failure followed a 509.91ms cached click. Exercise
+    # direct OS transport with the same observed bounds and reject failure
+    # without retrying or fabricating rendered action proof.
+    for label in ("LEFT", "RIGHT", "JUMP", "BURROW", "Pause expedition"):
+        smoke = Smoke()
+        smoke.control_bounds = {label: (10, 20, 30, 40)}
+        smoke.last_observation = road_observation("BROKEN TRAIL · JUMP · 6m")
+        with patch.object(smoke, "hud"), patch.object(smoke, "adb", return_value="") as adb:
+            smoke.tap(label)
+            record = smoke.report["gameplay_inputs"][0]
+            adb.assert_called_once_with("shell", "input", "touchscreen", "tap", "20", "30",
+                                        timeout=2, result_record=record)
+            assert record["outcome"] == "completed" and record["attempt"] == 1
+            assert record["run_id"] == "real-observed-run"
+            assert smoke.report["automation_calls"][0]["name"] == "click:" + label
+            checks += 1
+    smoke = Smoke()
+    smoke.control_bounds = {"JUMP": (10, 20, 30, 40)}
+    smoke.last_observation = road_observation("BROKEN TRAIL · JUMP · 6m")
+    with patch.object(smoke, "hud"), patch.object(smoke, "adb", side_effect=TimeoutError("input")) as adb:
+        try:
+            smoke.tap("JUMP")
+        except TimeoutError:
+            adb.assert_called_once()
+            assert smoke.report["gameplay_inputs"][0]["outcome"] == "failed"
+            checks += 1
+        else:
+            raise AssertionError("Failed OS tap was accepted")
+    for paused in (False, True):
+        smoke = Smoke()
+        smoke.control_bounds = {"BURROW": (10, 20, 30, 40)}
+        smoke.last_observation = road_observation("BROKEN TRAIL · JUMP · 6m")
+        if paused:
+            smoke.last_observation["phase"] = "paused"
+        with patch.object(smoke, "hud"), patch.object(smoke, "adb") as adb:
+            try:
+                smoke.tap("JUMP")
+            except AssertionError:
+                adb.assert_not_called()
+                checks += 1
+            else:
+                raise AssertionError("Invalid gameplay tap dispatched")
+    smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 0}
+    smoke.road_samples = [(99000, 186), (99500, 192)]
+    observation = road_observation("BROKEN TRAIL · JUMP · 6m")
+    with patch.object(smoke, "tap"), patch.object(smoke, "wait_hud", side_effect=AssertionError("no jump proof")):
+        try:
+            smoke.respond_to_visible_road_cue(observation)
+        except AssertionError:
+            attempt = smoke.report["visible_road_attempts"][0]
+            assert attempt["outcome"] == "failed" and attempt["before"] == observation
+            assert not smoke.report.get("visible_road_responses")
+            checks += 1
+        else:
+            raise AssertionError("Unconfirmed road input was accepted")
     # Both authored road boards can append a visible lane advisory.
     for name, action in visible_actions.items():
         for lanes in ("LEFT", "CENTRE", "RIGHT", "LEFT/CENTRE", "LEFT/RIGHT", "CENTRE/RIGHT"):
