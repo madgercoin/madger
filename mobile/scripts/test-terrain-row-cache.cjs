@@ -154,3 +154,63 @@ test('scan clustering preserves topology, seam keys, vertex attributes and sourc
  assert.equal(cases,56);assert.equal(components,3948948);
 
 });
+
+// PBR primitive culling keeps exact affine bounds and fail-open paths.
+test('PBR primitive culling preserves expanded world bounds and instance bytes',async()=>{
+ const T=await import(pathToFileURL(process.env.MADGER_THREE_CORE_SOURCE||path.join(root,'vendor/build/three.core.js')).href);
+
+ const make=method=>new Function('T','return ({'+method+'}).cullPrimitiveBatch;')(T);
+ const original=make("  cullPrimitiveBatch(key,batch){\n    // The authored PBR renderer previously uploaded every gameplay primitive,\n    // even behind the camera. Scene.draw rebuilds these batches each frame.\n    // Keep shadow casters, transparent effects and mutable tail geometry intact.\n    const {mesh,count}=batch;\n    if(!count||key.startsWith('tail:')||Array.isArray(mesh.material)||mesh.material.transparent||\n      (this.sun.castShadow&&mesh.castShadow))return count;\n    const geometry=mesh.geometry;\n    if(!geometry.boundingBox)geometry.computeBoundingBox();\n    const local=geometry.boundingBox;\n    if(!local||local.isEmpty()||!local.min.toArray().every(Number.isFinite)||!local.max.toArray().every(Number.isFinite))return count;\n    const matrices=mesh.instanceMatrix.array,colors=mesh.instanceColor?.array;\n    if(colors&&mesh.instanceColor.itemSize!==3)return count;\n    const model=this.primitiveCullMatrix??=new T.Matrix4(),box=this.primitiveCullBox??=new T.Box3();\n    mesh.updateWorldMatrix(true,false);\n    let kept=0;\n    for(let i=0;i<count;i++){\n      model.fromArray(matrices,i*16).premultiply(mesh.matrixWorld);\n      const e=model.elements;\n      // Fail open on projective or malformed transforms. The world AABB\n      // encloses all eight transformed corners, including mirrored/sheared models.\n      if(e[3]===0&&e[7]===0&&e[11]===0&&e[15]===1&&e.every(Number.isFinite)){\n        box.copy(local).applyMatrix4(model).expandByScalar(.35);\n        if(!this.scanFrustum.intersectsBox(box))continue;\n      }\n      if(kept!==i){matrices.copyWithin(kept*16,i*16,(i+1)*16);if(colors)colors.copyWithin(kept*3,i*3,(i+1)*3);}\n      kept++;\n    }\n    return kept;\n  }\n");
+ const start=source.indexOf('  cullPrimitiveBatch(key,batch){'),end=source.indexOf('  cullOffscreenScans(){',start);
+ assert(start>=0&&end>start);
+ const optimized=make(source.slice(start,end));
+ let seed=96318;
+ const random=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296;};
+ const geometry=new T.BoxGeometry(2,3,4);geometry.translate(.37,-.8,1.21);
+ const material=new T.MeshStandardMaterial();
+ const count=512,matrices=new Float32Array(count*16),colors=new Float32Array(count*3);
+ for(let i=0;i<count;i++){
+  const e=new T.Matrix4().elements;
+  for(const k of [0,1,2,4,5,6,8,9,10])e[k]=(random()-.5)*6;
+  if(i%11===0)e[0]=e[1]=e[2]=0;
+  e[12]=(random()-.5)*210;e[13]=(random()-.5)*60;e[14]=12-random()*230;
+  if(i===1)e[3]=.1;
+  if(i===2)e[12]=Infinity;
+  if(i===3)e[5]=NaN;
+  if(i===4){e[0]=-0;e[5]=0;e[10]=0;e[12]=0;e[13]=0;e[14]=-5;}
+  matrices.set(e,i*16);colors.set([random(),random(),random()],i*3);
+ }
+ const camera=new T.PerspectiveCamera(66,1,.1,180),frustum=new T.Frustum(),vp=new T.Matrix4();
+ let cases=0,compared=0,kept=0;
+ const setup=(flags,parentAngle,trace=true)=>{
+  const mesh=new T.InstancedMesh(geometry,material,count);
+  mesh.instanceMatrix.array.set(matrices);mesh.instanceColor=new T.InstancedBufferAttribute(colors.slice(),3);
+  mesh.castShadow=flags==='shadow';mesh.material=flags==='multiple'?[material]:flags==='transparent'?{transparent:true}:material;
+  if(flags==='no-color')mesh.instanceColor=null;
+  const parent=new T.Object3D();parent.add(mesh);
+  parent.rotation.set(.21,parentAngle,.09);parent.scale.set(-1.1,.8,1.6);parent.position.set(2,1,-4);
+  const observed=[];
+  const state={sun:{castShadow:true},scanFrustum:{intersectsBox(box){if(trace)observed.push([...box.min.toArray(),...box.max.toArray()]);return frustum.intersectsBox(box);}}};
+  return {mesh,state,observed,batch:{mesh,count}};
+ };
+ try{
+  for(const [aspect,angle] of [[.45,0],[1,.4],[1.8,-.7],[.8,1.1],[1.2,-1.2]]){
+   camera.aspect=aspect;camera.updateProjectionMatrix();camera.position.set(angle*4,3,8);camera.lookAt(0,1,-18);camera.updateMatrixWorld();
+   frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+   for(const flag of ['ordinary','shadow','multiple','transparent','no-color','tail']){
+    const a=setup(flag,angle),b=setup(flag,angle),key=flag==='tail'?'tail:animated':'solid';
+    const n=original.call(a.state,key,a.batch),m=optimized.call(b.state,key,b.batch);
+    assert.equal(n,m);assert.deepEqual(a.observed,b.observed,'exact expanded world bounds');
+    assert.deepEqual(a.mesh.instanceMatrix.array,b.mesh.instanceMatrix.array,'full instance transforms and order');
+    assert.deepEqual(a.mesh.instanceColor?.array,b.mesh.instanceColor?.array,'full instance colors');
+    if(['ordinary','no-color'].includes(flag)){assert(n>0&&n<count);assert(a.observed.length>0);}
+    else{assert.equal(n,count);assert.equal(a.observed.length,0);}
+    cases++;compared+=a.observed.length*6;kept+=n;
+    a.mesh.dispose();b.mesh.dispose();
+   }
+  }
+ }finally{geometry.dispose();material.dispose();}
+ assert.equal(cases,30);assert(compared>29000);assert(kept>0);
+ console.log('Exact PBR primitive culling: '+cases+' batches, '+compared+' expanded bound components, '+kept+' retained instances.');
+
+});
