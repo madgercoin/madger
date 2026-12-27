@@ -747,13 +747,21 @@ export class ForestRenderer {
     };
     const vertices=this.terrain.geometry.attributes.position,uv=this.terrain.geometry.attributes.uv,tint=this.terrain.geometry.attributes.color;
 
+    // The owned plane uses ordinary Float32 attributes. Preserve the exact
+    // accessor path for normalized, interleaved, custom or overridden attributes.
+    const plain=(a,size,methods)=>a instanceof T.BufferAttribute&&
+      a.array instanceof Float32Array&&!a.normalized&&a.itemSize===size&&
+      a.count*size===a.array.length&&methods.every(key=>a[key]===T.BufferAttribute.prototype[key]);
+    const direct=plain(vertices,3,['getX','getZ','setY'])&&plain(uv,2,['setXY'])&&
+      plain(tint,3,['setXYZ'])&&vertices.count===uv.count&&vertices.count===tint.count;
+    const positions=vertices.array,uvs=uv.array,colors=tint.array;
     // PlaneGeometry vertices are ordered along each longitudinal row. Resolve
     // road descriptors and the active gap list once when its exact distance
     // changes, rather than performing four map lookups per vertex. Preserve
     // the original floating-point operation order and nearest-road tie rule.
     let rowDistance=null,paths,rowGaps,previousRoad=null,style;
     for(let i=0;i<vertices.count;i++){
-      const x=vertices.getX(i),z=vertices.getZ(i)-84,d=terrainAnchor-z;
+      const p=i*3,u=i*2,x=direct?positions[p]:vertices.getX(i),z=(direct?positions[p+2]:vertices.getZ(i))-84,d=terrainAnchor-z;
       if(d!==rowDistance){
         rowDistance=d;paths=roadsAt(d).map(r=>({...r,centre:r.centre+travelCurve}));
         rowGaps=(this.gaps||[]).filter(o=>Math.abs(o.d-d)<2.8);previousRoad=null;
@@ -765,11 +773,13 @@ export class ForestRenderer {
       for(const o of rowGaps)if(o.route===near.route&&Math.abs(x-centre-o.lane*2.15)<1.55){inGap=true;break;}
       // Authored profiles shape each route while preserving the three flat
       // gameplay lanes and original collision gap depth.
-      vertices.setY(i,roadSurfaceHeight(style.profile,near,x,d,Boolean(inGap)));
-      uv.setXY(i,x*.18,d*.18);
+      const height=roadSurfaceHeight(style.profile,near,x,d,Boolean(inGap));
+      if(direct){positions[p+1]=height;uvs[u]=x*.18;uvs[u+1]=d*.18;}
+      else{vertices.setY(i,height);uv.setXY(i,x*.18,d*.18);}
       this.soilTint.copy(style.trail).lerp(style.moss,smooth(shoulder/1.7));
       this.soilTint.multiplyScalar(.94+.055*Math.sin(d*.63+x*.55)+.035*Math.cos(x*.36-d*.29));
-      tint.setXYZ(i,this.soilTint.r,this.soilTint.g,this.soilTint.b);
+      if(direct){colors[p]=this.soilTint.r;colors[p+1]=this.soilTint.g;colors[p+2]=this.soilTint.b;}
+      else tint.setXYZ(i,this.soilTint.r,this.soilTint.g,this.soilTint.b);
     }
     vertices.needsUpdate=uv.needsUpdate=tint.needsUpdate=true;rebuildTerrainNormals(this.terrain.geometry);
     this.terrainRoute=terrainFamily;this.terrainD=terrainAnchor;
