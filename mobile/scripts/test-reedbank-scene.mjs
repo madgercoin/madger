@@ -151,3 +151,21 @@ test('static local matrices preserve measured geometry and dynamic world transfo
  t.diagnostic(JSON.stringify({count,baseline:a.calls,candidate:b.calls}));
  }finally{for(const w of [a,b]){w.owner.add(w.scene);w.owner.dispose();}}
 });
+
+test('Reedbank minimap retains the measured background across movement and rebuilds for carry or size changes',async()=>{
+ const {createReedbankMapPainter}=await import('../public/blackroot/reedbank-scene.mjs');
+ function canvas(){const ops=[],ctx=new Proxy({}, {get:(o,k)=>k in o?o[k]:(...args)=>ops.push([k,...args]),set:(o,k,v)=>{o[k]=v;return true;}});return {width:244,height:220,ops,getContext:()=>ctx};}
+ const visible=canvas(),base=canvas();let allocations=0;
+ const paint=createReedbankMapPainter(layout,()=>{allocations++;return base;});
+ const state={x:-120,n:-8,heading:0},route={points:[[-120,-8,2.4],[-120,-6,2.4]]};
+ const rectCount=()=>base.ops.filter(o=>o[0]==='fillRect').length;
+ paint(visible,state,0,route);const full=rectCount();assert.equal(full,1+layout.rooms.length+layout.wallSegments.length+layout.closedDoors.length+layout.furnishings.length);
+ paint(visible,{...state,n:-7,heading:.8},1,route);assert.equal(rectCount(),full);assert.equal(visible.ops.filter(o=>o[0]==='drawImage').length,2);
+ paint(visible,state,2,route);assert.equal(rectCount(),2*full-1);
+ paint(visible,state,3,route);assert.equal(rectCount(),2*full-1);
+ paint(visible,state,4,route);assert.equal(rectCount(),3*full-1);
+ paint(visible,state,5,null);assert.equal(rectCount(),3*full-1);
+ visible.width=320;visible.height=250;paint(visible,state,5,null);assert.equal(rectCount(),4*full-1);assert.equal(base.width,320);assert.equal(base.height,250);
+ assert.equal(allocations,1);assert.equal(visible.ops.filter(o=>o[0]==='drawImage').length,7);assert.equal(visible.ops.filter(o=>o[0]==='fillText').length,14);
+ const fallbackCanvas=canvas(),fallback=createReedbankMapPainter(layout,()=>({getContext:()=>null}));fallback(fallbackCanvas,state,0,route);fallback(fallbackCanvas,state,2,route);assert.equal(fallbackCanvas.ops.filter(o=>o[0]==='fillRect').length,2*full-1);assert.equal(fallbackCanvas.ops.filter(o=>o[0]==='drawImage').length,0);
+});
