@@ -813,9 +813,15 @@ function project(x,n,a,b){
 }
 // Reject distant segments before the expensive projection/hypot. The tiny
 // conservative padding only admits extra candidates; it never widens a path.
-function segmentMayReach(x,n,a,b,reach){
- return !(reach<0||x<Math.min(a[0],b[0])-reach-EPS||x>Math.max(a[0],b[0])+reach+EPS||
-  n<Math.min(a[1],b[1])-reach-EPS||n>Math.max(a[1],b[1])+reach+EPS);
+function segmentMayReach(x,n,{minX,maxX,minN,maxN},reach){
+ return !(reach<0||x<minX-reach-EPS||x>maxX+reach+EPS||
+  n<minN-reach-EPS||n>maxN+reach+EPS);
+}
+// Static segment projections use the original arithmetic order. Reuse the
+// exact vector, denominator and rectangle already bounded by the cell index.
+function segmentMetrics(a,b){
+ const dx=b[0]-a[0],dn=b[1]-a[1];
+ return {a,b,dx,dn,denom:dx*dx+dn*dn||1,minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),minN:Math.min(a[1],b[1]),maxN:Math.max(a[1],b[1])};
 }
 // The measured water line is immutable for this layout revision. Index the
 // padded segment rectangles once for the common actor/contact query. Large
@@ -824,8 +830,7 @@ function segmentMayReach(x,n,a,b,reach){
 const WATER_CELL_SIZE=24,WATER_INDEX_REACH=8;
 const waterCell=v=>Math.floor(v/WATER_CELL_SIZE);
 const waterSegments=CANON.water.slice(1).map((b,i)=>{
- const a=CANON.water[i];
- return {a,b,minX:Math.min(a[0],b[0]),maxX:Math.max(a[0],b[0]),minN:Math.min(a[1],b[1]),maxN:Math.max(a[1],b[1])};
+ return segmentMetrics(CANON.water[i],b);
 });
 const waterCells=new Map();
 for(const segment of waterSegments){
@@ -844,8 +849,10 @@ const noWaterSegments=Object.freeze([]);
 function waterWithin(x,n,reach){
  const candidates=Number.isFinite(reach)&&reach>=0&&reach<=WATER_INDEX_REACH&&Number.isFinite(x)&&Number.isFinite(n)
   ?waterCells.get(waterCell(x))?.get(waterCell(n))??noWaterSegments:waterSegments;
- for(const {a,b} of candidates){
-  if(segmentMayReach(x,n,a,b,reach)&&project(x,n,a,b).d<reach)return true;
+ for(const segment of candidates){
+  if(!segmentMayReach(x,n,segment,reach))continue;
+  const {a,dx,dn,denom}=segment,t=clamp(((x-a[0])*dx+(n-a[1])*dn)/denom,0,1);
+  if(Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t)<reach)return true;
  }
  return false;
 }
@@ -874,15 +881,16 @@ export function bridgeAt(x,n,margin=0){
 const ROUTE_CELL_SIZE=24;
 const routeCell=n=>Math.floor(n/ROUTE_CELL_SIZE);
 const routeCells=new Map();
+const routeSegment=e=>({...segmentMetrics(CANON.nodes[e.a],CANON.nodes[e.b]),width:e.width});
 for(const e of CANON.routes){
- const a=CANON.nodes[e.a],b=CANON.nodes[e.b],reach=e.width/2;
+ const segment=routeSegment(e),{a,b}=segment,reach=e.width/2;
  for(let ix=routeCell(Math.min(a[0],b[0])-reach-EPS);ix<=routeCell(Math.max(a[0],b[0])+reach+EPS);ix++){
   let column=routeCells.get(ix);
   if(!column){column=new Map();routeCells.set(ix,column);}
   for(let iz=routeCell(Math.min(a[1],b[1])-reach-EPS);iz<=routeCell(Math.max(a[1],b[1])+reach+EPS);iz++){
    let routes=column.get(iz);
    if(!routes){routes=[];column.set(iz,routes);}
-   routes.push(e);
+   routes.push(segment);
   }
  }
 }
@@ -890,26 +898,26 @@ const noRoutes=Object.freeze([]);
 function routesNear(x,n,margin){
  // Preserve the historical exhaustive path for unusual expanded margins.
  return typeof margin==='number'&&Number.isFinite(margin)&&margin>=0
-  ?routeCells.get(routeCell(x))?.get(routeCell(n))??noRoutes:CANON.routes;
+  ?routeCells.get(routeCell(x))?.get(routeCell(n))??noRoutes:CANON.routes.map(routeSegment);
 }
 /** Never accept a fourth crossing, wall shortcut, private gate relay or
  * external threshold. Elevation comes from the closest reachable road surface. */
 export function groundAt(x,n,previousHeight=0,margin=.37){
  if(!Number.isFinite(x)||!Number.isFinite(n)||!Number.isFinite(previousHeight)||x>292.7||x*x/90000+n*n/48400>1)return null;
  if(!bridgeAt(x,n,margin)&&waterWithin(x,n,3+margin))return null;
- if(Math.hypot(x,n)<4+margin)return null;
+ const fountain=4+margin;
+ if((typeof fountain!=='number'||!Number.isFinite(fountain)||Math.abs(x)<=fountain+EPS&&Math.abs(n)<=fountain+EPS)&&Math.hypot(x,n)<fountain)return null;
  for(const [sx,sn,w,d] of STALLS)if(Math.abs(x-sx)<w/2+margin&&Math.abs(n-sn)<d/2+margin)return null;
  let best=null,cost=Infinity;
  for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin){
   const candidate=Math.abs(c.h-previousHeight)*4;
   if(candidate<cost){best=c.h;cost=candidate;}
  }
- for(const e of routesNear(x,n,margin)){
-  const a=CANON.nodes[e.a],b=CANON.nodes[e.b],reach=e.width/2-margin;
-  if(!segmentMayReach(x,n,a,b,reach))continue;
-  // Keep project() arithmetic and strict source-order ties, but avoid a
-  // temporary projection object and height work for rejected road edges.
-  const dx=b[0]-a[0],dn=b[1]-a[1],t=clamp(((x-a[0])*dx+(n-a[1])*dn)/(dx*dx+dn*dn||1),0,1);
+ for(const segment of routesNear(x,n,margin)){
+  const {a,b,width,dx,dn,denom}=segment,reach=width/2-margin;
+  if(!segmentMayReach(x,n,segment,reach))continue;
+  // Keep project() arithmetic and strict source-order ties.
+  const t=clamp(((x-a[0])*dx+(n-a[1])*dn)/denom,0,1);
   const d=Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t);
   if(d<=reach){
    const h=a[2]+(b[2]-a[2])*t,candidate=Math.abs(h-previousHeight)*4+d*.04;
@@ -952,17 +960,21 @@ const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 export function stepHub(s,input,seconds){
  if(!Number.isFinite(seconds)||seconds<=0||seconds>.25)return s;
  const x=Number.isFinite(input?.x)?input.x:0,n=Number.isFinite(input?.n)?input.n:0;
- const strength=Math.min(1,Math.hypot(x,n)),norm=Math.max(1,Math.hypot(x,n));
+ const magnitude=Math.hypot(x,n),strength=Math.min(1,magnitude),norm=Math.max(1,magnitude);
  const speed=input?.sprint?14:7.2;
+ // Reuse coefficients only for the full 120 Hz substep; retain the
+ // original calculation for the final partial interval.
+ const step=1/120,rate=strength?7:13,fullAlpha=1-Math.exp(-step*rate),fullTurn=1-Math.exp(-step*11);
+ const targetX=x/norm*speed,targetN=n/norm*speed;
  let left=seconds,idleStable=false;
  while(left>EPS){
-  const dt=Math.min(1/120,left);left-=dt;s.clock+=dt;
+  const dt=Math.min(step,left);left-=dt;s.clock+=dt;
   // The previous substep confirmed this exact stationary pose on the current
   // surface. Keep the fixed-step clock, but do not rescan unchanged colliders.
   // The flag is local to this call: stage/geometry changes are checked again.
   if(idleStable)continue;
-  const alpha=1-Math.exp(-dt*(strength?7:13));
-  s.vx+=(x/norm*speed-s.vx)*alpha;s.vn+=(n/norm*speed-s.vn)*alpha;
+  const alpha=dt===step?fullAlpha:1-Math.exp(-dt*rate);
+  s.vx+=(targetX-s.vx)*alpha;s.vn+=(targetN-s.vn)*alpha;
   // Released input brakes to exact rest; keep even tiny deliberate analog input.
   // The omitted exponential tail is less than 0.08 mm at this threshold.
   if(strength===0&&Math.hypot(s.vx,s.vn)<.001){s.vx=0;s.vn=0;}
@@ -974,7 +986,7 @@ export function stepHub(s,input,seconds){
    const hn=groundAt(s.x,tn,s.h);if(hn!==null){s.n=tn;s.h=hn;}else s.vn=0;
   }
   const dx=s.x-oldX,dn=s.n-oldN,walked=Math.hypot(dx,dn);s.distance+=walked;
-  if(walked>.0001){const target=-Math.atan2(dx,dn);s.heading=wrap(s.heading+wrap(target-s.heading)*(1-Math.exp(-dt*11)));}
+  if(walked>.0001){const target=-Math.atan2(dx,dn);s.heading=wrap(s.heading+wrap(target-s.heading)*(dt===step?fullTurn:1-Math.exp(-dt*11)));}
  }
  return s;
 }
