@@ -491,3 +491,23 @@ test('district pin grid retains existing pins and collision checks every new pin
  for(const p of [[0,0],[-29,20],[170,-40],[400,0],[NaN,0],[0,Infinity]])assert.equal(waypointAt(...p),null);
  assert(added>0);
 });
+
+test('clear public courts offer a straight diagonal advisory walk with bounded collision edges',()=>{
+ for(const [a,b] of [[[-40,-21,0],[-28,-9,0]],[[-40,-30,0],[-40,-12,0]],[[200,-20,0],[218,-2,0]]]){
+  for(const [from,to] of [[a,b],[b,a]]){
+   const state=spawnAt(from),before=structuredClone(state),route=hubWaypointRoute(state,to);
+   assertWalk(route,state,to);
+   assert(Math.abs(route.distance-Math.hypot(to[0]-from[0],to[1]-from[1]))<1e-7);
+   for(const p of route.points)assert(Math.abs((p[0]-from[0])*(to[1]-from[1])-(p[1]-from[1])*(to[0]-from[0]))<1e-7);
+   assert.deepEqual(state,before);
+  }
+ }
+});
+test('the court shortcut falls back to surveyed turns at a fountain or market obstacle',()=>{
+ for(const [a,b] of [[[0,-9,0],[0,9,0]],[[-30,-25,0],[-18,-13,0]]]){
+  const state=spawnAt(a),route=hubWaypointRoute(state,b);
+  assertWalk(route,state,b);
+  assert(route.distance>Math.hypot(b[0]-a[0],b[1]-a[1])+.1);
+ }
+ assert.equal(hubWaypointRoute(spawnAt([0,-9,0]),[12,-12,12]),null);
+});
