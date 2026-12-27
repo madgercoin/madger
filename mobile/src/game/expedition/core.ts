@@ -204,13 +204,18 @@ export function recruitCompanion(s: Expedition, id: CompanionId, events: GameEve
   s.lastGood=s.time;
   allyEvent(s,events,'companion-join',id,meta.name.toUpperCase()+(refresh?' · SUPPORT REFRESHED':id==='snow'?' · ATTACK SUPPORT':id==='gorilla'?' · 3 GUARD SAVES':' · +45 ENERGY / TECH BOOST'));
 }
-function stepCompanions(s: Expedition, course: CourseItem[], used: Set<number>, events: GameEvent[]) {
+function stepCompanions(s: Expedition, course: CourseItem[], used: Set<number>, events: GameEvent[], terraces: CourseItem[]) {
+  let terrace: CourseItem|undefined;
+  let terraceChecked=false;
   for(const id of COMPANION_IDS){
     const c=s.companions[id],meta=COMPANIONS[id];if(c.timeLeft<=0)continue;
     c.timeLeft=Math.max(0,c.timeLeft-STEP);c.cooldown=Math.max(0,c.cooldown-STEP);
     // Grounded allies flank the terrace on its clear lower road instead of
     // clipping through its solid bank. Electronic support remains airborne.
-    const terrace=course.find(i=>i.kind==='bonus-ledge'&&i.route===s.route&&s.distance>i.d-10&&s.distance<i.d+18);
+    if(id!=='bot'&&!terraceChecked){
+      terrace=terraces.find(i=>i.kind==='bonus-ledge'&&i.route===s.route&&s.distance>i.d-10&&s.distance<i.d+18);
+      terraceChecked=true;
+    }
     const followTarget=terrace&&id!=='bot'?-.35*terrace.lane:clamp(s.x+meta.offset,-2.8,2.8);
     c.followVx+=(64*(followTarget-c.followX)-16*c.followVx)*STEP;c.followX+=c.followVx*STEP;
     if(c.timeLeft===0){clearCompanionAction(c);c.charges=0;allyEvent(s,events,'companion-leave',id,meta.name.toUpperCase()+' · SEE YOU AHEAD');continue;}
@@ -342,7 +347,7 @@ function collisionWindow(item: CourseItem, distance: number, oldDistance: number
   return null;
 }
 /** Mutates only this run. fixedStep is called at 120 Hz; rendering is independent. */
-export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent[]) {
+export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent[], terraces: CourseItem[]=course) {
   if(s.mode!=='countdown' && s.mode!=='running') return;
   s.tick++;
   // Collision uses the damped physical x, never an instantly changed lane index.
@@ -351,7 +356,7 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
   // The rounded bank guides a missed jump beside the solid terrace. It does
   // not teleport the player, remove grit, or change route identity. Both lanes
   // are reserved free of hazards across the entrance and rejoin.
-  const bank=course.find(i=>i.kind==='bonus-ledge'&&i.route===s.route
+  const bank=terraces.find(i=>i.kind==='bonus-ledge'&&i.route===s.route
     &&s.distance>=i.d-1.8&&s.distance<i.d+13.8&&s.y<BONUS_LEDGE_HEIGHT-.12
     &&Math.sign(s.x)===i.lane&&Math.abs(s.x)>.32);
   if(bank)s.lane=0;
@@ -363,7 +368,7 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
   const oldDistance=s.distance, oldY=s.y;
   for(const key of ['slide','slideCooldown','magnet','burst','immune','mud','shieldTime','jumpBuffer'] as const)s[key]=Math.max(0,s[key]-STEP);
   if(s.shieldTime===0)s.shields=0;
-  const deck=bonusDeckAt(s,course);
+  const deck=bonusDeckAt(s,terraces);
   s.groundHeight=deck&&s.y>=BONUS_LEDGE_HEIGHT-.001?BONUS_LEDGE_HEIGHT:0;
   // A route-height clamp or recovered checkpoint can leave y=0 with
   // downward velocity. Resolve ground contact instead of trapping input.
@@ -409,7 +414,7 @@ export function fixedStep(s: Expedition, course: CourseItem[], events: GameEvent
     commitFork(s,chosen,events);
   }
   const used=new Set(s.used);
-  stepCompanions(s,course,used,events);
+  stepCompanions(s,course,used,events,terraces);
   for(const item of course) {
     if(item.d > s.distance+5)break;
     if(item.kind==='bonus-ledge')continue;
@@ -467,7 +472,12 @@ export function advance(s: Expedition, course: CourseItem[], seconds: number, cl
   if(!Number.isFinite(seconds)||seconds<0||seconds>.4){pause(s);clock.accumulator=0;return;}
   if(s.mode!=='running'&&s.mode!=='countdown'){clock.accumulator=0;return;}
   clock.accumulator+=seconds;
-  while(clock.accumulator>=STEP-1e-9){fixedStep(s,course,events);clock.accumulator=Math.max(0,clock.accumulator-STEP);if(s.mode!=='running'&&s.mode!=='countdown'){clock.accumulator=0;break;}}
+  if(!(clock.accumulator>=STEP-1e-9))return;
+  // Keep the original full course for collision order and all reward/target
+  // lookups. Only terrace queries share this short-lived subset; do not cache
+  // it across calls, since a restored or replaced course may differ.
+  const terraces=course.filter(i=>i.kind==='bonus-ledge');
+  while(clock.accumulator>=STEP-1e-9){fixedStep(s,course,events,terraces);clock.accumulator=Math.max(0,clock.accumulator-STEP);if(s.mode!=='running'&&s.mode!=='countdown'){clock.accumulator=0;break;}}
 }
 /** Visible hazards in the runner's physical corridor, never secret coordinates.
  * Warn about the landing lane of an approaching rockfall, not its distant bank.

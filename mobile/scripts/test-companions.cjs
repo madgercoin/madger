@@ -63,3 +63,57 @@ test('manual companion readiness matches activation and preserves the charged su
   G.resume(cold);assert.equal(G.canActivateHero(cold,id),false);
  }
 });
+
+
+test('frame-local terrace queries preserve complete direct-step state and events across authored routes',()=>{
+ const advanceReference=(s,course,seconds,clock,events)=>{
+  clock.accumulator+=seconds;
+  while(clock.accumulator>=G.STEP-1e-9){
+   G.fixedStep(s,course,events);
+   clock.accumulator=Math.max(0,clock.accumulator-G.STEP);
+   if(s.mode!=='running'&&s.mode!=='countdown'){clock.accumulator=0;break;}
+  }
+ };
+ for(const seed of [0,17,0xffffffff])for(const revision of [1,2]){
+  const course=G.buildOvergrownCourse(seed,revision),inventory=JSON.stringify(course);
+  const locations=[{d:139.94,route:'main',stage:0,lane:0},{d:449.94,route:'rootway',stage:1,lane:0},{d:454.94,route:'main',stage:1,lane:0},
+   ...course.filter(i=>i.kind==='bonus-ledge').map(i=>({d:i.d-.5,route:i.route,stage:i.d<455?1:2,lane:i.lane,terrace:true}))];
+  for(const loc of locations)for(const team of [[],['snow','gorilla','bot']]){
+   const s=G.freshOvergrownExpedition(seed,'terrace-comparison');
+   Object.assign(s,{mode:'running',courseRevision:revision,distance:loc.d,route:loc.route,forkStage:loc.stage,majorPath:'rootway',routeStart:loc.d<455?140:455,routeEnd:loc.route==='main'?0:loc.d<455?450:900,lane:loc.lane,x:loc.lane*G.LANE_WIDTH,immune:1.5});
+   if(loc.terrace)Object.assign(s,{y:.96,vy:-.4});
+   for(const id of team)support(s,id);
+   const reference=structuredClone(s),a=G.createClock(),b=G.createClock(),actual=[],expected=[];
+   for(const seconds of [1/144,1/144,1/30,1/60,.05,.1,.2]){
+    G.advance(s,course,seconds,a,actual);
+    if(reference.mode==='running'||reference.mode==='countdown')advanceReference(reference,course,seconds,b,expected);
+    else b.accumulator=0;
+    assert.deepEqual(s,reference);
+    assert.deepEqual(a,b);
+    assert.deepEqual(actual,expected);
+   }
+  }
+  assert.equal(JSON.stringify(course),inventory);
+ }
+});
+
+test('the terrace subset is prepared only for advancing frames, once per frame, and never retained between calls',()=>{
+ const course=G.buildOvergrownCourse(17),counts={find:0,filter:0};
+ Object.defineProperty(course,'find',{value:function(fn){counts.find++;return Array.prototype.find.call(this,fn);}});
+ Object.defineProperty(course,'filter',{value:function(fn){counts.filter++;return Array.prototype.filter.call(this,fn);}});
+ const s=G.freshOvergrownExpedition(17,'terrace-query-budget');s.mode='running';
+ for(const id of C.COMPANION_IDS){support(s,id);s.companions[id].cooldown=10;}
+ const clock=G.createClock();G.advance(s,course,G.STEP/2,clock,[]);
+ assert.deepEqual(counts,{find:0,filter:0});
+ G.advance(s,course,.05-G.STEP/2,clock,[]);
+ assert.equal(s.tick,6);
+ assert.deepEqual(counts,{find:0,filter:1});
+ const edited=[],p=run(),c=G.createClock();G.advance(p,edited,G.STEP,c,[]);
+ edited.push(item('bonus-ledge',1,100,1));
+ Object.assign(p,{distance:103,lane:1,x:G.LANE_WIDTH,y:.9,vy:0,groundHeight:.9});
+ G.advance(p,edited,G.STEP,c,[]);
+ assert.equal(p.groundHeight,.9);
+ edited.length=0;
+ G.advance(p,edited,G.STEP,c,[]);
+ assert.equal(p.groundHeight,0);
+});
