@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
-const begin=source.indexOf('function scannedTrees('),end=source.indexOf('function resident(',begin);
+const begin=source.indexOf('function scannedTrees('),end=source.indexOf('export function marketAmbientContactPlan(',begin);
 assert(begin>=0&&end>begin);
 const scannedTrees=new Function('T',source.slice(begin,end)+'\nreturn scannedTrees;')(T);
 test('hub scans use shared full-resolution assets with independently cullable spatial bounds',()=>{
