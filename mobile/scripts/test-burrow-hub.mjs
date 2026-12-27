@@ -328,7 +328,7 @@ for(const pointerType of ['mouse','pen']){
 for(const name of ['hub-scene','latchford-scene','reedbank-scene','millmere-visit']){
  test(name+' requires a fresh keyboard press after movement is cleared',()=>{
   const source=fs.readFileSync(new URL('../public/blackroot/'+name+'.mjs',import.meta.url),'utf8');
-  const start=source.indexOf("listen(window,'keydown',"),end=source.indexOf(";listen(interact,'click',doInteract)",start);
+  const start=source.indexOf("listen(window,'keydown',"),end=source.indexOf(name==='hub-scene'?"\n listen(run,'click'":";listen(interact,'click',doInteract)",start);
   assert(start>=0&&end>start,'Expected mounted keyboard handlers');
   const f=new Function("createSettlementKeyboardState","const handlers=new Map(),keys=createSettlementKeyboardState(),window={};let locked=false,actions=0;const moveKeys=['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','shift','e'],movementKeys=moveKeys;const blocked=()=>locked,pointerBlocked=blocked,doInteract=()=>actions++,wake=()=>{},listen=(t,n,f)=>handlers.set(n,f);"+source.slice(start,end)+";return {keys,actions:()=>actions,block:v=>locked=v,fire:(n,key,repeat=false,target,extra={})=>{let prevented=false;handlers.get(n)({key,repeat,target,isTrusted:true,preventDefault(){prevented=true;},...extra});return prevented;}}")(createSettlementKeyboardState);
   f.fire('keydown','w');f.fire('keydown','w',true);assert(f.keys.has('w'));
@@ -1959,4 +1959,49 @@ test('Burrow multi-objective entry selection matches sorted swept-edge oracle ac
   assert.deepEqual(hubObjectiveRoutes(state,ids),want,String(pose));
   assert.deepEqual(hubObjectiveRoutes(state,[...ids].reverse()),[...want].reverse(),String(pose));
  }
+});
+
+
+// Exercise the actual mounted Burrow tap owner independently of the renderer.
+// The existing mounted exit, storage/lifecycle and keyboard tests remain in force.
+function burrowActionTapFixture(){
+ const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf(' const bindActionTap='),end=source.indexOf(' cancelInteractTap=bindActionTap',start);
+ assert(start>=0&&end>start);
+ const create=new Function('listen','pointerBlocked',source.slice(start,end)+';return bindActionTap;');
+ let locked=false,id='market:0',calls=0;
+ const handlers=new Map(),control={disabled:false,getBoundingClientRect(){return {left:0,top:0,width:96,height:96};}};
+ const cancel=create((t,n,f,o)=>{assert.equal(t,control);handlers.set(n,f);if(n==='touchstart')assert.deepEqual(o,{passive:false});},()=>locked)(control,()=>calls++,()=>id);
+ const point={identifier:7,clientX:50,clientY:48};
+ const fire=(name,extra={})=>{const e={isTrusted:true,touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,preventDefault(){this.defaultPrevented=true;},...extra};handlers.get(name)(e);return Boolean(e.defaultPrevented);};
+ return {fire,point,control,cancel,block:v=>locked=v,identity:v=>id=v,count:()=>calls};
+}
+test('owned Burrow action uses trusted release exactly once, with mouse, keyboard and noncancelable fallback',()=>{
+ const f=burrowActionTapFixture();assert(f.fire('touchstart'));assert.equal(f.count(),0);f.fire('touchend');assert.equal(f.count(),1);
+ f.fire('touchend');f.fire('click',{pointerType:'touch',detail:1});f.fire('click',{sourceCapabilities:{firesTouchEvents:true},detail:1});assert.equal(f.count(),1);
+ f.fire('click',{detail:0});f.fire('click',{pointerType:'mouse',detail:1});assert.equal(f.count(),3);
+ f.fire('click',{button:2});assert.equal(f.count(),3);
+ assert(!f.fire('touchstart',{cancelable:false}));f.fire('touchend');f.fire('click',{pointerType:'touch',detail:1});assert.equal(f.count(),4);
+});
+test('owned Burrow action rejects drag, cancellation, changed identity, blocked lifecycle, foreign/multiple and untrusted events',()=>{
+ for(const kind of ['drag','cancel','identity','blocked','reset','disabled','outside','foreign','multiple','untrusted','prevented']){
+  const f=burrowActionTapFixture();assert(f.fire('touchstart'));const e={};
+  if(kind==='drag')f.fire('touchmove',{touches:[{...f.point,clientX:75}]});
+  if(kind==='cancel')f.fire('touchcancel');if(kind==='identity')f.identity('workshop:1');
+  if(kind==='blocked')f.block(true);if(kind==='reset'){f.block(true);f.cancel();f.block(false);}if(kind==='disabled')f.control.disabled=true;
+  if(kind==='outside')f.control.getBoundingClientRect=()=>({left:60,top:60,width:96,height:96});
+  if(kind==='foreign')e.changedTouches=[{...f.point,identifier:8}];if(kind==='multiple')e.touches=[f.point];
+  if(kind==='untrusted')e.isTrusted=false;if(kind==='prevented')e.defaultPrevented=true;
+  f.fire('touchend',e);f.fire('click',{pointerType:'touch',detail:1});assert.equal(f.count(),0,kind);
+ }
+});
+test('mounted Burrow interaction uses the original quest callback and rejects a delayed duplicate touch click',()=>{
+ const f=settlementSaveFixture(fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8'));
+ const point={identifier:9,clientX:50,clientY:48};
+ const fire=(name,extra={})=>f.fire(f.interact,name,{touches:name==='touchend'?[]:[point],changedTouches:[point],cancelable:true,preventDefault(){this.defaultPrevented=true;},...extra});
+ fire('touchstart');assert.equal(f.calls.interact,0);fire('touchend');assert.equal(f.calls.interact,1);
+ f.state.clock+=1;fire('click',{pointerType:'touch',detail:1});assert.equal(f.calls.interact,1);
+ fire('click',{detail:0});assert.equal(f.calls.interact,2);
+ f.state.clock+=1;fire('touchstart');f.setFailed(true);f.tick(30);f.setFailed(false);f.interact.disabled=false;
+ fire('touchend');fire('click',{pointerType:'touch',detail:1});assert.equal(f.calls.interact,2);
 });
