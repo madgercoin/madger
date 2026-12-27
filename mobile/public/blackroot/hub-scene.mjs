@@ -135,6 +135,17 @@ export function townInstanceCameraSolids(meshes){
  }
  return solids;
 }
+/** Bake only the authored, stationary scenery collected before the resident
+ * and hero rigs are mounted. Water animation changes texture offsets, not
+ * mesh transforms; instance culling changes instance slots, not object poses.
+ * The fixed settlement root no longer forces every child to rebuild its
+ * world transform. Lights, residents, contact patches and guide markers
+ * retain normal live transforms, including during cinematics. */
+export function prepareBurrowStaticTransforms(scene,scenery){
+ scene.updateMatrixWorld(true);
+ scene.matrixAutoUpdate=false;
+ for(const object of scenery)if(object.parent===scene&&object.isMesh)object.matrixAutoUpdate=false;
+}
 export function createBurrowCulling(scene,m){
  const instances=createLatchfordStaticCulling(scene.children.filter(o=>
   o.isInstancedMesh&&o.count>1&&!o.castShadow&&!Array.isArray(o.material)&&!o.material.transparent));
@@ -1075,6 +1086,7 @@ export async function mountBurrowHub(host,options,signal){
  };
  Object.values(m).forEach(meshResources.addMaterial);
  const terrainHeight=buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m,terrainHeight);
+ const staticScenery=scene.children.filter(o=>o.isMesh);
  // Bound the camera against actual static solid architecture, not the map's
  // larger schematic footprints, nor batched foliage/props. No per-frame mesh
  // raycast, geometry mutation or allocation of GPU resources.
@@ -1092,7 +1104,7 @@ export async function mountBurrowHub(host,options,signal){
   residentClock+=dt;
   for(const n of npcs)updateResidentRig(n,state,dt,false,residentClock,trackPlayer);
  };
- let scanMeshes=0;
+ let scanMeshes=0;const treeStart=scene.children.length;
  try{
   const gltf=await new GLTFLoader().loadAsync(ASSET+'island_tree_02/island_tree_02_mobile.glb');
   meshResources.add(gltf.scene);
@@ -1104,6 +1116,8 @@ export async function mountBurrowHub(host,options,signal){
   batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,town.trees.map(t=>({p:[t.p[0],t.p[1]+t.height*.76,t.p[2]],s:[t.height*.25,t.height*.31,t.height*.24]})));
  }
  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(lifetime.closed){hdr.dispose();throw Error('Hub loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.62;textures.add(hdr);}catch(e){if(lifetime.closed)throw e;console.warn('MADGER_HUB_HDR_FALLBACK',String(e));}
+ staticScenery.push(...scene.children.slice(treeStart).filter(o=>o.isMesh));
+ prepareBurrowStaticTransforms(scene,staticScenery);
  staticCulling=createBurrowCulling(scene,m);
  // Use the final camera for both walking and cinematic frames, before Three builds its draw list.
  scene.onBeforeRender=(_renderer,_scene,camera)=>staticCulling.update(camera);
@@ -1132,9 +1146,9 @@ export async function mountBurrowHub(host,options,signal){
  const updateJoy=e=>{const r=joystick.getBoundingClientRect(),dx=(e.clientX-r.left-r.width/2)/48,dy=(e.clientY-r.top-r.height/2)/48,mag=Math.max(1,Math.hypot(dx,dy));joy={x:dx/mag,n:-dy/mag};knob.style.transform='translate('+joy.x*42+'px,'+(-joy.n*42)+'px)';};
  const cinematic=createCinematicPlayback(sunwellEstablishing);let cameraBeforeFilm=null;
  const pointerBlocked=()=>lifetime.closed||!active||document.hidden||cinematic.status==='playing'||districtMap.isOpen()||Boolean(options.isSaveBlocked?.());
- let exitTouch=null;
+ let cancelInteractTap=()=>{},cancelExitTap=()=>{};
  const updateButtons=createSettlementControlSync(interact,run,exit,pointerBlocked);
- const syncControls=station=>{updateButtons(station);if(exit.disabled)exitTouch=null;};
+ const syncControls=station=>{updateButtons(station);if(interact.disabled)cancelInteractTap();if(exit.disabled)cancelExitTap();};
  const clearJoy=bindSettlementPointer(listen,joystick,{blocked:pointerBlocked,start:e=>{updateJoy(e);wake();},move:updateJoy,end:()=>{joy={x:0,n:0};knob.style.transform='';}});
  const endDrag=bindSettlementPointer(listen,renderer.domElement,{blocked:pointerBlocked,start:e=>{dragX=e.clientX;dragY=e.clientY;wake();},move:e=>{orbit-=(e.clientX-dragX)*.007;pitch=clamp(pitch+(e.clientY-dragY)*.025,2.8,9);dragX=e.clientX;dragY=e.clientY;},pinch:(()=>{let baseline=zoom;return (factor,begin)=>{if(begin)baseline=zoom;zoom=clamp(baseline*factor,7.5,17);};})()});
  bindSettlementWheel(listen,renderer.domElement,{blocked:()=>pointerBlocked()||endDrag.isPinching(),adjust:delta=>{zoom=clamp(zoom+delta,7.5,17);}});
@@ -1151,43 +1165,47 @@ export async function mountBurrowHub(host,options,signal){
  const districtMap=mountDistrictMap(root,()=>state,()=>{keys.clear();clearJoy();endDrag();state.vx=0;state.vn=0;last=0;syncControls();},()=>{keys.clear();mapButton.focus();syncControls();},listen);
  listen(mapButton,'click',()=>{if(!pointerBlocked())districtMap.open();});
 
- listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e),true);listen(window,'focusin',e=>keys.focus(e),true);listen(interact,'click',doInteract);
+ listen(window,'keydown',e=>keys.press(e,pointerBlocked,doInteract,wake));listen(window,'keyup',e=>keys.release(e),true);listen(window,'focusin',e=>keys.focus(e),true);
  listen(run,'click',()=>{if(pointerBlocked())return;sprint=!sprint;run.setAttribute('aria-pressed',String(sprint));run.textContent=sprint?'WALK':'SPRINT';wake();});
- // A stalled Android WebView can focus LEAVE HUB without delivering click.
- // Own one trusted, cancelable touch sequence here. Cancel its compatibility
- // click before departure can replace the underlying screen. Mouse, keyboard
- // and assistive clicks still take the same durable exit path.
+ // A stalled Android WebView can focus an action without delivering click.
+ // Own only a stationary trusted touch, and suppress its compatibility click.
+ // The same semantic callbacks remain available to mouse, keyboard and AT.
  const leaveHub=()=>{if(pointerBlocked())return;save();options.onExit('close');};
- let touchOwned=false;
- const withinTap=(start,touch)=>touch?.identifier===start.id&&Math.hypot(touch.clientX-start.x,touch.clientY-start.y)<=10;
- listen(exit,'touchstart',e=>{
-  if(!e.isTrusted)return;
-  exitTouch=null;touchOwned=false;
-  if(e.defaultPrevented||!e.cancelable||pointerBlocked()||exit.disabled)return;
-  e.preventDefault();
-  if(!e.defaultPrevented)return;
-  touchOwned=true;
-  if(e.touches.length!==1||e.changedTouches.length!==1)return;
-  const t=e.changedTouches[0];
-  exitTouch={id:t.identifier,x:t.clientX,y:t.clientY};
- },{passive:false});
- listen(exit,'touchmove',e=>{
-  if(e.isTrusted&&exitTouch&&(e.touches.length!==1||!withinTap(exitTouch,e.touches[0])||pointerBlocked()))exitTouch=null;
- },{passive:true});
- listen(exit,'touchcancel',e=>{if(e.isTrusted)exitTouch=null;});
- listen(exit,'touchend',e=>{
-  if(!e.isTrusted||!exitTouch)return;
-  const start=exitTouch;exitTouch=null;
-  if(e.defaultPrevented||e.touches.length||e.changedTouches.length!==1||pointerBlocked()||exit.disabled)return;
-  const touch=e.changedTouches[0],r=exit.getBoundingClientRect();
-  if(!withinTap(start,touch)||touch.clientX<r.left||touch.clientX>=r.left+r.width||touch.clientY<r.top||touch.clientY>=r.top+r.height)return;
-  leaveHub();
- });
- listen(exit,'click',e=>{
-  if(e.defaultPrevented||e.button>0)return;
-  if(touchOwned&&(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents&&e.detail>0))return;
-  leaveHub();
- });
+ const bindActionTap=(control,activate,identity=()=>null)=>{
+  let touch=null,owned=false;
+  const blocked=()=>pointerBlocked()||control.disabled;
+  const within=(start,t)=>t?.identifier===start.id&&Math.hypot(t.clientX-start.x,t.clientY-start.y)<=10;
+  const cancel=()=>{touch=null;};
+  listen(control,'touchstart',e=>{
+   if(!e.isTrusted)return;
+   cancel();owned=false;
+   if(e.defaultPrevented||!e.cancelable||blocked())return;
+   e.preventDefault();if(!e.defaultPrevented)return;
+   owned=true;
+   if(e.touches.length!==1||e.changedTouches.length!==1)return;
+   const t=e.changedTouches[0];touch={id:t.identifier,x:t.clientX,y:t.clientY,identity:identity()};
+  },{passive:false});
+  listen(control,'touchmove',e=>{
+   if(e.isTrusted&&touch&&(e.touches.length!==1||!within(touch,e.touches[0])||blocked()||touch.identity!==identity()))cancel();
+  },{passive:true});
+  listen(control,'touchcancel',e=>{if(e.isTrusted)cancel();});
+  listen(control,'touchend',e=>{
+   if(!e.isTrusted||!touch)return;
+   const start=touch;cancel();
+   if(e.defaultPrevented||e.touches.length||e.changedTouches.length!==1||blocked()||start.identity!==identity())return;
+   const t=e.changedTouches[0],r=control.getBoundingClientRect();
+   if(!within(start,t)||t.clientX<r.left||t.clientX>=r.left+r.width||t.clientY<r.top||t.clientY>=r.top+r.height)return;
+   activate();
+  });
+  listen(control,'click',e=>{
+   if(e.defaultPrevented||e.button>0||pointerBlocked())return;
+   if(owned&&(e.pointerType==='touch'||e.sourceCapabilities?.firesTouchEvents&&e.detail>0))return;
+   activate();
+  });
+  return cancel;
+ };
+ cancelInteractTap=bindActionTap(interact,doInteract,()=>JSON.stringify([nearestStation(state)?.id??null,stage,terraceErrand]));
+ cancelExitTap=bindActionTap(exit,leaveHub);
  // Assets can finish after a native suspend/resume or visibility change.
  active=!document.hidden&&window.__madgerNativeActive!==false;syncControls();
  const setActive=value=>{if(lifetime.closed||active===value)return;active=value;last=0;timing=[];state.vx=0;state.vn=0;keys.clear();clearJoy();endDrag();syncControls();frameLoop?.setActive(active);if(!active){save(true);audio.ambience?.pause();}};
