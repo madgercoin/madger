@@ -62,6 +62,14 @@ test('terrain row cache preserves exact Three geometry and colors across routes 
   compare(a,b,{route:route==='hollow'?'grotto':route,majorPath:'ridge'},travel+2.2);
   a.terrain.geometry.dispose();b.terrain.geometry.dispose();
  }
+ // An overridden accessor is observable behavior, not a raw-array fast
+ // path. The existing independent oracle still decides every attribute.
+ const fallbackA=fixture(),fallbackB=fixture(),fallbackUV=fallbackB.terrain.geometry.attributes.uv;
+ const setXY=fallbackUV.setXY;let fallbackCalls=0;
+ fallbackUV.setXY=function(...args){fallbackCalls++;return setXY.apply(this,args);};
+ compare(fallbackA,fallbackB,{route:'main',majorPath:'rootway'},60);
+ assert.equal(fallbackCalls,5529,'overridden setter must be called for every vertex');
+ fallbackA.terrain.geometry.dispose();fallbackB.terrain.geometry.dispose();
  assert(afterRoads*57===beforeRoads);assert(afterProfiles<beforeProfiles/100);
  console.log(JSON.stringify({terrainCacheEquivalence:{cases,vertices:5529,rows:97,beforeRoads,afterRoads,beforeProfiles,afterProfiles,exactAttributes:['position','normal','uv','color'],nativeFrameRateClaim:false}}));
 });
