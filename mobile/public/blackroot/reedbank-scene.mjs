@@ -218,6 +218,24 @@ export function retireReedbankBatchSources(scene,own){
  for(const object of retired){own(object);object.removeFromParent();}
  return retired.length;
 }
+/** Bake local transforms only after the measured cutaway has captured its
+ * bounds and redundant source parts have been retired. The kitchen root
+ * never moves. Keeping its local matrix fixed avoids forcing every descendant
+ * to rebuild its world matrix each frame. The basket group, animated notice
+ * markers, hero and any subsequently mounted objects retain live transforms;
+ * rigid basket children still inherit their moving parent's world matrix. */
+export function prepareReedbankStaticTransforms(scene,kitchen){
+ scene.updateMatrixWorld(true);
+ scene.matrixAutoUpdate=false;
+ for(const object of scene.children){
+  if(object.userData.rigidBatch===true)object.matrixAutoUpdate=false;
+ }
+ for(const object of kitchen.props.values()){
+  if(object!==kitchen.basket)object.matrixAutoUpdate=false;
+  for(const part of object.children)if(part.userData.rigidBatch===true)part.matrixAutoUpdate=false;
+ }
+ for(const {ring} of kitchen.markers)ring.matrixAutoUpdate=false;
+}
 function drawMap(canvas,state,stage,layout,guide){
  const g=canvas.getContext('2d');if(!g)return;const w=canvas.width,h=canvas.height,k=Math.min((w-20)/24,(h-30)/20),p=(x,n)=>[w/2+(x+120)*k,h/2-n*k];
  g.fillStyle='#102c38';g.fillRect(0,0,w,h);
@@ -268,6 +286,7 @@ export async function mountReedbank(host,options,signal){
   const kitchen=buildReedbankKitchen(scene,layout,m);
   const updateCutaway=createReedbankCutaway(scene,kitchen,m,meshResources.addMaterial);
   retireReedbankBatchSources(scene,meshResources.add);
+  prepareReedbankStaticTransforms(scene,kitchen);
   try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(dead){hdr.dispose();throw Error('Reedbank loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.35;textures.add(hdr);}catch(e){if(dead)throw e;console.warn('MADGER_REEDBANK_HDR_FALLBACK',String(e));}
   hero=new MadgerHero(scene,()=>0,null,()=>0);
   const top=el('div','position:absolute;top:12px;left:12px;right:12px;display:flex;flex-direction:column;gap:8px;pointer-events:none;'),header=el('div','display:flex;align-items:flex-start;gap:8px;'),title=el('div','flex:1;min-width:0;padding:10px;border:1px solid #829b9c;border-radius:11px;background:#142e39ed;box-shadow:0 3px 14px #0005;');
