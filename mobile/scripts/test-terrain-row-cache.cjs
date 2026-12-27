@@ -117,3 +117,40 @@ test('terrain normals preserve Float32 bits, dirty version and generic fallback'
  geometry.computeVertexNormals=function(){called++;return original.call(this);};
  rebuild(geometry);assert.equal(called,1);geometry.dispose();
 });
+
+// Dense-scan setup optimization: exact CPU geometry, not a device load or FPS measurement.
+test('scan clustering preserves topology, seam keys, vertex attributes and source disposal',async()=>{
+ const T=await import(pathToFileURL(process.env.MADGER_THREE_CORE_SOURCE||path.join(root,'vendor/build/three.core.js')).href);
+
+ // Independent original clustering implementation frozen from Build 57 c46695c.
+ const reference=new Function('T',"function clusterScan(source,cell,preserveSeams=false) {\n  const positions=source.attributes.position,normals=source.attributes.normal,uvs=source.attributes.uv;\n  const cells=new Map(),remap=[],p=[],n=[],uv=[];\n  for(let i=0;i<positions.count;i++){\n    let key=[positions.getX(i),positions.getY(i),positions.getZ(i)].map(v=>Math.round(v/cell)).join(',');\n    // Adaptive solid-scan LOD must not weld opposing surfaces or UV islands.\n    if(preserveSeams)key+=':'+[\n      normals.getX(i),normals.getY(i),normals.getZ(i)\n    ].map(v=>Math.round(v*2)).join(',')+':'+[\n      uvs?.getX(i)||0,uvs?.getY(i)||0\n    ].map(v=>Math.round(v*6)).join(',');\n    if(!cells.has(key)){cells.set(key,p.length/3);p.push(positions.getX(i),positions.getY(i),positions.getZ(i));n.push(normals.getX(i),normals.getY(i),normals.getZ(i));uv.push(uvs?.getX(i)||0,uvs?.getY(i)||0);}\n    remap[i]=cells.get(key);\n  }\n  const indices=[],index=source.index,count=index?index.count:positions.count;\n  for(let i=0;i<count;i+=3){const a=remap[index?index.getX(i):i],b=remap[index?index.getX(i+1):i+1],c=remap[index?index.getX(i+2):i+2];if(a!==b&&a!==c&&b!==c)indices.push(a,b,c);}\n  const result=new T.BufferGeometry();result.setAttribute('position',new T.Float32BufferAttribute(p,3));result.setAttribute('normal',new T.Float32BufferAttribute(n,3));result.setAttribute('uv',new T.Float32BufferAttribute(uv,2));result.setIndex(indices);source.dispose();return result;\n}\nreturn clusterScan;")(T);
+ const start=source.indexOf('function clusterScan('),end=source.indexOf('// Preserve the original mesh',start);
+ assert(start>=0&&end>start);
+ const candidate=new Function('T',source.slice(start,end)+'return clusterScan;')(T);
+ const fixtures=[new T.SphereGeometry(1,160,96),new T.PlaneGeometry(4,4,128,96),new T.BoxGeometry(2,2,2,36,36,36)];
+ fixtures.push(fixtures[0].toNonIndexed());
+ const noUV=fixtures[1].clone();noUV.deleteAttribute('uv');fixtures.push(noUV);
+ const normalized=fixtures[2].clone();
+ normalized.setAttribute('normal',new T.BufferAttribute(Int16Array.from(normalized.attributes.normal.array,v=>Math.round(v*32767)),3,true));
+ fixtures.push(normalized);
+ const interleaved=fixtures[1].clone(),positions=interleaved.attributes.position.array,packed=new Float32Array(positions.length/3*4);
+ for(let i=0;i<positions.length/3;i++)packed.set(positions.subarray(i*3,i*3+3),i*4);
+ interleaved.setAttribute('position',new T.InterleavedBufferAttribute(new T.InterleavedBuffer(packed,4),3,0));fixtures.push(interleaved);
+ let cases=0,components=0;
+ for(const geometry of fixtures)for(const cell of [.025,.065,.085,.12])for(const seams of [false,true]){
+  const a=geometry.clone(),b=geometry.clone();let disposedA=0,disposedB=0;
+  a.addEventListener('dispose',()=>disposedA++);b.addEventListener('dispose',()=>disposedB++);
+  const expected=reference(a,cell,seams),actual=candidate(b,cell,seams);
+  assert.equal(disposedA,1);assert.equal(disposedB,1);
+  for(const key of ['position','normal','uv']){
+   assert.deepEqual(actual.attributes[key].array,expected.attributes[key].array,key);
+   components+=expected.attributes[key].array.length;
+  }
+  assert.deepEqual(actual.index.array,expected.index.array,'triangle indices');
+  components+=expected.index.array.length;cases++;
+  expected.dispose();actual.dispose();
+ }
+ fixtures.forEach(g=>g.dispose());
+ assert.equal(cases,56);assert.equal(components,3948948);
+
+});

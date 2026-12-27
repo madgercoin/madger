@@ -116,15 +116,13 @@ function clusterScan(source,cell,preserveSeams=false) {
   const positions=source.attributes.position,normals=source.attributes.normal,uvs=source.attributes.uv;
   const cells=new Map(),remap=[],p=[],n=[],uv=[];
   for(let i=0;i<positions.count;i++){
-    let key=[positions.getX(i),positions.getY(i),positions.getZ(i)].map(v=>Math.round(v/cell)).join(',');
+    let key=Math.round(positions.getX(i)/cell)+','+Math.round(positions.getY(i)/cell)+','+Math.round(positions.getZ(i)/cell);
     // Adaptive solid-scan LOD must not weld opposing surfaces or UV islands.
-    if(preserveSeams)key+=':'+[
-      normals.getX(i),normals.getY(i),normals.getZ(i)
-    ].map(v=>Math.round(v*2)).join(',')+':'+[
-      uvs?.getX(i)||0,uvs?.getY(i)||0
-    ].map(v=>Math.round(v*6)).join(',');
-    if(!cells.has(key)){cells.set(key,p.length/3);p.push(positions.getX(i),positions.getY(i),positions.getZ(i));n.push(normals.getX(i),normals.getY(i),normals.getZ(i));uv.push(uvs?.getX(i)||0,uvs?.getY(i)||0);}
-    remap[i]=cells.get(key);
+    if(preserveSeams)key+=':'+Math.round(normals.getX(i)*2)+','+Math.round(normals.getY(i)*2)+','+Math.round(normals.getZ(i)*2)+':'+Math.round((uvs?.getX(i)||0)*6)+','+Math.round((uvs?.getY(i)||0)*6);
+    // Cell IDs are always nonnegative integers, so undefined is an unambiguous miss.
+    let id=cells.get(key);
+    if(id===undefined){id=p.length/3;cells.set(key,id);p.push(positions.getX(i),positions.getY(i),positions.getZ(i));n.push(normals.getX(i),normals.getY(i),normals.getZ(i));uv.push(uvs?.getX(i)||0,uvs?.getY(i)||0);}
+    remap[i]=id;
   }
   const indices=[],index=source.index,count=index?index.count:positions.count;
   for(let i=0;i<count;i+=3){const a=remap[index?index.getX(i):i],b=remap[index?index.getX(i+1):i+1],c=remap[index?index.getX(i+2):i+2];if(a!==b&&a!==c&&b!==c)indices.push(a,b,c);}
