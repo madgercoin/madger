@@ -834,19 +834,107 @@ class NavigationTapTransportTests(unittest.TestCase):
         smoke.device.click.assert_called_once_with(400, 864)
         smoke.adb.assert_not_called()
 
-    def test_running_controls_retain_observation_guard_and_transport(self):
+    def gameplay_smoke(self, label):
+        smoke = self.smoke()
+        smoke.serial = "emulator-5554"
+        smoke.adb = self.harness.Smoke.adb.__get__(smoke)
+        smoke.hud = Mock()
+        smoke.tree = Mock()
+        smoke.last_observation = {"phase": "running", "run_id": "current-run",
+                                  "hud": {"distance_m": 374, "lane": 0, "action": "running",
+                                          "route": "deep", "score": 3100}}
+        smoke.control_bounds = {label: (10, 20, 30, 40)}
+        smoke.control_run_id = "current-run"
+        return smoke
+
+    def test_running_controls_retain_observation_guard_and_use_one_os_tap(self):
         for label in ("LEFT", "RIGHT", "JUMP", "BURROW", "Pause expedition"):
             with self.subTest(label=label):
-                smoke = self.smoke()
-                smoke.hud = Mock()
-                smoke.require_running_observation = Mock()
-                smoke.last_observation = {"run_id": "current-run"}
-                smoke.control_bounds = {label: (10, 20, 30, 40)}
-                smoke.control_run_id = "current-run"
-                smoke.tap(label)
-                smoke.require_running_observation.assert_called_once_with(smoke.last_observation, "Cached-control input")
-                smoke.device.click.assert_called_once_with(20, 30)
-                smoke.adb.assert_not_called()
+                smoke = self.gameplay_smoke(label)
+                guard = smoke.require_running_observation
+                completed = self.harness.subprocess.CompletedProcess([], 0, "", "")
+                with patch.object(smoke, "require_running_observation", wraps=guard) as observed, \
+                        patch.dict(self.harness.os.environ, {"ADB": "adb-test"}), \
+                        patch.object(self.harness.subprocess, "run", return_value=completed) as process:
+                    smoke.tap(label)
+                observed.assert_called_once_with(smoke.last_observation, "Cached-control input")
+                smoke.hud.assert_called_once_with()
+                process.assert_called_once_with(
+                    ["adb-test", "-s", "emulator-5554", "shell", "input", "touchscreen", "tap", "20", "30"],
+                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
+                record, = smoke.report["gameplay_inputs"]
+                self.assertEqual((record["label"], record["run_id"], record["bounds"], record["point"],
+                                  record["attempt"], record["exit_code"], record["outcome"]),
+                                 (label, "current-run", [10, 20, 30, 40], [20, 30], 1, 0, "completed"))
+                self.assertEqual(record["before"], smoke.last_observation)
+                self.assertEqual(smoke.report["automation_calls"][0]["name"], "click:" + label)
+                self.assertNotIn("visible_road_responses", smoke.report)
+                smoke.device.click.assert_not_called()
+                smoke.tree.assert_not_called()
+                smoke.wait_label.assert_not_called()
+
+    def test_running_tap_failure_is_recorded_without_retry_or_fallback(self):
+        failures = [(self.harness.subprocess.CompletedProcess([], 19, "", "input rejected"), None, 19, AssertionError),
+                    (None, self.harness.subprocess.TimeoutExpired("adb", 2), None, self.harness.subprocess.TimeoutExpired)]
+        for result, error, exit_code, error_type in failures:
+            with self.subTest(error_type=error_type):
+                smoke = self.gameplay_smoke("JUMP")
+                with patch.object(self.harness.subprocess, "run", return_value=result, side_effect=error) as process:
+                    with self.assertRaises(error_type):
+                        smoke.tap("JUMP")
+                self.assertEqual(process.call_count, 1)
+                record, = smoke.report["gameplay_inputs"]
+                self.assertEqual((record["attempt"], record["exit_code"], record["outcome"], record["error_type"]),
+                                 (1, exit_code, "failed", error_type.__name__))
+                self.assertEqual(smoke.report["automation_calls"][0]["name"], "click:JUMP")
+                self.assertNotIn("visible_road_responses", smoke.report)
+                smoke.device.click.assert_not_called()
+                smoke.wait_label.assert_not_called()
+
+    def test_running_tap_rejects_missing_control_or_nonrunning_frame_before_input(self):
+        for invalid in ("missing-control", "paused", "incomplete-hud"):
+            with self.subTest(invalid=invalid):
+                smoke = self.gameplay_smoke("JUMP")
+                if invalid == "missing-control":
+                    smoke.control_bounds = {"BURROW": (10, 20, 30, 40)}
+                elif invalid == "paused":
+                    smoke.last_observation["phase"] = "paused"
+                else:
+                    del smoke.last_observation["hud"]["score"]
+                with patch.object(self.harness.subprocess, "run") as process:
+                    with self.assertRaises(AssertionError):
+                        smoke.tap("JUMP")
+                process.assert_not_called()
+                smoke.device.click.assert_not_called()
+                smoke.wait_label.assert_not_called()
+                self.assertNotIn("gameplay_inputs", smoke.report)
+
+    def test_running_tap_refreshes_old_run_bounds_and_rechecks_live_phase(self):
+        for refreshed_phase in ("running", "paused"):
+            with self.subTest(refreshed_phase=refreshed_phase):
+                smoke = self.gameplay_smoke("JUMP")
+                smoke.control_run_id = "old-run"
+                def refresh():
+                    smoke.control_bounds = {"JUMP": (100, 200, 160, 260)}
+                    smoke.last_observation["phase"] = refreshed_phase
+                smoke.tree.side_effect = refresh
+                completed = self.harness.subprocess.CompletedProcess([], 0, "", "")
+                with patch.dict(self.harness.os.environ, {"ADB": "adb-test"}), \
+                        patch.object(self.harness.subprocess, "run", return_value=completed) as process:
+                    if refreshed_phase == "running":
+                        smoke.tap("JUMP")
+                        process.assert_called_once_with(
+                            ["adb-test", "-s", "emulator-5554", "shell", "input", "touchscreen", "tap", "130", "230"],
+                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
+                        self.assertEqual(smoke.report["gameplay_inputs"][0]["run_id"], "current-run")
+                    else:
+                        with self.assertRaisesRegex(AssertionError, "Control layout refresh"):
+                            smoke.tap("JUMP")
+                        process.assert_not_called()
+                        self.assertNotIn("gameplay_inputs", smoke.report)
+                smoke.tree.assert_called_once_with()
+                self.assertEqual(smoke.hud.call_count, 2)
+                smoke.device.click.assert_not_called()
                 smoke.wait_label.assert_not_called()
 
     def legacy_function(self, name):
