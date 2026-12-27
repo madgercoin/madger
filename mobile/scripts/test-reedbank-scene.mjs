@@ -7,7 +7,7 @@ import {createReedbankLayout,reedbankRadius} from '../public/blackroot/reedbank-
 // These imports exercise the real geometry without a DOM, WebGL renderer,
 // generated game state, a browser or an emulator session.
 const oldWindow=globalThis.window;globalThis.window={};
-const {buildReedbankKitchen,updateReedbankBasket,batchReedbankRigidParts,createReedbankCutaway,retireReedbankBatchSources}=await import('../public/blackroot/reedbank-scene.mjs');
+const {buildReedbankKitchen,updateReedbankBasket,batchReedbankRigidParts,createReedbankCutaway,retireReedbankBatchSources,prepareReedbankStaticTransforms}=await import('../public/blackroot/reedbank-scene.mjs');
 if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;
 const source=JSON.parse(fs.readFileSync(new URL('../public/blackroot/canon/reedbank-kitchen-3.1.json',import.meta.url))),layout=createReedbankLayout(source);
 function build(){const scene=new T.Scene(),materials={};for(const key of ['floor','closedFloor','plaster','cutaway','door','wood','cover','basket','weave','clay','token','iron','marker'])materials[key]=new T.MeshStandardMaterial({color:0xabcdef,transparent:key==='cutaway',opacity:key==='cutaway'?.12:1,depthWrite:key!=='cutaway'});return {scene,materials,kitchen:buildReedbankKitchen(scene,layout,materials)};}
@@ -127,4 +127,27 @@ test('retiring invisible source meshes preserves all drawn matrices, cutaway par
  try{for(const stage of [0,2,3,5])for(const x of [-129,-124,-120,-116,-111])for(const n of [-8,-6,-4])for(let j=0;j<8;j++){const heading=j*Math.PI/4,state={x,n,heading},camera={position:{x:x+6*Math.sin(heading),y:7.6,z:-n+6*Math.cos(heading)}};for(const world of [a,b]){updateReedbankBasket(world.kitchen,state,stage);world.update(camera,state);}assert.deepEqual(visible(b.scene),visible(a.scene));samples++;}}
  finally{for(const world of [a,b]){world.owner.add(world.scene);world.owner.dispose();world.owner.dispose();}}
  assert.equal(events.size,count);assert([...events.values()].every(n=>n===1));t.diagnostic(JSON.stringify({before,after,count,samples}));
+});
+
+test('static local matrices preserve measured geometry and dynamic world transforms without forced scene recomposition',async t=>{
+ const {createSettlementMeshLifetime,createTextureLifetime}=await import('../public/blackroot/settlement-texture-lifetime.mjs');
+ const make=(freeze)=>{const scene=new T.Scene(),materials={};for(const key of ['floor','closedFloor','plaster','cutaway','door','wood','cover','basket','weave','clay','token','iron','marker'])materials[key]=new T.MeshStandardMaterial({name:key,transparent:key==='cutaway',opacity:key==='cutaway'?.12:1,depthWrite:key!=='cutaway'});
+  const light=new T.PointLight();light.position.set(-129,5.2,8);scene.add(light);
+  const kitchen=buildReedbankKitchen(scene,layout,materials),owner=createSettlementMeshLifetime(createTextureLifetime()),cutaway=createReedbankCutaway(scene,kitchen,materials,owner.addMaterial);retireReedbankBatchSources(scene,owner.add);if(freeze)prepareReedbankStaticTransforms(scene,kitchen);
+  // A late-mounted rig must still update even though the scene root is fixed.
+  const hero=new T.Group(),paw=new T.Mesh(new T.BoxGeometry(.1,.1,.1),materials.marker);hero.add(paw);scene.add(hero);
+  const calls={compose:0,multiply:0};scene.traverse(o=>{const compose=o.matrix.compose.bind(o.matrix),multiply=o.matrixWorld.multiplyMatrices.bind(o.matrixWorld);o.matrix.compose=(...args)=>{calls.compose++;return compose(...args);};o.matrixWorld.multiplyMatrices=(...args)=>{calls.multiply++;return multiply(...args);};});return {scene,kitchen,owner,cutaway,hero,paw,calls};};
+ const a=make(false),b=make(true);let count=0;
+ const inventory=scene=>{const rows=[];scene.traverse(o=>rows.push({name:o.name,matrix:o.matrixWorld.elements.slice(),visible:o.visible,material:o.material?(Array.isArray(o.material)?o.material:[o.material]).map(m=>[m.name,m.color?.getHex(),m.opacity]):null,groups:o.geometry?.groups.map(g=>({...g})),index:o.geometry?.index?Array.from(o.geometry.index.array):null}));return rows;};
+ try{for(const stage of [0,1,2,3,4,5])for(const x of [-129,-124,-120,-116,-111])for(const n of [-8,-6,-4])for(let j=0;j<8;j++){
+  const heading=j*Math.PI/4,state={x,n,heading};const camera={position:{x:x+6*Math.sin(heading),y:7.6,z:-n+6*Math.cos(heading)}};
+  for(const w of [a,b]){updateReedbankBasket(w.kitchen,state,stage);w.cutaway(camera,state);w.hero.position.set(x,2.4,-n);w.hero.rotation.y=heading;w.paw.position.set(.1,.2+.1*Math.sin(heading),.3);for(const {notice,height} of w.kitchen.markers){notice.rotation.y=heading;notice.position.y=height+.07*Math.sin(heading);notice.scale.setScalar(j%2?.72:1.15);}w.scene.updateMatrixWorld();}
+  assert.deepEqual(inventory(b.scene),inventory(a.scene));count++;
+ }
+ assert.equal(count,720);assert(a.calls.compose>b.calls.compose);assert(a.calls.multiply>b.calls.multiply);assert.equal(b.scene.matrixAutoUpdate,false);assert.equal(b.kitchen.basket.matrixAutoUpdate,true);assert.equal(b.hero.matrixAutoUpdate,true);assert(b.kitchen.markers.every(({notice})=>notice.matrixAutoUpdate));
+ // Explicit rebase and forced world update still propagate; only local
+ // transform composition is disabled, not matrixWorldAutoUpdate.
+ for(const w of [a,b]){w.scene.position.set(1,2,3);w.scene.updateMatrix();w.scene.updateMatrixWorld(true);}assert.deepEqual(inventory(b.scene),inventory(a.scene));
+ t.diagnostic(JSON.stringify({count,baseline:a.calls,candidate:b.calls}));
+ }finally{for(const w of [a,b]){w.owner.add(w.scene);w.owner.dispose();}}
 });
