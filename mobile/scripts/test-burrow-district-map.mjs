@@ -454,3 +454,40 @@ test('keyboard map aiming can select a public point at one-metre precision witho
  key('Enter');f.checkPin([2,-10,0]);
  key('ArrowLeft',{shiftKey:true});key(' ');f.checkPin([1,-10,0]);
 });
+
+
+// Preserve previously accepted elevation decisions while filling real gaps
+// between measured node heights. All new pins use the same actor clearance.
+function priorSlopePin(x,n,preferredHeight=0){
+ for(const h of [preferredHeight,0,6,12,18,...Object.values(CANON.nodes).map(p=>p[2])].sort((a,b)=>Math.abs(a-preferredHeight)-Math.abs(b-preferredHeight))){
+  const y=groundAt(x,n,h);if(y!==null)return [x,n,y];
+ }
+ return null;
+}
+test('public slopes accept exact pins from different elevations',()=>{
+ let checked=0,recovered=0;
+ for(const e of CANON.routes){const a=CANON.nodes[e.a],b=CANON.nodes[e.b];if(a[2]===b[2])continue;
+  const dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);if(!len)continue;
+  for(let j=0;j<=100;j++){const t=j/100,h=a[2]+(b[2]-a[2])*t;
+   for(const fraction of [-.8,0,.8]){const offset=(e.width/2-.37)*fraction;
+    const x=a[0]+dx*t-dn/len*offset,n=a[1]+dn*t+dx/len*offset;
+    if(groundAt(x,n,h)===null)continue;
+    for(const preferred of [0,6,12,18]){
+     const pin=waypointAt(x,n,preferred);assert(pin,JSON.stringify({e,x,n,h,preferred}));
+     assert.equal(pin[0],x);assert.equal(pin[1],n);assert.equal(groundAt(...pin),pin[2]);
+     const old=priorSlopePin(x,n,preferred);if(old)assert.deepEqual(pin,old);else recovered++;checked++;
+    }
+   }
+  }
+ }
+ assert(checked>1000);assert(recovered>100);
+});
+test('district pin grid retains existing pins and collision checks every new pin',()=>{
+ let added=0;
+ for(let x=-300;x<=300;x+=3)for(let n=-220;n<=220;n+=3){
+  const old=priorSlopePin(x,n,0),pin=waypointAt(x,n,0);
+  if(old)assert.deepEqual(pin,old);else if(pin){assert.equal(pin[0],x);assert.equal(pin[1],n);assert.equal(groundAt(...pin),pin[2]);added++;}
+ }
+ for(const p of [[0,0],[-29,20],[170,-40],[400,0],[NaN,0],[0,Infinity]])assert.equal(waypointAt(...p),null);
+ assert(added>0);
+});

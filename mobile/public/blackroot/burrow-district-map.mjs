@@ -22,7 +22,23 @@ export function waypointAt(x,n,preferredHeight=0){
  for(const h of [preferredHeight,0,6,12,18,...Object.values(CANON.nodes).map(p=>p[2])].sort((a,b)=>Math.abs(a-preferredHeight)-Math.abs(b-preferredHeight))){
   const y=groundAt(x,n,h);if(y!==null)return [x,n,y];
  }
- return null;
+ // A map pin may target a sloping public surface far above the player's
+ // current height and between all surveyed node elevations. Derive exact
+ // candidate heights from the same segment projection as groundAt, then
+ // require that the normal actor-clearance query accepts that exact point.
+ // Existing accepted pins retain their original elevation preference.
+ let best=null,cost=Infinity;
+ for(const e of CANON.routes){
+  const a=CANON.nodes[e.a],b=CANON.nodes[e.b];
+  if(a[2]===b[2])continue;
+  const dx=b[0]-a[0],dn=b[1]-a[1];
+  const t=clamp(((x-a[0])*dx+(n-a[1])*dn)/(dx*dx+dn*dn||1),0,1);
+  if(Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t)>e.width/2-.37)continue;
+  const h=a[2]+(b[2]-a[2])*t;
+  const y=groundAt(x,n,h),d=Math.abs(h-preferredHeight);
+  if(y===h&&d<cost){best=[x,n,y];cost=d;}
+ }
+ return best;
 }
 export function waypointDistance(state,p){return Math.hypot(state.x-p[0],state.n-p[1],state.h-p[2]);}
 // Cartographic labels share the measured geometry but never change it. Keep
