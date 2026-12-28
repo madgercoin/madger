@@ -366,8 +366,14 @@ async function verifyWay02Journey({page,report,record,click,shot,runId:priorRunI
   result.runId=runId;result.departure=brief(first);metrics=await telemetry.observeHandle(spec.key+'.performance-observer.install',()=>page.evaluateHandle(installWay02PerformanceObserver,{runId,board:spec.board.id,biome:spec.biome}));
   const viewport=page.viewportSize();assert.deepEqual(viewport,{width:430,height:920});
   for(const label of ['LEFT','JUMP','BURROW','RIGHT','Pause expedition']){const b=await page.getByRole('button',{name:label,exact:true}).boundingBox();assert(b&&b.x>=0&&b.y>=0&&b.x+b.width<=viewport.width+1&&b.y+b.height<=viewport.height+1,'Clipped '+spec.id+' control: '+label);}
-  await capture('17-'+spec.key+'-live-departure',await sample());await input('LEFT',await sample());result.checks.push('One real atlas input starts a fresh, saved, actual rendered outward '+spec.id+' with visible narrow-viewport controls');record();
   let planner=createRoadPlanner(),lastLogged=-Infinity,riverCaptured=false,bankCaptured=false;
+  const captured=await capture('17-'+spec.key+'-live-departure',await sample());
+  planner.primeMotion(captured);
+  const beforeLeft=await sample();validateWay02Observation(beforeLeft,runId,{spec});
+  planner.primeMotion(beforeLeft);
+  const afterLeft=await input('LEFT',beforeLeft); // trusted key, changed HUD and same-run draw required
+  planner.primeMotion(afterLeft);
+  result.checks.push('One real atlas input starts a fresh, saved, actual rendered outward '+spec.id+' with visible narrow-viewport controls');record();
   while(performance.now()<journeyDeadline){
    let current=await sample();assert.equal(current.runId,runId);assert(!['lost','paused'].includes(current.mode)&&!['lost','paused'].includes(current.draw?.mode),spec.id+' lost or safety-paused before its planned checkpoint');
    if(current.mode==='won'&&current.draw?.mode==='won'){validateWay02Observation(current,runId,{phase:'won',saved:false,spec});result.victoryObservedAt=performance.now();assert(result.victoryObservedAt<=journeyDeadline,'Actual victory exceeded the 180-second wall-clock deadline');result.victory=current;break;}
