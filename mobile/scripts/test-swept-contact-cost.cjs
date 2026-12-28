@@ -7,13 +7,21 @@ const ast=ts.createSourceFile('core.ts',source,ts.ScriptTarget.Latest,true);
 const names=['STEP','LANE_WIDTH','HAZARDS','clamp','smooth','hazardWorldDistance','hazardPose','collisionWindow'];
 const declarations=ast.statements.filter(n=>names.includes(n.name?.text)||n.declarationList?.declarations.some(d=>names.includes(d.name?.text)));
 const fixed=ast.statements.find(n=>n.name?.text==='fixedStep');
-const loop=fixed.body.statements.find(n=>ts.isForOfStatement(n)&&n.expression.getText(ast)==='course');
-assert(loop&&ts.isBlock(loop.statement));
+const loops=fixed.body.statements.filter(n=>ts.isForStatement(n)&&n.condition?.getText(ast)==='index<course.length');
+assert.equal(loops.length,1,'expected production indexed course loop');
+const loop=loops[0];
+assert(ts.isBlock(loop.statement));
+const cursorStart=fixed.body.statements.findIndex(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(ast)==='lower'));
+const loopIndex=fixed.body.statements.indexOf(loop);
+assert(cursorStart>=0&&loopIndex===cursorStart+2&&ts.isIfStatement(fixed.body.statements[cursorStart+1]),'expected production cursor prelude');
+const prelude=fixed.body.statements.slice(cursorStart,loopIndex).map(n=>n.getText(ast)).join('\n');
+const header=loop.getText(ast).slice(0,loop.statement.getStart(ast)-loop.getStart(ast));
+assert.equal(loop.statement.statements[0].getText(ast),'const item=course[index];','expected indexed production item');
 const statements=loop.statement.statements;
 const end=statements.findIndex(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(ast)==='dx'));
 assert(end>0,'expected production lateral collision boundary');
 const prefix=statements.slice(0,end).map(n=>n.getText(ast)).join('\n');
-const harness=`export function probe(s,course,oldDistance,events,contacts,used){for(const item of course){${prefix}\ncontacts.push([item.id,pose]);}}`;
+const harness=`export function probe(s,course,oldDistance,events,contacts,used,collisionCursor){${prelude}\n${header}{${prefix}\ncontacts.push([item.id,pose]);}}`;
 const exportsObject={};let trigCalls=0;
 const math=Object.create(Math);math.sin=(...args)=>{trigCalls++;return Math.sin(...args);};
 function event(s,events,kind,text,value){events.push([kind,text,value]);}
@@ -36,10 +44,10 @@ function reference(s,course,oldDistance,events,contacts,used){
   contacts.push([item.id,pose]);
  }
 }
-function run(fn,course,oldDistance,distance,x,time,spent=[]){
+function run(fn,course,oldDistance,distance,x,time,spent=[],cursor){
  const s={route:'main',distance,x,time,score:0,nearMisses:0};
  const events=[],contacts=[],used=new Set(spent);
- trigCalls=0;fn(s,course,oldDistance,events,contacts,used);
+ trigCalls=0;fn(s,course,oldDistance,events,contacts,used,cursor);
  return {output:JSON.stringify({s,events,contacts,used:[...used]}),trig:trigCalls};
 }
 test('swept collision keeps exact contact and near-miss behavior across moving traps and thresholds',()=>{
@@ -64,4 +72,17 @@ test('moving traps outside swept contact need no pose trigonometry; contact need
  const before=run(reference,course,199.9,200,0,2),after=run(probe,course,199.9,200,0,2);
  assert.equal(after.output,before.output);assert.equal(after.trig,5);assert(before.trig>200);
  console.log(`Swept contact fixture: ${before.trig} -> ${after.trig} sine calls, identical contacts and near-miss events`);
+});
+
+test('the extracted indexed prefix preserves early breaks when reusing and resetting a frame cursor',()=>{
+ const prefix=Array.from({length:80},(_,i)=>item(1000+i,'coin',i*10));
+ const overlap=[item(1,'saw',800),item(2,'drone',800,1),item(3,'bonus-ledge',801),item(4,'coin',801)];
+ for(const course of [[...prefix,...overlap,item(5,'gem',810)],[...prefix,item(5,'gem',810),...overlap]]){
+  const cursor={index:0,lower:-Infinity,upper:-Infinity};
+  for(const distance of [798.5,799,800,802,806,799,800]){
+   const args=[course,distance-.12,distance,1.3,2.5,[2]];
+   assert.equal(run(probe,...args,cursor).output,run(reference,...args).output);
+  }
+  assert(cursor.index>0,'cursor must actually retire an already passed prefix');
+ }
 });

@@ -68,6 +68,11 @@ test('terrain segment end rings meet instead of exposing sky through cracks',()=
 test('browser bridge provenance matches the native gameplay, rig and geometry sources',()=>{
  const crypto=require('node:crypto'),provenance=JSON.parse(fs.readFileSync(path.join(root,'public/blackroot/CHARACTER_PROVENANCE.json')));
  for(const [name,hash] of Object.entries(provenance))assert.equal(crypto.createHash('sha256').update(fs.readFileSync(path.join(root,'src/game/expedition',name+'.ts'))).digest('hex'),hash,`regenerate browser bridge after editing ${name}`);
+ // A current manifest alone cannot prove the generated gameplay code is current.
+ const source=fs.readFileSync(path.join(root,'src/game/expedition/core.ts'),'utf8');
+ const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+ const bridge=fs.readFileSync(path.join(root,'public/blackroot/characters.mjs'),'utf8');
+ assert.ok(bridge.includes('factories["core"]=function(require,module,exports){'+compiled+'};\n'),'browser core factory differs from the actual source compiler output; run build-blackroot-characters.cjs --bridge-only');
 });
 test('native underground routes select cave lighting instead of forest daylight',()=>{
  const scene=Object.create(ExpeditionScene.prototype),zones=[];
