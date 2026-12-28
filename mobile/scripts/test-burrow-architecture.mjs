@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,burrowLimePlasterTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON,PUBLIC_COURTS,waterAt,groundAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
@@ -351,4 +351,33 @@ test('Burrow uses owned sawn wood maps for joinery and retains bark for fallback
  assert(source.includes('bark:std({...wood'));
  assert(source.includes('m.bark,town.trees.map'));
  assert(source.includes('const counterMaterial=m.wood.clone()'));
+});
+
+test('lime plaster has bounded periodic mineral colour and independent shallow relief',()=>{
+ const a=burrowLimePlasterTexture(),b=burrowLimePlasterTexture();
+ assert.equal(a.size,128);assert.equal(a.albedo.length,128*128*4);assert.equal(a.relief.length,a.albedo.length);
+ assert.deepEqual(a,b);assert.notEqual(a.albedo.buffer,b.albedo.buffer);assert.notEqual(a.relief.buffer,b.relief.buffer);
+ let low=255,high=0,loH=255,hiH=0,dx=0,dy=0,edgeX=0,edgeY=0;
+ const at=(x,y)=>a.albedo[(y*128+x)*4];
+ for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+  const i=(y*128+x)*4,v=at(x,y),h=a.relief[i];
+  low=Math.min(low,v);high=Math.max(high,v);loH=Math.min(loH,h);hiH=Math.max(hiH,h);
+  assert.equal(a.albedo[i+3],255);assert.equal(a.relief[i+3],255);
+  assert.equal(h,a.relief[i+1]);assert.equal(h,a.relief[i+2]);
+  assert(v>=a.albedo[i+1]&&a.albedo[i+1]>=a.albedo[i+2]);
+  const sx=Math.abs(v-at((x+1)%128,y)),sy=Math.abs(v-at(x,(y+1)%128));
+  dx+=sx;dy+=sy;if(x===127)edgeX+=sx;if(y===127)edgeY+=sy;
+ }
+ assert(low>180&&high<250&&high-low>=15);
+ assert(loH>105&&hiH<190&&hiH-loH>=20);
+ assert(edgeX/128<3*dx/16384&&edgeY/128<3*dy/16384);
+ a.albedo.fill(0);a.relief.fill(0);assert.deepEqual(burrowLimePlasterTexture(),b);
+});
+test('plaster uses the existing owned map pair without replacing shared stone surfaces',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ assert(source.includes('plasterColor=pavingMap(plaster.albedo,true,plaster.size)'));
+ assert(source.includes('plasterRelief=pavingMap(plaster.relief,false,plaster.size)'));
+ assert(source.includes('plaster:std({map:plasterColor,bumpMap:plasterRelief,bumpScale:.018'));
+ assert(source.includes("stone:std({...stone,color:'#b4b5ad'"));
+ assert(source.includes('textures.add(t);return t;'));
 });
