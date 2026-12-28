@@ -33,7 +33,9 @@ export function renderObservationInterval(s: Pick<Expedition,'board'|'mode'|'dis
   // At 120 Hz a normal jump stays above .66 m for only about 0.53 s.
   // The 500 ms heartbeat can skip most of that window. Use ONLY the
   // already-rendered warning, not a course lookup or synthetic frame.
-  const closeJump=s.route==='deep'&&/^(?:BARRICADE · JUMP OR BURST|BROKEN TRAIL · JUMP) · (?:[1-9]|1[0-8])m(?: · (?:LEFT|CENTRE|RIGHT|LEFT\/CENTRE|LEFT\/RIGHT|CENTRE\/RIGHT) OPEN)?$/.test(renderedHint??'');
+  // Build62's real 23m gap warning was followed by a 499ms receipt gap.
+  // Preserve the full visible 1..32m approach for these narrow jump windows.
+  const closeJump=s.route==='deep'&&/^(?:BARRICADE · JUMP OR BURST|BROKEN TRAIL · JUMP) · (?:[1-9]|[12][0-9]|3[0-2])m(?: · (?:LEFT|CENTRE|RIGHT|LEFT\/CENTRE|LEFT\/RIGHT|CENTRE\/RIGHT) OPEN)?$/.test(renderedHint??'');
   return closeJump?100:500;
 }
 
