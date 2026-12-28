@@ -10,7 +10,7 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
-import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
+import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan,createContactShadowWriter} from './market-display.mjs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRacePlan} from './burrow-water.mjs';
 import {mountDistrictMap} from './burrow-district-map.mjs';
@@ -771,14 +771,14 @@ function createContactShading(scene,state,npcs,material){
  const residents=marketAmbientContactPlan();
  for(const npc of npcs){const p=contactShadowPlan(...npc.anchor.at,.58);residents.positions.push(...p.positions);residents.colors.push(...p.colors);}
  if(residents.positions.length)meshFor(residents);
- const player=meshFor(contactShadowPlan(state.x,state.n,state.h),true);
+ const player=meshFor(contactShadowPlan(state.x,state.n,state.h),true),g=player.geometry;
+ const writePlayerContact=createContactShadowWriter(g.attributes.position.array,g.attributes.color.array);
  let x=state.x,n=state.n,h=state.h;
  return (s,realShadows)=>{
   const opacity=realShadows?.42:1;
   if(material.opacity!==opacity)material.opacity=opacity;
   if(s.x===x&&s.n===n&&s.h===h)return;
-  const p=contactShadowPlan(s.x,s.n,s.h),g=player.geometry;
-  g.attributes.position.array.set(p.positions);g.attributes.color.array.set(p.colors);
+  writePlayerContact(s.x,s.n,s.h);
   g.attributes.position.needsUpdate=true;g.attributes.color.needsUpdate=true;
   x=s.x;n=s.n;h=s.h;
  };

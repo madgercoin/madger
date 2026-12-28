@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactSurfaceHeight,contactShadowPlan} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactSurfaceHeight,contactShadowPlan,createContactShadowWriter} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
 test('merchandise is deterministic, varied and bounded by stall collision footprint',()=>{
  const a=marketDisplayPlan();assert.deepEqual(a,marketDisplayPlan());assert.ok(a.produce.length>100&&a.pots.length>0);
  for(const [kind,records] of Object.entries(a))for(const r of records){
@@ -262,7 +262,7 @@ test('static contacts batch once, dynamic contact retains buffers and fades unde
  const start=source.indexOf('export function marketAmbientContactPlan('),end=source.indexOf('function resident(',start);
  assert(start>=0&&end>start);
  const mounted=source.slice(start,end).replace('export function marketAmbientContactPlan(', 'function marketAmbientContactPlan(');
- const {make,marketAmbientContactPlan}=new Function('T','contactShadowPlan','STALLS','PUBLIC_COURTS','waterAt',mounted+';return {make:createContactShading,marketAmbientContactPlan};')(T,contactShadowPlan,STALLS,PUBLIC_COURTS,waterAt);
+ const {make,marketAmbientContactPlan}=new Function('T','contactShadowPlan','createContactShadowWriter','STALLS','PUBLIC_COURTS','waterAt',mounted+';return {make:createContactShading,marketAmbientContactPlan};')(T,contactShadowPlan,createContactShadowWriter,STALLS,PUBLIC_COURTS,waterAt);
  const scene=new T.Scene(),mat=new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,toneMapped:false}),s={x:12,n:-12,h:0};
  const before=structuredClone(s),npcs=[{anchor:{at:[12,-12,0]}},{anchor:{at:[0,135,12]}}];
  const update=make(scene,s,npcs,mat),[staticPatch,dynamic]=scene.children;
@@ -671,11 +671,17 @@ test('fixed contact fan topology preserves exact output across deterministic arb
  for(const c of PUBLIC_COURTS)for(let j=0;j<300;j++)points.push([c.x+(rand()-.5)*(c.w+3),c.n+(rand()-.5)*(c.d+3),c.h,.72]);
  for(let j=0;j<1000;j++){const x=rand()*600-300,n=rand()*440-220;points.push([x,n,groundAt(x,n,0,0)??0,.72]);}
  let visible=0;
+ const positions=new Float32Array(432),colors=new Float32Array(576),write=createContactShadowWriter(positions,colors);
+ const otherPositions=new Float32Array(432),otherColors=new Float32Array(576),other=createContactShadowWriter(otherPositions,otherColors);
  for(const p of points){
   const actual=contactShadowPlan(...p);assert.deepEqual(actual,exhaustiveContactPatch(...p),JSON.stringify(p));
+  write(...p);other(p[0]+1,p[1]-1,p[2],p[3]);
+  assert.deepEqual(positions,Float32Array.from(actual.positions));assert.deepEqual(colors,Float32Array.from(actual.colors));
   if(actual.colors.some((v,i)=>i%4===3&&v>0))visible++;
  }
  assert.equal(points.length,7620);assert.equal(visible,5220);
+ assert.throws(()=>createContactShadowWriter(new Float32Array(431),colors),RangeError);
+ const prior=positions.slice();assert.throws(()=>write(NaN,0,0),RangeError);assert.deepEqual(positions,prior);
  for(const p of [[NaN,0,0],[0,0,0,0],[0,0,0,2]])assert.throws(()=>contactShadowPlan(...p),RangeError);
 });
 

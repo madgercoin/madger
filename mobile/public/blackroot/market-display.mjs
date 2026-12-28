@@ -318,23 +318,42 @@ for(let i=0;i<CONTACT_SECTORS;i++){
  const j=(i+1)%CONTACT_SECTORS,a=1+i,b=1+j,c=1+CONTACT_SECTORS+i,d=1+CONTACT_SECTORS+j;
  contactTriangle(0,a,b);contactTriangle(a,c,d);contactTriangle(a,d,b);
 }
-export function contactShadowPlan(x,n,h,radius=.72){
- if(![x,n,h,radius].every(Number.isFinite)||radius<=0||radius>1)throw RangeError('Invalid contact patch');
- const px=[x],pn=[n],py=[contactSurfaceHeight(x,n,h)],alpha=[.33];
- for(const [r,opacity] of [[radius*.48,.20],[radius,0]])for(const [dx,dn] of CONTACT_DIRECTIONS){
-  const sx=x+dx*r,sn=n+dn*r;px.push(sx);pn.push(sn);py.push(contactSurfaceHeight(sx,sn,h));alpha.push(opacity);
- }
- // The compact edge cache is local to this exact patch, including rejected
- // null heights. No approximation or reuse across player positions.
- const edges=new Array(contactEdgeIds.size);
+// Each live patch owns its scratch storage and existing attribute arrays.
+ // Static callers still receive independent ordinary arrays with identical fan output.
+export function createContactShadowWriter(positions,colors){
+ const vertices=CONTACT_TRIANGLES.length*3;
+ if(positions.length!==vertices*3||colors.length!==vertices*4)throw RangeError('Invalid contact buffers');
+ const count=2*CONTACT_SECTORS+1,px=new Array(count),pn=new Array(count),py=new Array(count),edges=new Array(contactEdgeIds.size);
+ let height=0;
  const edgeValid=(a,b,id)=>{
-  let y=edges[id];if(y===undefined){y=contactSurfaceHeight((px[a]+px[b])/2,(pn[a]+pn[b])/2,h);edges[id]=y;}
+  let y=edges[id];if(y===undefined){y=contactSurfaceHeight((px[a]+px[b])/2,(pn[a]+pn[b])/2,height);edges[id]=y;}
   return y!==null&&Math.abs(y-(py[a]+py[b])/2)<=.06;
  };
- const positions=[],colors=[];
- for(const [a,b,c,ab,bc,ca] of CONTACT_TRIANGLES){
-  const valid=py[a]!==null&&py[b]!==null&&py[c]!==null&&edgeValid(a,b,ab)&&edgeValid(b,c,bc)&&edgeValid(c,a,ca);
-  for(const i of [a,b,c]){positions.push(valid?px[i]:x,valid?py[i]:h,-(valid?pn[i]:n));colors.push(.025,.035,.028,valid?alpha[i]:0);}
- }
+ return (x,n,h,radius=.72)=>{
+  if(!Number.isFinite(x)||!Number.isFinite(n)||!Number.isFinite(h)||!Number.isFinite(radius)||radius<=0||radius>1)throw RangeError('Invalid contact patch');
+  height=h;edges.fill(undefined);
+  px[0]=x;pn[0]=n;py[0]=contactSurfaceHeight(x,n,h);
+  for(let ring=0;ring<2;ring++){
+   const r=ring===0?radius*.48:radius;
+   for(let j=0;j<CONTACT_SECTORS;j++){
+    const [dx,dn]=CONTACT_DIRECTIONS[j],i=1+ring*CONTACT_SECTORS+j,sx=x+dx*r,sn=n+dn*r;
+    px[i]=sx;pn[i]=sn;py[i]=contactSurfaceHeight(sx,sn,h);
+   }
+  }
+  let p=0,k=0;
+  for(const triangle of CONTACT_TRIANGLES){
+   const [a,b,c,ab,bc,ca]=triangle;
+   const valid=py[a]!==null&&py[b]!==null&&py[c]!==null&&edgeValid(a,b,ab)&&edgeValid(b,c,bc)&&edgeValid(c,a,ca);
+   for(let j=0;j<3;j++){
+    const i=triangle[j];
+    positions[p++]=valid?px[i]:x;positions[p++]=valid?py[i]:h;positions[p++]=-(valid?pn[i]:n);
+    colors[k++]=.025;colors[k++]=.035;colors[k++]=.028;colors[k++]=valid?(i===0?.33:i<=CONTACT_SECTORS?.20:0):0;
+   }
+  }
+ };
+}
+export function contactShadowPlan(x,n,h,radius=.72){
+ const vertices=CONTACT_TRIANGLES.length*3,positions=new Array(vertices*3),colors=new Array(vertices*4);
+ createContactShadowWriter(positions,colors)(x,n,h,radius);
  return {positions,colors};
 }
