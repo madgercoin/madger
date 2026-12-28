@@ -130,12 +130,12 @@ test('PBR primitive clipping preserves every visible transform and colour',async
  const scratch=new T.Matrix4();let multiplied=0;
  scratch.premultiply=function(m){multiplied++;return T.Matrix4.prototype.premultiply.call(this,m);};
  r.primitiveCullMatrix=scratch;
- for(const [shift,expected,calls] of [[0,4,0],[-30,4,6],[0,4,0]]){
+ for(const [shift,expected,calls] of [[0,4,0],[-30,2,6],[0,4,0]]){
   parent.position.x=shift;refill();multiplied=0;
   // Compare to the independent eight-corner clip-volume oracle already
   // used above, rather than accepting a change to the survivor stream.
   const kept=audit(r,'box:plain',batch);
-  if(shift===0)assert.equal(kept,expected);
+  assert.equal(kept,expected);
   assert.equal(multiplied,calls);
  }
  mesh.dispose();mesh.material.dispose();g.dispose();
