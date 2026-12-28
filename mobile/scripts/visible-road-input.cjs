@@ -75,7 +75,7 @@ function createRoadPlanner(){
    const closing=cues.filter(sample=>sample.key===key&&Math.abs(sample.row-row)<=8&&at-sample.at>=350&&sample.remaining-cue.remaining>=3)
     .map(sample=>(sample.remaining-cue.remaining)*1000/(at-sample.at)).sort((a,b)=>a-b);
    if(closing.length)speed=closing[Math.floor(closing.length/2)];
-   if(!speed||hud.action!=='running'||responses.some(response=>response.key===key&&Math.abs(response.row-row)<=4))return null;
+   if(!speed||responses.some(response=>response.key===key&&Math.abs(response.row-row)<=4))return null;
    assert(finite(inputSeconds)&&inputSeconds>=0&&inputSeconds<=2,'Invalid measured input latency');
    // Input timing measures browser-read-to-keydown delivery with the known
    // host handling interval removed; add current host handling exactly once.
@@ -96,6 +96,10 @@ function createRoadPlanner(){
     assert(remaining>speed*leadSeconds+.5,'Missed visible barricade bypass window: '+cue.text);
     return {...cue,control:target<hud.lane?'LEFT':'RIGHT',key,row,runId,speed,remainingAdjusted:remaining,inputSeconds,leadSeconds,decisionHudAgeMs,before:current};
    }
+   // Lateral steering remains legal during jump/burrow. Only the ordinary
+   // vertical actions need to wait for the running pose. Preserve all
+   // freshness, same-run, deduplication and physical response-window gates.
+   if(hud.action!=='running')return null;
    const leadSeconds=(cue.control==='BURROW'?.3:.4)+inputSeconds;
    if(remaining>speed*leadSeconds)return null;
    assert(remaining>.5,'Missed visible road response window: '+cue.text);
