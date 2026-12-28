@@ -1,4 +1,4 @@
-import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactSurfaceHeight,contactShadowPlan} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactSurfaceHeight,contactShadowPlan,createContactShadowWriter} from '../public/blackroot/market-display.mjs';import {STALLS,CANON,STATIONS,groundAt,hubNavigationSegment,PUBLIC_COURTS,waterAt} from '../public/blackroot/hub-layout.mjs';
 test('merchandise is deterministic, varied and bounded by stall collision footprint',()=>{
  const a=marketDisplayPlan();assert.deepEqual(a,marketDisplayPlan());assert.ok(a.produce.length>100&&a.pots.length>0);
  for(const [kind,records] of Object.entries(a))for(const r of records){
@@ -262,7 +262,7 @@ test('static contacts batch once, dynamic contact retains buffers and fades unde
  const start=source.indexOf('export function marketAmbientContactPlan('),end=source.indexOf('function resident(',start);
  assert(start>=0&&end>start);
  const mounted=source.slice(start,end).replace('export function marketAmbientContactPlan(', 'function marketAmbientContactPlan(');
- const {make,marketAmbientContactPlan}=new Function('T','contactShadowPlan','STALLS','PUBLIC_COURTS','waterAt',mounted+';return {make:createContactShading,marketAmbientContactPlan};')(T,contactShadowPlan,STALLS,PUBLIC_COURTS,waterAt);
+ const {make,marketAmbientContactPlan}=new Function('T','contactShadowPlan','createContactShadowWriter','STALLS','PUBLIC_COURTS','waterAt',mounted+';return {make:createContactShading,marketAmbientContactPlan};')(T,contactShadowPlan,createContactShadowWriter,STALLS,PUBLIC_COURTS,waterAt);
  const scene=new T.Scene(),mat=new T.MeshBasicMaterial({vertexColors:true,transparent:true,depthWrite:false,toneMapped:false}),s={x:12,n:-12,h:0};
  const before=structuredClone(s),npcs=[{anchor:{at:[12,-12,0]}},{anchor:{at:[0,135,12]}}];
  const update=make(scene,s,npcs,mat),[staticPatch,dynamic]=scene.children;
@@ -671,11 +671,17 @@ test('fixed contact fan topology preserves exact output across deterministic arb
  for(const c of PUBLIC_COURTS)for(let j=0;j<300;j++)points.push([c.x+(rand()-.5)*(c.w+3),c.n+(rand()-.5)*(c.d+3),c.h,.72]);
  for(let j=0;j<1000;j++){const x=rand()*600-300,n=rand()*440-220;points.push([x,n,groundAt(x,n,0,0)??0,.72]);}
  let visible=0;
+ const positions=new Float32Array(432),colors=new Float32Array(576),write=createContactShadowWriter(positions,colors);
+ const otherPositions=new Float32Array(432),otherColors=new Float32Array(576),other=createContactShadowWriter(otherPositions,otherColors);
  for(const p of points){
   const actual=contactShadowPlan(...p);assert.deepEqual(actual,exhaustiveContactPatch(...p),JSON.stringify(p));
+  write(...p);other(p[0]+1,p[1]-1,p[2],p[3]);
+  assert.deepEqual(positions,Float32Array.from(actual.positions));assert.deepEqual(colors,Float32Array.from(actual.colors));
   if(actual.colors.some((v,i)=>i%4===3&&v>0))visible++;
  }
  assert.equal(points.length,7620);assert.equal(visible,5220);
+ assert.throws(()=>createContactShadowWriter(new Float32Array(431),colors),RangeError);
+ const prior=positions.slice();assert.throws(()=>write(NaN,0,0),RangeError);assert.deepEqual(positions,prior);
  for(const p of [[NaN,0,0],[0,0,0,0],[0,0,0,2]])assert.throws(()=>contactShadowPlan(...p),RangeError);
 });
 
@@ -737,4 +743,39 @@ test('market paving phase cache preserves Build 52 authored pixels and independe
  a.albedo.fill(0);a.relief.fill(0);
  assert.equal(digest(b.albedo),'57183761aa3664bb0da0e4b1b984b42900ff363160aa95f8b73223817d8877fd');
  assert.equal(digest(b.relief),'2ae9c7b93f15342e4db1299dcb0887c98301f3c5951070898879ad43d6141d19');
+});
+
+test('culled garden batches skip buffer work but catch up exactly before their first visible draw',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const code=source.slice(source.indexOf('function gardenLeafGeometry'),source.indexOf('function buildTown'));
+ const {createGardenWind,gardenLeafGeometry}=new Function('T',code+';return {createGardenWind,gardenLeafGeometry};')(T);
+ const make=()=>Array.from({length:6},()=>({isInstancedMesh:true,count:1,castShadow:false,geometry:gardenLeafGeometry()}));
+ const eager=make(),deferred=make(),reference=createGardenWind(eager),actual=createGardenWind(deferred,true);
+ const versions=meshes=>meshes.map(m=>m.geometry.attributes.position.version);
+ let checked=0;
+ try{
+  for(let frame=0;frame<360;frame++){
+   const calm=frame>=180&&frame<210;
+   reference(1/60,calm);actual(1/60,calm);
+   const before=versions(deferred);
+   for(const [i,m] of deferred.entries()){
+    m.count=frame<120?0:frame>=300?1:Number((frame+i)%4===0);
+    m.castShadow=i===5&&frame>=240&&frame<270;
+   }
+   actual.flush();
+   for(const [i,m] of deferred.entries()){
+    if(m.count||m.castShadow){
+     assert.deepEqual(m.geometry.attributes.position.array,eager[i].geometry.attributes.position.array);
+     assert.deepEqual(m.geometry.attributes.normal.array,eager[i].geometry.attributes.normal.array);
+     checked++;
+    }else assert.equal(m.geometry.attributes.position.version,before[i]);
+    assert(m.geometry.boundingBox.equals(eager[i].geometry.boundingBox));
+   }
+   if(frame===119)assert.deepEqual(versions(deferred),[0,0,0,0,0,0]);
+   const after=versions(deferred);assert.equal(actual.flush(),false);assert.deepEqual(versions(deferred),after);
+  }
+  assert.equal(checked,653);
+  assert(versions(deferred).reduce((a,b)=>a+b,0)<versions(eager).reduce((a,b)=>a+b,0));
+  assert(source.includes('staticCulling.update(camera);animateGarden.flush();'));
+ }finally{for(const m of [...eager,...deferred])m.geometry.dispose();}
 });

@@ -180,9 +180,31 @@ test('Build50 close-to-entry handoff uses last verified click and no redundant R
  await K.clickKitchenButton({...args,label:'Enter Reedbank Kitchen',timeout:90000,before:closed});
  assert.equal(cursorCalls,0);assert.deepEqual(reads,[528,531]);assert.deepEqual(clicks,[['Close world map',10000],['Enter Reedbank Kitchen',90000]]);assert.equal(result.inputs[0].handoffCursor,531);
  const source=fs.readFileSync(path.join(__dirname,'reedbank-kitchen-browser.cjs'),'utf8');
- assert(source.includes("const closed=await clickObserved('Close world map',10000,previousStats.inputCursorAtRotation,true);const reentered=await enter(closed);"));
+ assert(source.includes("const closed=await clickObserved('Close world map',10000,departureCursor,true);const reentered=await enter(closed);"));
+ assert(source.indexOf('const departureCursor=await beginKitchenAtlasDeparture')<source.indexOf("await shot('32-kitchen-reedbank-atlas')"));
  assert(source.includes("await clickObserved('Enter Reedbank Kitchen',90000,before);"));
 });
+
+test('Build60 archives the old renderer before the atlas mount and chains all three trusted inputs',async()=>{
+ const events=[],result={inputs:[]};let sequence=528,atlasOpen=false;
+ const clickObserved=(label,timeout,before,handoff=false)=>K.clickKitchenButton({label,timeout,before,handoff,cursor:async()=>{throw Error('Unexpected cursor RPC');},click:async(label)=>{
+  events.push(label);if(label==='Interact with Reedbank departures'){assert.equal(atlasOpen,false);atlasOpen=true;}if(label==='Close world map'){assert.equal(atlasOpen,true);atlasOpen=false;}
+ },receipts:async n=>{assert.equal(n,sequence);const label=events.at(-1);return [chainReceipt(++sequence,label,'pointerdown'),chainReceipt(++sequence,label,'pointerup'),chainReceipt(++sequence,label)];},remaining:n=>n,result,record(){}});
+ const departureCursor=await K.beginKitchenAtlasDeparture({beforeAtlas:{draw:{sessionId:'old-scene'}},rotate:async id=>{assert.equal(id,'old-scene');assert.equal(atlasOpen,false);events.push('rotate');return {sessionId:id,inputCursorAtRotation:sequence};},archive:s=>{assert.equal(s.sessionId,'old-scene');events.push('archive');},clickObserved});
+ assert.equal(departureCursor,531);const closed=await clickObserved('Close world map',10000,departureCursor,true);assert.equal(closed,534);await clickObserved('Enter Reedbank Kitchen',90000,closed);
+ assert.deepEqual(events,['rotate','archive','Interact with Reedbank departures','Close world map','Enter Reedbank Kitchen']);assert.equal(sequence,537);assert.equal(result.inputs.length,3);
+});
+test('Build60 rotation and archive failures never initiate departure input',async()=>{
+ for(const [rotate,archive,pattern] of [
+  [async()=>{throw Error('observation deadline');},()=>{},/observation deadline/],
+  [async()=>({sessionId:'wrong',inputCursorAtRotation:5}),()=>{},/foreign renderer/],
+  [async()=>({sessionId:'old-scene',inputCursorAtRotation:-1}),()=>{},/archive cursor/],
+  [async()=>({sessionId:'old-scene',inputCursorAtRotation:5}),()=>{throw Error('archive write failed');},/archive write failed/]
+ ]){
+  let clicks=0;await assert.rejects(K.beginKitchenAtlasDeparture({beforeAtlas:{draw:{sessionId:'old-scene'}},rotate,archive,clickObserved:async()=>{clicks++;}}),pattern);assert.equal(clicks,0);
+ }
+});
+
 test('later or malformed receipts fail the chained handoff without further input',async()=>{
  for(const events of [[chainReceipt(531,'Close world map'),chainReceipt(532,'Other')],[chainReceipt(531,'Close world map'),chainReceipt(530,'Close world map')],[chainReceipt(531,'Close world map'),chainReceipt(532,'Close world map','click',false)],[chainReceipt(531,'Close world map'),chainReceipt(NaN,'Other')]]){
   let clicks=0;await assert.rejects(K.clickKitchenButton({label:'Close world map',before:528,handoff:true,cursor:async()=>{throw Error('redundant');},click:async()=>{clicks++;},receipts:async()=>events,remaining:n=>n,result:{inputs:[]},record(){}}),/terminal trusted click/);assert.equal(clicks,1);

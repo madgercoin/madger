@@ -104,3 +104,44 @@ export function waterRacePlan(points,width=6,offset=.01){
  for(const {start:[a,b],end:[c,d]} of segments){triangle(a,b,c);triangle(b,d,c);}
  return {positions,uv,indices};
 }
+
+// Shade the existing joined race, not a new bed or navigable surface. Split
+// each original triangle into 16 coplanar faces with shared edge midpoints.
+// This gives the shallow margins and centre distinct linear-light tints
+// without another texture, draw, shader loop or per-frame geometry work.
+// The distance is a presentation proxy for shallows, not a depth model.
+export function waterRaceShadingPlan(points,width=6,offset=.01){
+ const base=waterRacePlan(points,width,offset);
+ const positions=base.positions.slice(),uv=base.uv.slice();
+ let indices=base.indices;
+ for(let level=0;level<2;level++){
+  const edges=new Map(),next=[];
+  const midpoint=(a,b)=>{
+   const key=Math.min(a,b)+':'+Math.max(a,b);
+   if(edges.has(key))return edges.get(key);
+   const id=positions.length/3,x=(positions[a*3]+positions[b*3])/2,
+    y=(positions[a*3+1]+positions[b*3+1])/2,z=(positions[a*3+2]+positions[b*3+2])/2;
+   positions.push(x,y,z);uv.push(...waterSurfaceUV(x,z));edges.set(key,id);return id;
+  };
+  for(let i=0;i<indices.length;i+=3){
+   const [a,b,c]=indices.slice(i,i+3),ab=midpoint(a,b),bc=midpoint(b,c),ca=midpoint(c,a);
+   next.push(a,ab,ca,ab,b,bc,ca,bc,c,ab,bc,ca);
+  }
+  indices=next;
+ }
+ const segments=points.slice(1).map((b,i)=>{
+  const a=points[i],dx=b[0]-a[0],dn=b[1]-a[1];return {x:a[0],n:a[1],dx,dn,len2:dx*dx+dn*dn};
+ });
+ const color=[],deep=[.66,.81,.94],shallows=[.98,1,.79],bank=[.56,.72,.59];
+ const smooth=t=>{t=Math.min(1,Math.max(0,t));return t*t*(3-2*t);};
+ for(let i=0;i<positions.length;i+=3){
+  const x=positions[i],n=-positions[i+2];let distance2=Infinity;
+  for(const s of segments){
+   const dx=x-s.x,dn=n-s.n,t=Math.min(1,Math.max(0,(dx*s.dx+dn*s.dn)/s.len2));
+   distance2=Math.min(distance2,(dx-s.dx*t)**2+(dn-s.dn*t)**2);
+  }
+  const d=Math.sqrt(distance2)/(width/2),a=smooth((d-.22)/.53),b=smooth((d-.77)/.23);
+  for(let c=0;c<3;c++){const v=deep[c]+(shallows[c]-deep[c])*a;color.push(v+(bank[c]-v)*b);}
+ }
+ return {positions,uv,indices,color};
+}

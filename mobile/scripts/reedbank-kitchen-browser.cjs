@@ -163,6 +163,18 @@ async function clickKitchenButton({label,timeout=10000,before,cursor,receipts,cl
  }
  record();return entry.handoffCursor;
 }
+// Archive the outgoing renderer while its document is still responsive. The
+// atlas may be expensive to mount; never move the sample archive RPC onto
+// that transition. Retire only the measured scene; keep the trusted listener
+// and require a terminal departure receipt before handing off to map close.
+async function beginKitchenAtlasDeparture({beforeAtlas,rotate,archive,clickObserved}){
+ const sessionId=beforeAtlas.draw.sessionId;
+ const stats=await rotate(sessionId);
+ assert.equal(stats.sessionId,sessionId,'Kitchen atlas archive belongs to a foreign renderer');
+ assert(Number.isSafeInteger(stats.inputCursorAtRotation)&&stats.inputCursorAtRotation>=0,'Invalid Kitchen atlas archive cursor');
+ archive(stats);
+ return clickObserved('Interact with Reedbank departures',10000,stats.inputCursorAtRotation,true);
+}
 // Near a measured doorway, a whole CSS pixel can move the actor farther
 // than the unchanged 35 mm arrival tolerance (Build51, Kitchen return).
 // Trusted PointerEvent coordinates carry quarter pixels without rounding.
@@ -256,17 +268,19 @@ async function verifyReedbankKitchen({page,report,record,click,shot,assertHealth
   await followLeg('wash',async index=>{if(index===1)await capture('28-kitchen-carried-through-common-door');});await capture('29-kitchen-wash-prepared-basket');
   await followLeg('return');await capture('30-kitchen-returned-basket');
   await followLeg('report');await interact('Interact with Long serving table',5);await capture('31-kitchen-one-earned-reward');result.completed=await saveRead();validateKitchenSave(result.completed,baseline,5);equalSet(result.completed.profile.world.settlements.reedbank.visitedRooms,ROOMS,'All three physical rooms must be recorded');result.checks.push('Trusted continuous joystick movement carries the basket through both exact narrow doors, visits all three available rooms, returns the same prop and earns exactly ten coins once');record();
-  await followLeg('departures');const beforeAtlas=await rest('Registered Reedbank departures');await clickObserved('Interact with Reedbank departures');
+  await followLeg('departures');const beforeAtlas=await rest('Registered Reedbank departures');
+  // Build 60 actually timed out transferring the old scene archive after
+  // the atlas screenshot. Rotate before the departure input and chain the
+  // resulting trusted click cursor into close and then settlement entry.
+  const departureCursor=await beginKitchenAtlasDeparture({beforeAtlas,
+   rotate:id=>observe(()=>observer.evaluate((o,id)=>o.rotateScene(id),id),'rotate-before-atlas-departure'),
+   archive:stats=>{result.performanceSessions.push(stats);record();},clickObserved});
   for(const text of ['Departures from Reedbank','3/7 PLACES VISITED','2/7 WAYS TRAVELLED','5 GAME DAYS','The full register covers 15 places and 16 connections. Only playable journeys count toward exploration.'])await page.getByText(text,{exact:true}).waitFor({timeout:remaining(10000)});const atlas=await saveRead();validateKitchenSave(atlas,baseline,5,beforeAtlas.draw);await shot('32-kitchen-reedbank-atlas');
-   // Same document: retain the already-owned trusted input listener. Archive
-   // the old renderer's samples and exclude its session from the new epoch.
-   // Build 44 timed out installing a redundant handle here, before any close input.
-   const previousStats=await observe(()=>observer.evaluate((o,id)=>o.rotateScene(id),beforeAtlas.draw.sessionId),'rotate-atlas-observer');
-   result.performanceSessions.push(previousStats);record();const closed=await clickObserved('Close world map',10000,previousStats.inputCursorAtRotation,true);const reentered=await enter(closed);validateKitchenReentry(beforeAtlas,reentered,atlas);result.reentries.push({kind:'atlas-reentry',before:beforeAtlas,after:reentered,saved:atlas});await capture('33-kitchen-exact-atlas-reentry');
+  const closed=await clickObserved('Close world map',10000,departureCursor,true);const reentered=await enter(closed);validateKitchenReentry(beforeAtlas,reentered,atlas);result.reentries.push({kind:'atlas-reentry',before:beforeAtlas,after:reentered,saved:atlas});await capture('33-kitchen-exact-atlas-reentry');
   await clickObserved('LEAVE KITCHEN');await page.getByRole('button',{name:'Enter Reedbank Kitchen',exact:true}).waitFor({timeout:remaining(90000)});await remove();result.final=await saveRead();validateKitchenSave(result.final,baseline,5);assert.deepEqual(result.final.profile,atlas.profile,'Leaving/reentering changed the complete saved profile');
   assert.equal(result.performanceSessions.length,3);for(const s of result.performanceSessions){assert(s.observedSamples>=2&&s.observedSpanMs>0&&s.first&&s.last&&s.rawSamples.length<=600,'Missing bounded actual Kitchen draw evidence');assert(s.metrics.drawCalls.min>0&&s.metrics.triangles.min>0);}
   result.checks.push('Atlas reentry restores the exact completed position in a fresh scene; original hub/Latchford saves, travel totals, result banking and all other profile fields remain unchanged');assertHealthy();remaining(1);result.status='PASS';result.durationSeconds=(performance.now()-began)/1000;result.completedAt=new Date().toISOString();record();return result;
  }catch(error){result.failure=String(error.stack||error);result.lastObservation=last;result.durationSeconds=(performance.now()-began)/1000;record();throw error;}
  finally{if(held){try{held=false;await observeWithDeadline(()=>page.mouse.up());}catch(error){result.inputCleanupError=String(error);record();}}if(observer){try{const old=observer;observer=null;await disposeKitchenObserver(old,s=>{result.performanceSessions.push(s);record();});}catch(error){result.cleanupError=String(error);if(result.status==='PASS'){result.status='FAIL';record();throw error;}record();}}}
 }
-module.exports={SCOPE_MS,KITCHEN_ROUTE,kitchenRoom,validateKitchenSample,journeyProof,validateEarnedKitchenAccess,conservedProfile,validateKitchenSave,validateKitchenReentry,validateKitchenColdRestore,validateKitchenEntry,createKitchenStationaryObserver,readKitchenSavedProof,readKitchenPage,installKitchenObserver,disposeKitchenObserver,clickKitchenButton,kitchenJoystickCoordinates,verifyReedbankKitchen};
+module.exports={SCOPE_MS,KITCHEN_ROUTE,kitchenRoom,validateKitchenSample,journeyProof,validateEarnedKitchenAccess,conservedProfile,validateKitchenSave,validateKitchenReentry,validateKitchenColdRestore,validateKitchenEntry,createKitchenStationaryObserver,readKitchenSavedProof,readKitchenPage,installKitchenObserver,disposeKitchenObserver,clickKitchenButton,beginKitchenAtlasDeparture,kitchenJoystickCoordinates,verifyReedbankKitchen};

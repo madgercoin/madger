@@ -10,9 +10,9 @@ import { MadgerHero } from './madger-hero.mjs';
 import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
-import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan} from './market-display.mjs';
+import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan,createContactShadowWriter} from './market-display.mjs';
 import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
-import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRacePlan} from './burrow-water.mjs';
+import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRaceShadingPlan} from './burrow-water.mjs';
 import {mountDistrictMap} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes,createHubWaypointTracker,selectBurrowStickGuide } from './hub-navigation.mjs';
 import { CANON,DAY_GATE,STATIONS,PUBLIC_COURTS,STALLS,spawnAt,stepHub,pos,groundAt,waterAt,nearestStation,objectiveFor,terraceObjectiveFor,clamp,hubFrameSeconds,createSettlementCameraDamping,createSettlementHudCadence,createSettlementControlSync,hubRenderDensity,hubRenderPressure,hubShadowBudget,hubCameraClearance,createHubCameraBroadphase,settlementHeadingChanged,drawSettlementHeading,createSettlementFrameGuard,createSettlementFrameLoop,bindSettlementPointer,bindSettlementWheel,settlementCameraInput,createSettlementKeyboardState,burrowGuideSample,createSettlementGuideMarker } from './hub-layout.mjs';
@@ -218,6 +218,8 @@ function waterMesh(g,m,x=0,y=0,z=0){
 }
 function waterDisc(scene,m,y,r){
  const g=new T.CircleGeometry(r,48);g.rotateX(-Math.PI/2);
+ // The fountain retains its original material tint with the shared vertex-colour water material.
+ g.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(g.attributes.position.count*3).fill(1),3));
  scene.add(waterMesh(g,m,0,y,0));
 }
 function sunwellMasonry(scene,m,profile){
@@ -351,9 +353,10 @@ function buildGround(scene,m){
  });
  flushRoads();
  for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
- const race=waterRacePlan(CANON.water),raceGeometry=new T.BufferGeometry();
+ const race=waterRaceShadingPlan(CANON.water),raceGeometry=new T.BufferGeometry();
  raceGeometry.setAttribute('position',new T.Float32BufferAttribute(race.positions,3));
  raceGeometry.setAttribute('uv',new T.Float32BufferAttribute(race.uv,2));
+ raceGeometry.setAttribute('color',new T.Float32BufferAttribute(race.color,3));
  raceGeometry.setIndex(race.indices);raceGeometry.computeVertexNormals();
  scene.add(waterMesh(raceGeometry,m.water));
  for(const c of CANON.crossings){
@@ -403,21 +406,33 @@ function gardenLeafPose(base,out,seconds,phase){
 }
 // Animate six shared crop geometries, not 3,872 individual transforms.
 // The existing lifecycle, save and map gates suspend this presentation clock.
-function createGardenWind(meshes){
- const entries=meshes.map(({geometry:g},i)=>({g,base:g.attributes.position.array.slice(),phase:i*1.173}));
- let clock=0,previous=0;
- return (dt,calm=false)=>{
-  if(calm||!Number.isFinite(dt)||dt<=0||entries.length===0)return false;
-  clock+=Math.min(dt,.1);
-  const sample=Math.floor(clock*20+1e-9);
-  if(sample===previous)return false;
-  previous=sample;
-  for(const {g,base,phase} of entries){
+function createGardenWind(meshes,deferUntilDraw=false){
+ const entries=meshes.map((mesh,i)=>({mesh,g:mesh.geometry,base:mesh.geometry.attributes.position.array.slice(),phase:i*1.173,applied:0}));
+ let clock=0,sample=0;
+ const flush=()=>{
+  let changed=false;
+  for(const entry of entries){
+   const {mesh,g,base,phase}=entry;
+   // Only the final-camera static culler may prove an empty receiver batch.
+   // Future shadow casters and non-instanced fixtures must stay current.
+   if(entry.applied===sample||(deferUntilDraw&&mesh.isInstancedMesh&&mesh.count===0&&!mesh.castShadow))continue;
    gardenLeafPose(base,g.attributes.position.array,sample/20,phase);
    g.attributes.position.needsUpdate=true;g.computeVertexNormals();
+   entry.applied=sample;changed=true;
   }
+  return changed;
+ };
+ const advance=(dt,calm=false)=>{
+  if(calm||!Number.isFinite(dt)||dt<=0||entries.length===0)return false;
+  clock+=Math.min(dt,.1);
+  const next=Math.floor(clock*20+1e-9);
+  if(next===sample)return false;
+  sample=next;
+  if(!deferUntilDraw)flush();
   return true;
  };
+ advance.flush=flush;
+ return advance;
 }
 // One shared draw per terrace. World-scale soil grain and planted depressions
 // replace the stretched box tops. Vertex shading preserves root contact on
@@ -759,14 +774,14 @@ function createContactShading(scene,state,npcs,material){
  const residents=marketAmbientContactPlan();
  for(const npc of npcs){const p=contactShadowPlan(...npc.anchor.at,.58);residents.positions.push(...p.positions);residents.colors.push(...p.colors);}
  if(residents.positions.length)meshFor(residents);
- const player=meshFor(contactShadowPlan(state.x,state.n,state.h),true);
+ const player=meshFor(contactShadowPlan(state.x,state.n,state.h),true),g=player.geometry;
+ const writePlayerContact=createContactShadowWriter(g.attributes.position.array,g.attributes.color.array);
  let x=state.x,n=state.n,h=state.h;
  return (s,realShadows)=>{
   const opacity=realShadows?.42:1;
   if(material.opacity!==opacity)material.opacity=opacity;
   if(s.x===x&&s.n===n&&s.h===h)return;
-  const p=contactShadowPlan(s.x,s.n,s.h),g=player.geometry;
-  g.attributes.position.array.set(p.positions);g.attributes.color.array.set(p.colors);
+  writePlayerContact(s.x,s.n,s.h);
   g.attributes.position.needsUpdate=true;g.attributes.color.needsUpdate=true;
   x=s.x;n=s.n;h=s.h;
  };
@@ -1158,11 +1173,11 @@ export async function mountBurrowHub(host,options,signal){
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1,vertexColors:true}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
   retaining:std({map:wallColor,bumpMap:wallRelief,bumpScale:.09,color:'#e5dfd0',roughness:1}),gardenSoil:std({...ground,color:'#937862',roughness:1,vertexColors:true}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide,vertexColors:true}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
-  lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
+  lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',vertexColors:true,map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
  const terrainHeight=buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m,terrainHeight);
- const animateGarden=createGardenWind(scene.children.filter(o=>o.userData.gardenWind===true));
+ const animateGarden=createGardenWind(scene.children.filter(o=>o.userData.gardenWind===true),true);
  const staticScenery=scene.children.filter(o=>o.isMesh);
  // Bound the camera against actual static solid architecture, not the map's
  // larger schematic footprints, nor batched foliage/props. No per-frame mesh
@@ -1197,7 +1212,9 @@ export async function mountBurrowHub(host,options,signal){
  prepareBurrowStaticTransforms(scene,staticScenery);
  staticCulling=createBurrowCulling(scene,m);
  // Use the final camera for both walking and cinematic frames, before Three builds its draw list.
- scene.onBeforeRender=(_renderer,_scene,camera)=>staticCulling.update(camera);
+ // Three invokes this before projectObject and buffer uploads. Catch up a
+ // newly visible terrace to the same absolute wind sample before its first draw.
+ scene.onBeforeRender=(_renderer,_scene,camera)=>{staticCulling.update(camera);animateGarden.flush();};
  hero=new MadgerHero(scene,()=>0,null,()=>0);
  hero.shadow.visible=false;
  const contactMaterial=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,depthWrite:false,toneMapped:false});meshResources.addMaterial(contactMaterial);
