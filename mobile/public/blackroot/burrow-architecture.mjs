@@ -174,6 +174,20 @@ export function createBurrowTerrainField(canon,courts,waterAt){
   const reach=46+r.width/2+1e-7;
   return {a,dx,dn,len2:dx*dx+dn*dn,width:r.width,minX:Math.min(a[0],b[0])-reach,maxX:Math.max(a[0],b[0])+reach,minN:Math.min(a[1],b[1])-reach,maxN:Math.max(a[1],b[1])+reach};
  });
+ // Index the existing conservative route rectangles once. Keep source order
+ // and the original per-route bounds/projection checks in every cell.
+ // Non-surveyed or unusually large input falls back to the exhaustive list.
+ const cellSize=48,cell=v=>Math.floor(v/cellSize),columns=new Map(),empty=[];
+ const indexed=routes.every(r=>[r.minX,r.maxX,r.minN,r.maxN].every(v=>Number.isFinite(v)&&Math.abs(v)<=1000));
+ if(indexed)for(const r of routes){
+  for(let ix=cell(r.minX);ix<=cell(r.maxX);ix++){
+   let col=columns.get(ix);if(!col){col=new Map();columns.set(ix,col);}
+   for(let iz=cell(r.minN);iz<=cell(r.maxN);iz++){
+    let entries=col.get(iz);if(!entries){entries=[];col.set(iz,entries);}
+    entries.push(r);
+   }
+  }
+ }
  const footprints=[...canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),...courts];
  const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
  return (x,n)=>{
@@ -182,7 +196,8 @@ export function createBurrowTerrainField(canon,courts,waterAt){
   // Relief is exactly zero at clearance <=22 and saturated at >=46.
   // Reject only routes whose entire expanded bounding box misses the point;
   // the precise projection stays unchanged for all potentially relevant routes.
-  for(const r of routes){
+  const candidates=indexed&&Number.isFinite(x)&&Number.isFinite(n)?columns.get(cell(x))?.get(cell(n))??empty:routes;
+  for(const r of candidates){
    if(clearance<=22)break;
    if(x<r.minX||x>r.maxX||n<r.minN||n>r.maxN)continue;
    const t=clamp(((x-r.a[0])*r.dx+(n-r.a[1])*r.dn)/(r.len2||1));
@@ -197,9 +212,15 @@ export function createBurrowTerrainField(canon,courts,waterAt){
   // The 22m untouched buffer exceeds the maximum 17m orbit and the
   // 4.3m grid-cell diagonal, so raised scenery cannot cut through public decks.
   const envelope=smooth((clearance-22)/24);
-  const broad=.5+.5*Math.sin(.029*x+.018*n+.7)*Math.cos(.022*n-.014*x);
-  const detail=.5+.5*Math.sin(.11*x+.036*n)*Math.cos(.083*n-.029*x);
-  const height=base+envelope*(4.2*broad*broad+.8*detail);
+  // Protected public surfaces have exactly zero relief. Avoid four
+  // trigonometric evaluations there; preserve the original sum and
+  // nonfinite behavior for unusual input.
+  let height=base;
+  if(envelope!==0||!Number.isFinite(x)||!Number.isFinite(n)){
+   const broad=.5+.5*Math.sin(.029*x+.018*n+.7)*Math.cos(.022*n-.014*x);
+   const detail=.5+.5*Math.sin(.11*x+.036*n)*Math.cos(.083*n-.029*x);
+   height=base+envelope*(4.2*broad*broad+.8*detail);
+  }else height=base+0;
   const damp=1-smooth((river.d-3)/24),soil=.5+.5*Math.sin(.043*x-.071*n+1.6*Math.sin(.022*n));
   return {height,damp,soil,relief:envelope};
  };
