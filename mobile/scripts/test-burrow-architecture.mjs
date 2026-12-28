@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,burrowLimePlasterTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,burrowLimePlasterTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON,PUBLIC_COURTS,waterAt,groundAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
@@ -380,4 +380,27 @@ test('plaster uses the existing owned map pair without replacing shared stone su
  assert(source.includes('plaster:std({map:plasterColor,bumpMap:plasterRelief,bumpScale:.018'));
  assert(source.includes("stone:std({...stone,color:'#b4b5ad'"));
  assert(source.includes('textures.add(t);return t;'));
+});
+
+test('cottage foundations and gate cheeks use owned masonry without changing their measured box dimensions',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('// The 16 fixed footprints'),end=source.indexOf('// The ordinary daytime gate',start);
+ assert(start>=0&&end>start);
+ const boxes=[],posts=[],windows=[],roofs=[],m=new Proxy({}, {get:(_,key)=>key});
+ const mount=new Function('CANON','scene','m','posts','windows','box','roof','buildingShellPlan','hearthShellPlan',source.slice(start,end));
+ mount({landmarks:CANON.landmarks.filter(l=>l.id!=='BRW-04')},null,m,posts,windows,(_,mat,...args)=>boxes.push({mat,args}),(_,m,...args)=>roofs.push(args),buildingShellPlan,hearthShellPlan);
+ const hearth=CANON.landmarks.find(l=>l.id==='BRW-03');
+ const expected=hearthShellPlan(hearth).map(({x,n,h,width,depth})=>[x,h/2,-n,width,h,depth]);
+ for(const l of CANON.landmarks){
+  if(['BRW-01','BRW-02','BRW-03','BRW-04','BRW-08','BRW-12','BRW-13','BRW-14','BRW-15'].includes(l.id))continue;
+  const {x,n,width,depth}=buildingShellPlan(l);expected.push([x,l.at[2]+.58,-n,width,1.16,depth]);
+ }
+ assert.equal(expected.length,12);assert.equal(boxes.length,33);assert.equal(roofs.length,13);
+ assert.equal(posts.length,74);assert.equal(windows.length,42);
+ assert.deepEqual(boxes.filter(b=>b.mat==='retaining').map(b=>b.args),expected);
+ assert.equal(boxes.filter(b=>b.mat==='plaster').length,12);
+ assert(source.includes('for(const n of [-9,9])box(scene,m.retaining,282,3,-n,24,6,.65)'));
+ assert(source.includes('box(scene,m.stone,282,6.4,0,24,.75,18.7)'));
+ assert(source.includes('wallColor.repeat.set(.5,.5);wallRelief.repeat.set(.5,.5)'));
+ assert(source.includes('retaining:std({map:wallColor,bumpMap:wallRelief'));
 });
