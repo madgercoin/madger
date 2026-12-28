@@ -145,9 +145,16 @@ test('all canonical level paths preserve crossing decks, bank clearance and gate
  // Exercise the actual mounted geometry functions with the shipped Three
  // module. No WebGL/device performance or visual acceptance is implied.
 const roadSource=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
-const roadStart=roadSource.indexOf('function strip('),roadEnd=roadSource.indexOf('function waterMesh(',roadStart);
-assert(roadStart>=0&&roadEnd>roadStart,'Mounted road geometry boundary changed');
-const {strip,roadGeometry,pavingWorldUV}=new Function('T','CANON','waterAt','levelRoadRibbon','levelRoadCaps',roadSource.slice(roadStart,roadEnd)+'return {strip,roadGeometry,pavingWorldUV};')(T,CANON,waterAt,levelRoadRibbon,levelRoadCaps);
+const roadStart=roadSource.indexOf('function strip(');
+const courtStart=roadSource.indexOf('export function courtPavingGeometry(',roadStart);
+const roadGeometryStart=roadSource.indexOf('function roadGeometry(',courtStart);
+const roadEnd=roadSource.indexOf('function waterMesh(',roadGeometryStart);
+assert(roadStart>=0&&courtStart>roadStart&&roadGeometryStart>courtStart&&roadEnd>roadGeometryStart,'Mounted road geometry boundary changed');
+// The exported court mesh between these helpers is covered by the actual
+// module import in test-market-display.mjs. Keep the road fixture limited
+// to the original production helpers, not an ES-module declaration.
+const roadHelpers=roadSource.slice(roadStart,courtStart)+roadSource.slice(roadGeometryStart,roadEnd);
+const {strip,roadGeometry,pavingWorldUV}=new Function('T','CANON','waterAt','levelRoadRibbon','levelRoadCaps',roadHelpers+'return {strip,roadGeometry,pavingWorldUV};')(T,CANON,waterAt,levelRoadRibbon,levelRoadCaps);
 test('actual Three road geometry renders outward, projected UVs and all rounded ends raycast; bridge and slope positions preserved',()=>{
  const mat=new T.MeshStandardMaterial();let caps=0,bridge=0,preserved=0;
  try{for(const [i,r] of CANON.routes.entries()){

@@ -909,9 +909,14 @@ export class ForestRenderer {
     if(colors&&mesh.instanceColor.itemSize!==3)return count;
     const model=this.primitiveCullMatrix??=new T.Matrix4(),box=this.primitiveCullBox??=new T.Box3();
     mesh.updateWorldMatrix(true,false);
+    // Direct scene children already store world-space instance transforms.
+    // Check the current world matrix, including every ancestor, each draw.
+    // Nonidentity parents retain the original multiplication and fail-open path.
+    const identityWorld=mesh.matrixWorld.elements.every((value,i)=>value===(i%5===0?1:0));
     let kept=0;
     for(let i=0;i<count;i++){
-      model.fromArray(matrices,i*16).premultiply(mesh.matrixWorld);
+      model.fromArray(matrices,i*16);
+      if(!identityWorld)model.premultiply(mesh.matrixWorld);
       const e=model.elements;
       // Fail open on projective or malformed transforms. The world AABB
       // encloses all eight transformed corners, including mirrored/sheared models.

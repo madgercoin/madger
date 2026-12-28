@@ -779,3 +779,65 @@ test('culled garden batches skip buffer work but catch up exactly before their f
   assert(source.includes('staticCulling.update(camera);animateGarden.flush();'));
  }finally{for(const m of [...eager,...deferred])m.geometry.dispose();}
 });
+
+test('court wear is deterministic, bounded, seam-neutral and preserves the measured floor',async()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const old=globalThis.window;globalThis.window={};let hub;
+ try{hub=await import('../public/blackroot/hub-scene.mjs');}finally{if(old===undefined)delete globalThis.window;else globalThis.window=old;}
+ const before=structuredClone(PUBLIC_COURTS),routes=structuredClone(CANON.routes);let triangles=0,nonneutral=0,vertices=0;
+ for(const c of PUBLIC_COURTS){
+  const g=hub.courtPavingGeometry(c),again=hub.courtPavingGeometry(c),p=g.attributes.position,u=g.attributes.uv,col=g.attributes.color;
+  try{
+   assert.deepEqual(col.array,again.attributes.color.array);assert.equal(p.count,col.count);g.computeBoundingBox();
+   assert(Math.abs(g.boundingBox.min.x+c.w/2)<1e-6&&Math.abs(g.boundingBox.max.x-c.w/2)<1e-6);
+   assert(Math.abs(g.boundingBox.min.z+c.d/2)<1e-6&&Math.abs(g.boundingBox.max.z-c.d/2)<1e-6);
+   triangles+=g.index.count/3;vertices+=p.count;
+   for(let i=0;i<p.count;i++){
+    const x=p.getX(i),n=-p.getZ(i),color=[col.getX(i),col.getY(i),col.getZ(i)];
+    assert(Math.abs(p.getY(i))<1e-6&&g.attributes.normal.getY(i)>.99999);
+    assert(Math.abs(u.getX(i)-(c.x+x)/4)<1e-5&&Math.abs(u.getY(i)-(c.n+n)/4)<1e-5);
+    assert(color.every(v=>Number.isFinite(v)&&v>=.70&&v<=1));
+    if(Math.abs(Math.abs(x)-c.w/2)<1e-6||Math.abs(Math.abs(n)-c.d/2)<1e-6)assert.deepEqual(color,[1,1,1]);
+    if(color.some(v=>v<.95))nonneutral++;
+   }
+   const mat=new T.MeshBasicMaterial({side:T.DoubleSide}),mesh=new T.Mesh(g,mat);
+   try{for(let i=0;i<=10;i++)for(let j=0;j<=10;j++){
+    const x=(i/10-.5)*(c.w-.02),z=(j/10-.5)*(c.d-.02);
+    const hit=new T.Raycaster(new T.Vector3(x,3,z),new T.Vector3(0,-1,0)).intersectObject(mesh)[0];
+    assert(hit&&Math.abs(hit.point.y)<1e-6);
+   }}finally{mat.dispose();}
+  }finally{g.dispose();again.dispose();}
+ }
+ assert(nonneutral>30);assert(triangles<=800);assert.deepEqual(PUBLIC_COURTS,before);assert.deepEqual(CANON.routes,routes);
+ assert(source.includes('new T.Mesh(courtPavingGeometry(c),m.courtPaving)'));
+ assert(source.includes("courtPaving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92,vertexColors:true})"));
+ console.log({triangles,vertices,nonneutral});
+});
+
+test('market cloth variants retain identical roof geometry and continuous eave UVs',()=>{
+ for(const [,,w,d] of STALLS){
+  const base=marketCanopyPlan(w,d),roofCount=29*17;
+  const signatures=new Set();
+  for(let style=0;style<4;style++){
+   const p=marketCanopyPlan(w,d,style);
+   assert.deepEqual(p,marketCanopyPlan(w,d,style));
+   assert.deepEqual(p.positions,base.positions);assert.deepEqual(p.indices,base.indices);
+   assert(p.shade.every(t=>Number.isFinite(t)&&t>=.60&&t<=1));
+   signatures.add(JSON.stringify(p.shade));
+   for(const sign of [-1,1])for(let i=0;i<=28;i++){
+    const top=roofCount+(sign===1?58:0)+i*2,bottom=top+1,roof=(sign===1?16*29:0)+i;
+    assert.deepEqual(p.positions.slice(top*3,top*3+3),p.positions.slice(roof*3,roof*3+3));
+    assert.deepEqual(p.uv.slice(top*2,top*2+2),p.uv.slice(roof*2,roof*2+2));
+    assert.equal(p.shade[top*3],p.shade[roof*3]);
+    assert(p.shade[bottom*3]>p.shade[top*3]);
+    const dy=p.positions[top*3+1]-p.positions[bottom*3+1],dz=p.positions[top*3+2]-p.positions[bottom*3+2];
+    assert(Math.abs((p.uv[bottom*2+1]-p.uv[top*2+1])*sign-8*Math.hypot(dy,dz))<1e-9);
+   }
+  }
+  assert.equal(signatures.size,4);
+ }
+ assert.deepEqual(marketCanopyPlan(7,4,-1),marketCanopyPlan(7,4));
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ assert(source.includes("const variant=i%4,key=w+':'+d+':'+variant;"));
+ assert(source.includes('marketCanopyPlan(w,d,variant)'));
+});
