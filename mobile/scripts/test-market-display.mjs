@@ -160,6 +160,39 @@ test('rooted garden wind updates six original batches at bounded cadence and ret
   const atRate=hz=>{const g=gardenLeafGeometry(),w=createGardenWind([{geometry:g}]);try{for(let i=0;i<hz*3;i++)w(1/hz);return g.attributes.position.array.slice();}finally{g.dispose();}};
   assert.deepEqual(atRate(30),atRate(60));assert.deepEqual(atRate(120),atRate(60));
   assert.equal((source.match(/animateGarden\(dt,Boolean\(options\.calm\)\)/g)||[]).length,2);
+  // The actual static culler caches bounds while changing submitted slots.
+  // Exercise moving cameras against the deforming mesh, including restore.
+  const cullSource=readFileSync(new URL('../public/blackroot/latchford-scene.mjs',import.meta.url),'utf8');
+  const cull=new Function('T',section(cullSource,'export const LATCHFORD_STATIC_CULL_MARGIN','/** Reveal only upper walls').replace(/^export /gm,'')+';return createLatchfordStaticCulling;')(T);
+  scene.updateMatrixWorld(true);
+  const controller=cull(plants),cam=new T.PerspectiveCamera(54,.65,.1,180),frustum=new T.Frustum(),projection=new T.Matrix4(),box=new T.Box3();
+  const counts=original.map(v=>v.mesh.count);
+  let visibleChecks=0;
+  try{
+   for(const block of blocks)for(const [dx,dz] of [[-33,15],[33,15],[-25,-15],[25,-15]]){
+    wind(.075);cam.position.set(block.x+dx,block.level+4,-block.n+dz);
+    cam.lookAt(block.x,block.level+.5,-block.n);cam.updateMatrixWorld(true);
+    projection.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
+    frustum.setFromProjectionMatrix(projection,cam.coordinateSystem,cam.reversedDepth);
+    controller.update(cam);
+    for(const [i,v] of original.entries()){
+     const live=new Set();
+     for(let j=0;j<v.mesh.count;j++)live.add(Array.from(v.mesh.instanceMatrix.array.subarray(j*16,j*16+16)).join(','));
+     const current=new T.Box3().setFromBufferAttribute(v.position);
+     for(let j=0;j<counts[i];j++){
+      matrix.fromArray(v.matrix,j*16);box.copy(current).applyMatrix4(matrix);
+      if(frustum.intersectsBox(box)){
+       assert(live.has(Array.from(v.matrix.subarray(j*16,j*16+16)).join(',')),'animated leaf incorrectly culled');visibleChecks++;
+      }
+     }
+    }
+   }
+   assert(visibleChecks>20000);
+  }finally{controller.restore();controller.dispose();}
+  for(const [i,v] of original.entries()){
+   assert.equal(v.mesh.count,counts[i]);assert.deepEqual(v.mesh.instanceMatrix.array,v.matrix);assert.deepEqual(v.mesh.instanceColor.array,v.color);
+  }
+
  }finally{scene.traverse(o=>{o.geometry?.dispose();o.isInstancedMesh&&o.dispose();});Object.values(m).forEach(mat=>mat.dispose());}
 });
 
