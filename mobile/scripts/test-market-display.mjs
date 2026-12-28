@@ -738,3 +738,38 @@ test('market paving phase cache preserves Build 52 authored pixels and independe
  assert.equal(digest(b.albedo),'57183761aa3664bb0da0e4b1b984b42900ff363160aa95f8b73223817d8877fd');
  assert.equal(digest(b.relief),'2ae9c7b93f15342e4db1299dcb0887c98301f3c5951070898879ad43d6141d19');
 });
+
+test('culled garden batches skip buffer work but catch up exactly before their first visible draw',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const code=source.slice(source.indexOf('function gardenLeafGeometry'),source.indexOf('function buildTown'));
+ const {createGardenWind,gardenLeafGeometry}=new Function('T',code+';return {createGardenWind,gardenLeafGeometry};')(T);
+ const make=()=>Array.from({length:6},()=>({isInstancedMesh:true,count:1,castShadow:false,geometry:gardenLeafGeometry()}));
+ const eager=make(),deferred=make(),reference=createGardenWind(eager),actual=createGardenWind(deferred,true);
+ const versions=meshes=>meshes.map(m=>m.geometry.attributes.position.version);
+ let checked=0;
+ try{
+  for(let frame=0;frame<360;frame++){
+   const calm=frame>=180&&frame<210;
+   reference(1/60,calm);actual(1/60,calm);
+   const before=versions(deferred);
+   for(const [i,m] of deferred.entries()){
+    m.count=frame<120?0:frame>=300?1:Number((frame+i)%4===0);
+    m.castShadow=i===5&&frame>=240&&frame<270;
+   }
+   actual.flush();
+   for(const [i,m] of deferred.entries()){
+    if(m.count||m.castShadow){
+     assert.deepEqual(m.geometry.attributes.position.array,eager[i].geometry.attributes.position.array);
+     assert.deepEqual(m.geometry.attributes.normal.array,eager[i].geometry.attributes.normal.array);
+     checked++;
+    }else assert.equal(m.geometry.attributes.position.version,before[i]);
+    assert(m.geometry.boundingBox.equals(eager[i].geometry.boundingBox));
+   }
+   if(frame===119)assert.deepEqual(versions(deferred),[0,0,0,0,0,0]);
+   const after=versions(deferred);assert.equal(actual.flush(),false);assert.deepEqual(versions(deferred),after);
+  }
+  assert.equal(checked,653);
+  assert(versions(deferred).reduce((a,b)=>a+b,0)<versions(eager).reduce((a,b)=>a+b,0));
+  assert(source.includes('staticCulling.update(camera);animateGarden.flush();'));
+ }finally{for(const m of [...eager,...deferred])m.geometry.dispose();}
+});

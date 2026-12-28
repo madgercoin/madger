@@ -403,21 +403,33 @@ function gardenLeafPose(base,out,seconds,phase){
 }
 // Animate six shared crop geometries, not 3,872 individual transforms.
 // The existing lifecycle, save and map gates suspend this presentation clock.
-function createGardenWind(meshes){
- const entries=meshes.map(({geometry:g},i)=>({g,base:g.attributes.position.array.slice(),phase:i*1.173}));
- let clock=0,previous=0;
- return (dt,calm=false)=>{
-  if(calm||!Number.isFinite(dt)||dt<=0||entries.length===0)return false;
-  clock+=Math.min(dt,.1);
-  const sample=Math.floor(clock*20+1e-9);
-  if(sample===previous)return false;
-  previous=sample;
-  for(const {g,base,phase} of entries){
+function createGardenWind(meshes,deferUntilDraw=false){
+ const entries=meshes.map((mesh,i)=>({mesh,g:mesh.geometry,base:mesh.geometry.attributes.position.array.slice(),phase:i*1.173,applied:0}));
+ let clock=0,sample=0;
+ const flush=()=>{
+  let changed=false;
+  for(const entry of entries){
+   const {mesh,g,base,phase}=entry;
+   // Only the final-camera static culler may prove an empty receiver batch.
+   // Future shadow casters and non-instanced fixtures must stay current.
+   if(entry.applied===sample||(deferUntilDraw&&mesh.isInstancedMesh&&mesh.count===0&&!mesh.castShadow))continue;
    gardenLeafPose(base,g.attributes.position.array,sample/20,phase);
    g.attributes.position.needsUpdate=true;g.computeVertexNormals();
+   entry.applied=sample;changed=true;
   }
+  return changed;
+ };
+ const advance=(dt,calm=false)=>{
+  if(calm||!Number.isFinite(dt)||dt<=0||entries.length===0)return false;
+  clock+=Math.min(dt,.1);
+  const next=Math.floor(clock*20+1e-9);
+  if(next===sample)return false;
+  sample=next;
+  if(!deferUntilDraw)flush();
   return true;
  };
+ advance.flush=flush;
+ return advance;
 }
 // One shared draw per terrace. World-scale soil grain and planted depressions
 // replace the stretched box tops. Vertex shading preserves root contact on
@@ -1162,7 +1174,7 @@ export async function mountBurrowHub(host,options,signal){
  };
  Object.values(m).forEach(meshResources.addMaterial);
  const terrainHeight=buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m,terrainHeight);
- const animateGarden=createGardenWind(scene.children.filter(o=>o.userData.gardenWind===true));
+ const animateGarden=createGardenWind(scene.children.filter(o=>o.userData.gardenWind===true),true);
  const staticScenery=scene.children.filter(o=>o.isMesh);
  // Bound the camera against actual static solid architecture, not the map's
  // larger schematic footprints, nor batched foliage/props. No per-frame mesh
@@ -1197,7 +1209,9 @@ export async function mountBurrowHub(host,options,signal){
  prepareBurrowStaticTransforms(scene,staticScenery);
  staticCulling=createBurrowCulling(scene,m);
  // Use the final camera for both walking and cinematic frames, before Three builds its draw list.
- scene.onBeforeRender=(_renderer,_scene,camera)=>staticCulling.update(camera);
+ // Three invokes this before projectObject and buffer uploads. Catch up a
+ // newly visible terrace to the same absolute wind sample before its first draw.
+ scene.onBeforeRender=(_renderer,_scene,camera)=>{staticCulling.update(camera);animateGarden.flush();};
  hero=new MadgerHero(scene,()=>0,null,()=>0);
  hero.shadow.visible=false;
  const contactMaterial=new T.MeshBasicMaterial({color:0xffffff,vertexColors:true,transparent:true,depthWrite:false,toneMapped:false});meshResources.addMaterial(contactMaterial);
