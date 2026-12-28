@@ -199,6 +199,30 @@ function pavingWorldUV(g,x=0,n=0){
  for(let i=0;i<p.count;i++)uv.setXY(i,(p.getX(i)+x)/4,(-p.getZ(i)+n)/4);
  uv.needsUpdate=true;return g;
 }
+// Broad, static mineral wear breaks the repeating eight-metre tile without
+// changing its UVs or the surveyed floor. Fade to the original stone at
+// court boundaries and along the road ribbons, so shared surfaces meet cleanly.
+export function courtPavingGeometry(c){
+ const g=new T.PlaneGeometry(c.w,c.d,Math.ceil(c.w/5),Math.ceil(c.d/5));
+ g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);
+ const p=g.attributes.position,colors=new Float32Array(p.count*3);
+ const smooth=v=>{v=Math.max(0,Math.min(1,v));return v*v*(3-2*v);};
+ for(let i=0;i<p.count;i++){
+  const lx=p.getX(i),ln=-p.getZ(i),x=c.x+lx,n=c.n+ln;
+  let clearance=Infinity;
+  for(const r of CANON.routes){
+   const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len2=dx*dx+dn*dn;
+   const t=len2?Math.max(0,Math.min(1,((x-a[0])*dx+(n-a[1])*dn)/len2)):0;
+   clearance=Math.min(clearance,Math.hypot(x-a[0]-t*dx,n-a[1]-t*dn)-r.width/2);
+  }
+  const edge=Math.min(c.w/2-Math.abs(lx),c.d/2-Math.abs(ln));
+  const fade=smooth(edge/8)*smooth(clearance/7);
+  const mineral=.5+.25*Math.sin(x*.093+n*.137)+.25*Math.cos(x*.173-n*.071);
+  const damp=.5+.5*Math.cos(x*.12+n*.064+Math.sin(n*.091));
+  colors.set([1-fade*(.08+.17*mineral),1-fade*(.07+.18*mineral+.025*damp),1-fade*(.09+.16*mineral+.045*damp)],i*3);
+ }
+ g.setAttribute('color',new T.BufferAttribute(colors,3));return g;
+}
 function roadGeometry(a,b,width,offset,wood){
  const caps=wood?null:levelRoadCaps(a,b,width,CANON.crossings,waterAt);
  if(caps){
@@ -352,7 +376,7 @@ function buildGround(scene,m){
   }
  });
  flushRoads();
- for(const c of PUBLIC_COURTS){const g=new T.PlaneGeometry(c.w,c.d);g.rotateX(-Math.PI/2);pavingWorldUV(g,c.x,c.n);const plaza=new T.Mesh(g,m.paving);plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
+ for(const c of PUBLIC_COURTS){const plaza=new T.Mesh(courtPavingGeometry(c),m.courtPaving);plaza.name='Burrow weathered court paving';plaza.position.set(c.x,c.h+.065,-c.n);plaza.receiveShadow=true;scene.add(plaza);}
  const race=waterRaceShadingPlan(CANON.water),raceGeometry=new T.BufferGeometry();
  raceGeometry.setAttribute('position',new T.Float32BufferAttribute(race.positions,3));
  raceGeometry.setAttribute('uv',new T.Float32BufferAttribute(race.uv,2));
@@ -1169,7 +1193,7 @@ export async function mountBurrowHub(host,options,signal){
   waterNormal.offset.set(...offsets.normal);waterColor.offset.set(...offsets.color);
  };
  const std=p=>new T.MeshStandardMaterial(p),m={
-  ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),
+  ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),courtPaving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92,vertexColors:true}),
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1,vertexColors:true}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
   retaining:std({map:wallColor,bumpMap:wallRelief,bumpScale:.09,color:'#e5dfd0',roughness:1}),gardenSoil:std({...ground,color:'#937862',roughness:1,vertexColors:true}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide,vertexColors:true}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
