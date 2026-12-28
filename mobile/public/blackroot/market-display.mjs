@@ -34,18 +34,28 @@ export function marketDisplayPlan(){
 // Original tailored canvas roof, not a scaled solid box. Coordinates are
 // local to the stall: eaves meet the existing 3.7 m support posts, a curved
 // ridge sheds rain, and the hanging hems remain above merchandise/headroom.
-export function marketCanopyPlan(w,d){
+export function marketCanopyPlan(w,d,variant=0){
  if(!Number.isFinite(w)||!Number.isFinite(d)||w<=1||d<=1)throw RangeError('Invalid stall dimensions');
  const positions=[],uv=[],shade=[],indices=[],nx=28,nz=16;
  const halfW=w/2+.14,halfD=d/2+.30,support=d/2-.25;
  const height=(x,z)=>3.7+.68*(1-Math.min(1,Math.abs(z)/support)**2)
   -.07*Math.max(0,Math.abs(z)-support)/(.55)
   -.045*Math.sin(Math.PI*(x+halfW)/(2*halfW))**2;
- const tone=i=>i%7===0||i%7===1?.78:1;
- const point=(x,y,z,i)=>{positions.push(x,y,z);uv.push(x*8,z*8);const v=tone(i);shade.push(v,v,v);return positions.length/3-1;};
+ // Four original cloth treatments share the measured roof geometry.
+ // Broad panel patterns, seams and bound hems survive at phone distance.
+ const style=Number.isInteger(variant)&&variant>=0&&variant<4?variant:0;
+ const panelTone=(i,j)=>{
+  const u=i/nx,v=Math.abs(j/nz*2-1),panel=Math.floor(i/7);
+  const pattern=[panel%2===0?.93:.79,Math.abs(u-.5)<.23?.80:.97,
+    u<.22||u>.78?.78:.96,panel%2===0?.82:.96][style];
+  const seam=i%7===0?.87:1,fade=1-.095*v*v;
+  return Math.min(1,pattern*seam*fade+.025*Math.sin(Math.PI*u)*Math.sin(Math.PI*j/nz));
+ };
+ const point=(x,y,z,tone)=>{positions.push(x,y,z);uv.push(x*8,z*8);
+  shade.push(tone,tone,tone);return positions.length/3-1;};
  for(let j=0;j<=nz;j++)for(let i=0;i<=nx;i++){
   const x=(i/nx*2-1)*halfW,z=(j/nz*2-1)*halfD;
-  point(x,height(x,z),z,i);
+  point(x,height(x,z),z,panelTone(i,j));
  }
  for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const a=j*(nx+1)+i,b=a+nx+1;indices.push(a,b,a+1,a+1,b,b+1);}
  // Independently indexed folded eaves with a shallow scalloped cloth hem.
@@ -53,10 +63,12 @@ export function marketCanopyPlan(w,d){
   const z=sign*halfD,start=positions.length/3;
   for(let i=0;i<=nx;i++){
    const x=(i/nx*2-1)*halfW,y=height(x,z);
-   point(x,y,z,i);
-   point(x,y-.18-.055*Math.sin(i/nx*4*Math.PI)**2,z-sign*.035,i);
-   // Vertical texture axis for woven hem rather than a collapsed planar UV.
-   uv[uv.length-1]=z*8+.18*8;
+   const lower=y-.18-.055*Math.sin(i/nx*4*Math.PI)**2,topTone=panelTone(i,sign<0?0:nz);
+   point(x,y,z,topTone);
+   // Retain the exact original coordinates; a lighter binding finishes the edge.
+   point(x,lower,z-sign*.035,Math.min(1,topTone+.105));
+   // Continue the weave in the outward direction along the actual fold.
+   uv[uv.length-1]=(z+sign*Math.hypot(y-lower,.035))*8;
   }
   for(let i=0;i<nx;i++){const a=start+2*i;indices.push(a,a+1,a+2,a+2,a+1,a+3);}
  }

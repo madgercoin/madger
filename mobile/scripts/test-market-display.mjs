@@ -813,3 +813,31 @@ test('court wear is deterministic, bounded, seam-neutral and preserves the measu
  assert(source.includes("courtPaving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92,vertexColors:true})"));
  console.log({triangles,vertices,nonneutral});
 });
+
+test('market cloth variants retain identical roof geometry and continuous eave UVs',()=>{
+ for(const [,,w,d] of STALLS){
+  const base=marketCanopyPlan(w,d),roofCount=29*17;
+  const signatures=new Set();
+  for(let style=0;style<4;style++){
+   const p=marketCanopyPlan(w,d,style);
+   assert.deepEqual(p,marketCanopyPlan(w,d,style));
+   assert.deepEqual(p.positions,base.positions);assert.deepEqual(p.indices,base.indices);
+   assert(p.shade.every(t=>Number.isFinite(t)&&t>=.60&&t<=1));
+   signatures.add(JSON.stringify(p.shade));
+   for(const sign of [-1,1])for(let i=0;i<=28;i++){
+    const top=roofCount+(sign===1?58:0)+i*2,bottom=top+1,roof=(sign===1?16*29:0)+i;
+    assert.deepEqual(p.positions.slice(top*3,top*3+3),p.positions.slice(roof*3,roof*3+3));
+    assert.deepEqual(p.uv.slice(top*2,top*2+2),p.uv.slice(roof*2,roof*2+2));
+    assert.equal(p.shade[top*3],p.shade[roof*3]);
+    assert(p.shade[bottom*3]>p.shade[top*3]);
+    const dy=p.positions[top*3+1]-p.positions[bottom*3+1],dz=p.positions[top*3+2]-p.positions[bottom*3+2];
+    assert(Math.abs((p.uv[bottom*2+1]-p.uv[top*2+1])*sign-8*Math.hypot(dy,dz))<1e-9);
+   }
+  }
+  assert.equal(signatures.size,4);
+ }
+ assert.deepEqual(marketCanopyPlan(7,4,-1),marketCanopyPlan(7,4));
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ assert(source.includes("const variant=i%4,key=w+':'+d+':'+variant;"));
+ assert(source.includes('marketCanopyPlan(w,d,variant)'));
+});

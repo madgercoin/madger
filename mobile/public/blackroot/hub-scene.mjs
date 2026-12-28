@@ -640,9 +640,9 @@ function buildTown(scene,m,terrainHeight){
   for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(w/2-.25),1.85,-n+sz*(d/2-.25)],s:[.16,3.7,.16]});
   const mat=m.cloth.clone();mat.color.set(['#b97951','#4a836c','#c9ad66','#6f8e9d'][i%4]);
   mat.map=canvasWeave;mat.vertexColors=true;mat.side=T.DoubleSide;mat.roughness=.94;
-  const key=w+':'+d;
+  const variant=i%4,key=w+':'+d+':'+variant;
   if(!canopyGeometries.has(key)){
-   const plan=marketCanopyPlan(w,d),g=new T.BufferGeometry();
+   const plan=marketCanopyPlan(w,d,variant),g=new T.BufferGeometry();
    g.setAttribute('position',new T.Float32BufferAttribute(plan.positions,3));
    g.setAttribute('uv',new T.Float32BufferAttribute(plan.uv,2));
    g.setAttribute('color',new T.Float32BufferAttribute(plan.shade,3));
