@@ -566,3 +566,73 @@ test('terrain optimization preserves actual Three mesh buffers and grounded scen
   }
  }finally{a.dispose();b.dispose();}
 });
+
+
+test('all thirteen mounted roofs retain their surveyed envelope with disjoint timbered gable faces',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('// The 16 fixed footprints'),end=source.indexOf('// The ordinary daytime gate',start);
+ const mount=new Function('CANON','scene','m','posts','windows','box','roof','buildingShellPlan','hearthShellPlan',source.slice(start,end));
+ const roofs=[],m=new Proxy({}, {get:(_,key)=>key});
+ mount({landmarks:CANON.landmarks.filter(l=>l.id!=='BRW-04')},null,m,[],[],()=>{},(_,m,...args)=>roofs.push(args),buildingShellPlan,hearthShellPlan);
+ assert.equal(roofs.length,13);
+ const area=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ const scene=new T.Scene(),materials={roof:new T.MeshStandardMaterial(),plaster:new T.MeshStandardMaterial(),wood:new T.MeshStandardMaterial()};
+ const roofStart=source.indexOf('function roof('),roofEnd=source.indexOf('function batch(',roofStart);
+ const createRoof=new Function('T','gabledRoofPlan',source.slice(roofStart,roofEnd)+'return roof;')(T,gabledRoofPlan);
+ let samples=0;
+ try{
+ for(const [x,y,z,w,d,rise] of roofs){
+  const plain=gabledRoofPlan(w,d,rise),p=gabledRoofPlan(w,d,rise,true);
+  assert.deepEqual(p.positions.slice(0,24),plain.positions.slice(0,24));
+  assert.deepEqual(p.uv.slice(0,16),plain.uv.slice(0,16));assert.deepEqual(p.indices.slice(0,12),plain.indices.slice(0,12));
+  assert.deepEqual(p.groups,[{start:0,count:12,materialIndex:0},{start:12,count:36,materialIndex:1},{start:48,count:78,materialIndex:2}]);
+  assert.equal(p.indices.length/3,42);assert(p.uv.every(Number.isFinite));
+  const vertices=Array.from({length:p.positions.length/3},(_,i)=>p.positions.slice(i*3,i*3+3));
+  for(const [axis,min,max] of [[0,-w/2,w/2],[1,0,rise],[2,-d/2,d/2]]){
+   assert.equal(Math.min(...vertices.map(v=>v[axis])),min);assert.equal(Math.max(...vertices.map(v=>v[axis])),max);
+  }
+  for(const sign of [-1,1]){
+   const triangles=[];let sum=0,timberArea=0;
+   for(let i=12;i<p.indices.length;i+=3){
+    const points=p.indices.slice(i,i+3).map(k=>vertices[k]);
+    if(points[0][2]!==sign*d/2)continue;
+    assert(points.every(v=>v[2]===sign*d/2&&Math.abs(v[0])<=w/2*(1-v[1]/rise)+1e-9));
+    const signed=area(...points);assert(sign*signed>1e-8);sum+=Math.abs(signed)/2;
+    if(i>=48)timberArea+=Math.abs(signed)/2;
+    triangles.push(points);
+   }
+   assert.equal(triangles.length,19);
+   assert(Math.abs(sum-w*rise/2)<1e-8);
+   assert(timberArea/sum>.1&&timberArea/sum<.55);
+   // Independent point coverage: every interior sample lies in a face;
+   // no sample belongs to the strict interior of two faces.
+   for(let row=1;row<32;row++)for(let col=1;col<48;col++){
+    const y=rise*(row+.173)/32,half=w/2*(1-y/rise),x=half*(2*(col+.317)/48-1);
+    let covered=0,strict=0;
+    for(const tri of triangles){
+     const edges=tri.map((a,i)=>sign*area(a,tri[(i+1)%3],[x,y]));
+     if(edges.every(v=>v>=-1e-9))covered++;
+     if(edges.every(v=>v>1e-9))strict++;
+    }
+    assert(covered>=1&&strict<=1);samples++;
+   }
+  }
+  // Execute the actual scene roof constructor with the shipped Three classes.
+  const mesh=createRoof(scene,materials,x,y,z,w,d,rise),g=mesh.geometry;
+  assert.deepEqual(mesh.position.toArray(),[x,y,z]);assert(mesh.castShadow&&mesh.receiveShadow);
+  assert.equal(mesh.material[0],materials.roof);assert.equal(mesh.material[1],materials.plaster);assert.equal(mesh.material[2],materials.wood);
+  assert.deepEqual(g.groups,p.groups);assert.equal(g.index.count,126);
+  const old=new T.BufferGeometry();
+  try{
+   old.setAttribute('position',new T.Float32BufferAttribute(plain.positions,3));old.setIndex(plain.indices);old.computeBoundingBox();old.computeBoundingSphere();old.computeVertexNormals();
+   g.computeBoundingBox();assert(g.boundingBox.equals(old.boundingBox));assert(g.boundingSphere.equals(old.boundingSphere));
+   assert.deepEqual(g.attributes.normal.array.slice(0,24),old.attributes.normal.array.slice(0,24));
+   const pos=g.attributes.position,normal=g.attributes.normal;
+   for(let i=8;i<pos.count;i++){assert(Math.abs(normal.getZ(i)-Math.sign(pos.getZ(i)))<1e-6);assert(Math.abs(normal.getX(i))+Math.abs(normal.getY(i))<1e-6);}
+  }finally{old.dispose();}
+ }
+ assert.equal(samples,37882);assert.equal(scene.children.length,13);
+ }finally{scene.traverse(o=>o.geometry?.dispose());Object.values(materials).forEach(mat=>mat.dispose());}
+ assert(source.includes('gabledRoofPlan(w,d,rise,true)'));
+ assert(source.includes('new T.Mesh(g,[m.roof,m.plaster,m.wood])'));
+});

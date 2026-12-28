@@ -1,7 +1,7 @@
 // Original tile roof surface. Four independently indexed faces preserve
 // hard ridge/gable edges, outward winding and world-scale material density.
 // The measured shell extents, height and existing collision stay unchanged.
-export function gabledRoofPlan(w,d,rise){
+export function gabledRoofPlan(w,d,rise,timbered=false){
  if(![w,d,rise].every(n=>Number.isFinite(n)&&n>0))throw RangeError('Invalid roof dimensions');
  const a=[-w/2,0,-d/2],b=[w/2,0,-d/2],c=[-w/2,0,d/2],e=[w/2,0,d/2],f=[0,rise,-d/2],g=[0,rise,d/2];
  const slope=Math.hypot(w/2,rise),positions=[],uv=[],indices=[],groups=[];
@@ -13,9 +13,46 @@ export function gabledRoofPlan(w,d,rise){
  const u=d/3,v=slope/3;
  face([a,c,g,f],[[0,0],[u,0],[u,v],[0,v]],[0,1,2,0,2,3],0);
  face([b,f,g,e],[[0,0],[0,v],[u,v],[u,0]],[0,1,2,0,2,3],0);
- const end=[[0,0],[w/6,rise/3],[w/3,0]];
- face([a,f,b],end,[0,1,2],1);
- face([c,e,g],[end[0],end[2],end[1]],[0,1,2],1);
+ if(!timbered){
+  const end=[[0,0],[w/6,rise/3],[w/3,0]];
+  face([a,f,b],end,[0,1,2],1);
+  face([c,e,g],[end[0],end[2],end[1]],[0,1,2],1);
+ }else{
+  // Partition each original gable plane into plaster infill and timber
+  // framing: tie beam, raking verge, kingpost and paired diagonal braces.
+  // The roof slopes and whole shell envelope are unchanged. Infill and wood
+  // are disjoint faces, not coplanar overlays (no depth fighting).
+  const half=w/2,base=Math.min(.16,rise*.12),top=rise-Math.min(.22,rise*.15);
+  const inner=half*(top-base)/rise,beam=Math.min(.14,inner*.09);
+  const left=[-half,0],right=[half,0],peak=[0,rise];
+  const il=[-inner,base],ir=[inner,base],ip=[0,top];
+  const lower=[-beam,base],upper=[-beam,top-(top-base)*beam/inner];
+  const mirror=p=>[-p[0],p[1]],lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+  const q1=lerp(il,upper,.40),q2=lerp(il,upper,.50);
+  const p1=lerp(lower,upper,.10),p2=lerp(lower,upper,.26);
+  const reflect=poly=>poly.map(mirror).reverse();
+  const infill=[[il,q1,p1,lower],[q2,upper,p2]];
+  const timber=[
+   {poly:[left,peak,ip,il],axis:[half,rise]},
+   {poly:[peak,right,ir,ip],axis:[half,-rise]},
+   {poly:[right,left,il,ir],axis:[1,0]},
+   {poly:[lower,upper,ip,mirror(upper),mirror(lower)],axis:[0,1]},
+   {poly:[q1,q2,p2,p1],axis:[p1[0]-q1[0],p1[1]-q1[1]]},
+   {poly:reflect([q1,q2,p2,p1]),axis:[q1[0]-p1[0],p1[1]-q1[1]]},
+  ];
+  const gable=(poly,z,mat,axis)=>{
+   const ordered=z<0?poly:[...poly].reverse(),tri=[];
+   for(let i=1;i<ordered.length-1;i++)tri.push(0,i,i+1);
+   const len=axis?Math.hypot(...axis):1,dx=axis?axis[0]/len:0,dy=axis?axis[1]/len:1;
+   // Timber's lengthwise grain follows its actual member; plaster retains
+   // the original metre-scale gable mapping.
+   const coords=ordered.map(([x,y])=>mat===1?[(x+half)/3,y/3]:[(x*dy-y*dx)/3,(x*dx+y*dy)/3]);
+   face(ordered.map(([x,y])=>[x,y,z]),coords,tri,mat);
+  };
+  // Three contiguous material groups; a single extra group per roof.
+  for(const z of [-d/2,d/2])for(const poly of infill){gable(poly,z,1);gable(reflect(poly),z,1);}
+  for(const z of [-d/2,d/2])for(const {poly,axis} of timber)gable(poly,z,2,axis);
+ }
  return {positions,uv,indices,groups};
 }
 

@@ -320,12 +320,12 @@ function cylinder(parent,m,x,y,z,r1,r2,h,seg=24){
  const mesh=new T.Mesh(new T.CylinderGeometry(r1,r2,h,seg),m);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
 }
 function roof(parent,m,x,y,z,w,d,rise){
- const plan=gabledRoofPlan(w,d,rise),g=new T.BufferGeometry();
+ const plan=gabledRoofPlan(w,d,rise,true),g=new T.BufferGeometry();
  g.setAttribute('position',new T.Float32BufferAttribute(plan.positions,3));
  g.setAttribute('uv',new T.Float32BufferAttribute(plan.uv,2));g.setIndex(plan.indices);
  for(const group of plan.groups)g.addGroup(group.start,group.count,group.materialIndex);
  g.computeVertexNormals();g.computeBoundingSphere();
- const mesh=new T.Mesh(g,[m.roof,m.plaster]);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
+ const mesh=new T.Mesh(g,[m.roof,m.plaster,m.wood]);mesh.position.set(x,y,z);mesh.castShadow=true;mesh.receiveShadow=true;parent.add(mesh);return mesh;
 }
 function batch(parent,g,m,records){
  if(!records.length){g.dispose();return;}
