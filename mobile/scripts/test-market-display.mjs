@@ -103,6 +103,66 @@ test('production terrace branch creates six independently bounded foliage batche
   for(const mesh of plants){assert(mesh.boundingSphere.radius<36);assert.equal(mesh.geometry.index.count/3,16);}
  }finally{scene.traverse(o=>{o.geometry?.dispose();o.isInstancedMesh&&o.dispose();});Object.values(m).forEach(mat=>mat.dispose());}
 });
+
+test('rooted garden wind updates six original batches at bounded cadence and retains conservative culling bounds',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const section=(s,a,b)=>{const i=s.indexOf(a),j=s.indexOf(b,i+1);assert(i>=0&&j>i);return s.slice(i,j);};
+ const leaf=section(source,'function gardenLeafGeometry','function buildTown');
+ const {createGardenWind,gardenLeafGeometry}=new Function('T',leaf+';return {createGardenWind,gardenLeafGeometry};')(T);
+ const scene=new T.Scene(),m=Object.fromEntries(['retaining','gardenSoil','stone','paving','stem','crop'].map(k=>[k,new T.MeshStandardMaterial()])),l=CANON.landmarks.find(l=>l.id==='BRW-04');
+ const make=new Function('T','scene','m','l','gardenPlantingPlan',section(source,'function boxGeometry','function cylinder')+section(source,'function batch(','function buildGround(')+leaf+'\nfor(const [x,n] of [l.at]){'+section(source,"  if(l.id==='BRW-04'){","  if(l.id==='BRW-03'){")+'}');
+ make(T,scene,m,l,gardenPlantingPlan);
+ const plants=scene.children.filter(o=>o.userData.gardenWind===true),point=new T.Vector3(),matrix=new T.Matrix4();
+ const original=plants.map(mesh=>({mesh,position:mesh.geometry.attributes.position,normal:mesh.geometry.attributes.normal,base:mesh.geometry.attributes.position.array.slice(),index:mesh.geometry.index.array.slice(),matrix:mesh.instanceMatrix.array.slice(),color:mesh.instanceColor.array.slice(),box:mesh.geometry.boundingBox.clone(),sphere:mesh.geometry.boundingSphere.clone(),aggregate:mesh.boundingSphere.clone(),normalVersion:mesh.geometry.attributes.normal.version}));
+ const wind=createGardenWind(plants);
+ try{
+  assert.equal(plants.length,6);assert.equal(plants.reduce((s,o)=>s+o.count,0),3872);assert.equal(scene.children.length,36);
+  const blocks=gardenPlantingPlan(l.at[0],l.at[1]);
+  // Bound every transformed vertex analytically over all phases, not just
+  // sampled frames. A rotated AABB includes corners the blade never reaches.
+  for(const [i,v] of original.entries()){
+   const b=blocks[i];
+   for(let j=0;j<v.mesh.count;j++){
+    v.mesh.getMatrixAt(j,matrix);const e=matrix.elements;
+    for(let k=0;k<v.position.count;k++){
+     point.fromBufferAttribute(v.position,k);const w=((point.x+1)*.5)**2;
+     point.applyMatrix4(matrix);
+     const dx=w*(Math.abs(e[4])*.135+Math.abs(e[8])*.24),dy=w*(Math.abs(e[5])*.135+Math.abs(e[9])*.24),dz=w*(Math.abs(e[6])*.135+Math.abs(e[10])*.24);
+     assert(point.x-dx>=b.x-35&&point.x+dx<=b.x+35);
+     assert(point.z-dz>=-b.n-8.5&&point.z+dz<=-b.n+8.5);
+     assert(point.y-dy>=b.level&&point.y+dy<=b.level+1.3);
+    }
+   }
+  }
+  let updates=0,maximum=0;
+  for(let frame=0;frame<360;frame++){
+   if(wind(1/60))updates++;
+   for(const v of original){
+    const g=v.mesh.geometry;
+    assert.equal(g.attributes.position,v.position);assert.equal(g.attributes.normal,v.normal);
+    assert(g.boundingBox.equals(v.box)&&g.boundingSphere.equals(v.sphere)&&v.mesh.boundingSphere.equals(v.aggregate));
+    assert.deepEqual(g.index.array,v.index);assert.equal(v.position.version,updates);assert.equal(v.normal.version,updates+v.normalVersion);
+    for(let k=0;k<v.position.count;k++){
+     point.fromBufferAttribute(v.position,k);assert(v.box.containsPoint(point));assert(v.sphere.containsPoint(point));
+     assert.equal(point.x,v.base[k*3]);
+     if(k<3){assert.equal(point.y,v.base[k*3+1]);assert.equal(point.z,v.base[k*3+2]);}
+     maximum=Math.max(maximum,Math.abs(point.z-v.base[k*3+2]));
+     const len=Math.hypot(v.normal.getX(k),v.normal.getY(k),v.normal.getZ(k));assert(Math.abs(len-1)<1e-6);
+    }
+   }
+  }
+  assert.equal(updates,120);assert(maximum>.10&&maximum<=.26);
+  for(const v of original){assert.deepEqual(v.mesh.instanceMatrix.array,v.matrix);assert.deepEqual(v.mesh.instanceColor.array,v.color);}
+  const frozen=original.map(v=>v.position.array.slice());
+  for(const dt of [0,-1,NaN,Infinity])assert.equal(wind(dt),false);
+  for(let i=0;i<120;i++)assert.equal(wind(1/60,true),false);
+  for(const [i,v] of original.entries()){assert.deepEqual(v.position.array,frozen[i]);assert.equal(v.position.version,updates);}
+  const atRate=hz=>{const g=gardenLeafGeometry(),w=createGardenWind([{geometry:g}]);try{for(let i=0;i<hz*3;i++)w(1/hz);return g.attributes.position.array.slice();}finally{g.dispose();}};
+  assert.deepEqual(atRate(30),atRate(60));assert.deepEqual(atRate(120),atRate(60));
+  assert.equal((source.match(/animateGarden\(dt,Boolean\(options\.calm\)\)/g)||[]).length,2);
+ }finally{scene.traverse(o=>{o.geometry?.dispose();o.isInstancedMesh&&o.dispose();});Object.values(m).forEach(mat=>mat.dispose());}
+});
+
 test('resident standing locations leave the surveyed interaction centre clear without changing the station or its floor',()=>{
  const before=structuredClone(STATIONS);
  for(const st of STATIONS){

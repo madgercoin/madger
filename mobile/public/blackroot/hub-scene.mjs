@@ -383,7 +383,41 @@ function gardenLeafGeometry(){
   }
  }
  for(let i=0;i<4;i++)for(let j=0;j<2;j++){const a=i*3+j;idx.push(a,a+1,a+3,a+1,a+4,a+3);}
- g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setAttribute('color',new T.Float32BufferAttribute(shade,3));g.setIndex(idx);g.computeVertexNormals();return g;
+ g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setAttribute('color',new T.Float32BufferAttribute(shade,3));g.setIndex(idx);g.computeVertexNormals();
+ // Reserve the full bend envelope before static culling captures bounds.
+ g.computeBoundingBox();g.boundingBox.min.y-=.15;g.boundingBox.max.y+=.15;
+ g.boundingBox.min.z-=.26;g.boundingBox.max.z+=.26;
+ g.boundingSphere=g.boundingBox.getBoundingSphere(new T.Sphere());
+ g.attributes.position.setUsage(T.DynamicDrawUsage);g.attributes.normal.setUsage(T.DynamicDrawUsage);
+ return g;
+}
+// Two low-amplitude waves flex the blade without detaching its root.
+// The entire first row stays fixed. Bounds above include every phase.
+function gardenLeafPose(base,out,seconds,phase){
+ const lift=.10*Math.sin(seconds*1.37+phase)+.035*Math.sin(seconds*2.63+phase*.7);
+ const sway=.19*Math.sin(seconds*1.06+phase+.8)+.05*Math.sin(seconds*2.17-phase*.4);
+ for(let i=0;i<base.length;i+=3){
+  const t=(base[i]+1)*.5,w=t*t;
+  out[i]=base[i];out[i+1]=base[i+1]+w*lift;out[i+2]=base[i+2]+w*sway;
+ }
+}
+// Animate six shared crop geometries, not 3,872 individual transforms.
+// The existing lifecycle, save and map gates suspend this presentation clock.
+function createGardenWind(meshes){
+ const entries=meshes.map(({geometry:g},i)=>({g,base:g.attributes.position.array.slice(),phase:i*1.173}));
+ let clock=0,previous=0;
+ return (dt,calm=false)=>{
+  if(calm||!Number.isFinite(dt)||dt<=0||entries.length===0)return false;
+  clock+=Math.min(dt,.1);
+  const sample=Math.floor(clock*20+1e-9);
+  if(sample===previous)return false;
+  previous=sample;
+  for(const {g,base,phase} of entries){
+   gardenLeafPose(base,g.attributes.position.array,sample/20,phase);
+   g.attributes.position.needsUpdate=true;g.computeVertexNormals();
+  }
+  return true;
+ };
 }
 // One shared draw per terrace. World-scale soil grain and planted depressions
 // replace the stretched box tops. Vertex shading preserves root contact on
@@ -610,7 +644,8 @@ function buildTown(scene,m,terrainHeight){
     batch(scene,gardenBedGeometry(block),m.gardenSoil,[{p:[xx,level,-nn],s:[1,1,1]}]);
     batch(scene,boxGeometry(1,1,1),m.paving,coping.flatMap(r=>r.stones));
     batch(scene,new T.CylinderGeometry(1,1,1,5),m.stem,stems);
-    batch(scene,gardenLeafGeometry(),m.crop,leaves);
+    const crop=batch(scene,gardenLeafGeometry(),m.crop,leaves);
+    if(crop)crop.userData.gardenWind=true;
     batch(scene,gardenNeutralGeometry(new T.IcosahedronGeometry(1,0)),m.crop,flowers);
    }
    continue;
@@ -1127,6 +1162,7 @@ export async function mountBurrowHub(host,options,signal){
  };
  Object.values(m).forEach(meshResources.addMaterial);
  const terrainHeight=buildGround(scene,m);const townStart=scene.children.length,town=buildTown(scene,m,terrainHeight);
+ const animateGarden=createGardenWind(scene.children.filter(o=>o.userData.gardenWind===true));
  const staticScenery=scene.children.filter(o=>o.isMesh);
  // Bound the camera against actual static solid architecture, not the map's
  // larger schematic footprints, nor batched foliage/props. No per-frame mesh
@@ -1337,7 +1373,7 @@ export async function mountBurrowHub(host,options,signal){
   if(cinematic.status==='playing'){
    const shot=cinematic.advance(dt);if(shot){
     camera.position.set(...shot.eye);camera.fov=shot.fov;camera.updateProjectionMatrix();camera.lookAt(...shot.target);fade.style.opacity=String(shot.blackout);
-    waypointMarker.visible=false;waypointTurn.visible=false;animateResidents(dt,false);updateContacts(state,shadowBudget.enabled);animateWater(dt);updateShadowCamera(...shot.target);renderer.render(scene,camera);
+    waypointMarker.visible=false;waypointTurn.visible=false;animateResidents(dt,false);updateContacts(state,shadowBudget.enabled);animateWater(dt);animateGarden(dt,Boolean(options.calm));updateShadowCamera(...shot.target);renderer.render(scene,camera);
     if(shot.done)finishFilm();
    }
    return; // A cinematic frame is not evidence of real gameplay input.
@@ -1360,7 +1396,7 @@ export async function mountBurrowHub(host,options,signal){
   const pin=districtMap.getWaypoint(),pinGuide=trackWaypoint(state,pin,now);
   waypointMarker.visible=Boolean(pin);if(pin)waypointMarker.position.set(pin[0],pin[2]+.12,-pin[1]);
   waypointTurn.visible=Boolean(pinGuide?.next);if(pinGuide?.next){const [x,n,h]=pinGuide.next;waypointTurn.position.set(x,h+.13,-n);}
-  animateWater(dt);updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
+  animateWater(dt);animateGarden(dt,Boolean(options.calm));updateShadowCamera();renderer.render(scene,camera);rendered++;const renderedAt=Date.now();
   const sensed=nearestStation(state)??null;
   const opacity=state.distance>=msg.dismissAt?'0':'1';
   if(msg.style.opacity!==opacity){
