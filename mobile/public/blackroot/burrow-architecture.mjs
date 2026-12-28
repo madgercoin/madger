@@ -283,3 +283,40 @@ export function gardenTerracePlan(x,n){
   x:x+side*39,n:n-21+levelIndex*21,level:6+levelIndex*6,width:70,depth:17,levelIndex,side
  }))).flat();
 }
+
+
+// Original leaded cottage glazing. A single bounded texture pair replaces
+// the featureless dark window boxes: six panes, bevelled oak frame, thin
+// lead bars and softly mottled reflected light. The separate emissive mask
+// leaves the frame and lead completely unlit. No additional mesh, collider,
+// light source, material draw, external art or per-frame texture update.
+export function cottageWindowTexture(){
+ const size=128,albedo=new Uint8Array(size*size*4),emission=new Uint8Array(albedo.length);
+ const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
+ const hash=(x,y)=>{let h=Math.imul(x+31,374761393)^Math.imul(y+17,668265263);h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;};
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const u=(x+.5)/size,v=(y+.5)/size;
+  const edge=Math.min(u,1-u,v,1-v),bar=Math.min(Math.abs(u-.5),Math.abs(v-.35),Math.abs(v-.65));
+  const frame=edge<.095||v<.125,lead=!frame&&bar<.019;
+  const grain=(hash(x,y)-.5)*6,wood=Math.sin(95*u+2*Math.sin(13*v))*4+Math.sin(37*u+7*v)*3;
+  let rgb,glow=0;
+  if(frame){
+   const bevel=edge<.022?-.22:edge<.046?.18:edge>.073?-.14:0;
+   const k=1+bevel;rgb=[(99+wood+grain)*k,(66+wood*.7+grain)*k,(37+wood*.45+grain)*k];
+  }else if(lead){
+   const highlight=bar<.007?9:0;rgb=[49+highlight+grain,47+highlight+grain,39+highlight+grain];
+  }else{
+   const col=u<.5?0:1,row=v<.35?0:v<.65?1:2;
+   const variation=(hash(col+9,row+13)-.5)*19;
+   const cloud=9*Math.sin(u*13+v*17)+6*Math.cos(u*21-v*8)+grain;
+   const reflection=Math.max(0,1-Math.abs(u-.22-.36*v)/.095)*15;
+   const inset=Math.min(1,Math.min(edge-.095,bar-.019)/.022);
+   const k=.72+.28*Math.max(0,inset);
+   rgb=[(92+variation+cloud+reflection+19*(1-v))*k,(100+variation+cloud+reflection)*k,(82+variation+cloud*.8+reflection)*k];
+   glow=clamp((76+variation+cloud+38*(1-v))*k);
+  }
+  const i=(y*size+x)*4;albedo.set([...rgb.map(clamp),255],i);
+  emission.set([glow,glow,glow,255],i);
+ }
+ return {size,albedo,emission};
+}
