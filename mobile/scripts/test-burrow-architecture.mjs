@@ -536,3 +536,33 @@ test('terrain route indexing and protected relief skip preserve surveyed samples
  const river=()=>({d:200,h:0}),fallback=preIndexTerrainField(custom,[],river),actual=createBurrowTerrainField(custom,[],river);
  for(const point of [[-2000,23],[0,0],[2001,48],[3000,23]])assert.deepEqual(actual(...point),fallback(...point));
 });
+
+
+test('terrain optimization preserves actual Three mesh buffers and grounded scenery heights',()=>{
+ // Use the same PlaneGeometry resolution and color pipeline as the mounted
+ // Burrow. Exact comparison also covers normals generated from the heights.
+ const build=field=>{
+  const g=new T.PlaneGeometry(600,440,200,146);g.rotateX(-Math.PI/2);
+  const p=g.attributes.position,uv=g.attributes.uv,colors=new Float32Array(p.count*3),c=new T.Color();
+  const grass=new T.Color('#879575'),loam=new T.Color('#c0aa86'),wet=new T.Color('#596f56'),ridge=new T.Color('#8b9372');
+  for(let i=0;i<p.count;i++){
+   const x=p.getX(i),n=-p.getZ(i),sample=field(x,n);
+   p.setY(i,sample.height);uv.setXY(i,(x+300)/6,(n+220)/6);
+   c.copy(grass).lerp(loam,sample.soil*.65).lerp(wet,sample.damp*.58).lerp(ridge,sample.relief*.25);
+   colors.set([c.r,c.g,c.b],i*3);
+  }
+  g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();return g;
+ };
+ const a=build(preIndexTerrainField(CANON,PUBLIC_COURTS,waterAt)),b=build(createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt));
+ try{
+  let bytes=0;
+  assert.equal(a.attributes.position.count,29547);assert.equal(a.index.count/3,58400);
+  for(const k of Object.keys(a.attributes)){assert.deepEqual(b.attributes[k].array,a.attributes[k].array);bytes+=a.attributes[k].array.byteLength;}
+  assert.deepEqual(b.index.array,a.index.array);bytes+=a.index.array.byteLength;assert.equal(bytes,1650468);
+  const prior=burrowTerrainHeightSampler(a),next=burrowTerrainHeightSampler(b);
+  for(let i=0;i<10000;i++){
+   const x=-300+600*((i*.61803398875)%1),n=-220+440*((i*.41421356237)%1);
+   assert.equal(next(x,n),prior(x,n));
+  }
+ }finally{a.dispose();b.dispose();}
+});
