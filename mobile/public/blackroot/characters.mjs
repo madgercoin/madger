@@ -410,7 +410,9 @@ function recruitCompanion(s, id, events) {
     s.lastGood = s.time;
     allyEvent(s, events, 'companion-join', id, meta.name.toUpperCase() + (refresh ? ' · SUPPORT REFRESHED' : id === 'snow' ? ' · ATTACK SUPPORT' : id === 'gorilla' ? ' · 3 GUARD SAVES' : ' · +45 ENERGY / TECH BOOST'));
 }
-function stepCompanions(s, course, used, events) {
+function stepCompanions(s, course, used, events, terraces) {
+    let terrace;
+    let terraceChecked = false;
     for (const id of companions_1.COMPANION_IDS) {
         const c = s.companions[id], meta = companions_1.COMPANIONS[id];
         if (c.timeLeft <= 0)
@@ -419,7 +421,10 @@ function stepCompanions(s, course, used, events) {
         c.cooldown = Math.max(0, c.cooldown - exports.STEP);
         // Grounded allies flank the terrace on its clear lower road instead of
         // clipping through its solid bank. Electronic support remains airborne.
-        const terrace = course.find(i => i.kind === 'bonus-ledge' && i.route === s.route && s.distance > i.d - 10 && s.distance < i.d + 18);
+        if (id !== 'bot' && !terraceChecked) {
+            terrace = terraces.find(i => i.kind === 'bonus-ledge' && i.route === s.route && s.distance > i.d - 10 && s.distance < i.d + 18);
+            terraceChecked = true;
+        }
         const followTarget = terrace && id !== 'bot' ? -.35 * terrace.lane : (0, exports.clamp)(s.x + meta.offset, -2.8, 2.8);
         c.followVx += (64 * (followTarget - c.followX) - 16 * c.followVx) * exports.STEP;
         c.followX += c.followVx * exports.STEP;
@@ -701,7 +706,7 @@ function collisionWindow(item, distance, oldDistance) {
     return null;
 }
 /** Mutates only this run. fixedStep is called at 120 Hz; rendering is independent. */
-function fixedStep(s, course, events) {
+function fixedStep(s, course, events, terraces = course, collisionCursor) {
     if (s.mode !== 'countdown' && s.mode !== 'running')
         return;
     s.tick++;
@@ -711,7 +716,7 @@ function fixedStep(s, course, events) {
     // The rounded bank guides a missed jump beside the solid terrace. It does
     // not teleport the player, remove grit, or change route identity. Both lanes
     // are reserved free of hazards across the entrance and rejoin.
-    const bank = course.find(i => i.kind === 'bonus-ledge' && i.route === s.route
+    const bank = terraces.find(i => i.kind === 'bonus-ledge' && i.route === s.route
         && s.distance >= i.d - 1.8 && s.distance < i.d + 13.8 && s.y < exports.BONUS_LEDGE_HEIGHT - .12
         && Math.sign(s.x) === i.lane && Math.abs(s.x) > .32);
     if (bank)
@@ -735,7 +740,7 @@ function fixedStep(s, course, events) {
         s[key] = Math.max(0, s[key] - exports.STEP);
     if (s.shieldTime === 0)
         s.shields = 0;
-    const deck = bonusDeckAt(s, course);
+    const deck = bonusDeckAt(s, terraces);
     s.groundHeight = deck && s.y >= exports.BONUS_LEDGE_HEIGHT - .001 ? exports.BONUS_LEDGE_HEIGHT : 0;
     // A route-height clamp or recovered checkpoint can leave y=0 with
     // downward velocity. Resolve ground contact instead of trapping input.
@@ -808,13 +813,29 @@ function fixedStep(s, course, events) {
         commitFork(s, chosen, events);
     }
     const used = new Set(s.used);
-    stepCompanions(s, course, used, events);
-    for (const item of course) {
+    stepCompanions(s, course, used, events, terraces);
+    // Retire only the contiguous prefix already proved too far behind. The
+    // frame-local cursor preserves the original early break and item ordering
+    // even for an irregular course. Reset on a backwards or invalid interval.
+    const lower = oldDistance - 4, upper = s.distance + 5;
+    if (collisionCursor) {
+        if (!(lower >= collisionCursor.lower && upper >= collisionCursor.upper))
+            collisionCursor.index = 0;
+        collisionCursor.lower = lower;
+        collisionCursor.upper = upper;
+    }
+    for (let index = collisionCursor?.index ?? 0; index < course.length; index++) {
+        const item = course[index];
         if (item.d > s.distance + 5)
             break;
+        if (item.d < oldDistance - 4) {
+            if (collisionCursor && index === collisionCursor.index && item.d <= upper)
+                collisionCursor.index++;
+            continue;
+        }
         if (item.kind === 'bonus-ledge')
             continue;
-        if (item.d < oldDistance - 4 || used.has(item.id) || item.route !== s.route)
+        if (used.has(item.id) || item.route !== s.route)
             continue;
         const contact = collisionWindow(item, s.distance, oldDistance);
         if (!contact)
@@ -940,8 +961,17 @@ function advance(s, course, seconds, clock, events) {
         return;
     }
     clock.accumulator += seconds;
+    if (!(clock.accumulator >= exports.STEP - 1e-9))
+        return;
+    // Keep the original full course for collision order and all reward/target
+    // lookups. Only terrace queries share this short-lived subset; do not cache
+    // it across calls, since a restored or replaced course may differ.
+    const terraces = course.filter(i => i.kind === 'bonus-ledge');
+    // Only multi-step frames can reuse a collision prefix. Companion and
+    // reward lookups still receive the complete original course.
+    const collisionCursor = clock.accumulator >= 2 * exports.STEP - 1e-9 ? { index: 0, lower: -Infinity, upper: -Infinity } : undefined;
     while (clock.accumulator >= exports.STEP - 1e-9) {
-        fixedStep(s, course, events);
+        fixedStep(s, course, events, terraces, collisionCursor);
         clock.accumulator = Math.max(0, clock.accumulator - exports.STEP);
         if (s.mode !== 'running' && s.mode !== 'countdown') {
             clock.accumulator = 0;
