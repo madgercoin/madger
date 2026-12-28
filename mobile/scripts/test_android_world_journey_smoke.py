@@ -82,7 +82,20 @@ class Way02NativeReadinessTests(unittest.TestCase):
                 nodes.append(f'<node text="{control}" class="android.widget.Button" enabled="true" visible-to-user="true" clickable="true" bounds="[{10+i*80},800][{80+i*80},880]" />')
             return '<hierarchy>' + ''.join(nodes) + '</hierarchy>'
         smoke.device.dump_hierarchy.side_effect = hierarchy
-        smoke.device.click.side_effect = lambda x, y: clicks.append({"point": [x, y], "banner_present": present[0]})
+        # Running input now owns a single direct OS tap. This readiness
+        # fixture must stop at that transport boundary, not invoke a real adb
+        # executable during the pre-SDK, pre-emulator contract stage.
+        smoke.device.click.side_effect = AssertionError("WAY-02 running input must use the single direct OS tap")
+        def inject(*args, timeout=40, check=True, result_record=None):
+            self.assertEqual(args, ("shell", "input", "touchscreen", "tap", "45", "840"))
+            self.assertEqual(timeout, 2)
+            self.assertTrue(check)
+            self.assertEqual(result_record["before"]["hud"]["lane"], 0)
+            self.assertEqual(result_record["outcome"], "invoking")
+            clicks.append({"point": [45, 840], "banner_present": present[0]})
+            result_record["exit_code"] = 0
+            return ""
+        smoke.adb = Mock(side_effect=inject)
         def hud():
             state = road_observation(run_id=run_id, distance=0, at=epoch + clock[0] * 1000)
             lane = -1 if clicks else 0
@@ -107,8 +120,15 @@ class Way02NativeReadinessTests(unittest.TestCase):
                 patch.object(journey.time, "sleep", side_effect=lambda duration: clock.__setitem__(0, clock[0] + duration)):
             with self.assertRaisesRegex(RuntimeError, "fixture stop after verified steering"):
                 smoke.play_way02("idle-latchford", 0, 180)
-        self.assertEqual(len(clicks), 1)
-        self.assertFalse(clicks[0]["banner_present"], "A running draw alone must not bypass the visible GO/countdown readiness gate")
+        self.assertEqual(clicks, [{"point": [45, 840], "banner_present": False}],
+                         "A running draw alone must not bypass the visible GO/countdown readiness gate")
+        smoke.adb.assert_called_once()
+        smoke.device.click.assert_not_called()
+        record, = smoke.report["gameplay_inputs"]
+        self.assertEqual(record["exit_code"], 0)
+        self.assertEqual(record["outcome"], "completed")
+        self.assertEqual(record["timeout_s"], 2)
+        self.assertEqual(record["attempt"], 1)
         self.assertEqual(smoke.device.dump_hierarchy.call_count, 2)
         self.assertEqual(smoke.wait_hud.call_args_list[-1].kwargs["timeout"], 2,
                          "Visible readiness cannot extend the physical steering acknowledgement")
@@ -127,6 +147,8 @@ class Way02NativeReadinessTests(unittest.TestCase):
         self.assertEqual(smoke.report["way02"]["input_readiness"]["samples"][0]["ui_phase"], "countdown")
         self.assertEqual(smoke.control_run_id, run_id)
         self.assertEqual(clicks, [], "Readiness itself must not send a control")
+        smoke.adb.assert_not_called()
+        smoke.device.click.assert_not_called()
 
     def test_countdown_that_never_disappears_exhausts_the_same_startup_window_without_retry(self):
         smoke, clock, clicks, run_id, _ = self.fixture(["GO! FOLLOW THE GOLD"] * 250)
@@ -136,6 +158,8 @@ class Way02NativeReadinessTests(unittest.TestCase):
         self.assertLess(clock[0], 30.2)
         self.assertNotIn("ready_host_s", smoke.report["way02"]["input_readiness"])
         self.assertEqual(clicks, [])
+        smoke.adb.assert_not_called()
+        smoke.device.click.assert_not_called()
         smoke.launch.assert_not_called()
         smoke.resume_observed_run.assert_not_called()
 
