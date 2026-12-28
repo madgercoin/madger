@@ -14,17 +14,17 @@ test('market film lights the authored shot rather than a distant player and adva
  assert.ok(start>=0&&end>start&&tick>=0&&film>tick&&after>film);
  const f=new Function('createCinematicPlayback','sunwellEstablishing',
   'const state=Object.freeze({x:240,n:170,h:22,clock:9,distance:125,stage:2});let shadowBudget={enabled:true};const events=[];const sun={position:{set(...v){events.push(["light",...v]);}},target:{position:{set(...v){events.push(["focus",...v]);}}}};'+source.slice(start,end)+
-  'const cinematic=createCinematicPlayback(sunwellEstablishing),camera={position:{set(){}},updateProjectionMatrix(){},lookAt(){}},fade={style:{}},waypointMarker={visible:true},waypointTurn={visible:true},scene={},renderer={render(){events.push(["render"]);assertMarkerHidden();}},animateResidents=(dt,track)=>events.push(["resident",dt,track]),updateContacts=()=>{},animateWater=()=>{},finishFilm=()=>events.push(["complete"]);'+
-  'const assertMarkerHidden=()=>{if(waypointMarker.visible||waypointTurn.visible)throw Error("Film exposed a waypoint marker");};const draw=dt=>{'+source.slice(film,after)+'};return {state,events,draw,cinematic,updateShadowCamera,disable:()=>shadowBudget.enabled=false};'
+  'const cinematic=createCinematicPlayback(sunwellEstablishing),camera={position:{set(){}},updateProjectionMatrix(){},lookAt(){}},fade={style:{}},waypointMarker={visible:true},waypointTurn={visible:true},scene={},renderer={render(){events.push(["render"]);assertMarkerHidden();}},animateResidents=(dt,track)=>events.push(["resident",dt,track]),updateContacts=()=>{},animateWater=()=>{},options={calm:false},animateGarden=(dt,calm)=>events.push(["garden",dt,calm]),finishFilm=()=>events.push(["complete"]);'+
+  'const assertMarkerHidden=()=>{if(waypointMarker.visible||waypointTurn.visible)throw Error("Film exposed a waypoint marker");};const draw=dt=>{'+source.slice(film,after)+'};return {state,events,draw,cinematic,updateShadowCamera,options,disable:()=>shadowBudget.enabled=false};'
  )(createCinematicPlayback,sunwellEstablishing);
  f.updateShadowCamera();assert.deepEqual(f.events.at(-1).slice(0,1),['focus']);assert.equal(f.events.at(-1)[2],22);
  f.events.length=0;f.cinematic.start();f.draw(.1);
  const shot=sunwellEstablishing.sample(.1),focus=f.events.find(x=>x[0]==='focus');
- assert.deepEqual(f.events[0],['resident',.1,false]);assert.ok(focus);
+ assert.deepEqual(f.events[0],['resident',.1,false]);assert.deepEqual(f.events[1],['garden',.1,false]);assert.ok(focus);
  assert.ok(Math.abs(focus[1]-shot.target[0])<=56/1024);assert.equal(focus[2],shot.target[1]);assert.ok(Math.abs(focus[3]-shot.target[2])<=56/1024);
  assert.deepEqual(f.events.at(-1),['render']);
  assert.deepEqual(f.state,{x:240,n:170,h:22,clock:9,distance:125,stage:2});
- f.disable();f.events.length=0;f.draw(.1);assert.equal(f.events.some(x=>x[0]==='focus'),false);
+ f.disable();f.options.calm=true;f.events.length=0;f.draw(.1);assert.equal(f.events.some(x=>x[0]==='focus'),false);assert.deepEqual(f.events[1],['garden',.1,true]);assert.deepEqual(f.events.at(-1),['render']);
 });
 test('film entry and exit preserve original marker visibility and isolate elapsed gameplay time',()=>{
  const source=mountedHub(),start=source.indexOf('const finishFilm=()=>{'),end=source.indexOf('const requestFilmSkip=',start);
