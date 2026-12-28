@@ -473,3 +473,66 @@ test('window allocation reduction preserves both original authored maps byte for
  const expected=originalCottageWindowTexture(),actual=cottageWindowTexture();
  assert.equal(actual.size,expected.size);assert.deepEqual(actual.albedo,expected.albedo);assert.deepEqual(actual.emission,expected.emission);
 });
+
+
+// Exact pre-index terrain field retained as an independent oracle.
+// Check all four scalar channels, not just height or a visual approximation.
+function preIndexTerrainField(canon,courts,waterAt){
+ const routes=canon.routes.map(r=>{
+  const a=canon.nodes[r.a],b=canon.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1];
+  const reach=46+r.width/2+1e-7;
+  return {a,dx,dn,len2:dx*dx+dn*dn,width:r.width,minX:Math.min(a[0],b[0])-reach,maxX:Math.max(a[0],b[0])+reach,minN:Math.min(a[1],b[1])-reach,maxN:Math.max(a[1],b[1])+reach};
+ });
+ const footprints=[...canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),...courts];
+ const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
+ return (x,n)=>{
+  const river=waterAt(x,n),bank=smooth((river.d-2.1)/3),base=(river.h-.65)*(1-bank)+(-.26+.16*Math.sin(x*.05)*Math.cos(n*.055))*bank;
+  let clearance=river.d-8;
+  // Relief is exactly zero at clearance <=22 and saturated at >=46.
+  // Reject only routes whose entire expanded bounding box misses the point;
+  // the precise projection stays unchanged for all potentially relevant routes.
+  for(const r of routes){
+   if(clearance<=22)break;
+   if(x<r.minX||x>r.maxX||n<r.minN||n>r.maxN)continue;
+   const t=clamp(((x-r.a[0])*r.dx+(n-r.a[1])*r.dn)/(r.len2||1));
+   clearance=Math.min(clearance,Math.hypot(x-r.a[0]-r.dx*t,n-r.a[1]-r.dn*t)-r.width/2);
+  }
+  for(const b of footprints){
+   if(clearance<=22)break;
+   const dx=Math.max(0,Math.abs(x-b.x)-b.w/2),dn=Math.max(0,Math.abs(n-b.n)-b.d/2);
+   if(dx>46||dn>46)continue;
+   clearance=Math.min(clearance,Math.hypot(dx,dn));
+  }
+  // The 22m untouched buffer exceeds the maximum 17m orbit and the
+  // 4.3m grid-cell diagonal, so raised scenery cannot cut through public decks.
+  const envelope=smooth((clearance-22)/24);
+  const broad=.5+.5*Math.sin(.029*x+.018*n+.7)*Math.cos(.022*n-.014*x);
+  const detail=.5+.5*Math.sin(.11*x+.036*n)*Math.cos(.083*n-.029*x);
+  const height=base+envelope*(4.2*broad*broad+.8*detail);
+  const damp=1-smooth((river.d-3)/24),soil=.5+.5*Math.sin(.043*x-.071*n+1.6*Math.sin(.022*n));
+  return {height,damp,soil,relief:envelope};
+ };
+}
+
+
+test('terrain route indexing and protected relief skip preserve surveyed samples and unusual input exactly',()=>{
+ const before=preIndexTerrainField(CANON,PUBLIC_COURTS,waterAt),after=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt);
+ const samples=[];
+ for(let j=0;j<=146;j++)for(let i=0;i<=200;i++)samples.push([Math.fround(-300+i*3),Math.fround(220-j*440/146)]);
+ for(let i=-8;i<=8;i++)for(let j=-6;j<=6;j++)for(const dx of [-1e-9,0,1e-9])for(const dn of [-1e-9,0,1e-9])samples.push([i*48+dx,j*48+dn]);
+ for(const r of CANON.routes){
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(let k=0;k<=20;k++)for(const t of [-46,-22,0,22,46])for(const eps of [-1e-8,0,1e-8]){
+   const offset=t+(t<0?-1:1)*r.width/2+eps;
+   samples.push([a[0]+dx*k/20-dn/len*offset,a[1]+dn*k/20+dx/len*offset]);
+  }
+ }
+ assert.equal(samples.length,45081);
+ let protectedCount=0;
+ for(const [x,n] of samples){const old=before(x,n),next=after(x,n);assert.deepEqual(next,old);protectedCount+=next.relief===0;}
+ assert.equal(protectedCount,29496);
+ for(const point of [[NaN,0],[0,Infinity],[-Infinity,0],[10000000,-10000000]])assert.deepEqual(after(...point),before(...point));
+ const custom={nodes:{a:[-2000,0,0],b:[2000,0,0]},routes:[{a:'a',b:'b',width:4}],landmarks:[]};
+ const river=()=>({d:200,h:0}),fallback=preIndexTerrainField(custom,[],river),actual=createBurrowTerrainField(custom,[],river);
+ for(const point of [[-2000,23],[0,0],[2001,48],[3000,23]])assert.deepEqual(actual(...point),fallback(...point));
+});
