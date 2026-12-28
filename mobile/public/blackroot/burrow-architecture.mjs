@@ -330,15 +330,20 @@ export function burrowJoineryTexture(){
  const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
  const wrap=v=>v-Math.floor(v+.5);
  const knots=[[.23,.31,.066,.13],[.71,.78,.052,.11],[.92,.14,.039,.09]];
+ const axis=Float64Array.from({length:size},(_,i)=>(i+.5)/size);
+ // The periodic knot axes do not depend on the other texel coordinate.
+ // Retain the exact per-pixel sum, weight and grain arithmetic.
+ const fields=knots.map(([cx,cy,rx,ry])=>({dx:axis.map(u=>wrap(u-cx)/rx),dy2:axis.map(v=>{const dy=wrap(v-cy)/ry;return dy*dy;})}));
+ const rows=axis.map(v=>Math.sin(tau*3*v)*.12),stripeRows=axis.map(v=>.22*Math.sin(tau*v));
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const u=(x+.5)/size,v=(y+.5)/size;
+  const u=axis[x],v=axis[y];
   let bend=.010*Math.sin(tau*(2*v+u))+.006*Math.sin(tau*(5*v-2*u)),knot=0;
-  for(const [cx,cy,rx,ry] of knots){
-   const dx=wrap(u-cx)/rx,dy=wrap(v-cy)/ry,r2=dx*dx+dy*dy;
+  for(const field of fields){
+   const dx=field.dx[x],r2=dx*dx+field.dy2[y];
    if(r2<9){const w=Math.exp(-r2*1.25);bend+=.026*dx*w;knot+=w*(.64+.36*Math.cos(9*Math.sqrt(r2)));}
   }
-  const phase=u+bend,grain=Math.sin(tau*29*phase),fine=Math.sin(tau*(71*phase+Math.sin(tau*3*v)*.12));
-  const stripe=Math.sin(tau*(7*u+.22*Math.sin(tau*v)));
+  const phase=u+bend,grain=Math.sin(tau*29*phase),fine=Math.sin(tau*(71*phase+rows[y]));
+  const stripe=Math.sin(tau*(7*u+stripeRows[y]));
   const split=Math.max(0,grain-.87)*Math.max(0,Math.sin(tau*(3*v+2*u)))*30;
   const weather=5*Math.sin(tau*(2*u+3*v))+4*Math.cos(tau*(5*u-v));
   const value=163+9*grain+4*fine+8*stripe+weather-36*knot-split;
