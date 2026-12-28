@@ -236,6 +236,49 @@ test('resident head and both arms animate independently, remain bounded and resp
  }finally{const mats=new Set();scene.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material);});mats.forEach(mat=>mat.dispose());}
 });
 
+test('all surveyed resident roles have distinct smooth work cycles and return to conversation without root movement',()=>{
+ const {resident,updateResidentRig}=mountedResidentRig(),scene=new T.Scene(),m={lantern:new T.MeshStandardMaterial()};
+ const signatures=new Set();
+ try{
+  for(const [index,st] of STATIONS.entries()){
+   const npc=resident(scene,st,index,m),[x,n,h]=npc.anchor.at,root=npc.group.position.toArray();
+   const pose=()=>[npc.head.rotation.x,npc.head.rotation.z,npc.arm.rotation.x,npc.arm.rotation.z,npc.leftArm.rotation.x,npc.leftArm.rotation.z];
+   const far={x:x+20,n,h,clock:0},near={x:x+4,n,h,clock:0};
+   let peak=0,previous=pose(),signature=[];
+   for(let frame=0;frame<480;frame++){
+    const p={...far,clock:frame/60},saved=structuredClone(p);
+    updateResidentRig(npc,p,1/60);
+    const angles=pose();
+    assert.deepEqual(p,saved);assert.deepEqual(npc.group.position.toArray(),root);
+    assert(angles.every(Number.isFinite));
+    assert(Math.abs(angles[0])<=.10&&Math.abs(angles[1])<=.04);
+    assert(Math.abs(angles[2])<=.24&&Math.abs(angles[4])<=.24);
+    assert(Math.abs(angles[3])<=.09&&Math.abs(angles[5])<=.09);
+    assert(angles.every((v,j)=>Math.abs(v-previous[j])<.035));
+    previous=angles;peak=Math.max(peak,Math.abs(angles[2]),Math.abs(angles[4]));
+    if(frame%60===0)signature.push(...angles.map(v=>v.toFixed(4)));
+   }
+   assert(peak>.05);signatures.add(signature.join(','));
+   assert.equal(npc.attention,0);
+   const old=pose();updateResidentRig(npc,{...near,clock:8},1/60);
+   assert(npc.attention>0&&npc.attention<.1);
+   assert(pose().every((v,j)=>Math.abs(v-old[j])<.035));
+   for(let frame=1;frame<=240;frame++)updateResidentRig(npc,{...near,clock:8+frame/60},1/60);
+   assert(npc.attention>.999999);assert(Math.abs(npc.arm.rotation.x)<=.08501);assert(Math.abs(npc.leftArm.rotation.x)<=.06501);
+   const frozen=pose(),attention=npc.attention;
+   updateResidentRig(npc,{...far,clock:50},.1,true);
+   assert.deepEqual(pose(),frozen);assert.equal(npc.attention,attention);
+   // An establishing shot or a player on another floor cannot attract a resident.
+   for(let frame=0;frame<240;frame++)updateResidentRig(npc,{...near,clock:12+frame/60},1/60,false,12+frame/60,false);
+   assert(npc.attention<.000001);assert(Math.abs(npc.head.rotation.y)<1e-6);
+   for(let frame=0;frame<240;frame++)updateResidentRig(npc,{...near,h:h+2,clock:16+frame/60},1/60);
+   assert(npc.attention<.000001);assert.deepEqual(npc.group.position.toArray(),root);
+   const skin=[];npc.group.traverse(o=>{if(o.isMesh&&o!==npc.marker)skin.push(o);});assert.equal(skin.length,4);
+  }
+  assert.equal(signatures.size,STATIONS.length);
+ }finally{const mats=new Set();scene.traverse(o=>{o.geometry?.dispose();if(o.material)mats.add(o.material);});mats.forEach(mat=>mat.dispose());}
+});
+
 import {levelRoadCaps,levelRoadRibbon} from '../public/blackroot/burrow-architecture.mjs';
 test('contact shading agrees with rendered paving at all 52 dry caps and measured routes',()=>{
 // Independent projection of the actual authored paving triangles. Check the

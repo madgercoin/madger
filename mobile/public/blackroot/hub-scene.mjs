@@ -858,7 +858,26 @@ function resident(scene,station,index,m){
   const mesh=new T.Mesh(g,material);mesh.castShadow=true;mesh.receiveShadow=true;pivot.add(mesh);
  }
  const marker=new T.Mesh(new T.OctahedronGeometry(.17,0),m.lantern);marker.position.y=2.25;group.add(marker);
- return {arm,leftArm,head,marker,index,group,anchor};
+ return {arm,leftArm,head,marker,index,group,anchor,work:residentWorkStyle(id),attention:null};
+}
+// Presentation-only work cycles. The existing four mesh pivots and measured
+// standing anchors are retained; this is not an interaction or quest action.
+// rate, left/right reach, outward spread, downward glance and alternating phase.
+function residentWorkStyle(id){
+ switch(id){
+  case 'market':return [.82,-.105,-.145,.043,.025,1.2];
+  case 'workshop':return [1.48,-.142,-.196,.025,.053,2.4];
+  case 'records':return [.70,-.158,-.073,.018,.071,.65];
+  case 'training':return [1.08,-.178,-.173,.071,.019,2.8];
+  case 'care':return [.76,-.120,-.112,.059,.032,1.0];
+  case 'tables':return [1.22,-.147,-.174,.036,.045,2.1];
+  case 'garden':return [.90,-.094,-.198,.023,.079,1.5];
+  case 'store':return [.96,-.154,-.123,.039,.040,2.6];
+  case 'makers':return [.62,-.173,-.091,.022,.063,1.8];
+  case 'arrival':return [.86,-.085,-.158,.058,.022,.95];
+  case 'gate':return [.54,-.061,-.084,.013,.015,2.2];
+  default:return [.80,-.08,-.11,.025,.025,1.3];
+ }
 }
 // Smooth local head tracking and independent resting arm motions. No root
 // translation, interaction target, collision or game-state mutation.
@@ -871,14 +890,36 @@ function updateResidentRig(npc,player,dt,calm=false,clock=player.clock,trackPlay
  const near=trackPlayer&&d>.65&&d<9&&Math.abs(player.h-npc.anchor.at[2])<.8;
  const delta=Math.atan2(dx,-dn)-npc.group.rotation.y;
  const aim=near?Math.max(-.35,Math.min(.35,Math.atan2(Math.sin(delta),Math.cos(delta)))):0;
- const t=clock,phase=npc.index*1.73,blend=1-Math.exp(-Math.min(dt,.1)*6);
+ const t=clock,phase=npc.index*1.73,step=Math.min(dt,.1),blend=1-Math.exp(-step*6);
  const ease=(rotation,axis,target)=>{rotation[axis]+=(target-rotation[axis])*blend;};
- ease(npc.head.rotation,'y',aim);ease(npc.head.rotation,'x',.035*Math.sin(t*1.65+phase));
- ease(npc.head.rotation,'z',.025*Math.sin(t*.82+phase));
- ease(npc.arm.rotation,'x',.085*Math.sin(t*1.3+phase));
- ease(npc.leftArm.rotation,'x',.065*Math.sin(t*1.13+phase+2.1));
- ease(npc.arm.rotation,'z',.018*Math.sin(t*1.05+phase));
- ease(npc.leftArm.rotation,'z',.018*Math.sin(t*.91+phase+1.5));
+ // Attention crossfades away from the work loop instead of snapping to a
+ // conversation pose. Cinematic shots never track the distant player.
+ const targetAttention=near?1:0;
+ if(npc.attention===null)npc.attention=targetAttention;
+ else npc.attention+=(targetAttention-npc.attention)*(1-Math.exp(-step*4));
+ const workWeight=1-npc.attention;
+ let headX=.035*Math.sin(t*1.65+phase),headZ=.025*Math.sin(t*.82+phase),
+  rightX=.085*Math.sin(t*1.3+phase),leftX=.065*Math.sin(t*1.13+phase+2.1),
+  rightZ=.018*Math.sin(t*1.05+phase),leftZ=.018*Math.sin(t*.91+phase+1.5);
+ if(workWeight>0){
+  const [rate,leftReach,rightReach,spread,nod,alternate]=npc.work;
+  const wave=t*rate+phase;
+  // Raised cosine squared: relaxed intervals between gestures, no discontinuity
+  // at a cycle boundary. Both sides are deliberately out of phase.
+  const right=(.5+.5*Math.cos(wave))**2,left=(.5+.5*Math.cos(wave+alternate))**2;
+  headX+=workWeight*(headX*-.55+nod*(right+left)*.5);
+  headZ+=workWeight*(headZ*-.55+.020*(left-right));
+  rightX+=workWeight*(rightX*-.55+rightReach*right);
+  leftX+=workWeight*(leftX*-.55+leftReach*left);
+  rightZ+=workWeight*(rightZ*-.55+spread*right);
+  leftZ+=workWeight*(leftZ*-.55-spread*left);
+ }
+ ease(npc.head.rotation,'y',aim);ease(npc.head.rotation,'x',headX);
+ ease(npc.head.rotation,'z',headZ);
+ ease(npc.arm.rotation,'x',rightX);
+ ease(npc.leftArm.rotation,'x',leftX);
+ ease(npc.arm.rotation,'z',rightZ);
+ ease(npc.leftArm.rotation,'z',leftZ);
  npc.marker.position.y=2.25+.12*Math.sin(t*2+npc.index);npc.marker.rotation.y=t*.9;
 }
 function drawMap(canvas,state,stage,terraceErrand,route,optionalRoute){
