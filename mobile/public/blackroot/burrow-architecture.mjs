@@ -349,3 +349,41 @@ export function burrowJoineryTexture(){
  }
  return {size,albedo,relief};
 }
+
+// Limewashed cottage walls: low-contrast mineral clouds and small trowel
+// pores, instead of the shared aerial rock material. All coarse fields
+// interpolate on periodic lattices, so the existing repeating UVs remain
+// seamless. A small, shared colour/relief pair has no per-frame work.
+export function burrowLimePlasterTexture(){
+ const size=128,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length);
+ const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
+ const hash=(x,y,seed)=>{
+  let h=Math.imul(x+19,374761393)^Math.imul(y+37,668265263)^Math.imul(seed,1274126177);
+  h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;
+ };
+ const field=(cols,rows,seed)=>{
+  const grid=Float64Array.from({length:cols*rows},(_,i)=>hash(i%cols,Math.floor(i/cols),seed));
+  const axis=(count,i)=>{
+   const p=(i+.5)*count/size,k=Math.floor(p),f=p-k;
+   return [k,(k+1)%count,f*f*(3-2*f)];
+  };
+  const xs=Array.from({length:size},(_,i)=>axis(cols,i)),ys=Array.from({length:size},(_,i)=>axis(rows,i));
+  return (x,y)=>{
+   const [a,b,u]=xs[x],[c,d,v]=ys[y];
+   const left=grid[c*cols+a]+(grid[c*cols+b]-grid[c*cols+a])*u;
+   const right=grid[d*cols+a]+(grid[d*cols+b]-grid[d*cols+a])*u;
+   return left+(right-left)*v;
+  };
+ };
+ const clouds=field(4,4,31),trowel=field(8,16,73),grit=field(32,32,91);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const cloud=clouds(x,y),sweep=trowel(x,y),grain=grit(x,y),dust=hash(x,y,107);
+  const stain=Math.max(0,.42-cloud)*24,pores=Math.max(0,.20-grain)*45;
+  const value=220+(cloud-.5)*24+(sweep-.5)*9+(dust-.5)*5-stain-pores*.42;
+  const height=154+(sweep-.5)*24+(grain-.5)*17+(dust-.5)*4-pores;
+  const i=(y*size+x)*4;
+  albedo[i]=clamp(value);albedo[i+1]=clamp(value*.966-3);albedo[i+2]=clamp(value*.88-5);albedo[i+3]=255;
+  relief[i]=relief[i+1]=relief[i+2]=clamp(height);relief[i+3]=255;
+ }
+ return {size,albedo,relief};
+}
