@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRacePlan} from '../public/blackroot/burrow-water.mjs';
+import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRacePlan,waterRaceShadingPlan} from '../public/blackroot/burrow-water.mjs';
 import {CANON,waterAt} from '../public/blackroot/hub-layout.mjs';
 test('water world projection has stable repeat scale across independent surface pieces',()=>{
  assert.deepEqual(waterSurfaceUV(0,0),[0,0]);
@@ -81,7 +81,9 @@ test('mounted ground constructs a single joined water mesh with upward normals',
   buildGround(scene,m);
   const water=scene.children.filter(o=>o.material===m.water);
   assert.equal(water.length,1);
-  assert.equal(water[0].geometry.index.count,waterRacePlan(CANON.water).indices.length);
+  const shaded=waterRaceShadingPlan(CANON.water);
+  assert.equal(water[0].geometry.index.count,shaded.indices.length);
+  assert.deepEqual(water[0].geometry.attributes.color.array,new Float32Array(shaded.color));
   assert.ok(water[0].receiveShadow);
   const n=water[0].geometry.attributes.normal;
   for(let i=0;i<n.count;i++)assert.ok(n.getY(i)>.99);
@@ -96,4 +98,49 @@ test('ripple phase cache preserves every Build 52 authored texture byte and inde
  a.normal.fill(0);a.color.fill(0);
  assert.equal(digest(b.normal),'a72bd57bbda2a3007fbadcdd8e2edd72b8e0bbc099f2c8613dabf52c248ca17a');
  assert.equal(digest(b.color),'9de27d0cb47273996a4722fdec641c67050f32f605467fe823b343ebc4679052');
+});
+
+// All subfaces must remain coplanar with their owning original face, preserve
+// its area and orientation, and share identical tint at coincident positions.
+test('measured water shading retains the original surface with bounded geometry and continuous tint',()=>{
+ const base=waterRacePlan(CANON.water),plan=waterRaceShadingPlan(CANON.water);
+ assert.deepEqual(plan,waterRaceShadingPlan(CANON.water));
+ assert.deepEqual(plan.positions.slice(0,base.positions.length),base.positions);
+ assert.equal(plan.indices.length,base.indices.length*16);
+ assert.ok(plan.indices.length/3<=2048);
+ assert.equal(plan.color.length,plan.positions.length);
+ const vertex=(p,i)=>p.positions.slice(i*3,i*3+3);
+ const sub=(a,b)=>a.map((v,i)=>v-b[i]);
+ const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+ const dot=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0);
+ const tint=new Map();
+ let dark=0,shallows=0,centre=0;
+ for(let i=0;i<plan.positions.length/3;i++){
+  const p=vertex(plan,i),c=plan.color.slice(i*3,i*3+3),key=p.map(x=>x.toFixed(8)).join(',');
+  assert.ok(c.every(x=>x>=.55&&x<=1));
+  assert.deepEqual(plan.uv.slice(i*2,i*2+2),waterSurfaceUV(p[0],p[2]));
+  assert.ok(waterAt(p[0],-p[2]).d<=3+1e-8);
+  if(tint.has(key))for(let j=0;j<3;j++)assert.ok(Math.abs(tint.get(key)[j]-c[j])<1e-8);
+  tint.set(key,c);
+  const d=waterAt(p[0],-p[2]).d;
+  if(d>2.99){assert.ok(c[0]<.57);dark++;}
+  if(d>2.2&&d<2.3){assert.ok(c[0]>.96);shallows++;}
+  if(d<.65){assert.ok(c[2]>.93);centre++;}
+ }
+ assert.ok(dark>0&&shallows>0&&centre>0);
+ for(let i=0;i<base.indices.length;i+=3){
+  const [a,b,c]=base.indices.slice(i,i+3).map(j=>vertex(base,j)),ab=sub(b,a),ac=sub(c,a);
+  const normal=cross(ab,ac),area=Math.hypot(...normal);
+  let sum=0;
+  for(let j=i*16;j<(i+3)*16;j+=3){
+   const [p,q,r]=plan.indices.slice(j,j+3).map(k=>vertex(plan,k));
+   const n=cross(sub(q,p),sub(r,p));assert.ok(dot(n,normal)>0);
+   sum+=Math.hypot(...n);
+   for(const v of [p,q,r]){
+    assert.ok(Math.abs(dot(normal,sub(v,a)))/area<1e-8);
+    for(const [u,w] of [[a,b],[b,c],[c,a]])assert.ok(dot(cross(sub(w,u),sub(v,u)),normal)>=-1e-7);
+   }
+  }
+  assert.ok(Math.abs(sum-area)<1e-7);
+ }
 });
