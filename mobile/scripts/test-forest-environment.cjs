@@ -124,5 +124,19 @@ test('PBR primitive clipping preserves every visible transform and colour',async
  mesh.material.transparent=false;assert.equal(r.cullPrimitiveBatch('tail:tail',batch),6);
  // A translated parent brings the previously offscreen primitive into view.
  refill();mesh.position.x=-30;const one={mesh,count:1};mesh.setMatrixAt(0,matrices[1]);assert.equal(r.cullPrimitiveBatch('box:plain',one),1);
+ // Identity-world batches avoid redundant matrix multiplications. A changed
+ // ancestor must invalidate the shortcut immediately, even on a reused mesh.
+ const parent=new T.Group();r.scene.add(parent);parent.add(mesh);mesh.position.x=0;
+ const scratch=new T.Matrix4();let multiplied=0;
+ scratch.premultiply=function(m){multiplied++;return T.Matrix4.prototype.premultiply.call(this,m);};
+ r.primitiveCullMatrix=scratch;
+ for(const [shift,expected,calls] of [[0,4,0],[-30,4,6],[0,4,0]]){
+  parent.position.x=shift;refill();multiplied=0;
+  // Compare to the independent eight-corner clip-volume oracle already
+  // used above, rather than accepting a change to the survivor stream.
+  const kept=audit(r,'box:plain',batch);
+  if(shift===0)assert.equal(kept,expected);
+  assert.equal(multiplied,calls);
+ }
  mesh.dispose();mesh.material.dispose();g.dispose();
 });
