@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-27T15:30:45.094Z",
-  "previousGeneratedAt": "2026-12-26T15:03:06.532Z",
+  "generatedAt": "2026-12-28T19:18:34.304Z",
+  "previousGeneratedAt": "2026-12-27T15:30:45.094Z",
   "window": {
-    "start": "2026-11-27T15:30:45.094Z",
-    "end": "2026-12-27T15:30:45.094Z"
+    "start": "2026-11-28T19:18:34.304Z",
+    "end": "2026-12-28T19:18:34.304Z"
   },
   "organization": {
     "id": "6a67aceacff325d8d2d231e9",
@@ -34,7 +34,7 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-26T17:16:16.458Z",
+      "metricsUpdatedAt": "2026-12-28T15:16:34.212Z",
       "metrics": {
         "postCount": 1,
         "reactions": 0,
@@ -57,7 +57,7 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-27T07:44:43.098Z",
+      "metricsUpdatedAt": "2026-12-28T06:45:32.805Z",
       "metrics": {
         "postCount": 1,
         "reactions": 2,
@@ -83,7 +83,7 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-26T21:12:24.875Z",
+      "metricsUpdatedAt": "2026-12-28T19:16:17.379Z",
       "metrics": {
         "postCount": 1,
         "reactions": 0,
