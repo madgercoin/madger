@@ -435,3 +435,204 @@ test('joinery axis caching preserves every approved albedo and relief byte',()=>
  const original=originalJoineryTexture(),actual=burrowJoineryTexture();
  assert.equal(actual.size,original.size);assert.deepEqual(actual.albedo,original.albedo);assert.deepEqual(actual.relief,original.relief);
 });
+
+
+// Independent Build 64 oracle: preserve the original window colour and emission bytes.
+function originalCottageWindowTexture(){
+ const size=128,albedo=new Uint8Array(size*size*4),emission=new Uint8Array(albedo.length);
+ const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
+ const hash=(x,y)=>{let h=Math.imul(x+31,374761393)^Math.imul(y+17,668265263);h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;};
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const u=(x+.5)/size,v=(y+.5)/size;
+  const edge=Math.min(u,1-u,v,1-v),bar=Math.min(Math.abs(u-.5),Math.abs(v-.35),Math.abs(v-.65));
+  const frame=edge<.095||v<.125,lead=!frame&&bar<.019;
+  const grain=(hash(x,y)-.5)*6,wood=Math.sin(95*u+2*Math.sin(13*v))*4+Math.sin(37*u+7*v)*3;
+  let rgb,glow=0;
+  if(frame){
+   const bevel=edge<.022?-.22:edge<.046?.18:edge>.073?-.14:0;
+   const k=1+bevel;rgb=[(99+wood+grain)*k,(66+wood*.7+grain)*k,(37+wood*.45+grain)*k];
+  }else if(lead){
+   const highlight=bar<.007?9:0;rgb=[49+highlight+grain,47+highlight+grain,39+highlight+grain];
+  }else{
+   const col=u<.5?0:1,row=v<.35?0:v<.65?1:2;
+   const variation=(hash(col+9,row+13)-.5)*19;
+   const cloud=9*Math.sin(u*13+v*17)+6*Math.cos(u*21-v*8)+grain;
+   const reflection=Math.max(0,1-Math.abs(u-.22-.36*v)/.095)*15;
+   const inset=Math.min(1,Math.min(edge-.095,bar-.019)/.022);
+   const k=.72+.28*Math.max(0,inset);
+   rgb=[(92+variation+cloud+reflection+19*(1-v))*k,(100+variation+cloud+reflection)*k,(82+variation+cloud*.8+reflection)*k];
+   glow=clamp((76+variation+cloud+38*(1-v))*k);
+  }
+  const i=(y*size+x)*4;albedo.set([...rgb.map(clamp),255],i);
+  emission.set([glow,glow,glow,255],i);
+ }
+ return {size,albedo,emission};
+}
+
+test('window allocation reduction preserves both original authored maps byte for byte',()=>{
+ const expected=originalCottageWindowTexture(),actual=cottageWindowTexture();
+ assert.equal(actual.size,expected.size);assert.deepEqual(actual.albedo,expected.albedo);assert.deepEqual(actual.emission,expected.emission);
+});
+
+
+// Exact pre-index terrain field retained as an independent oracle.
+// Check all four scalar channels, not just height or a visual approximation.
+function preIndexTerrainField(canon,courts,waterAt){
+ const routes=canon.routes.map(r=>{
+  const a=canon.nodes[r.a],b=canon.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1];
+  const reach=46+r.width/2+1e-7;
+  return {a,dx,dn,len2:dx*dx+dn*dn,width:r.width,minX:Math.min(a[0],b[0])-reach,maxX:Math.max(a[0],b[0])+reach,minN:Math.min(a[1],b[1])-reach,maxN:Math.max(a[1],b[1])+reach};
+ });
+ const footprints=[...canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),...courts];
+ const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
+ return (x,n)=>{
+  const river=waterAt(x,n),bank=smooth((river.d-2.1)/3),base=(river.h-.65)*(1-bank)+(-.26+.16*Math.sin(x*.05)*Math.cos(n*.055))*bank;
+  let clearance=river.d-8;
+  // Relief is exactly zero at clearance <=22 and saturated at >=46.
+  // Reject only routes whose entire expanded bounding box misses the point;
+  // the precise projection stays unchanged for all potentially relevant routes.
+  for(const r of routes){
+   if(clearance<=22)break;
+   if(x<r.minX||x>r.maxX||n<r.minN||n>r.maxN)continue;
+   const t=clamp(((x-r.a[0])*r.dx+(n-r.a[1])*r.dn)/(r.len2||1));
+   clearance=Math.min(clearance,Math.hypot(x-r.a[0]-r.dx*t,n-r.a[1]-r.dn*t)-r.width/2);
+  }
+  for(const b of footprints){
+   if(clearance<=22)break;
+   const dx=Math.max(0,Math.abs(x-b.x)-b.w/2),dn=Math.max(0,Math.abs(n-b.n)-b.d/2);
+   if(dx>46||dn>46)continue;
+   clearance=Math.min(clearance,Math.hypot(dx,dn));
+  }
+  // The 22m untouched buffer exceeds the maximum 17m orbit and the
+  // 4.3m grid-cell diagonal, so raised scenery cannot cut through public decks.
+  const envelope=smooth((clearance-22)/24);
+  const broad=.5+.5*Math.sin(.029*x+.018*n+.7)*Math.cos(.022*n-.014*x);
+  const detail=.5+.5*Math.sin(.11*x+.036*n)*Math.cos(.083*n-.029*x);
+  const height=base+envelope*(4.2*broad*broad+.8*detail);
+  const damp=1-smooth((river.d-3)/24),soil=.5+.5*Math.sin(.043*x-.071*n+1.6*Math.sin(.022*n));
+  return {height,damp,soil,relief:envelope};
+ };
+}
+
+
+test('terrain route indexing and protected relief skip preserve surveyed samples and unusual input exactly',()=>{
+ const before=preIndexTerrainField(CANON,PUBLIC_COURTS,waterAt),after=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt);
+ const samples=[];
+ for(let j=0;j<=146;j++)for(let i=0;i<=200;i++)samples.push([Math.fround(-300+i*3),Math.fround(220-j*440/146)]);
+ for(let i=-8;i<=8;i++)for(let j=-6;j<=6;j++)for(const dx of [-1e-9,0,1e-9])for(const dn of [-1e-9,0,1e-9])samples.push([i*48+dx,j*48+dn]);
+ for(const r of CANON.routes){
+  const a=CANON.nodes[r.a],b=CANON.nodes[r.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
+  for(let k=0;k<=20;k++)for(const t of [-46,-22,0,22,46])for(const eps of [-1e-8,0,1e-8]){
+   const offset=t+(t<0?-1:1)*r.width/2+eps;
+   samples.push([a[0]+dx*k/20-dn/len*offset,a[1]+dn*k/20+dx/len*offset]);
+  }
+ }
+ assert.equal(samples.length,45081);
+ let protectedCount=0;
+ for(const [x,n] of samples){const old=before(x,n),next=after(x,n);assert.deepEqual(next,old);protectedCount+=next.relief===0;}
+ assert.equal(protectedCount,29496);
+ for(const point of [[NaN,0],[0,Infinity],[-Infinity,0],[10000000,-10000000]])assert.deepEqual(after(...point),before(...point));
+ const custom={nodes:{a:[-2000,0,0],b:[2000,0,0]},routes:[{a:'a',b:'b',width:4}],landmarks:[]};
+ const river=()=>({d:200,h:0}),fallback=preIndexTerrainField(custom,[],river),actual=createBurrowTerrainField(custom,[],river);
+ for(const point of [[-2000,23],[0,0],[2001,48],[3000,23]])assert.deepEqual(actual(...point),fallback(...point));
+});
+
+
+test('terrain optimization preserves actual Three mesh buffers and grounded scenery heights',()=>{
+ // Use the same PlaneGeometry resolution and color pipeline as the mounted
+ // Burrow. Exact comparison also covers normals generated from the heights.
+ const build=field=>{
+  const g=new T.PlaneGeometry(600,440,200,146);g.rotateX(-Math.PI/2);
+  const p=g.attributes.position,uv=g.attributes.uv,colors=new Float32Array(p.count*3),c=new T.Color();
+  const grass=new T.Color('#879575'),loam=new T.Color('#c0aa86'),wet=new T.Color('#596f56'),ridge=new T.Color('#8b9372');
+  for(let i=0;i<p.count;i++){
+   const x=p.getX(i),n=-p.getZ(i),sample=field(x,n);
+   p.setY(i,sample.height);uv.setXY(i,(x+300)/6,(n+220)/6);
+   c.copy(grass).lerp(loam,sample.soil*.65).lerp(wet,sample.damp*.58).lerp(ridge,sample.relief*.25);
+   colors.set([c.r,c.g,c.b],i*3);
+  }
+  g.setAttribute('color',new T.BufferAttribute(colors,3));g.computeVertexNormals();return g;
+ };
+ const a=build(preIndexTerrainField(CANON,PUBLIC_COURTS,waterAt)),b=build(createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt));
+ try{
+  let bytes=0;
+  assert.equal(a.attributes.position.count,29547);assert.equal(a.index.count/3,58400);
+  for(const k of Object.keys(a.attributes)){assert.deepEqual(b.attributes[k].array,a.attributes[k].array);bytes+=a.attributes[k].array.byteLength;}
+  assert.deepEqual(b.index.array,a.index.array);bytes+=a.index.array.byteLength;assert.equal(bytes,1650468);
+  const prior=burrowTerrainHeightSampler(a),next=burrowTerrainHeightSampler(b);
+  for(let i=0;i<10000;i++){
+   const x=-300+600*((i*.61803398875)%1),n=-220+440*((i*.41421356237)%1);
+   assert.equal(next(x,n),prior(x,n));
+  }
+ }finally{a.dispose();b.dispose();}
+});
+
+
+test('all thirteen mounted roofs retain their surveyed envelope with disjoint timbered gable faces',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('// The 16 fixed footprints'),end=source.indexOf('// The ordinary daytime gate',start);
+ const mount=new Function('CANON','scene','m','posts','windows','box','roof','buildingShellPlan','hearthShellPlan',source.slice(start,end));
+ const roofs=[],m=new Proxy({}, {get:(_,key)=>key});
+ mount({landmarks:CANON.landmarks.filter(l=>l.id!=='BRW-04')},null,m,[],[],()=>{},(_,m,...args)=>roofs.push(args),buildingShellPlan,hearthShellPlan);
+ assert.equal(roofs.length,13);
+ const area=(a,b,c)=>(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+ const scene=new T.Scene(),materials={roof:new T.MeshStandardMaterial(),plaster:new T.MeshStandardMaterial(),wood:new T.MeshStandardMaterial()};
+ const roofStart=source.indexOf('function roof('),roofEnd=source.indexOf('function batch(',roofStart);
+ const createRoof=new Function('T','gabledRoofPlan',source.slice(roofStart,roofEnd)+'return roof;')(T,gabledRoofPlan);
+ let samples=0;
+ try{
+ for(const [x,y,z,w,d,rise] of roofs){
+  const plain=gabledRoofPlan(w,d,rise),p=gabledRoofPlan(w,d,rise,true);
+  assert.deepEqual(p.positions.slice(0,24),plain.positions.slice(0,24));
+  assert.deepEqual(p.uv.slice(0,16),plain.uv.slice(0,16));assert.deepEqual(p.indices.slice(0,12),plain.indices.slice(0,12));
+  assert.deepEqual(p.groups,[{start:0,count:12,materialIndex:0},{start:12,count:36,materialIndex:1},{start:48,count:78,materialIndex:2}]);
+  assert.equal(p.indices.length/3,42);assert(p.uv.every(Number.isFinite));
+  const vertices=Array.from({length:p.positions.length/3},(_,i)=>p.positions.slice(i*3,i*3+3));
+  for(const [axis,min,max] of [[0,-w/2,w/2],[1,0,rise],[2,-d/2,d/2]]){
+   assert.equal(Math.min(...vertices.map(v=>v[axis])),min);assert.equal(Math.max(...vertices.map(v=>v[axis])),max);
+  }
+  for(const sign of [-1,1]){
+   const triangles=[];let sum=0,timberArea=0;
+   for(let i=12;i<p.indices.length;i+=3){
+    const points=p.indices.slice(i,i+3).map(k=>vertices[k]);
+    if(points[0][2]!==sign*d/2)continue;
+    assert(points.every(v=>v[2]===sign*d/2&&Math.abs(v[0])<=w/2*(1-v[1]/rise)+1e-9));
+    const signed=area(...points);assert(sign*signed>1e-8);sum+=Math.abs(signed)/2;
+    if(i>=48)timberArea+=Math.abs(signed)/2;
+    triangles.push(points);
+   }
+   assert.equal(triangles.length,19);
+   assert(Math.abs(sum-w*rise/2)<1e-8);
+   assert(timberArea/sum>.1&&timberArea/sum<.55);
+   // Independent point coverage: every interior sample lies in a face;
+   // no sample belongs to the strict interior of two faces.
+   for(let row=1;row<32;row++)for(let col=1;col<48;col++){
+    const y=rise*(row+.173)/32,half=w/2*(1-y/rise),x=half*(2*(col+.317)/48-1);
+    let covered=0,strict=0;
+    for(const tri of triangles){
+     const edges=tri.map((a,i)=>sign*area(a,tri[(i+1)%3],[x,y]));
+     if(edges.every(v=>v>=-1e-9))covered++;
+     if(edges.every(v=>v>1e-9))strict++;
+    }
+    assert(covered>=1&&strict<=1);samples++;
+   }
+  }
+  // Execute the actual scene roof constructor with the shipped Three classes.
+  const mesh=createRoof(scene,materials,x,y,z,w,d,rise),g=mesh.geometry;
+  assert.deepEqual(mesh.position.toArray(),[x,y,z]);assert(mesh.castShadow&&mesh.receiveShadow);
+  assert.equal(mesh.material[0],materials.roof);assert.equal(mesh.material[1],materials.plaster);assert.equal(mesh.material[2],materials.wood);
+  assert.deepEqual(g.groups,p.groups);assert.equal(g.index.count,126);
+  const old=new T.BufferGeometry();
+  try{
+   old.setAttribute('position',new T.Float32BufferAttribute(plain.positions,3));old.setIndex(plain.indices);old.computeBoundingBox();old.computeBoundingSphere();old.computeVertexNormals();
+   g.computeBoundingBox();assert(g.boundingBox.equals(old.boundingBox));assert(g.boundingSphere.equals(old.boundingSphere));
+   assert.deepEqual(g.attributes.normal.array.slice(0,24),old.attributes.normal.array.slice(0,24));
+   const pos=g.attributes.position,normal=g.attributes.normal;
+   for(let i=8;i<pos.count;i++){assert(Math.abs(normal.getZ(i)-Math.sign(pos.getZ(i)))<1e-6);assert(Math.abs(normal.getX(i))+Math.abs(normal.getY(i))<1e-6);}
+  }finally{old.dispose();}
+ }
+ assert.equal(samples,37882);assert.equal(scene.children.length,13);
+ }finally{scene.traverse(o=>o.geometry?.dispose());Object.values(materials).forEach(mat=>mat.dispose());}
+ assert(source.includes('gabledRoofPlan(w,d,rise,true)'));
+ assert(source.includes('new T.Mesh(g,[m.roof,m.plaster,m.wood])'));
+});

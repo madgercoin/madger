@@ -1,7 +1,7 @@
 // Original tile roof surface. Four independently indexed faces preserve
 // hard ridge/gable edges, outward winding and world-scale material density.
 // The measured shell extents, height and existing collision stay unchanged.
-export function gabledRoofPlan(w,d,rise){
+export function gabledRoofPlan(w,d,rise,timbered=false){
  if(![w,d,rise].every(n=>Number.isFinite(n)&&n>0))throw RangeError('Invalid roof dimensions');
  const a=[-w/2,0,-d/2],b=[w/2,0,-d/2],c=[-w/2,0,d/2],e=[w/2,0,d/2],f=[0,rise,-d/2],g=[0,rise,d/2];
  const slope=Math.hypot(w/2,rise),positions=[],uv=[],indices=[],groups=[];
@@ -13,9 +13,46 @@ export function gabledRoofPlan(w,d,rise){
  const u=d/3,v=slope/3;
  face([a,c,g,f],[[0,0],[u,0],[u,v],[0,v]],[0,1,2,0,2,3],0);
  face([b,f,g,e],[[0,0],[0,v],[u,v],[u,0]],[0,1,2,0,2,3],0);
- const end=[[0,0],[w/6,rise/3],[w/3,0]];
- face([a,f,b],end,[0,1,2],1);
- face([c,e,g],[end[0],end[2],end[1]],[0,1,2],1);
+ if(!timbered){
+  const end=[[0,0],[w/6,rise/3],[w/3,0]];
+  face([a,f,b],end,[0,1,2],1);
+  face([c,e,g],[end[0],end[2],end[1]],[0,1,2],1);
+ }else{
+  // Partition each original gable plane into plaster infill and timber
+  // framing: tie beam, raking verge, kingpost and paired diagonal braces.
+  // The roof slopes and whole shell envelope are unchanged. Infill and wood
+  // are disjoint faces, not coplanar overlays (no depth fighting).
+  const half=w/2,base=Math.min(.16,rise*.12),top=rise-Math.min(.22,rise*.15);
+  const inner=half*(top-base)/rise,beam=Math.min(.14,inner*.09);
+  const left=[-half,0],right=[half,0],peak=[0,rise];
+  const il=[-inner,base],ir=[inner,base],ip=[0,top];
+  const lower=[-beam,base],upper=[-beam,top-(top-base)*beam/inner];
+  const mirror=p=>[-p[0],p[1]],lerp=(a,b,t)=>a.map((v,i)=>v+(b[i]-v)*t);
+  const q1=lerp(il,upper,.40),q2=lerp(il,upper,.50);
+  const p1=lerp(lower,upper,.10),p2=lerp(lower,upper,.26);
+  const reflect=poly=>poly.map(mirror).reverse();
+  const infill=[[il,q1,p1,lower],[q2,upper,p2]];
+  const timber=[
+   {poly:[left,peak,ip,il],axis:[half,rise]},
+   {poly:[peak,right,ir,ip],axis:[half,-rise]},
+   {poly:[right,left,il,ir],axis:[1,0]},
+   {poly:[lower,upper,ip,mirror(upper),mirror(lower)],axis:[0,1]},
+   {poly:[q1,q2,p2,p1],axis:[p1[0]-q1[0],p1[1]-q1[1]]},
+   {poly:reflect([q1,q2,p2,p1]),axis:[q1[0]-p1[0],p1[1]-q1[1]]},
+  ];
+  const gable=(poly,z,mat,axis)=>{
+   const ordered=z<0?poly:[...poly].reverse(),tri=[];
+   for(let i=1;i<ordered.length-1;i++)tri.push(0,i,i+1);
+   const len=axis?Math.hypot(...axis):1,dx=axis?axis[0]/len:0,dy=axis?axis[1]/len:1;
+   // Timber's lengthwise grain follows its actual member; plaster retains
+   // the original metre-scale gable mapping.
+   const coords=ordered.map(([x,y])=>mat===1?[(x+half)/3,y/3]:[(x*dy-y*dx)/3,(x*dx+y*dy)/3]);
+   face(ordered.map(([x,y])=>[x,y,z]),coords,tri,mat);
+  };
+  // Three contiguous material groups; a single extra group per roof.
+  for(const z of [-d/2,d/2])for(const poly of infill){gable(poly,z,1);gable(reflect(poly),z,1);}
+  for(const z of [-d/2,d/2])for(const {poly,axis} of timber)gable(poly,z,2,axis);
+ }
  return {positions,uv,indices,groups};
 }
 
@@ -174,6 +211,20 @@ export function createBurrowTerrainField(canon,courts,waterAt){
   const reach=46+r.width/2+1e-7;
   return {a,dx,dn,len2:dx*dx+dn*dn,width:r.width,minX:Math.min(a[0],b[0])-reach,maxX:Math.max(a[0],b[0])+reach,minN:Math.min(a[1],b[1])-reach,maxN:Math.max(a[1],b[1])+reach};
  });
+ // Index the existing conservative route rectangles once. Keep source order
+ // and the original per-route bounds/projection checks in every cell.
+ // Non-surveyed or unusually large input falls back to the exhaustive list.
+ const cellSize=48,cell=v=>Math.floor(v/cellSize),columns=new Map(),empty=[];
+ const indexed=routes.every(r=>[r.minX,r.maxX,r.minN,r.maxN].every(v=>Number.isFinite(v)&&Math.abs(v)<=1000));
+ if(indexed)for(const r of routes){
+  for(let ix=cell(r.minX);ix<=cell(r.maxX);ix++){
+   let col=columns.get(ix);if(!col){col=new Map();columns.set(ix,col);}
+   for(let iz=cell(r.minN);iz<=cell(r.maxN);iz++){
+    let entries=col.get(iz);if(!entries){entries=[];col.set(iz,entries);}
+    entries.push(r);
+   }
+  }
+ }
  const footprints=[...canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),...courts];
  const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
  return (x,n)=>{
@@ -182,7 +233,8 @@ export function createBurrowTerrainField(canon,courts,waterAt){
   // Relief is exactly zero at clearance <=22 and saturated at >=46.
   // Reject only routes whose entire expanded bounding box misses the point;
   // the precise projection stays unchanged for all potentially relevant routes.
-  for(const r of routes){
+  const candidates=indexed&&Number.isFinite(x)&&Number.isFinite(n)?columns.get(cell(x))?.get(cell(n))??empty:routes;
+  for(const r of candidates){
    if(clearance<=22)break;
    if(x<r.minX||x>r.maxX||n<r.minN||n>r.maxN)continue;
    const t=clamp(((x-r.a[0])*r.dx+(n-r.a[1])*r.dn)/(r.len2||1));
@@ -197,9 +249,15 @@ export function createBurrowTerrainField(canon,courts,waterAt){
   // The 22m untouched buffer exceeds the maximum 17m orbit and the
   // 4.3m grid-cell diagonal, so raised scenery cannot cut through public decks.
   const envelope=smooth((clearance-22)/24);
-  const broad=.5+.5*Math.sin(.029*x+.018*n+.7)*Math.cos(.022*n-.014*x);
-  const detail=.5+.5*Math.sin(.11*x+.036*n)*Math.cos(.083*n-.029*x);
-  const height=base+envelope*(4.2*broad*broad+.8*detail);
+  // Protected public surfaces have exactly zero relief. Avoid four
+  // trigonometric evaluations there; preserve the original sum and
+  // nonfinite behavior for unusual input.
+  let height=base;
+  if(envelope!==0||!Number.isFinite(x)||!Number.isFinite(n)){
+   const broad=.5+.5*Math.sin(.029*x+.018*n+.7)*Math.cos(.022*n-.014*x);
+   const detail=.5+.5*Math.sin(.11*x+.036*n)*Math.cos(.083*n-.029*x);
+   height=base+envelope*(4.2*broad*broad+.8*detail);
+  }else height=base+0;
   const damp=1-smooth((river.d-3)/24),soil=.5+.5*Math.sin(.043*x-.071*n+1.6*Math.sin(.022*n));
   return {height,damp,soil,relief:envelope};
  };
@@ -294,29 +352,34 @@ export function cottageWindowTexture(){
  const size=128,albedo=new Uint8Array(size*size*4),emission=new Uint8Array(albedo.length);
  const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
  const hash=(x,y)=>{let h=Math.imul(x+31,374761393)^Math.imul(y+17,668265263);h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;};
+ const axis=Float64Array.from({length:size},(_,i)=>(i+.5)/size);
+ const woodRows=axis.map(v=>2*Math.sin(13*v));
+ const panes=Array.from({length:3},(_,row)=>[0,1].map(col=>(hash(col+9,row+13)-.5)*19));
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const u=(x+.5)/size,v=(y+.5)/size;
+  const u=axis[x],v=axis[y];
   const edge=Math.min(u,1-u,v,1-v),bar=Math.min(Math.abs(u-.5),Math.abs(v-.35),Math.abs(v-.65));
   const frame=edge<.095||v<.125,lead=!frame&&bar<.019;
-  const grain=(hash(x,y)-.5)*6,wood=Math.sin(95*u+2*Math.sin(13*v))*4+Math.sin(37*u+7*v)*3;
-  let rgb,glow=0;
+  const grain=(hash(x,y)-.5)*6;
+  let red,green,blue,glow=0;
   if(frame){
    const bevel=edge<.022?-.22:edge<.046?.18:edge>.073?-.14:0;
-   const k=1+bevel;rgb=[(99+wood+grain)*k,(66+wood*.7+grain)*k,(37+wood*.45+grain)*k];
+   const wood=Math.sin(95*u+woodRows[y])*4+Math.sin(37*u+7*v)*3;
+   const k=1+bevel;red=(99+wood+grain)*k;green=(66+wood*.7+grain)*k;blue=(37+wood*.45+grain)*k;
   }else if(lead){
-   const highlight=bar<.007?9:0;rgb=[49+highlight+grain,47+highlight+grain,39+highlight+grain];
+   const highlight=bar<.007?9:0;red=49+highlight+grain;green=47+highlight+grain;blue=39+highlight+grain;
   }else{
    const col=u<.5?0:1,row=v<.35?0:v<.65?1:2;
-   const variation=(hash(col+9,row+13)-.5)*19;
+   const variation=panes[row][col];
    const cloud=9*Math.sin(u*13+v*17)+6*Math.cos(u*21-v*8)+grain;
    const reflection=Math.max(0,1-Math.abs(u-.22-.36*v)/.095)*15;
    const inset=Math.min(1,Math.min(edge-.095,bar-.019)/.022);
    const k=.72+.28*Math.max(0,inset);
-   rgb=[(92+variation+cloud+reflection+19*(1-v))*k,(100+variation+cloud+reflection)*k,(82+variation+cloud*.8+reflection)*k];
+   red=(92+variation+cloud+reflection+19*(1-v))*k;green=(100+variation+cloud+reflection)*k;blue=(82+variation+cloud*.8+reflection)*k;
    glow=clamp((76+variation+cloud+38*(1-v))*k);
   }
-  const i=(y*size+x)*4;albedo.set([...rgb.map(clamp),255],i);
-  emission.set([glow,glow,glow,255],i);
+  // Direct writes preserve the authored channels without temporary pixel arrays.
+  const i=(y*size+x)*4;albedo[i]=clamp(red);albedo[i+1]=clamp(green);albedo[i+2]=clamp(blue);albedo[i+3]=255;
+  emission[i]=emission[i+1]=emission[i+2]=glow;emission[i+3]=255;
  }
  return {size,albedo,emission};
 }
