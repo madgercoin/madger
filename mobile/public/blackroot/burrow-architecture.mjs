@@ -320,3 +320,32 @@ export function cottageWindowTexture(){
  }
  return {size,albedo,emission};
 }
+
+
+// Sawn oak, not tree bark: directional grain, sparse knots, fine split
+// lines and subtle weathering. Periodic fields make the 3m material repeat
+// seamless. Existing UVs, mesh topology and collision are untouched.
+export function burrowJoineryTexture(){
+ const size=256,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length),tau=2*Math.PI;
+ const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
+ const wrap=v=>v-Math.floor(v+.5);
+ const knots=[[.23,.31,.066,.13],[.71,.78,.052,.11],[.92,.14,.039,.09]];
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const u=(x+.5)/size,v=(y+.5)/size;
+  let bend=.010*Math.sin(tau*(2*v+u))+.006*Math.sin(tau*(5*v-2*u)),knot=0;
+  for(const [cx,cy,rx,ry] of knots){
+   const dx=wrap(u-cx)/rx,dy=wrap(v-cy)/ry,r2=dx*dx+dy*dy;
+   if(r2<9){const w=Math.exp(-r2*1.25);bend+=.026*dx*w;knot+=w*(.64+.36*Math.cos(9*Math.sqrt(r2)));}
+  }
+  const phase=u+bend,grain=Math.sin(tau*29*phase),fine=Math.sin(tau*(71*phase+Math.sin(tau*3*v)*.12));
+  const stripe=Math.sin(tau*(7*u+.22*Math.sin(tau*v)));
+  const split=Math.max(0,grain-.87)*Math.max(0,Math.sin(tau*(3*v+2*u)))*30;
+  const weather=5*Math.sin(tau*(2*u+3*v))+4*Math.cos(tau*(5*u-v));
+  const value=163+9*grain+4*fine+8*stripe+weather-36*knot-split;
+  const height=151+8*grain+5*fine-37*knot-split;
+  const i=(y*size+x)*4;
+  albedo[i]=clamp(value);albedo[i+1]=clamp(value*.70+7);albedo[i+2]=clamp(value*.45+10);albedo[i+3]=255;
+  relief[i]=relief[i+1]=relief[i+2]=clamp(height);relief[i+3]=255;
+ }
+ return {size,albedo,relief};
+}

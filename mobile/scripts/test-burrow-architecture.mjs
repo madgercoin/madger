@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON,PUBLIC_COURTS,waterAt,groundAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
@@ -322,4 +322,33 @@ test('cottage window maps use existing texture ownership and preserve the measur
  assert(source.includes('map:windowColor,emissive:')&&source.includes('emissiveMap:windowEmission'));
  assert(source.includes('batch(scene,new T.BoxGeometry(1,1,1),m.window,windows)'));
  assert(source.includes('textures.add(t);return t;'));
+});
+
+
+test('sawn joinery is deterministic, directionally grained and bounded, with independent relief',()=>{
+ const a=burrowJoineryTexture(),b=burrowJoineryTexture();
+ assert.equal(a.size,256);assert.equal(a.albedo.length,256*256*4);
+ assert.deepEqual(a,b);assert.notEqual(a.albedo,b.albedo);assert.notEqual(a.relief,b.relief);
+ let across=0,along=0,min=255,max=0,edgeAcross=0,edgeAlong=0;
+ const read=(x,y)=>a.albedo[(y*256+x)*4];
+ for(let y=0;y<256;y++)for(let x=0;x<256;x++){
+  const i=(y*256+x)*4,value=read(x,y);min=Math.min(min,value);max=Math.max(max,value);
+  assert.equal(a.albedo[i+3],255);assert.equal(a.relief[i+3],255);
+  assert.equal(a.relief[i],a.relief[i+1]);assert.equal(a.relief[i],a.relief[i+2]);
+  across+=Math.abs(value-read((x+1)%256,y));along+=Math.abs(value-read(x,(y+1)%256));
+  if(x===255)edgeAcross+=Math.abs(value-read(0,y));
+  if(y===255)edgeAlong+=Math.abs(value-read(x,0));
+ }
+ assert(max-min>45);assert(across>along*2,'grain must run longitudinally');
+ assert(edgeAcross/256<across/65536*3);assert(edgeAlong/256<along/65536*3);
+ a.albedo.fill(0);a.relief.fill(0);assert.deepEqual(burrowJoineryTexture(),b);
+});
+test('Burrow uses owned sawn wood maps for joinery and retains bark for fallback trees',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ assert(source.includes('joineryColor=pavingMap(joinery.albedo,true,joinery.size)'));
+ assert(source.includes('joineryRelief=pavingMap(joinery.relief,false,joinery.size)'));
+ assert(source.includes('wood:std({map:joineryColor,bumpMap:joineryRelief'));
+ assert(source.includes('bark:std({...wood'));
+ assert(source.includes('m.bark,town.trees.map'));
+ assert(source.includes('const counterMaterial=m.wood.clone()'));
 });
