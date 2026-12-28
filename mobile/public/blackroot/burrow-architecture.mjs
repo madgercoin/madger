@@ -330,21 +330,64 @@ export function burrowJoineryTexture(){
  const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
  const wrap=v=>v-Math.floor(v+.5);
  const knots=[[.23,.31,.066,.13],[.71,.78,.052,.11],[.92,.14,.039,.09]];
+ const axis=Float64Array.from({length:size},(_,i)=>(i+.5)/size);
+ // The periodic knot axes do not depend on the other texel coordinate.
+ // Retain the exact per-pixel sum, weight and grain arithmetic.
+ const fields=knots.map(([cx,cy,rx,ry])=>({dx:axis.map(u=>wrap(u-cx)/rx),dy2:axis.map(v=>{const dy=wrap(v-cy)/ry;return dy*dy;})}));
+ const rows=axis.map(v=>Math.sin(tau*3*v)*.12),stripeRows=axis.map(v=>.22*Math.sin(tau*v));
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const u=(x+.5)/size,v=(y+.5)/size;
+  const u=axis[x],v=axis[y];
   let bend=.010*Math.sin(tau*(2*v+u))+.006*Math.sin(tau*(5*v-2*u)),knot=0;
-  for(const [cx,cy,rx,ry] of knots){
-   const dx=wrap(u-cx)/rx,dy=wrap(v-cy)/ry,r2=dx*dx+dy*dy;
+  for(const field of fields){
+   const dx=field.dx[x],r2=dx*dx+field.dy2[y];
    if(r2<9){const w=Math.exp(-r2*1.25);bend+=.026*dx*w;knot+=w*(.64+.36*Math.cos(9*Math.sqrt(r2)));}
   }
-  const phase=u+bend,grain=Math.sin(tau*29*phase),fine=Math.sin(tau*(71*phase+Math.sin(tau*3*v)*.12));
-  const stripe=Math.sin(tau*(7*u+.22*Math.sin(tau*v)));
+  const phase=u+bend,grain=Math.sin(tau*29*phase),fine=Math.sin(tau*(71*phase+rows[y]));
+  const stripe=Math.sin(tau*(7*u+stripeRows[y]));
   const split=Math.max(0,grain-.87)*Math.max(0,Math.sin(tau*(3*v+2*u)))*30;
   const weather=5*Math.sin(tau*(2*u+3*v))+4*Math.cos(tau*(5*u-v));
   const value=163+9*grain+4*fine+8*stripe+weather-36*knot-split;
   const height=151+8*grain+5*fine-37*knot-split;
   const i=(y*size+x)*4;
   albedo[i]=clamp(value);albedo[i+1]=clamp(value*.70+7);albedo[i+2]=clamp(value*.45+10);albedo[i+3]=255;
+  relief[i]=relief[i+1]=relief[i+2]=clamp(height);relief[i+3]=255;
+ }
+ return {size,albedo,relief};
+}
+
+// Limewashed cottage walls: low-contrast mineral clouds and small trowel
+// pores, instead of the shared aerial rock material. All coarse fields
+// interpolate on periodic lattices, so the existing repeating UVs remain
+// seamless. A small, shared colour/relief pair has no per-frame work.
+export function burrowLimePlasterTexture(){
+ const size=128,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length);
+ const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
+ const hash=(x,y,seed)=>{
+  let h=Math.imul(x+19,374761393)^Math.imul(y+37,668265263)^Math.imul(seed,1274126177);
+  h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;
+ };
+ const field=(cols,rows,seed)=>{
+  const grid=Float64Array.from({length:cols*rows},(_,i)=>hash(i%cols,Math.floor(i/cols),seed));
+  const axis=(count,i)=>{
+   const p=(i+.5)*count/size,k=Math.floor(p),f=p-k;
+   return [k,(k+1)%count,f*f*(3-2*f)];
+  };
+  const xs=Array.from({length:size},(_,i)=>axis(cols,i)),ys=Array.from({length:size},(_,i)=>axis(rows,i));
+  return (x,y)=>{
+   const [a,b,u]=xs[x],[c,d,v]=ys[y];
+   const left=grid[c*cols+a]+(grid[c*cols+b]-grid[c*cols+a])*u;
+   const right=grid[d*cols+a]+(grid[d*cols+b]-grid[d*cols+a])*u;
+   return left+(right-left)*v;
+  };
+ };
+ const clouds=field(4,4,31),trowel=field(8,16,73),grit=field(32,32,91);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const cloud=clouds(x,y),sweep=trowel(x,y),grain=grit(x,y),dust=hash(x,y,107);
+  const stain=Math.max(0,.42-cloud)*24,pores=Math.max(0,.20-grain)*45;
+  const value=220+(cloud-.5)*24+(sweep-.5)*9+(dust-.5)*5-stain-pores*.42;
+  const height=154+(sweep-.5)*24+(grain-.5)*17+(dust-.5)*4-pores;
+  const i=(y*size+x)*4;
+  albedo[i]=clamp(value);albedo[i+1]=clamp(value*.966-3);albedo[i+2]=clamp(value*.88-5);albedo[i+3]=255;
   relief[i]=relief[i+1]=relief[i+2]=clamp(height);relief[i+3]=255;
  }
  return {size,albedo,relief};

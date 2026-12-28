@@ -11,7 +11,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan,createContactShadowWriter} from './market-display.mjs';
-import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,burrowLimePlasterTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRaceShadingPlan} from './burrow-water.mjs';
 import {mountDistrictMap} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes,createHubWaypointTracker,selectBurrowStickGuide } from './hub-navigation.mjs';
@@ -668,6 +668,8 @@ function buildTown(scene,m,terrainHeight){
  batch(scene,marketFruitGeometry(),fruitFinish,goods.produce).name='Sunwell sculpted fruit';
  batch(scene,marketPotteryGeometry(),potteryFinish,goods.pots).name='Sunwell hollow pottery';
  batch(scene,new T.CylinderGeometry(.6,1,1,6),finish,goods.leaves);
+ // Dressed masonry shares the owned six-metre retaining texture pair;
+ // the same measured box UVs retain metric scale, with no added surfaces.
  // The 16 fixed footprints are retained; non-public building shells are
  // provisional massing. Public approaches are open, not invented doors.
  for(const l of CANON.landmarks){
@@ -690,13 +692,13 @@ function buildTown(scene,m,terrainHeight){
    continue;
   }
   if(l.id==='BRW-03'){
-   for(const {x:bx,n:bn,h:bh,width,depth} of hearthShellPlan(l)){box(scene,m.stone,bx,bh/2,-bn,width,bh,depth);box(scene,m.plaster,bx,bh+3,-bn,width-2,6,depth-2);roof(scene,m,bx,bh+6,-bn,width,depth,2.3);}continue;
+   for(const {x:bx,n:bn,h:bh,width,depth} of hearthShellPlan(l)){box(scene,m.retaining,bx,bh/2,-bn,width,bh,depth);box(scene,m.plaster,bx,bh+3,-bn,width-2,6,depth-2);roof(scene,m,bx,bh+6,-bn,width,depth,2.3);}continue;
   }
   if(l.id==='BRW-08'){for(const side of [-1,1])box(scene,m.wood,x-6,1.1,-(n+side*(d/2-2)),w*.65,2.2,.24);continue;}
   const shell=buildingShellPlan(l);x=shell.x;n=shell.n;
   const {width,depth}=shell,height=l.id==='BRW-06'?9:6.3;
   if(l.id==='BRW-02'){for(const sx of [-1,1])for(const sz of [-1,1])posts.push({p:[x+sx*(width/2-1),h+height/2,-n+sz*(depth/2-1)],s:[.55,height,.55]});roof(scene,m,x,h+height,-n,width+2,depth+2,2.4);continue;}
-  box(scene,m.stone,x,h+.58,-n,width,1.16,depth);box(scene,m.plaster,x,h+height/2+.4,-n,width,height,depth);roof(scene,m,x,h+height+.5,-n,width+1.5,depth+1.8,2.5);
+  box(scene,m.retaining,x,h+.58,-n,width,1.16,depth);box(scene,m.plaster,x,h+height/2+.4,-n,width,height,depth);roof(scene,m,x,h+height+.5,-n,width+1.5,depth+1.8,2.5);
   for(const side of [-1,1]){
    for(let i=0;i<4;i++){const xx=x-width*.38+i*width*.25;posts.push({p:[xx,h+height/2+.4,-n+side*(depth/2+.06)],s:[.26,height,.18]});if(i!==1)windows.push({p:[xx+.75,h+3.25,-n+side*(depth/2+.12)],s:[1.35,1.6,.08]});}
    posts.push({p:[x,h+4.65,-n+side*(depth/2+.10)],s:[width,.24,.22]});
@@ -707,7 +709,7 @@ function buildTown(scene,m,terrainHeight){
  }
  // The ordinary daytime gate is open. The public journey is still a
  // deliberate interaction at x=288. No collision or save boundary moves.
- for(const n of [-9,9])box(scene,m.stone,282,3,-n,24,6,.65);
+ for(const n of [-9,9])box(scene,m.retaining,282,3,-n,24,6,.65);
  box(scene,m.stone,282,6.4,0,24,.75,18.7);
  terraceEdges(scene,m);
  for(const part of DAY_GATE)box(scene,m[part.material],...part.at,...part.size);
@@ -1179,6 +1181,7 @@ export async function mountBurrowHub(host,options,signal){
  pavingColor.repeat.set(.5,.5);pavingRelief.repeat.set(.5,.5);
  // Dedicated irregular masonry: independent 6 m albedo and relief repeats.
  const joinery=burrowJoineryTexture(),joineryColor=pavingMap(joinery.albedo,true,joinery.size),joineryRelief=pavingMap(joinery.relief,false,joinery.size);
+ const plaster=burrowLimePlasterTexture(),plasterColor=pavingMap(plaster.albedo,true,plaster.size),plasterRelief=pavingMap(plaster.relief,false,plaster.size);
  const walls=retainingWallTexture(),wallColor=pavingMap(walls.albedo,true,walls.size),wallRelief=pavingMap(walls.relief,false,walls.size);
  wallColor.repeat.set(.5,.5);wallRelief.repeat.set(.5,.5);
  // Both small window maps share the existing mount texture owner.
@@ -1199,7 +1202,7 @@ export async function mountBurrowHub(host,options,signal){
  const std=p=>new T.MeshStandardMaterial(p),m={
   ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),courtPaving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92,vertexColors:true}),
   stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1,vertexColors:true}),wood:std({map:joineryColor,bumpMap:joineryRelief,bumpScale:.035,color:'#ffffff',roughness:.88}),bark:std({...wood,color:'#a77b4e',roughness:.94}),
-  plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
+  plaster:std({map:plasterColor,bumpMap:plasterRelief,bumpScale:.018,color:'#ffffff',roughness:.96}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
   retaining:std({map:wallColor,bumpMap:wallRelief,bumpScale:.09,color:'#e5dfd0',roughness:1}),gardenSoil:std({...ground,color:'#937862',roughness:1,vertexColors:true}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide,vertexColors:true}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#ffffff',map:windowColor,emissive:'#d09a49',emissiveMap:windowEmission,emissiveIntensity:.32,roughness:.56}),
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',vertexColors:true,map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };

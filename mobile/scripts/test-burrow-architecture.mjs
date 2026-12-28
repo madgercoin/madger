@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan} from '../public/blackroot/burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,burrowLimePlasterTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from '../public/blackroot/burrow-architecture.mjs';
 import {CANON,PUBLIC_COURTS,waterAt,groundAt} from '../public/blackroot/hub-layout.mjs';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {mergeGeometries} from '../public/blackroot/vendor/examples/jsm/utils/BufferGeometryUtils.js';
@@ -351,4 +351,87 @@ test('Burrow uses owned sawn wood maps for joinery and retains bark for fallback
  assert(source.includes('bark:std({...wood'));
  assert(source.includes('m.bark,town.trees.map'));
  assert(source.includes('const counterMaterial=m.wood.clone()'));
+});
+
+test('lime plaster has bounded periodic mineral colour and independent shallow relief',()=>{
+ const a=burrowLimePlasterTexture(),b=burrowLimePlasterTexture();
+ assert.equal(a.size,128);assert.equal(a.albedo.length,128*128*4);assert.equal(a.relief.length,a.albedo.length);
+ assert.deepEqual(a,b);assert.notEqual(a.albedo.buffer,b.albedo.buffer);assert.notEqual(a.relief.buffer,b.relief.buffer);
+ let low=255,high=0,loH=255,hiH=0,dx=0,dy=0,edgeX=0,edgeY=0;
+ const at=(x,y)=>a.albedo[(y*128+x)*4];
+ for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+  const i=(y*128+x)*4,v=at(x,y),h=a.relief[i];
+  low=Math.min(low,v);high=Math.max(high,v);loH=Math.min(loH,h);hiH=Math.max(hiH,h);
+  assert.equal(a.albedo[i+3],255);assert.equal(a.relief[i+3],255);
+  assert.equal(h,a.relief[i+1]);assert.equal(h,a.relief[i+2]);
+  assert(v>=a.albedo[i+1]&&a.albedo[i+1]>=a.albedo[i+2]);
+  const sx=Math.abs(v-at((x+1)%128,y)),sy=Math.abs(v-at(x,(y+1)%128));
+  dx+=sx;dy+=sy;if(x===127)edgeX+=sx;if(y===127)edgeY+=sy;
+ }
+ assert(low>180&&high<250&&high-low>=15);
+ assert(loH>105&&hiH<190&&hiH-loH>=20);
+ assert(edgeX/128<3*dx/16384&&edgeY/128<3*dy/16384);
+ a.albedo.fill(0);a.relief.fill(0);assert.deepEqual(burrowLimePlasterTexture(),b);
+});
+test('plaster uses the existing owned map pair without replacing shared stone surfaces',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ assert(source.includes('plasterColor=pavingMap(plaster.albedo,true,plaster.size)'));
+ assert(source.includes('plasterRelief=pavingMap(plaster.relief,false,plaster.size)'));
+ assert(source.includes('plaster:std({map:plasterColor,bumpMap:plasterRelief,bumpScale:.018'));
+ assert(source.includes("stone:std({...stone,color:'#b4b5ad'"));
+ assert(source.includes('textures.add(t);return t;'));
+});
+
+test('cottage foundations and gate cheeks use owned masonry without changing their measured box dimensions',()=>{
+ const source=readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('// The 16 fixed footprints'),end=source.indexOf('// The ordinary daytime gate',start);
+ assert(start>=0&&end>start);
+ const boxes=[],posts=[],windows=[],roofs=[],m=new Proxy({}, {get:(_,key)=>key});
+ const mount=new Function('CANON','scene','m','posts','windows','box','roof','buildingShellPlan','hearthShellPlan',source.slice(start,end));
+ mount({landmarks:CANON.landmarks.filter(l=>l.id!=='BRW-04')},null,m,posts,windows,(_,mat,...args)=>boxes.push({mat,args}),(_,m,...args)=>roofs.push(args),buildingShellPlan,hearthShellPlan);
+ const hearth=CANON.landmarks.find(l=>l.id==='BRW-03');
+ const expected=hearthShellPlan(hearth).map(({x,n,h,width,depth})=>[x,h/2,-n,width,h,depth]);
+ for(const l of CANON.landmarks){
+  if(['BRW-01','BRW-02','BRW-03','BRW-04','BRW-08','BRW-12','BRW-13','BRW-14','BRW-15'].includes(l.id))continue;
+  const {x,n,width,depth}=buildingShellPlan(l);expected.push([x,l.at[2]+.58,-n,width,1.16,depth]);
+ }
+ assert.equal(expected.length,12);assert.equal(boxes.length,33);assert.equal(roofs.length,13);
+ assert.equal(posts.length,74);assert.equal(windows.length,42);
+ assert.deepEqual(boxes.filter(b=>b.mat==='retaining').map(b=>b.args),expected);
+ assert.equal(boxes.filter(b=>b.mat==='plaster').length,12);
+ assert(source.includes('for(const n of [-9,9])box(scene,m.retaining,282,3,-n,24,6,.65)'));
+ assert(source.includes('box(scene,m.stone,282,6.4,0,24,.75,18.7)'));
+ assert(source.includes('wallColor.repeat.set(.5,.5);wallRelief.repeat.set(.5,.5)'));
+ assert(source.includes('retaining:std({map:wallColor,bumpMap:wallRelief'));
+});
+
+// Independent pre-cache oracle from b70f0d22; preserve operation order and both map bytes.
+function originalJoineryTexture(){
+ const size=256,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length),tau=2*Math.PI;
+ const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
+ const wrap=v=>v-Math.floor(v+.5);
+ const knots=[[.23,.31,.066,.13],[.71,.78,.052,.11],[.92,.14,.039,.09]];
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const u=(x+.5)/size,v=(y+.5)/size;
+  let bend=.010*Math.sin(tau*(2*v+u))+.006*Math.sin(tau*(5*v-2*u)),knot=0;
+  for(const [cx,cy,rx,ry] of knots){
+   const dx=wrap(u-cx)/rx,dy=wrap(v-cy)/ry,r2=dx*dx+dy*dy;
+   if(r2<9){const w=Math.exp(-r2*1.25);bend+=.026*dx*w;knot+=w*(.64+.36*Math.cos(9*Math.sqrt(r2)));}
+  }
+  const phase=u+bend,grain=Math.sin(tau*29*phase),fine=Math.sin(tau*(71*phase+Math.sin(tau*3*v)*.12));
+  const stripe=Math.sin(tau*(7*u+.22*Math.sin(tau*v)));
+  const split=Math.max(0,grain-.87)*Math.max(0,Math.sin(tau*(3*v+2*u)))*30;
+  const weather=5*Math.sin(tau*(2*u+3*v))+4*Math.cos(tau*(5*u-v));
+  const value=163+9*grain+4*fine+8*stripe+weather-36*knot-split;
+  const height=151+8*grain+5*fine-37*knot-split;
+  const i=(y*size+x)*4;
+  albedo[i]=clamp(value);albedo[i+1]=clamp(value*.70+7);albedo[i+2]=clamp(value*.45+10);albedo[i+3]=255;
+  relief[i]=relief[i+1]=relief[i+2]=clamp(height);relief[i+3]=255;
+ }
+ return {size,albedo,relief};
+}
+
+test('joinery axis caching preserves every approved albedo and relief byte',()=>{
+ const original=originalJoineryTexture(),actual=burrowJoineryTexture();
+ assert.equal(actual.size,original.size);assert.deepEqual(actual.albedo,original.albedo);assert.deepEqual(actual.relief,original.relief);
 });
