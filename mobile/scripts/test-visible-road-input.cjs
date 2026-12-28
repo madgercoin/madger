@@ -474,3 +474,58 @@ test('barricade bypass preserves the stale observation and missed-window failure
  const stale=createRoadPlanner();stale.decide(first);
  assert.throws(()=>stale.decide({...first,roundTripMs:2001}),/stale/);
 });
+
+
+// Archive-derived geometry from Build 63 WAY01: 306m low canopy, 310m
+// burrowing with an 11m open-lane barricade, then 317m with only 4m left.
+// Fixture clocks and receipts below are controlled test values, not new
+// gameplay evidence. The full linked browser must earn its own receipts.
+const clusterDuringPose=(at,distance,metres,action,extra={})=>sample(at,distance,null,{
+ hint:'BARRICADE · JUMP OR BURST · '+metres+'m · LEFT/RIGHT OPEN',
+ hud:{distance,lane:0,action,route:'rootway',score:650},...extra
+});
+test('WAY01 canopy followed by a barricade can steer before the burrow pose ends',()=>{
+ const p=createRoadPlanner();
+ assert.equal(p.decide(sample(1000,306,null,{hint:'LOW ROOT CANOPY · BURROW · 4m'})),null);
+ assert.equal(p.decide(sample(1300,309,null,{hud:{distance:309,lane:0,action:'burrowing',route:'rootway',score:650}})),null);
+ const current=clusterDuringPose(1400,310,11,'burrowing');
+ const plan=p.decide(current);
+ assert.equal(plan?.control,'LEFT');
+ assert.equal(plan.row,321);assert.equal(plan.remainingAdjusted,10.5);
+ assert(plan.remainingAdjusted>plan.speed*plan.leadSeconds+.5);
+ p.dispatched(plan);
+ const next=clusterDuringPose(1450,311,10,'burrowing',{hud:{...current.hud,distance:311,lane:-1}});
+ const key=receipt({code:'ArrowLeft',key:'ArrowLeft',at:1410});
+ assert.equal(confirmInput(current,next,'LEFT',[key]),true);
+ assert.equal(confirmInput(current,next,'LEFT',[{...key,trusted:false}]),false);
+ assert.equal(confirmInput(current,{...next,hud:current.hud},'LEFT',[key]),false);
+ assert.equal(confirmInput(current,{...next,drawAt:1409},'LEFT',[key]),false);
+ assert.equal(p.decide(next),null);
+ assert.equal(p.decide(clusterDuringPose(2100,317,4,'running')),null);
+});
+test('an airborne branch bypass remains lateral and ordinary pose-gated actions stay suppressed',()=>{
+ const p=createRoadPlanner();p.decide(sample(1000,306,null));
+ const current=clusterDuringPose(1400,310,11,'jumping');
+ assert.equal(p.decide(current)?.control,'LEFT');
+ for(const action of ['jumping','burrowing']){
+  for(const hint of ['LOW ROOT CANOPY · BURROW · 2m','BROKEN TRAIL · JUMP · 2m','BARRICADE · JUMP OR BURST · 2m']){
+   const q=createRoadPlanner();q.decide(sample(1000,306,null));
+   assert.equal(q.decide(clusterDuringPose(1400,310,2,action,{hint})),null);
+  }
+  const main=createRoadPlanner();main.decide(sample(1000,306,null));
+  assert.equal(main.decide(clusterDuringPose(1400,310,2,action,{hud:{distance:310,lane:0,action,route:'main',score:650}})),null);
+ }
+});
+test('branch steering during a pose still rejects late, stale and foreign observations',()=>{
+ const initial=sample(1000,306,null);
+ const active=clusterDuringPose(1400,310,11,'burrowing');
+ for(const [next,error] of [
+  [clusterDuringPose(2100,317,4,'burrowing'),/Missed visible barricade bypass window/],
+  [{...active,roundTripMs:2001},/stale/],
+  [{...active,runId:'different-run'},/identity changed/],
+ ]){
+  const p=createRoadPlanner();p.decide(initial);assert.throws(()=>p.decide(next),error);
+ }
+ const p=createRoadPlanner();p.decide(initial);
+ assert.equal(p.decide({...active,hud:{...active.hud,lane:1}}),null);
+});

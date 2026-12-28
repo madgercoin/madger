@@ -11,7 +11,7 @@ import {createNativeWorldReceipt} from './native-world-receipt.mjs';
 import { createTextureLifetime,loadAll,createSettlementMeshLifetime,createSettlementSurfaceLifetime,releaseSettlementAudio } from './settlement-texture-lifetime.mjs';
 import {createCinematicPlayback,sunwellEstablishing} from './cinematic-timeline.mjs';
 import {marketDisplayPlan,marketCanopyPlan,marketCanvasWeave,marketPavingTexture,gardenPlantingPlan,residentDisplayAnchor,residentPresentationYaw,contactShadowPlan,createContactShadowWriter} from './market-display.mjs';
-import {gabledRoofPlan,roofTileTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
+import {gabledRoofPlan,roofTileTexture,cottageWindowTexture,burrowJoineryTexture,raisedDeckPlan,retainingWallTexture,sculptCliffGeometry,createBurrowTerrainField,burrowTerrainHeightSampler,levelRoadRibbon,levelRoadCaps,buildingShellPlan,hearthShellPlan} from './burrow-architecture.mjs';
 import {waterSurfaceUV,waterPhase,waterOffsets,waterRippleTexture,sunwellMasonryProfiles,waterRaceShadingPlan} from './burrow-water.mjs';
 import {mountDistrictMap} from './burrow-district-map.mjs';
 import { hubObjectiveRoutes,createHubWaypointTracker,selectBurrowStickGuide } from './hub-navigation.mjs';
@@ -1178,8 +1178,12 @@ export async function mountBurrowHub(host,options,signal){
  const pavingColor=pavingMap(paving.albedo,true),pavingRelief=pavingMap(paving.relief,false);
  pavingColor.repeat.set(.5,.5);pavingRelief.repeat.set(.5,.5);
  // Dedicated irregular masonry: independent 6 m albedo and relief repeats.
+ const joinery=burrowJoineryTexture(),joineryColor=pavingMap(joinery.albedo,true,joinery.size),joineryRelief=pavingMap(joinery.relief,false,joinery.size);
  const walls=retainingWallTexture(),wallColor=pavingMap(walls.albedo,true,walls.size),wallRelief=pavingMap(walls.relief,false,walls.size);
  wallColor.repeat.set(.5,.5);wallRelief.repeat.set(.5,.5);
+ // Both small window maps share the existing mount texture owner.
+ const windows=cottageWindowTexture(),windowColor=pavingMap(windows.albedo,true,windows.size),windowEmission=pavingMap(windows.emission,false,windows.size);
+ windowColor.wrapS=windowColor.wrapT=windowEmission.wrapS=windowEmission.wrapT=T.ClampToEdgeWrapping;
  const tiles=roofTileTexture();
  const tileMap=(data,srgb)=>{const t=new T.DataTexture(data,tiles.size,tiles.size,T.RGBAFormat);t.wrapS=t.wrapT=T.RepeatWrapping;t.magFilter=T.LinearFilter;t.minFilter=T.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=aniso;if(srgb)t.colorSpace=T.SRGBColorSpace;t.needsUpdate=true;textures.add(t);return t;};
  const tileColor=tileMap(tiles.albedo,true),tileRelief=tileMap(tiles.relief,false);
@@ -1194,9 +1198,9 @@ export async function mountBurrowHub(host,options,signal){
  };
  const std=p=>new T.MeshStandardMaterial(p),m={
   ground:std({...ground,vertexColors:true,roughness:1,color:'#acb79a'}),paving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92}),courtPaving:std({map:pavingColor,bumpMap:pavingRelief,bumpScale:.055,color:'#ffffff',roughness:.92,vertexColors:true}),
-  stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1,vertexColors:true}),wood:std({...wood,color:'#a77b4e',roughness:.94}),
+  stone:std({...stone,color:'#b4b5ad',roughness:.91}),cliff:std({...stone,color:'#a9ada2',roughness:1,vertexColors:true}),wood:std({map:joineryColor,bumpMap:joineryRelief,bumpScale:.035,color:'#ffffff',roughness:.88}),bark:std({...wood,color:'#a77b4e',roughness:.94}),
   plaster:std({...stone,color:'#ebd9b7',roughness:.92,normalScale:new T.Vector2(.28,.28)}),roof:std({map:tileColor,bumpMap:tileRelief,bumpScale:.075,color:'#ffffff',roughness:.88,side:T.DoubleSide}),
-  retaining:std({map:wallColor,bumpMap:wallRelief,bumpScale:.09,color:'#e5dfd0',roughness:1}),gardenSoil:std({...ground,color:'#937862',roughness:1,vertexColors:true}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide,vertexColors:true}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#49412f',emissive:'#d09a49',emissiveIntensity:.32,roughness:.75}),
+  retaining:std({map:wallColor,bumpMap:wallRelief,bumpScale:.09,color:'#e5dfd0',roughness:1}),gardenSoil:std({...ground,color:'#937862',roughness:1,vertexColors:true}),stem:std({color:'#48663a',roughness:1}),crop:std({color:'#ffffff',roughness:.89,side:T.DoubleSide,vertexColors:true}),cloth:std({color:'#cb9c60',roughness:1}),foliage:std({color:'#719568',roughness:.96}),window:std({color:'#ffffff',map:windowColor,emissive:'#d09a49',emissiveMap:windowEmission,emissiveIntensity:.32,roughness:.56}),
   lantern:std({color:'#ffc870',emissive:'#ffb04c',emissiveIntensity:1.5,roughness:.48}),water:std({color:'#2e6873',vertexColors:true,map:waterColor,normalMap:waterNormal,normalScale:new T.Vector2(.85,.85),roughness:.20,metalness:0,side:T.DoubleSide,envMapIntensity:1.1}),metal:std({color:'#5a574b',metalness:.65,roughness:.45}),citizen:std({color:'#b9a28b',roughness:.92})
  };
  Object.values(m).forEach(meshResources.addMaterial);
@@ -1228,7 +1232,7 @@ export async function mountBurrowHub(host,options,signal){
   scanMeshes=scannedTrees(scene,gltf.scene,town.trees);
  }catch(e){
   if(lifetime.closed)throw e;console.warn('MADGER_HUB_SCAN_FALLBACK',String(e));
-  batch(scene,new T.CylinderGeometry(1,1,1,10),m.wood,town.trees.map(t=>({p:[t.p[0],t.p[1]+t.height*.32,t.p[2]],s:[.55,t.height*.64,.55]})));
+  batch(scene,new T.CylinderGeometry(1,1,1,10),m.bark,town.trees.map(t=>({p:[t.p[0],t.p[1]+t.height*.32,t.p[2]],s:[.55,t.height*.64,.55]})));
   batch(scene,new T.IcosahedronGeometry(1,2),m.foliage,town.trees.map(t=>({p:[t.p[0],t.p[1]+t.height*.76,t.p[2]],s:[t.height*.25,t.height*.31,t.height*.24]})));
  }
  try{const hdr=await new RGBELoader().loadAsync(ASSET+'sunrise.hdr');if(lifetime.closed){hdr.dispose();throw Error('Hub loading cancelled');}hdr.mapping=T.EquirectangularReflectionMapping;scene.environment=hdr;scene.environmentIntensity=.62;textures.add(hdr);}catch(e){if(lifetime.closed)throw e;console.warn('MADGER_HUB_HDR_FALLBACK',String(e));}
