@@ -1,4 +1,5 @@
 import * as T from './vendor/build/three.module.js';
+import { MadgerHero } from './madger-hero.mjs';
 
 // Local staging only, not a surveyed regional route, additional settlements
 // or new planning days. Bible 3.4 p.11 specifies two water stops, salt grass,
@@ -201,5 +202,106 @@ export class CaravanStageWalker {
   }
   this.#speed=travelled/elapsed;
   return this.snapshot();
+ }
+}
+
+
+/** Third-person encounter camera. The probes use the actual rendered solid
+ * geometry, including the pitched shelter canvas; grass and the actor never
+ * obstruct the view. Inward clipping is immediate; outward recovery is damped.
+ * The caller supplies the sole camera/context. No renderer or RAF is allocated.
+ */
+export class CaravanStageCamera {
+ #camera; #solids; #ray=new T.Raycaster(); #look=new T.Vector3();
+ #direction=new T.Vector3(); #right=new T.Vector3(); #up=new T.Vector3();
+ #origin=new T.Vector3(); #desiredYaw=0; #yaw=0; #desiredPitch=.48; #pitch=.48;
+ #desiredRadius=8; #radius=8; #visibleRadius=8; #ready=false;
+ constructor(camera,scene){
+  if(!camera?.isPerspectiveCamera||!scene?.root?.isObject3D)throw Error('Invalid caravan camera');
+  this.#camera=camera;
+  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas'].includes(o.name));
+  scene.root.updateWorldMatrix(true,true);
+ }
+ orbit(yaw,pitch,radius){
+  if(![yaw,pitch,radius].every(Number.isFinite))return false;
+  this.#desiredYaw=Math.atan2(Math.sin(yaw),Math.cos(yaw));
+  this.#desiredPitch=clamp(pitch,.26,.92);this.#desiredRadius=clamp(radius,4,12);return true;
+ }
+ update(pose,seconds){
+  if(!pose||![pose.x,pose.y,pose.z,seconds].every(Number.isFinite)||seconds<0)return null;
+  const dt=Math.min(.1,seconds),f=this.#ready?1-Math.exp(-10*dt):1;
+  const delta=this.#desiredYaw-this.#yaw;
+  this.#yaw+=Math.atan2(Math.sin(delta),Math.cos(delta))*f;
+  this.#pitch+=(this.#desiredPitch-this.#pitch)*f;this.#radius+=(this.#desiredRadius-this.#radius)*f;
+  this.#look.set(pose.x,pose.y+1.45,pose.z);
+  const c=Math.cos(this.#pitch);
+  this.#direction.set(Math.sin(this.#yaw)*c,Math.sin(this.#pitch),Math.cos(this.#yaw)*c);
+  this.#right.set(Math.cos(this.#yaw),0,-Math.sin(this.#yaw));
+  this.#up.crossVectors(this.#direction,this.#right).normalize();
+  // Five parallel visibility probes bound the near-camera clearance rather
+  // than relying on a centre ray alone. This is not a physics sphere cast.
+  let limit=this.#radius;
+  const padding=.20;
+  for(const [x,y] of [[0,0],[padding,0],[-padding,0],[0,padding],[0,-padding]]){
+   this.#origin.copy(this.#look).addScaledVector(this.#right,x).addScaledVector(this.#up,y);
+   this.#ray.set(this.#origin,this.#direction);this.#ray.near=0;this.#ray.far=this.#radius;
+   const hit=this.#ray.intersectObjects(this.#solids,false)[0];
+   if(hit)limit=Math.min(limit,Math.max(.03,hit.distance-padding));
+  }
+  const outward=this.#ready?this.#visibleRadius+(limit-this.#visibleRadius)*(1-Math.exp(-5*dt)):limit;
+  this.#visibleRadius=Math.min(limit,outward);this.#ready=true;
+  this.#camera.position.copy(this.#look).addScaledVector(this.#direction,this.#visibleRadius);
+  this.#camera.lookAt(this.#look);this.#camera.updateMatrixWorld(true);
+  // View forward is opposite eye orbit. Walker's mathematical +X axis is
+  // opposite screen-right for its +Z-forward convention; the view maps it.
+  return Object.freeze({yaw:Math.atan2(-this.#direction.x,-this.#direction.z),radius:this.#visibleRadius,limit});
+ }
+}
+
+/** The real shipped hero rig and terrain share one owner. A browser/native
+ * host supplies an existing camera, frame clock and real input. No board,
+ * profile, reward, travel day or navigation operation is available here.
+ */
+export class CaravanStageView {
+ #root; #stage; #walker; #hero; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm;
+ constructor(parent,camera,plan,{calm=false}={}){
+  if(!parent?.isScene||!camera?.isPerspectiveCamera||!plan)throw Error('Invalid caravan view');
+  this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
+  try{
+   parent.add(this.#root);
+   this.#stage=new CaravanStageScene(this.#root,plan);
+   this.#walker=new CaravanStageWalker(plan);
+   this.#hero=new MadgerHero(this.#root,()=>0,null,()=>0);
+   this.#hero.shadow.visible=false;
+   this.#root.add(new T.HemisphereLight('#DCEBFA','#8F785D',1.7));
+   const sun=new T.DirectionalLight('#FFE2B4',2.2);sun.position.set(-8,16,6);this.#root.add(sun);
+   this.#camera=new CaravanStageCamera(camera,this.#stage);
+   this.#present(this.#walker.snapshot(),0);
+  }catch(error){try{this.dispose();}catch{}throw error;}
+ }
+ #present(pose,dt){
+  this.#clock+=dt;this.#distance+=pose.speed*dt;
+  this.#hero.update({id:'way08-stage',board:'overgrown',route:'main',mode:pose.speed>.03?'running':'ready',
+   distance:this.#distance,x:0,vx:0,y:0,speed:pose.speed,slide:0,slideAge:0,time:this.#clock,
+   hubGaitDelta:dt,hubGaitSpeed:pose.speed},this.#clock,this.#calm,true);
+  this.#hero.root.position.set(pose.x,pose.y-.125,pose.z);
+  this.#hero.root.rotation.y=pose.heading+Math.PI;
+  this.#hero.shadow.visible=false;
+  this.#drawn=this.#camera.update(pose,dt);
+  return Object.freeze({pose,camera:this.#drawn});
+ }
+ orbit(yaw,pitch,radius){return !this.#dead&&this.#camera.orbit(yaw,pitch,radius);}
+ advance(screenX,forward,seconds){
+  if(this.#dead||![screenX,forward,seconds].every(Number.isFinite)||seconds<0)return null;
+  const pose=this.#walker.advance(-screenX,forward,this.#drawn.yaw,seconds);
+  return pose?this.#present(pose,Math.min(.1,seconds)):null;
+ }
+ stop(){return this.#dead?null:this.#present(this.#walker.stop(),0);}
+ dispose(){
+  if(this.#dead)return;this.#dead=true;
+  this.#walker?.dispose();
+  try{this.#hero?.dispose();}finally{
+   try{this.#stage?.dispose();}finally{this.#root.removeFromParent();this.#root.clear();}
+  }
  }
 }
