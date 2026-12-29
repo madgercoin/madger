@@ -88,8 +88,7 @@ test('caravan walker releases immediately on pause and cannot move a retired sta
  const slowing=w.advance(0,0,0,.1);assert(slowing.speed>0&&slowing.speed<active.speed);
  const stopped=w.stop();assert.equal(stopped.speed,0);
  assert.deepEqual(w.advance(0,0,Math.PI,.1),stopped);
- for(const args of [[NaN,0,0,.1],[0,0,Infinity,.1],[0,0,0,-1],[1e308,1e308,0,.1]]){
-  if(args[0]===1e308)continue; // finite magnitude is normalized, not rejected
+ for(const args of [[NaN,0,0,.1],[0,0,Infinity,.1],[0,0,0,-1],[Number.MAX_VALUE,Number.MAX_VALUE,0,.1]]){
   assert.equal(w.advance(...args),null);assert.deepEqual(w.snapshot(),stopped);
  }
  const bounded=w.advance(1e308,1e308,0,.1);
