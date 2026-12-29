@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chooseCaravan,inspectCaravan} from '../src/game/expedition/caravan-board.mjs';
 import {openCaravanSession} from '../src/game/expedition/caravan-session.mjs';
-import {caravanWorldEligible,reserveCaravan,restoreCaravanEnvelope,advanceCaravan,settleCaravan} from '../src/game/expedition/caravan-profile.mjs';
+import {caravanWorldEligible,reserveCaravan,restoreCaravanEnvelope,restoreCaravanFields,advanceCaravan,settleCaravan} from '../src/game/expedition/caravan-profile.mjs';
 
 const profile=()=>({version:1,coins:77,checkpoint:null,completedIds:['prior'],
  world:{version:1,at:'millmere',visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5,journey:null}});
@@ -78,4 +78,60 @@ test('session adapter retries an unknown acknowledgement without a second mutati
  assert.deepEqual(owner.getSnapshot().board.checkpoint.actions,['balanced']);
  owner.close();const reopened=openCaravanSession(record(p),()=>{throw Error('unexpected write');});
  assert.deepEqual(reopened.getSnapshot().board.checkpoint.actions,['balanced']);
+});
+
+const baseWithoutCaravan=p=>{const {caravanJourney,caravanReceipt,...base}=p;return clone(base);};
+test('cold-loader preserves old profiles and never creates a journey from an absent record',()=>{
+ const p=profile();
+ assert.equal(restoreCaravanFields(null,p),p);
+ assert.equal(restoreCaravanFields(clone(p),p),p);
+ assert.throws(()=>restoreCaravanFields(p,{...p,caravanJourney:{}}));
+});
+test('cold-loader reconstructs every active or terminal checkpoint before settlement',()=>{
+ for(const seed of [0,1,2,7,42,4294967295]){
+  let p=start(seed);
+  for(const action of safe){
+   const base=baseWithoutCaravan(p),raw=clone(p);
+   assert.deepEqual(restoreCaravanFields(raw,base),p);
+   assert.deepEqual(base,baseWithoutCaravan(p));
+   p=step(p,action);
+  }
+  const restored=restoreCaravanFields(clone(p),baseWithoutCaravan(p));
+  assert.deepEqual(restored,p);
+  assert.equal(inspectCaravan(record(restored).checkpoint).status,'complete');
+  assert.equal(restored.world.at,'millmere');
+  assert.equal(restored.world.gameDays,5);
+ }
+});
+test('cold-loader refuses repaired eligibility and competing raw records without losing a checkpoint',()=>{
+ const p=step(start(),'balanced'),base=baseWithoutCaravan(p);
+ assert.deepEqual(restoreCaravanFields(clone(p),base),p);
+ const variants=[
+  {...p,checkpoint:{}},{...p,riverJourney:{}},{...p,caravanReceipt:{}},
+  {...p,caravanJourney:null},{...p,completedIds:['caravan-1']},
+  {...p,world:{...p.world,visited:['burrow','latchford']}},
+  {...p,world:{...p.world,gameDays:5.1}},
+  {...p,world:{...p.world,journey:{runId:'broken-road'}}},
+  {...p,world:{...p.world,completed:[]}},
+ ];
+ for(const raw of variants)assert.throws(()=>restoreCaravanFields(clone(raw),base));
+ assert.throws(()=>restoreCaravanFields(clone(p),{...base,checkpoint:{}}));
+ assert.throws(()=>restoreCaravanFields(clone(p),{...base,completedIds:['caravan-1']}));
+ assert.throws(()=>restoreCaravanFields(clone(p),{...base,world:{...base.world,gameDays:6}}));
+ assert.deepEqual(base,baseWithoutCaravan(p));
+});
+test('cold-loader retains exact terminal acknowledgement but cannot grant arrival or planning days',()=>{
+ for(const actions of [safe,['cancel'],['balanced','steady','force-shortcut']]){
+  let p=start();for(const action of actions)p=step(p,action);
+  const settled=settleCaravan(p,'caravan-1').profile,base=baseWithoutCaravan(settled);
+  const restored=restoreCaravanFields(clone(settled),base);
+  assert.deepEqual(restored,settled);
+  assert.equal(restored.world.gameDays,actions===safe?17:5);
+  assert.equal(settleCaravan(restored,'caravan-1'),null);
+  const stale={...settled,world:{...settled.world,gameDays:settled.world.gameDays+1}};
+  const staleBase=baseWithoutCaravan(stale);
+  assert.equal(restoreCaravanFields(clone(stale),staleBase),staleBase);
+  const forged={...settled,caravanReceipt:{...settled.caravanReceipt,record:{...settled.caravanReceipt.record,runId:'foreign'}}};
+  assert.equal(restoreCaravanFields(clone(forged),base),base);
+ }
 });
