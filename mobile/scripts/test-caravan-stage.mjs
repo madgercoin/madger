@@ -242,7 +242,7 @@ nearby=true;const button=host.children[0].children[3],readout=host.children[0].c
 allowed=false;frame(132);assert.equal(steps.length,1);assert.equal(renders,3);assert(button.hidden);allowed=true;
 frame(700);assert.equal(steps.length,1);assert.equal(owner.ready,true);assert(actives.includes(false));
 assert(!button.hidden);button.emit('click',{isTrusted:false});assert(readout.hidden);button.emit('click',{isTrusted:true});assert(!readout.hidden);assert.equal(readout.textContent,'Saved water: 2/3 units.');
-nearby=false;frame(716);assert.equal(steps.length,2);assert(button.hidden);assert(readout.hidden);
+nearby=false;frame(716);assert.equal(steps.length,2);assert(button.hidden);assert(readout.hidden);button.emit('click',{isTrusted:true});assert(readout.hidden);
 const stale=[...callbacks.values()][0];win.emit('madger-native-lifecycle',{detail:{active:false}});assert.equal(callbacks.size,0);assert.equal(owner.ready,false);
 stale(800);assert.equal(renders,5);
 doc.hidden=true;win.emit('madger-native-lifecycle',{detail:{active:true}});assert.equal(callbacks.size,0);
@@ -359,6 +359,7 @@ test('local inspection requires reachable actual props and reports only acknowle
    assert(found.detail.includes(supplies.water[i]+'/3 units'));
    assert.equal(inspectCaravanStage(p,s,supplies),null);
    assert.equal(inspectCaravanStage(p,pose,{water:[4,0,0]}),null);
+   assert.equal(inspectCaravanStage(p,pose,{water:new Array(3)}),null);
   }
   if(p.landmark?.type==='well'){
    const w=p.solids.find(s=>s.type==='well'),pose={x:w.x+(stage===6?1:-1)*(w.r+.45),z:w.z};
