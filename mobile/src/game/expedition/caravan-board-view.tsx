@@ -1,4 +1,6 @@
-import {useSyncExternalStore} from 'react';
+import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
+import type {createExpeditionStore,StoreSnapshot} from './profile';
+import {caravanHostStatus,caravanExitDisposition,openOwnedCaravanPanel,recoverOwnedCaravanPanel,type OwnedCaravanPanel} from './caravan-panel.mjs';
 import {Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
 
 // This view is deliberately independent of the world route selector. The
@@ -30,7 +32,7 @@ function Meter({label,value,max}:{label:string;value:number;max:number}){
   <View style={styles.track} pointerEvents="none"><View style={[styles.fill,{width:`${Math.min(100,Math.max(0,value/max*100))}%`}]}/></View>
  </View>;
 }
-export function CaravanBoardView({controller,onExit,onRecover}:{controller:CaravanPanelController;onExit:()=>void;onRecover:()=>void}){
+export function CaravanBoardView({controller,onExit,onRecover,canInteract=()=>true}:{controller:CaravanPanelController;onExit:()=>void;onRecover:()=>void;canInteract?:()=>boolean}){
  const s=useSyncExternalStore(controller.subscribe,controller.getSnapshot,controller.getSnapshot),b=s.board;
  const busy=s.phase==='saving'||s.phase==='settling';
  const terminal=b.status!=='active';
@@ -58,17 +60,59 @@ export function CaravanBoardView({controller,onExit,onRecover}:{controller:Carav
    <Text accessibilityRole="header" style={styles.section}>{b.stage?.title??(b.status==='complete'?'Arrival inspection':b.status==='cancelled'?'Cancelled':'Journey interrupted')}</Text>
    <Text style={styles.body}>{b.stage?.description??b.reason??'The journey record awaits confirmation.'}</Text>
    <Text accessibilityLiveRegion="polite" style={styles.notice}>{status}</Text>
-   {b.stage?.choices.map(c=><Action key={c.id} label={c.label} quiet={c.id==='cancel'} disabled={!s.canChoose} onPress={()=>{void controller.choose(s,c.id);}}/>)}
-   {s.canRetry&&<Action label="Retry exact save" onPress={()=>{void controller.retry(s);}}/>}
-   {s.canSettle&&<Action label={b.status==='complete'?'Confirm arrival at Ossara':'Confirm return to Millmere'} onPress={()=>{void controller.finish(s);}}/>}
-   {s.canLeave&&<Action quiet label="Leave at saved checkpoint" onPress={()=>{if(controller.leave(s))onExit();}}/>}
-   {s.phase==='conflict'&&<Action quiet label="Reopen saved journey" onPress={onRecover}/>}
-   {s.phase==='settled'&&<Action label="Return to world" onPress={onExit}/>}
+   {b.stage?.choices.map(c=><Action key={c.id} label={c.label} quiet={c.id==='cancel'} disabled={!s.canChoose} onPress={()=>{if(canInteract())void controller.choose(s,c.id);}}/>)}
+   {s.canRetry&&<Action label="Retry exact save" onPress={()=>{if(canInteract())void controller.retry(s);}}/>}
+   {s.canSettle&&<Action label={b.status==='complete'?'Confirm arrival at Ossara':'Confirm return to Millmere'} onPress={()=>{if(canInteract())void controller.finish(s);}}/>}
+   {s.canLeave&&<Action quiet label="Leave at saved checkpoint" onPress={()=>{if(canInteract()&&controller.leave(s))onExit();}}/>}
+   {s.phase==='conflict'&&<Action quiet label="Reopen saved journey" onPress={()=>{if(canInteract())onRecover();}}/>}
+   {s.phase==='settled'&&<Action label="Return to world" onPress={()=>{if(canInteract())onExit();}}/>}
    {terminal&&s.phase!=='settled'&&<Text style={styles.small}>Opening this journal does not award travel days or access.</Text>}
   </View>
   {b.stops.length>0&&<View style={styles.card}><Text accessibilityRole="header" style={styles.section}>Measured water ledger</Text>{b.stops.map(stop=><Text key={stop.stop} style={styles.body}>Stop {stop.stop} · measured {stop.measured} · loaded {stop.added} · {stop.before} → {stop.after} units</Text>)}</View>}
  </ScrollView>;
 }
+
+// The host is only for a durably restored reservation or the exact pending
+// acknowledgement. It does not reserve a new route, manufacture an arrival,
+// or grant access from a map selection. Opening is an explicit player input.
+type CaravanStore=ReturnType<typeof createExpeditionStore>;
+export function CaravanRecoveryHost({store,saved,canInteract,onExit}:{store:CaravanStore;saved:StoreSnapshot;canInteract:()=>boolean;onExit:(token:StoreSnapshot,runId:string)=>boolean}){
+ const [panel,setPanel]=useState<OwnedCaravanPanel|null>(null);
+ const owner=useRef<OwnedCaravanPanel|null>(null),recovering=useRef(false);
+ useEffect(()=>()=>{owner.current?.dispose();owner.current=null;},[]);
+ const close=()=>{owner.current?.dispose();owner.current=null;setPanel(null);};
+ const status=caravanHostStatus(saved);
+ const open=()=>{
+  if(!canInteract()||owner.current||recovering.current||saved!==store.getSnapshot()||status.kind!=='journal')return;
+  const next=openOwnedCaravanPanel(store);if(next){owner.current=next;setPanel(next);}
+ };
+ const recover=()=>{
+  if(!canInteract()||owner.current||recovering.current||saved!==store.getSnapshot()||status.kind!=='recover')return;
+  recovering.current=true;void recoverOwnedCaravanPanel(store,saved).finally(()=>{recovering.current=false;});
+ };
+ const leave=(token:StoreSnapshot,runId:string)=>{
+  if(!canInteract()||token!==store.getSnapshot()||!caravanExitDisposition(token,runId))return false;
+  return onExit(token,runId);
+ };
+ if(panel)return <CaravanBoardView controller={panel} canInteract={canInteract} onRecover={close} onExit={()=>{
+  if(owner.current!==panel)return;
+  const s=panel.getSnapshot();if(s.phase!=='closed'&&s.phase!=='settled')return;
+  const token=store.getSnapshot();leave(token,s.runId);close();
+ }}/>;
+ const canLeave=status.runId!==null&&caravanExitDisposition(saved,status.runId)==='checkpoint';
+ return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+  <Text style={styles.eyebrow}>WAY-08 · CARAVAN RECORD</Text>
+  <Text accessibilityRole="header" style={styles.title}>Millmere to Ossara</Text>
+  <View style={styles.card}>
+   <Text accessibilityLiveRegion="polite" style={styles.body}>{status.kind==='saving'?'Waiting for the exact save acknowledgement.':status.kind==='recover'?'The caravan record is in memory. Retry the same save before continuing.':status.kind==='journal'?'Continue your recorded caravan decisions.':status.kind==='settled'?'Your journey outcome is saved.':'The caravan record cannot be safely opened. No progress has been granted.'}</Text>
+   {status.kind==='recover'&&<Action label="Retry exact caravan save" onPress={recover}/>}
+   {status.kind==='journal'&&<Action label="Open saved caravan journal" onPress={open}/>}
+   {canLeave&&<Action quiet label="Leave expedition at saved checkpoint" onPress={()=>{if(status.runId)leave(saved,status.runId);}}/>}
+   {status.kind==='settled'&&<Action label="Return to world" onPress={()=>{if(status.runId)leave(saved,status.runId);}}/>}
+  </View>
+ </ScrollView>;
+}
+
 const styles=StyleSheet.create({
  screen:{flex:1,backgroundColor:'#10251F'},content:{padding:16,paddingBottom:32,gap:12,maxWidth:680,width:'100%',alignSelf:'center'},
  eyebrow:{fontSize:12,fontWeight:'700',letterSpacing:1.5,color:'#D7B375'},title:{fontSize:26,fontWeight:'800',color:'#F9EED6'},subtitle:{color:'#B8CEC1',fontSize:14},

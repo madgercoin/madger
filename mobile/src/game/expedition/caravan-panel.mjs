@@ -1,4 +1,5 @@
-import {restoreCaravanEnvelope} from './caravan-profile.mjs';
+import {restoreCaravanEnvelope,restoreCaravanReceipt} from './caravan-profile.mjs';
+import {inspectCaravan} from './caravan-board.mjs';
 import {openCaravanSession} from './caravan-session.mjs';
 
 // Presentation owner for an already reserved caravan session. Neither
@@ -57,7 +58,7 @@ export function openOwnedCaravanPanel(store){
  if(!store||typeof store.getSnapshot!=='function'||typeof store.caravan?.advance!=='function'||
   typeof store.caravan?.finish!=='function'||ownedPanels.has(store)||recoveringPanels.has(store))return null;
  const s=store.getSnapshot();
- if(!s?.ready||s.saving||s.error||s.profile?.caravanReceipt!==undefined)return null;
+ if(!s?.ready||s.saving||s.error||s.caravanWritePending||s.profile?.caravanReceipt!==undefined)return null;
  const active=restoreCaravanEnvelope(s.profile,s.profile?.caravanJourney);
  if(!active)return null;
  const session=openCaravanSession(active.record,(before,next)=>store.caravan.advance(before,next));
@@ -83,4 +84,32 @@ export async function recoverOwnedCaravanPanel(store,expected){
  try{return await store.caravan.recover(expected)===true;}
  catch{return false;}
  finally{recoveringPanels.delete(store);}
+}
+
+// Both browser and the bundled Android web host use the same surface rule.
+// A historical acknowledged receipt alone is not a new caravan session.
+export function caravanSurfaceRequired(s){
+ return Boolean(s?.ready&&(s.caravanWritePending===true||s.profile?.caravanJourney!==undefined));
+}
+export function caravanHostStatus(s){
+ const blocked={kind:'blocked',runId:null};
+ if(!s?.ready||!s.profile)return blocked;
+ const p=s.profile;
+ if(p.caravanJourney!==undefined&&p.caravanReceipt!==undefined)return blocked;
+ const active=restoreCaravanEnvelope(p,p.caravanJourney),terminal=restoreCaravanReceipt(p,p.caravanReceipt);
+ const record=active??terminal;
+ if(!record)return blocked;
+ const runId=record.record.runId;
+ if(s.saving||(s.caravanWritePending&&!s.error))return {kind:'saving',runId};
+ if(s.error)return s.caravanWritePending?{kind:'recover',runId}:blocked;
+ return {kind:active?'journal':'settled',runId};
+}
+// Check the actual acknowledged store snapshot, never merely a view phase.
+export function caravanExitDisposition(s,runId){
+ const status=caravanHostStatus(s);
+ if(status.runId!==runId)return null;
+ if(status.kind==='settled')return 'terminal';
+ if(status.kind!=='journal')return null;
+ const board=inspectCaravan(s.profile.caravanJourney.record.checkpoint);
+ return board?.status==='active'?'checkpoint':null;
 }

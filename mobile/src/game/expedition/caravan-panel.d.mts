@@ -12,3 +12,8 @@ export function createCaravanPanel(session:Session,settle:(runId:string)=>Promis
 export function openOwnedCaravanPanel(store:Pick<ReturnType<typeof createExpeditionStore>,'getSnapshot'|'caravan'>):OwnedCaravanPanel|null;
 
 export function recoverOwnedCaravanPanel(store:Pick<ReturnType<typeof createExpeditionStore>,'getSnapshot'|'caravan'>,expected:StoreSnapshot):Promise<boolean>;
+
+export type CaravanHostStatus={kind:'blocked'|'saving'|'recover'|'journal'|'settled';runId:string|null};
+export function caravanSurfaceRequired(s:StoreSnapshot):boolean;
+export function caravanHostStatus(s:StoreSnapshot):CaravanHostStatus;
+export function caravanExitDisposition(s:StoreSnapshot,runId:string):'checkpoint'|'terminal'|null;

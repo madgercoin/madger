@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCaravanPanel,openOwnedCaravanPanel,recoverOwnedCaravanPanel} from '../src/game/expedition/caravan-panel.mjs';
+import {createCaravanPanel,openOwnedCaravanPanel,recoverOwnedCaravanPanel,caravanSurfaceRequired,caravanHostStatus,caravanExitDisposition} from '../src/game/expedition/caravan-panel.mjs';
 import {openCaravanSession} from '../src/game/expedition/caravan-session.mjs';
 import {reserveCaravan,advanceCaravan,settleCaravan} from '../src/game/expedition/caravan-profile.mjs';
 import {createCaravanTransactions} from '../src/game/expedition/caravan-transactions.mjs';
@@ -175,4 +175,35 @@ test('recovery fails closed without a valid token and blocks competing mount thr
  assert.equal(openOwnedCaravanPanel(proxy),null);assert.equal(await recoverOwnedCaravanPanel(proxy,proxy.getSnapshot()),false);
  release();assert.equal(await work,true);assert.equal(calls,1);
  const p=openOwnedCaravanPanel(proxy);assert.ok(p);p.dispose();
+});
+
+test('shared host requires only an active or truly uncertain caravan and fails closed at exit',async()=>{
+ const f=storedOwner(),s=f.store;
+ assert.equal(caravanSurfaceRequired(s.getSnapshot()),false);
+ assert.equal(await s.caravan.reserve('host-record',1),true);
+ const a=s.getSnapshot();
+ assert.equal(caravanSurfaceRequired(a),true);
+ assert.deepEqual(caravanHostStatus(a),{kind:'journal',runId:'host-record'});
+ assert.equal(caravanExitDisposition(a,'host-record'),'checkpoint');
+ assert.equal(caravanExitDisposition(a,'wrong'),null);
+ const pending={...a,caravanWritePending:true};
+ assert.equal(caravanHostStatus(pending).kind,'saving');assert.equal(caravanExitDisposition(pending,'host-record'),null);
+ f.set(pending);assert.equal(openOwnedCaravanPanel(s),null);f.set(a);f.set({caravanWritePending:undefined});
+ const uncertain={...a,caravanWritePending:true,error:'unknown'};
+ assert.equal(caravanHostStatus(uncertain).kind,'recover');assert.equal(caravanExitDisposition(uncertain,'host-record'),null);
+ assert.equal(caravanHostStatus({...a,error:'unrelated'}).kind,'blocked');
+ const p=openOwnedCaravanPanel(s);assert.ok(p);assert.equal(await p.choose(p.getSnapshot(),'cancel'),true);
+ assert.equal(caravanExitDisposition(s.getSnapshot(),'host-record'),null);
+ assert.equal(await p.finish(p.getSnapshot()),true);p.dispose();
+ const terminal=s.getSnapshot();
+ assert.equal(caravanSurfaceRequired(terminal),false);
+ assert.deepEqual(caravanHostStatus(terminal),{kind:'settled',runId:'host-record'});
+ assert.equal(caravanExitDisposition(terminal,'host-record'),'terminal');
+ assert.equal(caravanSurfaceRequired({...terminal,error:'ordinary'}),false);
+ assert.equal(caravanHostStatus({...terminal,error:'ordinary'}).kind,'blocked');
+ assert.equal(caravanSurfaceRequired({...terminal,error:'uncertain',caravanWritePending:true}),true);
+ assert.equal(caravanHostStatus({...terminal,error:'uncertain',caravanWritePending:true}).kind,'recover');
+ assert.equal(caravanExitDisposition({...terminal,caravanWritePending:true},'host-record'),null);
+ assert.equal(caravanHostStatus({...terminal,profile:{...terminal.profile,caravanJourney:a.profile.caravanJourney}}).kind,'blocked');
+ assert.equal(f.durable().world.gameDays,5);
 });
