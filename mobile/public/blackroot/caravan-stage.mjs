@@ -125,7 +125,7 @@ export function caravanStageGuidance(target,pose,yaw){
 export function inspectCaravanStage(plan,pose,supplies){
  const water=supplies?.water;
  if(!plan||!pose||!plan.canStand(pose.x,pose.z)||!Array.isArray(water)||water.length!==3||
-  !water.every(n=>Number.isInteger(n)&&n>=0&&n<=3))return null;
+  ![0,1,2].every(i=>Number.isInteger(water[i])&&water[i]>=0&&water[i]<=3))return null;
  const items=plan.solids.filter(s=>s.type==='vessel').map((s,i)=>({
   solid:s,x:s.x,z:s.z,r:s.r,h:.7,id:'vessel-'+(i+1),label:'Inspect vessel '+(i+1),
   detail:'Saved water: '+water[i]+'/3 units. Refill only through the journal.'
@@ -613,7 +613,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(!active||signal.aborted)return;
    const raw=last===null?0:now-last;last=now;
    // Clear held input rather than carrying elapsed motion across a stall.
-   if(!Number.isFinite(raw)||raw<0||raw>250){input.setActive(false);ready=false;timing=[];}
+   if(!Number.isFinite(raw)||raw<0||raw>250){input.setActive(false);ready=false;timing=[];clearInspection();}
    else if(ready)input.step(Math.min(.1,raw/1000));
    size();renderer.render(scene,camera);
    const g=view.guidance();
