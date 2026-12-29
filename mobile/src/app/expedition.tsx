@@ -25,6 +25,9 @@ import { LatchfordSettlement } from '@/game/expedition/latchford-settlement';
 import { ReedbankKitchen } from '@/game/expedition/reedbank-kitchen';
 import { MillmereRecords } from '@/game/expedition/millmere-records';
 import { RiverVoyage } from '@/game/expedition/river-voyage';
+import { CaravanRecoveryHost } from '@/game/expedition/caravan-board-view';
+import { caravanSurfaceRequired,caravanExitDisposition } from '@/game/expedition/caravan-panel.mjs';
+import type { StoreSnapshot } from '@/game/expedition/profile';
 import type { RiverJourney } from '@/game/expedition/river-journey';
 import type { RiverState } from '@/game/expedition/river';
 import { riverCheckpointConfirmed } from '@/game/expedition/river-boundary';
@@ -207,6 +210,8 @@ export default function ExpeditionScreen(){
  useEffect(()=>{atlasVisible.current=Boolean(worldMap);needsDraw.current=true;},[worldMap]);
  const [riverScreen,setRiverScreen]=useState<RiverJourney|null>(null),riverOwner=useRef<RiverJourney|null>(null);
  const riverActive=riverScreen??saved.profile.riverJourney;
+ const [caravanScreen,setCaravanScreen]=useState(false),caravanOwner=useRef(false),caravanExitRequested=useRef(false);
+ const caravanRequired=caravanSurfaceRequired(saved),caravanActive=caravanRequired||caravanScreen;
  const [uiHint,setUiHint]=useState('');
  const [banner,setBanner]=useState<{text:string;kind:GameEvent['kind'];at:number}|null>(null);
  const bannerTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
@@ -255,7 +260,7 @@ export default function ExpeditionScreen(){
  },[stopAndSave,store]);
  // Ref-based ownership also protects input queued before the error UI rerenders.
  const command=useCallback((action:Command)=>{
-  const s=runRef.current,save=store.getSnapshot();if(!save.ready||save.error||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow()||(decisionReceipt.current&&action!=='pause'))return;
+  const s=runRef.current,save=store.getSnapshot();if(!save.ready||save.error||save.caravanWritePending||save.profile?.caravanJourney!==undefined||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow()||(decisionReceipt.current&&action!=='pause'))return;
   const events:GameEvent[]=[];
   if(action==='pause'){if(s.mode==='running'||s.mode==='countdown')stopAndSave();else if(roadResumeReady(save,s)){resume(s);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));}publish();return;}
   if(action==='left')steer(s,-1);if(action==='right')steer(s,1);if(action==='jump')jump(s,events);if(action==='burrow')burrow(s,events);if(action==='burst')burst(s,events);
@@ -284,18 +289,20 @@ export default function ExpeditionScreen(){
  useEffect(()=>{
   if(Platform.OS!=='web'||typeof window==='undefined')return;
   const onKey=(event:KeyboardEvent)=>{
-   const action=roadKeyboardCommand(event,runRef.current.mode,Boolean(riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||worldMap||journal||crew||shop));
+   const action=roadKeyboardCommand(event,runRef.current.mode,Boolean(caravanActive||riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||worldMap||journal||crew||shop));
    if(!action)return;
    event.preventDefault();command(action);
   };
   window.addEventListener('keydown',onKey);return()=>window.removeEventListener('keydown',onKey);
- },[command,riverActive,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,worldMap,journal,crew,shop]);
+ },[command,caravanActive,riverActive,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,worldMap,journal,crew,shop]);
  // The responder is a stable external input source; only effects subscribe.
  const [pan]=useState(createRoadPan);
  useEffect(()=>pan.bind(command),[pan,command]);
 
  const frame=useCallback(function tick(timestamp:number){
   if(!mounted.current||!sceneRef.current||!focused.current||!roadForegroundNow())return;
+  const ownerSnapshot=store.getSnapshot();
+  if(ownerSnapshot.caravanWritePending||ownerSnapshot.profile?.caravanJourney!==undefined){retireFrame();return;}
   const seconds=lastFrame.current===null?0:(timestamp-lastFrame.current)/1000;lastFrame.current=timestamp;
   const s=runRef.current,events:GameEvent[]=[];
   if(foreground.current&&focused.current){
@@ -377,9 +384,9 @@ export default function ExpeditionScreen(){
  // A retired canvas can finish loading after Retry, context loss or hub
  // travel. Only the latest live request owns the scene and animation loop.
  const context=useCallback(async (gl:ExpoWebGLRenderingContext)=>{
-  if(!mounted.current)return;
+  if(!mounted.current||caravanOwner.current||caravanSurfaceRequired(store.getSnapshot()))return;
   const generation=++contextGeneration.current;
-  const current=()=>mounted.current&&contextGeneration.current===generation;
+  const current=()=>mounted.current&&contextGeneration.current===generation&&!caravanOwner.current&&!caravanSurfaceRequired(store.getSnapshot());
   let scene:ExpeditionScene|null=null;
   try{
    retireFrame();
@@ -417,8 +424,8 @@ export default function ExpeditionScreen(){
    // Failed or superseded loads never retain a second WebGL scene.
    scene?.dispose();
   }
- },[frame,retireFrame,scheduleFrame,stopAndSave]);
- useEffect(()=>{if(riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,riverActive]);
+ },[frame,retireFrame,scheduleFrame,stopAndSave,store]);
+ useEffect(()=>{if(caravanActive||riverActive||hubOpen||latchfordOpen||reedbankOpen||millmereOpen||ready3d||renderError)return;const timer=setTimeout(()=>{if(mounted.current&&!sceneRef.current)setRenderError('The 3D graphics context did not become available.');},45000);return()=>clearTimeout(timer);},[ready3d,renderError,contextKey,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,riverActive,caravanActive]);
  // Only one heavy 3D scene is alive. Android uses this bundled web
  // screen inside its offline native host, not a remote page.
  const closeWorldMap=useCallback(()=>{setWorldMap(false);store.cancelGateDeparture();},[store,setWorldMap]);
@@ -428,7 +435,7 @@ export default function ExpeditionScreen(){
  const openLobbyAtlas=()=>{
   const snapshot=store.getSnapshot(),s=runRef.current;
   if(!mounted.current||!focused.current||!roadForegroundNow()||!snapshot.ready||
-     snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.world?.journey||
+     snapshot.caravanWritePending||snapshot.profile.caravanJourney!==undefined||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.world?.journey||
      riverActive||!ready3d||!sceneRef.current||raf.current===null||
      mapOwner.current||(s.mode!=='ready'&&!s.finished))return;
   setWorldMap('atlas');
@@ -442,7 +449,7 @@ export default function ExpeditionScreen(){
  const acceptSettlementExit=useCallback((receipt:SettlementReceipt|null,place:SettlementPlace)=>{
   if(!mounted.current||!receipt||settlementOwner.current!==receipt||receipt.place!==place)return false;
   const snapshot=store.getSnapshot(),p=snapshot.profile;
-  if(!snapshot.ready||snapshot.error||snapshot.saving||p.checkpoint||p.riverJourney||p.world?.journey||
+  if(!snapshot.ready||snapshot.error||snapshot.saving||snapshot.caravanWritePending||p.caravanJourney!==undefined||p.checkpoint||p.riverJourney||p.world?.journey||
      (p.world?.at??'burrow')!==place||(place==='millmere'&&!millmereEligible(p)))return false;
   setSettlement(null);return true;
  },[store,setSettlement]);
@@ -547,6 +554,34 @@ export default function ExpeditionScreen(){
   clockRef.current=createClock();lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
   setBanner(null);publish();setRiverScreen(null);setWorldMap('atlas');return true;
  },[publish,setWorldMap,riverScreen,store]);
+ // A restored caravan retires the old road renderer before opening the
+ // explicit recovery surface. Retain ownership through terminal ACK even
+ // when the optimistic profile has already removed the active envelope.
+ useEffect(()=>{
+  if(!caravanRequired||caravanOwner.current)return;
+  caravanOwner.current=true;caravanExitRequested.current=false;
+  retireFrame();contextGeneration.current++;raf.current=null;
+  sceneRef.current?.dispose();sceneRef.current=null;lastFrame.current=null;setReady3d(false);setRenderError(null);
+  audioRef.current?.active(false);closeWorldMap();atlasIntent.current=null;
+  setJournal(false);setCrew(false);setShop(false);setSettlement(null);setCaravanScreen(true);
+ },[caravanRequired,retireFrame,closeWorldMap,setSettlement]);
+ const caravanCanInteract=useCallback(()=>mounted.current&&focused.current&&roadForegroundNow()&&caravanOwner.current&&!caravanExitRequested.current,[roadForegroundNow]);
+ const leaveCaravan=useCallback((token:StoreSnapshot,runId:string)=>{
+  if(!caravanCanInteract()||token!==store.getSnapshot()||mapOwner.current||settlementOwner.current||riverOwner.current)return false;
+  const disposition=caravanExitDisposition(token,runId);
+  if(disposition==='checkpoint'){
+   caravanExitRequested.current=true;
+   try{const host=nativeGameHost();if(host)host.postMessage(JSON.stringify({type:'exit'}));else router.replace('/legacy');return true;}
+   catch{caravanExitRequested.current=false;return false;}
+  }
+  if(disposition!=='terminal')return false;
+  // Consume this surface once. The terminal profile already owns any arrival;
+  // this handoff is presentation only and must never call settlement again.
+  caravanOwner.current=false;setCaravanScreen(false);
+  runRef.current=freshOvergrownExpedition(4242,'lobby');courseRef.current=buildOvergrownCourse(4242);
+  clockRef.current=createClock();lastFrame.current=null;needsDraw.current=true;setContextKey(k=>k+1);
+  setBanner(null);publish();setWorldMap('atlas');return true;
+ },[caravanCanInteract,store,router,publish,setWorldMap]);
  const exitInFlight=useRef(false);
  const riverExitRequested=useRef<RiverJourney|null>(null);
  const exitRiver=useCallback(async(runId:string,state:RiverState)=>{
@@ -573,7 +608,7 @@ export default function ExpeditionScreen(){
   // asynchronous save acknowledgement, even if a newer map has since closed.
   const opening=mapSerial.current,generation=contextGeneration.current;
   const ownsRoadExit=()=>mounted.current&&focused.current&&mapSerial.current===opening&&contextGeneration.current===generation&&
-   !mapOwner.current&&!settlementOwner.current&&!riverOwner.current&&!store.getSnapshot().profile.riverJourney;
+   !mapOwner.current&&!settlementOwner.current&&!riverOwner.current&&!store.getSnapshot().profile.riverJourney&&!store.getSnapshot().profile.caravanJourney&&!store.getSnapshot().caravanWritePending;
   if(exitInFlight.current||!ownsRoadExit())return false;
   exitInFlight.current=true;setExitWarning(false);
   try{
@@ -588,10 +623,10 @@ export default function ExpeditionScreen(){
  },[stopAndSave,router,store]);
  useEffect(()=>{
   if(!nativeGameHost())return;
-  const back=()=>{if(riverActive||millmereOpen||hubOpen||latchfordOpen||reedbankOpen)return;if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return;}if(worldMap){closeWorldMap();return;}if(journal){setJournal(false);return;}if(crew){setCrew(false);return;}if(shop){setShop(false);return;}exit();};
+  const back=()=>{if(caravanActive||riverActive||millmereOpen||hubOpen||latchfordOpen||reedbankOpen)return;if(['running','countdown'].includes(runRef.current.mode)){stopAndSave();return;}if(worldMap){closeWorldMap();return;}if(journal){setJournal(false);return;}if(crew){setCrew(false);return;}if(shop){setShop(false);return;}exit();};
   window.addEventListener('madger-native-back',back);
   return()=>{window.removeEventListener('madger-native-back',back);};
- },[stopAndSave,journal,crew,shop,worldMap,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,exit,closeWorldMap,riverActive]);
+ },[stopAndSave,journal,crew,shop,worldMap,hubOpen,latchfordOpen,reedbankOpen,millmereOpen,exit,closeWorldMap,riverActive,caravanActive]);
  const saveRoadBoundary=(mode:'running'|'countdown'='running',kind:'choice'|'support'='choice')=>{
   const receipt:{expected:string;acknowledged:boolean|null;mode:'running'|'countdown';kind:'choice'|'support'}={expected:JSON.stringify(runRef.current),acknowledged:null,mode,kind};
   decisionReceipt.current=receipt;lastFrame.current=null;clockRef.current.accumulator=0;
@@ -631,6 +666,7 @@ export default function ExpeditionScreen(){
  const transit=transitBoardPresentation(ui.transitBoard);
  const compactHud=phase==='running'||phase==='countdown';
  const retryRender=()=>{contextGeneration.current++;stopAndSave();retireFrame();raf.current=null;sceneRef.current?.dispose();sceneRef.current=null;setRenderError(null);setReady3d(false);setContextKey(k=>k+1);};
+ if(caravanActive)return <CaravanRecoveryHost store={store} saved={saved} canInteract={caravanCanInteract} onExit={leaveCaravan}/>;
  if(riverActive&&Platform.OS==='web')return <RiverVoyage key={riverActive.runId} journey={riverActive} store={store} calm={saved.profile.settings.calm} saveError={saved.error} onExit={exitRiver} onSettled={leaveRiver}/>;
  if(hubOpen)return <BurrowHub store={store} progress={normalizeHub(saved.profile.world?.hub)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={store.saveHubPosition} onInteract={store.interactHub} onExit={leaveHub} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error}/>;
  if(latchfordOpen)return <LatchfordSettlement store={store} progress={normalizeLatchford(saved.profile.world?.settlements?.latchford)} sound={saved.profile.settings.sound} calm={saved.profile.settings.calm} onPosition={store.saveLatchfordPosition} onInteract={store.interactLatchford} onExit={leaveLatchford} isSaveBlocked={()=>Boolean(store.getSnapshot().error)} saveError={saved.error}/>;
