@@ -81,3 +81,27 @@ export function restoreCaravanReceipt(p,raw){
   (complete&&(!w.visited.includes(W.to)||!w.completed.includes(W.routeId))))return null;
  return {version:1,originDay:raw.originDay,record:v.record};
 }
+
+// Validate both serialized and normalized profiles. Adding visited places,
+// clamping days or discarding damaged competing journeys during normalization
+// must never manufacture caravan eligibility. Invalid active records stop
+// loading so the store can preserve the original bytes. Stale terminal
+// receipts may retire: they acknowledge an arrival, never grant one.
+export function restoreCaravanFields(raw,normalized){
+ if(!normalized||normalized.version!==1||
+  normalized.caravanJourney!==undefined||normalized.caravanReceipt!==undefined)
+  throw Error('Invalid caravan normalization base');
+ if(raw?.caravanJourney!==undefined){
+  if(raw.caravanReceipt!==undefined)throw Error('Conflicting caravan records');
+  const before=restoreCaravanEnvelope(raw,raw.caravanJourney);
+  const after=restoreCaravanEnvelope(normalized,raw.caravanJourney);
+  if(!before||!after||!same(before,after))throw Error('Saved caravan could not be recovered');
+  return {...normalized,caravanJourney:after};
+ }
+ if(raw?.caravanReceipt!==undefined){
+  const before=restoreCaravanReceipt(raw,raw.caravanReceipt);
+  const after=restoreCaravanReceipt(normalized,raw.caravanReceipt);
+  if(before&&after&&same(before,after))return {...normalized,caravanReceipt:after};
+ }
+ return normalized;
+}
