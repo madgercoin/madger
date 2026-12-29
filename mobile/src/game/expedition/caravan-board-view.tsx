@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import type {createExpeditionStore,StoreSnapshot} from './profile';
-import {caravanHostStatus,caravanExitDisposition,openOwnedCaravanPanel,recoverOwnedCaravanPanel,exitOwnedCaravanPanel,type OwnedCaravanPanel} from './caravan-panel.mjs';
-import {Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
+import {caravanHostStatus,caravanExitDisposition,openOwnedCaravanPanel,recoverOwnedCaravanPanel,exitOwnedCaravanPanel,caravanEncounterLease,type CaravanEncounterLease,type OwnedCaravanPanel} from './caravan-panel.mjs';
+import {Platform,Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
 
 // This view is deliberately independent of the world route selector. The
 // parent must supply an already-reserved session panel and exact durable
@@ -32,7 +32,7 @@ function Meter({label,value,max}:{label:string;value:number;max:number}){
   <View style={styles.track} pointerEvents="none"><View style={[styles.fill,{width:`${Math.min(100,Math.max(0,value/max*100))}%`}]}/></View>
  </View>;
 }
-export function CaravanBoardView({controller,onExit,onRecover,canInteract=()=>true}:{controller:CaravanPanelController;onExit:(token:CaravanPanelSnapshot)=>void;onRecover:()=>void;canInteract?:()=>boolean}){
+export function CaravanBoardView({controller,onExit,onRecover,onExplore,canInteract=()=>true}:{controller:CaravanPanelController;onExit:(token:CaravanPanelSnapshot)=>void;onRecover:()=>void;onExplore?:(token:CaravanPanelSnapshot)=>void;canInteract?:()=>boolean}){
  const s=useSyncExternalStore(controller.subscribe,controller.getSnapshot,controller.getSnapshot),b=s.board;
  const busy=s.phase==='saving'||s.phase==='settling';
  const terminal=b.status!=='active';
@@ -60,6 +60,7 @@ export function CaravanBoardView({controller,onExit,onRecover,canInteract=()=>tr
    <Text accessibilityRole="header" style={styles.section}>{b.stage?.title??(b.status==='complete'?'Arrival inspection':b.status==='cancelled'?'Cancelled':'Journey interrupted')}</Text>
    <Text style={styles.body}>{b.stage?.description??b.reason??'The journey record awaits confirmation.'}</Text>
    <Text accessibilityLiveRegion="polite" style={styles.notice}>{status}</Text>
+   {onExplore&&s.canChoose&&<Action quiet label="Explore local encounter" onPress={()=>{if(canInteract())onExplore(s);}}/>}
    {b.stage?.choices.map(c=><Action key={c.id} label={c.label} quiet={c.id==='cancel'} disabled={!s.canChoose} onPress={()=>{if(canInteract())void controller.choose(s,c.id);}}/>)}
    {s.canRetry&&<Action label="Retry exact save" onPress={()=>{if(canInteract())void controller.retry(s);}}/>}
    {s.canSettle&&<Action label={b.status==='complete'?'Confirm arrival at Ossara':'Confirm return to Millmere'} onPress={()=>{if(canInteract())void controller.finish(s);}}/>}
@@ -72,15 +73,62 @@ export function CaravanBoardView({controller,onExit,onRecover,canInteract=()=>tr
  </ScrollView>;
 }
 
+type EncounterSurface={dispose:()=>void;readonly ready:boolean};
+type EncounterOptions={seed:number;stage:number;canInteract:()=>boolean;onError:(message:string)=>void;onReady:()=>void};
+declare global {interface Window {madgerMountCaravanEncounter?:(host:HTMLElement,options:EncounterOptions,signal:AbortSignal)=>EncounterSurface;}}
+let encounterLoad:Promise<void>|null=null;
+function loadEncounter(){
+ if(window.madgerMountCaravanEncounter)return Promise.resolve();
+ if(!encounterLoad)encounterLoad=new Promise<void>((resolve,reject)=>{
+  const script=document.createElement('script');script.type='module';script.src='/blackroot/caravan-stage.mjs?v=way08-20261229-1';
+  const fail=()=>{encounterLoad=null;script.remove();reject(Error('The bundled caravan encounter could not load.'));};
+  script.onload=()=>window.madgerMountCaravanEncounter?resolve():fail();
+  script.onerror=fail;document.head.appendChild(script);
+ });
+ return encounterLoad;
+}
+function CaravanEncounterView({lease,canInteract,onBack}:{lease:CaravanEncounterLease;canInteract:()=>boolean;onBack:()=>void}){
+ const [ready,setReady]=useState(false),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
+ const latest=useRef(canInteract);useEffect(()=>{latest.current=canInteract;},[canInteract]);
+ useEffect(()=>{
+  if(Platform.OS!=='web')return;
+  const controller=new AbortController();let surface:EncounterSurface|null=null;
+  const live=()=>!controller.signal.aborted&&lease.isCurrent();
+  const fail=(message:string)=>{if(live()){setReady(false);setError(message);}};
+  void loadEncounter().then(()=>{
+   if(!live())return;
+   const host=document.getElementById('madger-caravan-encounter-host');
+   if(!host||!window.madgerMountCaravanEncounter)throw Error('The caravan viewport is unavailable.');
+   const mounted=window.madgerMountCaravanEncounter(host,{seed:lease.seed,stage:lease.stage,
+    canInteract:()=>live()&&latest.current(),onReady:()=>{if(live())setReady(true);},onError:fail},controller.signal);
+   if(!live())mounted.dispose();else surface=mounted;
+  }).catch(e=>fail(e instanceof Error?e.message:'The caravan scene could not start.'));
+  return()=>{try{controller.abort();}finally{surface?.dispose();}};
+ },[lease,attempt]);
+ return <View style={styles.encounterScreen}>
+  <View style={styles.encounterHeader}><Text accessibilityRole="header" style={styles.section}>Local encounter · {lease.stage+1}/9</Text>
+   <Action quiet label="Return to caravan journal" onPress={onBack}/></View>
+  <View style={styles.encounterViewport}>
+   <View nativeID="madger-caravan-encounter-host" style={StyleSheet.absoluteFill}/>
+   {(!ready||error)?<View pointerEvents="box-none" style={styles.encounterStatus}>
+    <Text accessibilityLiveRegion="polite" style={styles.notice}>{error||'Preparing the local encounter…'}</Text>
+    {error?<Action label="Retry encounter graphics" onPress={()=>{if(lease.isCurrent()&&canInteract()){setReady(false);setError('');setAttempt(a=>a+1);}}}/>:null}
+   </View>:null}
+  </View>
+  <Text style={styles.encounterFooter}>Walk or orbit freely. Return to the journal to choose the next action. Local movement does not advance the journey.</Text>
+ </View>;
+}
+
 // The host is only for a durably restored reservation or the exact pending
 // acknowledgement. It does not reserve a new route, manufacture an arrival,
 // or grant access from a map selection. Opening is an explicit player input.
 type CaravanStore=ReturnType<typeof createExpeditionStore>;
 export function CaravanRecoveryHost({store,saved,canInteract,onExit}:{store:CaravanStore;saved:StoreSnapshot;canInteract:()=>boolean;onExit:(token:StoreSnapshot,runId:string)=>boolean}){
  const [panel,setPanel]=useState<OwnedCaravanPanel|null>(null);
+ const [encounter,setEncounter]=useState<CaravanEncounterLease|null>(null);
  const owner=useRef<OwnedCaravanPanel|null>(null),recovering=useRef(false);
  useEffect(()=>()=>{owner.current?.dispose();owner.current=null;},[]);
- const close=()=>{owner.current?.dispose();owner.current=null;setPanel(null);};
+ const close=()=>{owner.current?.dispose();owner.current=null;setEncounter(null);setPanel(null);};
  const status=caravanHostStatus(saved);
  const open=()=>{
   if(!canInteract()||owner.current||recovering.current||saved!==store.getSnapshot()||status.kind!=='journal')return;
@@ -94,7 +142,13 @@ export function CaravanRecoveryHost({store,saved,canInteract,onExit}:{store:Cara
   if(!canInteract()||token!==store.getSnapshot()||!caravanExitDisposition(token,runId))return false;
   return onExit(token,runId);
  };
- if(panel)return <CaravanBoardView controller={panel} canInteract={canInteract} onRecover={close} onExit={token=>{
+ useEffect(()=>{if(encounter&&!encounter.isCurrent())setEncounter(null);},[encounter,saved]);
+ if(panel&&encounter&&encounter.isCurrent())return <CaravanEncounterView lease={encounter} canInteract={canInteract} onBack={()=>setEncounter(null)}/>;
+ if(panel)return <CaravanBoardView controller={panel} canInteract={canInteract} onRecover={close}
+ onExplore={Platform.OS==='web'?token=>{
+  if(!canInteract()||owner.current!==panel)return;
+  const lease=caravanEncounterLease(store,panel,token);if(lease)setEncounter(lease);
+ }:undefined} onExit={token=>{
   if(owner.current!==panel)return;
   if(exitOwnedCaravanPanel(store,panel,token,leave)&&owner.current===panel)close();
  }}/>;
@@ -113,6 +167,9 @@ export function CaravanRecoveryHost({store,saved,canInteract,onExit}:{store:Cara
 }
 
 const styles=StyleSheet.create({
+ encounterScreen:{flex:1,backgroundColor:'#10251F'},encounterHeader:{padding:10,gap:8},encounterViewport:{flex:1,minHeight:180},
+ encounterStatus:{...StyleSheet.absoluteFillObject,alignItems:'center',justifyContent:'center',padding:16,gap:8,backgroundColor:'#10251FCC'},
+ encounterFooter:{padding:10,color:'#B8CEC1',fontSize:13,lineHeight:18},
  screen:{flex:1,backgroundColor:'#10251F'},content:{padding:16,paddingBottom:32,gap:12,maxWidth:680,width:'100%',alignSelf:'center'},
  eyebrow:{fontSize:12,fontWeight:'700',letterSpacing:1.5,color:'#D7B375'},title:{fontSize:26,fontWeight:'800',color:'#F9EED6'},subtitle:{color:'#B8CEC1',fontSize:14},
  card:{padding:14,gap:10,borderWidth:1,borderColor:'#557261',borderRadius:12,backgroundColor:'#1A342B'},

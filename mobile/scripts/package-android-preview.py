@@ -25,7 +25,7 @@ HUB_FILES = {
     'blackroot/causeway-environment.mjs', 'blackroot/canon/way02-3.4.json',
     'blackroot/reedbank-layout.mjs', 'blackroot/reedbank-scene.mjs',
     'blackroot/canon/reedbank-kitchen-3.1.json',
-    'blackroot/river-voyage.mjs', 'blackroot/river-scene.mjs',
+    'blackroot/river-voyage.mjs', 'blackroot/river-scene.mjs', 'blackroot/caravan-stage.mjs',
     'blackroot/canon/way03-3.4.json', 'blackroot/native-world-receipt.mjs',
     'blackroot/millmere-layout.mjs', 'blackroot/millmere-scene.mjs',
     'blackroot/millmere-visit.mjs', 'blackroot/millmere-art.mjs',

@@ -399,14 +399,14 @@ export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarge
 // and saves. Retire the previous world renderer before mounting here.
 // No native proof or progression is produced by local exploration.
 const caravanSurfaceOwners=new WeakMap();
-export function mountCaravanStageSurface(host,{plan,canInteract,onError,calm=false},signal){
+export function mountCaravanStageSurface(host,{plan,canInteract,onError,onReady,calm=false},signal){
  if(!host||host.childElementCount!==0||caravanSurfaceOwners.has(host)||!plan||
   typeof canInteract!=='function'||typeof onError!=='function'||!signal||signal.aborted)throw Error('Invalid caravan surface owner');
  const doc=host.ownerDocument,win=doc?.defaultView;
  if(!win)throw Error('Missing caravan document owner');
  const root=doc.createElement('div'),stick=doc.createElement('div');
  const owner={};caravanSurfaceOwners.set(host,owner);
- let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false;
+ let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
  let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,density=1.5,timing=[];
  const life=createSettlementSurfaceLifetime({
   retire:()=>{active=false;ready=false;},checkpoint:()=>{},
@@ -458,6 +458,7 @@ export function mountCaravanStageSurface(host,{plan,canInteract,onError,calm=fal
    else if(ready)input.step(Math.min(.1,raw/1000));
    size();renderer.render(scene,camera);
    if(!ready){ready=true;input.setActive(true);}
+   if(!firstDraw){firstDraw=true;onReady?.();}
    if(raw>0&&raw<=250){
     timing.push(raw);
     if(timing.length===24){
@@ -479,3 +480,11 @@ export function mountCaravanStageSurface(host,{plan,canInteract,onError,calm=fal
   return Object.freeze({dispose, get ready(){return ready&&active&&!life.closed;}});
  }catch(error){try{dispose();}catch{}throw error;}
 }
+
+// Offline browser and bundled Android WebView use this same entrypoint.
+// The host passes only the acknowledged stage identity; no save capability.
+if(typeof window!=='undefined')window.madgerMountCaravanEncounter=(host,{seed,stage,...options},signal)=>{
+ const plan=createCaravanStagePlan(seed,stage);
+ if(!plan)throw Error('Invalid caravan encounter identity');
+ return mountCaravanStageSurface(host,{...options,plan},signal);
+};

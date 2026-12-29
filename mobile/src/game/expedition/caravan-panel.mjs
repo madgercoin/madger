@@ -131,3 +131,19 @@ export function exitOwnedCaravanPanel(store,panel,token,onExit){
  }catch{return false;}
  finally{exitingPanels.delete(panel);}
 }
+
+// A local encounter can only explore the exact acknowledged journal stage.
+// Neither mounting nor movement grants supplies, decisions or arrival. Capture
+// the saved identity once; the per-frame permission check is constant-time.
+export function caravanEncounterLease(store,panel,token){
+ if(!panel||ownedPanels.get(store)!==panel||exitingPanels.has(panel)||
+  token!==panel.getSnapshot()||token.phase!=='ready'||!token.canChoose)return null;
+ const saved=store.getSnapshot();
+ if(caravanExitDisposition(saved,token.runId)!=='checkpoint')return null;
+ const record=restoreCaravanEnvelope(saved.profile,saved.profile.caravanJourney)?.record;
+ if(!record||record.runId!==token.runId||JSON.stringify(record.checkpoint)!==JSON.stringify(token.board.checkpoint))return null;
+ const board=inspectCaravan(record.checkpoint);
+ if(!board||board.status!=='active'||board.step!==token.board.step)return null;
+ return Object.freeze({runId:record.runId,seed:record.checkpoint.seed,stage:board.step,
+  isCurrent:()=>ownedPanels.get(store)===panel&&!exitingPanels.has(panel)&&panel.getSnapshot()===token&&store.getSnapshot()===saved});
+}

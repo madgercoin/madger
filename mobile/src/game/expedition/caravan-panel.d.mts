@@ -19,3 +19,6 @@ export function caravanHostStatus(s:StoreSnapshot):CaravanHostStatus;
 export function caravanExitDisposition(s:StoreSnapshot,runId:string):'checkpoint'|'terminal'|null;
 
 export function exitOwnedCaravanPanel(store:Pick<ReturnType<typeof createExpeditionStore>,'getSnapshot'|'caravan'>,panel:OwnedCaravanPanel,token:CaravanPanelSnapshot,onExit:(saved:StoreSnapshot,runId:string)=>boolean):boolean;
+
+export type CaravanEncounterLease={readonly runId:string;readonly seed:number;readonly stage:number;isCurrent:()=>boolean};
+export function caravanEncounterLease(store:Pick<ReturnType<typeof createExpeditionStore>,'getSnapshot'|'caravan'>,panel:OwnedCaravanPanel,token:CaravanPanelSnapshot):CaravanEncounterLease|null;

@@ -17,7 +17,7 @@ REEDBANK_FILES = ('blackroot/reedbank-layout.mjs', 'blackroot/reedbank-scene.mjs
                   'blackroot/canon/reedbank-kitchen-3.1.json')
 
 NEW_WORLD_FILES = ('blackroot/root-ravine.mjs', 'blackroot/guided-crossing.mjs',
-    'blackroot/river-voyage.mjs', 'blackroot/river-scene.mjs',
+    'blackroot/river-voyage.mjs', 'blackroot/river-scene.mjs', 'blackroot/caravan-stage.mjs',
     'blackroot/canon/way03-3.4.json', 'blackroot/millmere-layout.mjs',
     'blackroot/millmere-scene.mjs', 'blackroot/millmere-visit.mjs',
     'blackroot/millmere-art.mjs', 'blackroot/canon/millmere-3.0.json',

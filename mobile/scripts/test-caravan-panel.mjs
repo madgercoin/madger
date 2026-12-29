@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCaravanPanel,openOwnedCaravanPanel,recoverOwnedCaravanPanel,caravanSurfaceRequired,caravanHostStatus,caravanExitDisposition,exitOwnedCaravanPanel} from '../src/game/expedition/caravan-panel.mjs';
+import {createCaravanPanel,openOwnedCaravanPanel,recoverOwnedCaravanPanel,caravanSurfaceRequired,caravanHostStatus,caravanExitDisposition,exitOwnedCaravanPanel,caravanEncounterLease} from '../src/game/expedition/caravan-panel.mjs';
 import {openCaravanSession} from '../src/game/expedition/caravan-session.mjs';
 import {reserveCaravan,advanceCaravan,settleCaravan} from '../src/game/expedition/caravan-profile.mjs';
 import {createCaravanTransactions} from '../src/game/expedition/caravan-transactions.mjs';
@@ -246,4 +246,29 @@ test('synchronous host unmount during acknowledged navigation cannot release a n
  assert.equal(exitOwnedCaravanPanel(s,p,t,()=>{p.dispose();q=openOwnedCaravanPanel(s);return true;}),true);
  assert.ok(q);assert.equal(openOwnedCaravanPanel(s),null);
  assert.equal(q.getSnapshot().phase,'ready');q.dispose();assert.equal(f.writes(),1);
+});
+
+test('local encounter lease matches acknowledged stage and never writes progress',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('stage-owner',37),true);
+ const p=openOwnedCaravanPanel(s),t=p.getSnapshot(),before=f.writes();
+ const a=caravanEncounterLease(s,p,t);assert.ok(a);assert.equal(a.runId,'stage-owner');assert.equal(a.seed,37);assert.equal(a.stage,0);assert.equal(a.isCurrent(),true);
+ assert.equal(caravanEncounterLease(s,p,{...t}),null);assert.equal(f.writes(),before);
+ assert.equal(await p.choose(t,'balanced'),true);assert.equal(a.isCurrent(),false);assert.equal(caravanEncounterLease(s,p,t),null);
+ const b=caravanEncounterLease(s,p,p.getSnapshot());assert.ok(b);assert.equal(b.stage,1);assert.equal(b.isCurrent(),true);
+ f.set({saving:true});assert.equal(b.isCurrent(),false);assert.equal(caravanEncounterLease(s,p,p.getSnapshot()),null);
+ f.set({saving:false,error:'uncertain'});assert.equal(caravanEncounterLease(s,p,p.getSnapshot()),null);
+ f.set({error:null});const c=caravanEncounterLease(s,p,p.getSnapshot());assert.ok(c);assert.equal(c.isCurrent(),true);
+ p.dispose();assert.equal(c.isCurrent(),false);const q=openOwnedCaravanPanel(s);assert.ok(q);
+ assert.equal(caravanEncounterLease(s,p,p.getSnapshot()),null);const d=caravanEncounterLease(s,q,q.getSnapshot());assert.ok(d);assert.equal(d.stage,1);
+ assert.equal(await q.choose(q.getSnapshot(),'cancel'),true);assert.equal(d.isCurrent(),false);assert.equal(caravanEncounterLease(s,q,q.getSnapshot()),null);
+ assert.equal(f.writes(),before+2);assert.equal(f.durable().world.at,'millmere');assert.equal(f.durable().world.gameDays,5);q.dispose();
+});
+test('local encounter rejects a different acknowledged record even with matching stage and run id',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('stage-exact',9),true);
+ const p=openOwnedCaravanPanel(s),t=p.getSnapshot();const snap=s.getSnapshot();
+ const altered={...snap.profile,caravanJourney:{...snap.profile.caravanJourney,record:{...snap.profile.caravanJourney.record,checkpoint:{...snap.profile.caravanJourney.record.checkpoint,seed:10}}}};
+ f.set({profile:altered});assert.equal(caravanEncounterLease(s,p,t),null);f.set({profile:snap.profile});
+ const a=caravanEncounterLease(s,p,t);assert.ok(a);assert.equal(a.seed,9);
+ assert.equal(exitOwnedCaravanPanel(s,p,t,()=>{assert.equal(a.isCurrent(),false);assert.equal(caravanEncounterLease(s,p,t),null);return false;}),false);
+ assert.equal(a.isCurrent(),true);assert.equal(f.writes(),1);p.dispose();
 });
