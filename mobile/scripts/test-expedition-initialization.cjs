@@ -863,7 +863,7 @@ const roadExitCode=ts.transpileModule(roadExitDeclaration.getText(parsed)+'\nexp
 function roadExitHarness(native=true){
  const ref=current=>({current}),actions=[],warnings=[],writes=[],snapshot={profile:{riverJourney:null},error:null};
  let complete;
- const env={exports:{},mounted:ref(true),focused:ref(true),mapSerial:ref(0),contextGeneration:ref(1),mapOwner:ref(null),settlementOwner:ref(null),riverOwner:ref(null),
+ const env={exports:{},mounted:ref(true),focused:ref(true),mapSerial:ref(0),contextGeneration:ref(1),mapOwner:ref(null),settlementOwner:ref(null),riverOwner:ref(null),caravanOwner:ref(false),
   exitInFlight:ref(false),runRef:ref({id:'lobby',mode:'ready'}),snapshot,store:{getSnapshot:()=>snapshot},
   setExitWarning:v=>warnings.push(v),stopAndSave:()=>{writes.push('save');return Promise.resolve(true);},
   confirmRoadExit:()=>new Promise(resolve=>{complete=resolve;}),
@@ -875,6 +875,11 @@ const competingRoadExitSurfaces=[
  ['unmounted',e=>{e.mounted.current=false;}],['unfocused',e=>{e.focused.current=false;}],
  ['atlas',e=>{e.mapOwner.current={};}],['settlement',e=>{e.settlementOwner.current={};}],
  ['river screen',e=>{e.riverOwner.current={};}],['pending river',e=>{e.snapshot.profile.riverJourney={};}],
+ ['restored caravan',e=>{e.snapshot.profile.caravanJourney={};}],
+ ['unacknowledged caravan write',e=>{e.snapshot.caravanWritePending=true;}],
+ // The terminal write has already cleared active intent and its pending flag,
+ // but the journal still owns the viewport until the player returns to the world.
+ ['acknowledged caravan terminal surface',e=>{e.caravanOwner.current=true;e.snapshot.profile.caravanReceipt={runId:'caravan'};}],
 ];
 for(const [label,takeOwnership] of competingRoadExitSurfaces){
  test('queued road exit cannot start behind '+label,async()=>{
@@ -891,6 +896,11 @@ for(const [label,takeOwnership] of [...competingRoadExitSurfaces,
   assert.equal(await pending,false);assert.deepEqual(h.actions,[]);assert.deepEqual(h.warnings,[false]);assert.equal(h.env.exitInFlight.current,false);
  });
 }
+test('historical caravan receipt alone does not block an ordinary road exit',async()=>{
+ const h=roadExitHarness();h.env.snapshot.profile.caravanReceipt={runId:'old-caravan'};
+ const pending=h.exit();assert.equal(h.hasConfirmation(),true);h.complete(true);
+ assert.equal(await pending,true);assert.deepEqual(h.writes,['save']);assert.deepEqual(h.actions,['{"type":"exit"}']);
+});
 for(const native of [true,false])test('owned road exit confirms once using '+(native?'native host':'browser router'),async()=>{
  const h=roadExitHarness(native),pending=h.exit();assert.equal(await h.exit(),false);assert.deepEqual(h.writes,['save']);
  h.complete(true);assert.equal(await pending,true);assert.deepEqual(h.actions,[native?'{"type":"exit"}':'/legacy']);assert.equal(h.env.exitInFlight.current,false);
