@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -140,6 +140,7 @@ test('actual hero view maps screen direction against the drawn camera and releas
  const root=parent.children[0],hero=root.getObjectByName('MADGER_AUTHORED_3D_RIG');
  assert(hero);assert.equal(hero.userData.reference,'MADGER_Approved_Likeness.png');
  const unchanged=JSON.stringify(p),start=view.advance(0,0,0).pose;
+ const marker=root.getObjectByName('advisory-encounter-marker');assert(marker);assert.equal(marker.position.x,caravanStageTarget(p).x);assert.equal(view.guidance().nearby,false);
  let q=view.advance(1,0,.1);assert(q.pose.x>start.x);assert(Math.abs(q.pose.z-start.z)<1e-8);
  q=view.advance(0,1,.1);assert(q.pose.z<start.z);
  assert(Math.abs(hero.position.x-q.pose.x)<1e-10);assert(Math.abs(hero.position.y-(q.pose.y-.125))<1e-10);
@@ -222,7 +223,7 @@ const T={
  Scene:class{},Color:class{},FogExp2:class{},PerspectiveCamera:class{updateProjectionMatrix(){}},
  Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
 };
-class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}dispose(){viewDisposes++}}
+class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}dispose(){viewDisposes++}}
 function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
 const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
 let callbacks=new Map(),id=0;win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
@@ -235,7 +236,7 @@ const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettl
 const owner=mount(host,args,signal);
 assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);assert.equal(readyEvents,0);
 assert.throws(()=>mount(host,args,signal),/Invalid caravan surface owner/);assert.equal(contexts,1);
-frame(100);assert.equal(renders,1);assert.equal(owner.ready,true);assert.equal(steps.length,0);assert.equal(readyEvents,1);
+frame(100);assert.equal(host.children[0].children[2].textContent,'Water stop approach · 8 m direct · ahead');assert.equal(renders,1);assert.equal(owner.ready,true);assert.equal(steps.length,0);assert.equal(readyEvents,1);
 frame(116);assert.equal(steps.length,1);assert.equal(steps[0],.016);
 allowed=false;frame(132);assert.equal(steps.length,1);assert.equal(renders,3);allowed=true;
 frame(700);assert.equal(steps.length,1);assert.equal(owner.ready,true);assert(actives.includes(false));
@@ -280,4 +281,29 @@ test('every stage retains the same three accessible vessel props and matched foo
   for(const x of resources)x.addEventListener('dispose',()=>counts.set(x,counts.get(x)+1));
   scene.dispose();scene.dispose();assert([...counts.values()].every(n=>n===1));assert.equal(root.children.length,0);
  }
+});
+
+test('local caravan advice follows collision-matched approaches and never advances progress',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>(Math.imul(i,2654435761)>>>0))])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),before=JSON.stringify(plan),target=caravanStageTarget(plan);
+  assert(target&&Object.isFrozen(target));assert(plan.canStand(target.x,target.z));assert.equal(target.y,plan.height(target.x,target.z));
+  let pos={x:plan.trail(target.z),z:target.z};
+  for(let i=0;i<100;i++){
+   const gap=target.x-pos.x;if(Math.abs(gap)<1e-7)break;
+   const next=stepCaravanStage(plan,pos,Math.sign(gap)*Math.min(1,Math.abs(gap)/.1),0,.025);
+   assert(next&&plan.canStand(next.x,next.z));pos=next;
+  }
+  assert(Math.abs(pos.x-target.x)<1e-6);
+  const g=caravanStageGuidance(target,plan.spawn,0);
+  assert(g&&Object.isFrozen(g));assert.equal(g.distance,Math.hypot(target.x-plan.spawn.x,target.z-plan.spawn.z));
+  assert.equal(caravanStageGuidance(target,target,0).nearby,true);
+  assert.equal(JSON.stringify(plan),before);
+ }
+ const target={x:0,z:4,label:'Trail viewpoint'},pose={x:0,z:0};
+ assert.equal(caravanStageGuidance(target,pose,0).direction,'ahead');
+ assert.equal(caravanStageGuidance(target,pose,Math.PI/2).direction,'right');
+ assert.equal(caravanStageGuidance(target,pose,-Math.PI/2).direction,'left');
+ assert.equal(caravanStageGuidance(target,pose,Math.PI).direction,'behind');
+ assert.equal(caravanStageGuidance(target,pose,NaN),null);
+ assert.equal(caravanStageTarget(null),null);
 });
