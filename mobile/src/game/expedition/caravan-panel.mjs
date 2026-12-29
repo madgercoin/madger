@@ -113,3 +113,21 @@ export function caravanExitDisposition(s,runId){
  const board=inspectCaravan(s.profile.caravanJourney.record.checkpoint);
  return board?.status==='active'?'checkpoint':null;
 }
+
+// Navigation is a separate acknowledgement from the durable record. Keep
+// the journal live if the host rejects a stale/foreground transition.
+// A queued callback cannot close a replacement owner or a later stage.
+const exitingPanels=new WeakSet();
+export function exitOwnedCaravanPanel(store,panel,token,onExit){
+ if(!panel||ownedPanels.get(store)!==panel||exitingPanels.has(panel)||
+  typeof onExit!=='function'||token!==panel.getSnapshot())return false;
+ const expected=token.canLeave?'checkpoint':token.phase==='settled'?'terminal':null;
+ const saved=store.getSnapshot();
+ if(!expected||caravanExitDisposition(saved,token.runId)!==expected)return false;
+ exitingPanels.add(panel);
+ try{
+  if(onExit(saved,token.runId)!==true)return false;
+  panel.dispose();return true;
+ }catch{return false;}
+ finally{exitingPanels.delete(panel);}
+}
