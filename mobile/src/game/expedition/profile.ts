@@ -202,7 +202,8 @@ export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new
     discoveries:discoveries([...profile.discoveries,...run.secrets]),history:[result,...profile.history].slice(0,40),
     completedIds:[...profile.completedIds,run.id].slice(-512),checkpoint:profile.checkpoint?.id===run.id?null:profile.checkpoint};
 }
-export type StoreSnapshot={profile:ExpeditionProfile;ready:boolean;saving:boolean;error:string|null};
+// In-memory ownership of the exact uncertain caravan write, not a persisted unlock.
+export type StoreSnapshot={profile:ExpeditionProfile;ready:boolean;saving:boolean;error:string|null;caravanWritePending?:true};
 /** Serialized writes prevent a delayed checkpoint from resurrecting a finished run. */
 export function createExpeditionStore(storage:StorageAdapter) {
   let snapshot:StoreSnapshot={profile:emptyExpeditionProfile(),ready:false,saving:false,error:null};
@@ -272,12 +273,20 @@ export function createExpeditionStore(storage:StorageAdapter) {
   // The caravan uses this same queue. Publish the write lock before emit(),
   // including terminal writes that remove the active journey field. Failed
   // terminal acknowledgements retain ownership until the exact retry succeeds.
-  const caravanOwnsProfile=()=>Boolean(caravanWriting||snapshot.profile.caravanJourney||(snapshot.profile.caravanReceipt&&snapshot.error));
+  const caravanOwnsProfile=()=>Boolean(caravanWriting||snapshot.profile.caravanJourney||snapshot.caravanWritePending);
   const caravan=createCaravanTransactions(()=>snapshot,(expected,next)=>{
-    if(disposed||caravanWriting||!snapshot.ready||snapshot.saving||snapshot.profile!==expected)return Promise.resolve(false);
+    if(disposed||caravanWriting||!snapshot.ready||snapshot.saving||snapshot.profile!==expected||
+       (snapshot.error&&!snapshot.caravanWritePending))return Promise.resolve(false);
+    const before=snapshot;
     caravanWriting=true;gateDeparture=false;
-    try{return persistPosition(next).finally(()=>{caravanWriting=false;});}
-    catch(error){caravanWriting=false;throw error;}
+    // A historical terminal receipt can coexist with later failed ordinary
+    // writes. Only the actual caravan transaction owns its ACK recovery.
+    snapshot={...snapshot,caravanWritePending:true};
+    try{return persistPosition(next).then(ok=>{
+      if(ok){const {caravanWritePending:acknowledged,...rest}=snapshot;void acknowledged;snapshot=rest;}
+      return ok;
+    }).finally(()=>{caravanWriting=false;emit();});}
+    catch(error){snapshot=before;caravanWriting=false;throw error;}
   });
   return {
     caravan,
@@ -413,7 +422,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       let written=false;
       return persist(()=>{written=true;}).then(()=>written);
     },
-    retry:()=>caravanWriting?queue:snapshot.ready?persist():load(),
+    retry:()=>caravanWriting?queue:snapshot.caravanWritePending?Promise.resolve():snapshot.ready?persist():load(),
     flush:()=>queue,
     dispose:()=>{disposed=true;caravan.dispose();listeners.clear();},
   };
@@ -428,7 +437,7 @@ export async function confirmRoadExit(
   const written=await write;
   await store.flush();
   const current=getRun(),saved=store.getSnapshot();
-  if(!written||saved.error||saved.saving||saved.profile.caravanJourney||JSON.stringify(current)!==expected)return false;
+  if(!written||saved.error||saved.saving||saved.caravanWritePending||saved.profile.caravanJourney||JSON.stringify(current)!==expected)return false;
   if(current.mode==='ready')return true;
   return saved.ready&&(current.finished?saved.profile.completedIds.includes(current.id):
     JSON.stringify(saved.profile.checkpoint)===expected);
@@ -437,27 +446,27 @@ export async function confirmRoadExit(
  * All activity transitions must wait for the banked profile, not just an
  * idle write queue: a rejected terminal callback queues no write at all. */
 export function roadActivityReady(saved:StoreSnapshot,run:Pick<Expedition,'id'|'mode'|'finished'>):boolean{
-  if(!saved.ready||saved.saving||saved.error||saved.profile.checkpoint||saved.profile.riverJourney||saved.profile.caravanJourney||saved.profile.world?.journey)return false;
+  if(!saved.ready||saved.saving||saved.error||saved.caravanWritePending||saved.profile.checkpoint||saved.profile.riverJourney||saved.profile.caravanJourney||saved.profile.world?.journey)return false;
   return run.finished?(run.mode==='won'||run.mode==='lost')&&saved.profile.completedIds.includes(run.id):run.mode==='ready';
 }
 /** Resume only from the exact durable paused sample. A pending or rejected
  * checkpoint must not be advanced by a second tap or keyboard toggle. */
 export function roadResumeReady(saved:StoreSnapshot,run:Expedition):boolean{
-  return saved.ready&&!saved.saving&&!saved.error&&!saved.profile.riverJourney&&!saved.profile.caravanJourney&&
+  return saved.ready&&!saved.saving&&!saved.error&&!saved.caravanWritePending&&!saved.profile.riverJourney&&!saved.profile.caravanJourney&&
     run.mode==='paused'&&!run.finished&&
     JSON.stringify(saved.profile.checkpoint)===JSON.stringify(run);
 }
 /** A branching decision is part of the recovery point. Do not consume a
  * secret, select a path or leave a workshop until that exact sample is saved. */
 export function roadDecisionReady(saved:StoreSnapshot,run:Expedition,mode:'fork'|'chamber'|'upgrade'):boolean{
-  return saved.ready&&!saved.saving&&!saved.error&&!saved.profile.riverJourney&&!saved.profile.caravanJourney&&
+  return saved.ready&&!saved.saving&&!saved.error&&!saved.caravanWritePending&&!saved.profile.riverJourney&&!saved.profile.caravanJourney&&
     (mode==='fork'||mode==='chamber'||mode==='upgrade')&&run.mode===mode&&!run.finished&&
     JSON.stringify(saved.profile.checkpoint)===JSON.stringify(run);
 }
 /** A departure or choice must be durable before the next simulation step.
  * A later unrelated successful write or an unchanged in-memory profile cannot replace its receipt. */
 export function roadDecisionContinuation(saved:StoreSnapshot,run:Expedition,expected:string,acknowledged:boolean|null,expectedMode:'running'|'countdown'='running'):'hold'|'release'|'reject'{
-  if(!saved.ready||saved.error||saved.profile.riverJourney||saved.profile.caravanJourney||(expectedMode!=='running'&&expectedMode!=='countdown')||run.mode!==expectedMode||run.finished||JSON.stringify(run)!==expected||acknowledged===false)return 'reject';
+  if(!saved.ready||saved.error||saved.caravanWritePending||saved.profile.riverJourney||saved.profile.caravanJourney||(expectedMode!=='running'&&expectedMode!=='countdown')||run.mode!==expectedMode||run.finished||JSON.stringify(run)!==expected||acknowledged===false)return 'reject';
   if(acknowledged===null)return 'hold';
   if(JSON.stringify(saved.profile.checkpoint)!==expected)return 'reject';
   return saved.saving?'hold':'release';

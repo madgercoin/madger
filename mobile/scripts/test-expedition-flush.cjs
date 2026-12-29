@@ -1410,3 +1410,35 @@ test('cold store rejects malformed falsy competitors without replacing the carav
   assert.equal(writes,0);store.dispose();
  }
 });
+
+test('caravan ACK ownership never captures a later ordinary failed save',async()=>{
+ const board=require('../src/game/expedition/caravan-board.mjs');
+ const {recoverOwnedCaravanPanel}=require('../src/game/expedition/caravan-panel.mjs');
+ let text=JSON.stringify({...P.emptyExpeditionProfile(),world:{...P.freshWorld(),at:'millmere',visited:['burrow','millmere'],completed:['WAY-04'],gameDays:5}});
+ let fail=false,writes=0;
+ const store=P.createExpeditionStore({getItem:async()=>text,setItem:async(_key,value)=>{writes++;if(fail)throw Error('no ACK');text=value;}});
+ await store.init();
+ fail=true;assert.equal(await store.caravan.reserve('ack-owner',1),false);
+ const pending=store.getSnapshot();assert.equal(pending.caravanWritePending,true);
+ await store.retry();await store.preferences({sound:false});assert.equal(writes,1);
+ fail=false;assert.equal(await recoverOwnedCaravanPanel(store,pending),true);
+ assert.equal(store.getSnapshot().caravanWritePending,undefined);
+ const a=store.getSnapshot().profile.caravanJourney.record;
+ const b={runId:a.runId,checkpoint:board.chooseCaravan(a.checkpoint,'cancel').checkpoint};
+ assert.equal(await store.caravan.advance(a,b),'committed');
+ fail=true;assert.equal(await store.caravan.finish(a.runId),false);
+ const terminal=store.getSnapshot();assert.equal(terminal.caravanWritePending,true);
+ assert.equal(terminal.profile.caravanJourney,undefined);
+ const count=writes;await store.retry();await store.preferences({sound:false});assert.equal(writes,count);
+ fail=false;assert.equal(await recoverOwnedCaravanPanel(store,terminal),true);
+ assert.equal(store.getSnapshot().caravanWritePending,undefined);
+ assert.equal(JSON.parse(text).completedIds.filter(x=>x===a.runId).length,1);
+ fail=true;await store.preferences({sound:false});
+ const ordinary=store.getSnapshot();assert.equal(ordinary.caravanWritePending,undefined);
+ fail=false;const after=writes;
+ assert.equal(await recoverOwnedCaravanPanel(store,ordinary),false);
+ assert.equal(await store.caravan.finish(a.runId),false);
+ assert.equal(writes,after);await store.retry();
+ assert.equal(writes,after+1);assert.equal(JSON.parse(text).settings.sound,false);
+ assert.equal(JSON.parse(text).world.gameDays,5);store.dispose();
+});
