@@ -1274,3 +1274,41 @@ test('malformed competing caravan load never replaces existing bytes',async()=>{
   await store.preferences({sound:false});await store.retry();assert.equal(writes,0);
   store.dispose();
 });
+
+test('completed caravan survives cold store reentry and grants its actual arrival exactly once',async()=>{
+  const board=require('../src/game/expedition/caravan-board.mjs');
+  const original={...P.emptyExpeditionProfile(),coins:79,world:{...P.freshWorld(),at:'millmere',visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5}};
+  let text=JSON.stringify(original),writes=0;
+  const storage={getItem:async()=>text,setItem:async(k,v)=>{text=v;writes++;}};
+  let store=P.createExpeditionStore(storage);await store.init();
+  assert.equal(await store.caravan.reserve('earned-caravan',42),true);
+  const actions=['balanced','steady','inspect','measure-full','steady','shelter','measure-full','steady','reconcile'];
+  for(const action of actions){
+    const before=store.getSnapshot().profile.caravanJourney.record;
+    const selected=board.chooseCaravan(before.checkpoint,action);assert(selected);
+    const next={runId:before.runId,checkpoint:selected.checkpoint};
+    assert.equal(await store.caravan.advance(before,next),'committed');
+    const saved=JSON.parse(text);assert.equal(saved.world.at,'millmere');assert.equal(saved.world.gameDays,5);
+    assert.equal(saved.world.visited.includes('ossara'),false);
+    store.dispose();store=P.createExpeditionStore(storage);await store.init();
+    assert.equal(store.getSnapshot().ready,true);
+    assert.equal(JSON.stringify(store.getSnapshot().profile.caravanJourney.record),JSON.stringify(next));
+  }
+  assert.equal(board.inspectCaravan(store.getSnapshot().profile.caravanJourney.record.checkpoint).status,'complete');
+  assert.equal(await store.caravan.finish('foreign-run'),false);
+  assert.equal(await store.caravan.finish('earned-caravan'),true);
+  const earned=JSON.parse(text);
+  assert.equal(earned.world.at,'ossara');assert.equal(earned.world.gameDays,17);assert.equal(earned.coins,79);
+  assert.equal(earned.world.completed.filter(x=>x==='WAY-08').length,1);
+  assert.equal(earned.world.visited.filter(x=>x==='ossara').length,1);
+  assert.equal(earned.completedIds.filter(x=>x==='earned-caravan').length,1);
+  assert.equal(earned.caravanJourney,undefined);
+  const count=writes;assert.equal(await store.caravan.finish('earned-caravan'),true);
+  assert.equal(writes,count,'same acknowledged payload reuses its exact receipt');
+  store.dispose();store=P.createExpeditionStore(storage);await store.init();
+  assert.equal(store.getSnapshot().ready,true);
+  assert.equal(await store.caravan.finish('earned-caravan'),true);
+  assert.equal(JSON.stringify(JSON.parse(text).world),JSON.stringify(earned.world));
+  assert.equal(JSON.parse(text).completedIds.filter(x=>x==='earned-caravan').length,1);
+  store.dispose();
+});
