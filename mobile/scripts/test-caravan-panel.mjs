@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCaravanPanel} from '../src/game/expedition/caravan-panel.mjs';
+import {createCaravanPanel,openOwnedCaravanPanel} from '../src/game/expedition/caravan-panel.mjs';
 import {openCaravanSession} from '../src/game/expedition/caravan-session.mjs';
 import {reserveCaravan,advanceCaravan,settleCaravan} from '../src/game/expedition/caravan-profile.mjs';
+import {createCaravanTransactions} from '../src/game/expedition/caravan-transactions.mjs';
 const safe=['balanced','steady','inspect','measure-full','steady','shelter','measure-full','steady','reconcile'];
 function fixture(){
  let profile=reserveCaravan({version:1,coins:77,checkpoint:null,completedIds:[],world:{version:1,at:'millmere',visited:['millmere'],completed:['WAY-04'],gameDays:5,journey:null}},'panel-run',1);
@@ -46,4 +47,84 @@ test('cancel is persisted and separately confirmed without arrival',async()=>{
  assert.equal(p.getSnapshot().board.status,'cancelled');assert.equal(p.leave(p.getSnapshot()),false);
  assert.equal(await p.finish(p.getSnapshot()),true);assert.equal(f.profile().world.at,'millmere');assert.equal(f.profile().world.gameDays,5);
  assert.deepEqual(f.counts(),[1,1]);
+});
+
+// Exercise the actual transaction module with one simulated profile owner.
+// Real device storage and React mounting remain separate acceptance gates.
+function storedOwner(){
+ let snapshot={ready:true,saving:false,error:null,profile:{version:1,coins:77,checkpoint:null,completedIds:[],
+  world:{version:1,at:'millmere',visited:['burrow','latchford','millmere'],completed:['WAY-04'],gameDays:5,journey:null}}};
+ let durable=JSON.parse(JSON.stringify(snapshot.profile)),writes=0,hold=null,fail=false;
+ const getSnapshot=()=>snapshot;
+ const store={getSnapshot,caravan:createCaravanTransactions(getSnapshot,async(expected,next)=>{
+  if(expected!==snapshot.profile||snapshot.saving)return false;
+  writes++;snapshot={...snapshot,profile:next,saving:true};
+  if(hold)await hold;
+  durable=JSON.parse(JSON.stringify(next));
+  snapshot={...snapshot,saving:false,error:fail?'unacknowledged':null};
+  return !fail;
+ })};
+ return {store,writes:()=>writes,durable:()=>durable,hold:x=>hold=x,fail:x=>fail=x,
+  set:x=>{snapshot={...snapshot,...x};}};
+}
+test('stored owner opens only acknowledged active records and grants one journal lease',async()=>{
+ const f=storedOwner(),s=f.store;
+ assert.equal(openOwnedCaravanPanel(s),null);
+ assert.equal(await s.caravan.reserve('leased-run',1),true);
+ for(const blocked of [{ready:false},{saving:true},{error:'uncertain'}]){
+  const before=s.getSnapshot();f.set(blocked);assert.equal(openOwnedCaravanPanel(s),null);f.set(before);
+ }
+ const p=openOwnedCaravanPanel(s);assert.ok(p);assert.equal(f.writes(),1);
+ assert.equal(openOwnedCaravanPanel(s),null);
+ const first=p.getSnapshot();assert.equal(await p.choose(first,'balanced'),true);
+ const next=p.getSnapshot();assert.equal(p.leave(next),true);
+ const q=openOwnedCaravanPanel(s);assert.ok(q);assert.equal(q.getSnapshot().board.step,1);
+ assert.equal(await p.choose(next,'steady'),false);
+ p.dispose();assert.equal(openOwnedCaravanPanel(s),null,'old owner cannot release replacement');
+ q.dispose();const r=openOwnedCaravanPanel(s);assert.ok(r);r.dispose();
+ assert.equal(f.writes(),2);assert.equal(f.durable().world.at,'millmere');
+});
+test('unmount during pending choice preserves the actual committed action',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('unmounted',1),true);
+ const p=openOwnedCaravanPanel(s);let release,notices=0;f.hold(new Promise(r=>release=r));
+ p.subscribe(()=>notices++);
+ const work=p.choose(p.getSnapshot(),'balanced');assert.equal(p.getSnapshot().phase,'saving');
+ p.dispose();const atDispose=notices;
+ assert.equal(openOwnedCaravanPanel(s),null);assert.equal(p.getSnapshot().phase,'closed');
+ release();assert.equal(await work,false);assert.equal(notices,atDispose);
+ const q=openOwnedCaravanPanel(s);assert.ok(q);assert.equal(q.getSnapshot().board.step,1);
+ assert.deepEqual(f.durable().caravanJourney.record.checkpoint.actions,['balanced']);
+ q.dispose();assert.equal(f.writes(),2);
+});
+test('unknown write acknowledgement cannot mount a competing owner',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('retry-owner',1),true);
+ const p=openOwnedCaravanPanel(s);f.fail(true);
+ assert.equal(await p.choose(p.getSnapshot(),'balanced'),false);
+ assert.equal(p.getSnapshot().board.step,0);assert.equal(openOwnedCaravanPanel(s),null);
+ f.fail(false);assert.equal(await p.retry(p.getSnapshot()),true);
+ assert.equal(p.getSnapshot().board.step,1);assert.equal(f.writes(),3);
+ p.dispose();const q=openOwnedCaravanPanel(s);assert.ok(q);assert.equal(q.getSnapshot().board.step,1);q.dispose();
+});
+test('unmount during terminal acknowledgement keeps exact arrival but never revives the closed view',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('arrival-owner',1),true);
+ const p=openOwnedCaravanPanel(s);
+ for(const action of safe)assert.equal(await p.choose(p.getSnapshot(),action),true);
+ assert.equal(f.durable().world.at,'millmere');assert.equal(p.getSnapshot().canSettle,true);
+ let release;f.hold(new Promise(r=>release=r));
+ const done=p.finish(p.getSnapshot());assert.equal(p.getSnapshot().phase,'settling');
+ p.dispose();release();assert.equal(await done,false);assert.equal(p.getSnapshot().phase,'closed');
+ assert.equal(openOwnedCaravanPanel(s),null);assert.equal(f.durable().world.at,'ossara');
+ assert.equal(f.durable().world.gameDays,17);assert.equal(f.durable().completedIds.filter(x=>x==='arrival-owner').length,1);
+ assert.equal(f.writes(),11);
+});
+test('synchronous disposal before terminal write starts does not grant arrival',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('dispose-before',1),true);
+ const p=openOwnedCaravanPanel(s);
+ assert.equal(await p.choose(p.getSnapshot(),'cancel'),true);
+ p.subscribe(()=>{if(p.getSnapshot().phase==='settling')p.dispose();});
+ assert.equal(await p.finish(p.getSnapshot()),false);assert.equal(p.getSnapshot().phase,'closed');
+ assert.equal(f.writes(),2);assert.ok(f.durable().caravanJourney);
+ const q=openOwnedCaravanPanel(s);assert.ok(q);assert.equal(await q.finish(q.getSnapshot()),true);
+ assert.equal(f.durable().world.at,'millmere');assert.equal(f.durable().world.gameDays,5);
+ assert.equal(f.writes(),3);q.dispose();
 });
