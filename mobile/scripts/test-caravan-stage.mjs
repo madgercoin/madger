@@ -229,13 +229,13 @@ let callbacks=new Map(),id=0;win.requestAnimationFrame=f=>{callbacks.set(++id,f)
 const frame=t=>{const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
 const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
 const signal=Object.assign(target(),{aborted:false});
-let errors=[],allowed=true;
-const args={plan:{},canInteract:()=>allowed,onError:e=>errors.push(e)};
+let errors=[],allowed=true,readyEvents=0;
+const args={plan:{},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++};
 const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity);
 const owner=mount(host,args,signal);
-assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);
+assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);assert.equal(readyEvents,0);
 assert.throws(()=>mount(host,args,signal),/Invalid caravan surface owner/);assert.equal(contexts,1);
-frame(100);assert.equal(renders,1);assert.equal(owner.ready,true);assert.equal(steps.length,0);
+frame(100);assert.equal(renders,1);assert.equal(owner.ready,true);assert.equal(steps.length,0);assert.equal(readyEvents,1);
 frame(116);assert.equal(steps.length,1);assert.equal(steps[0],.016);
 allowed=false;frame(132);assert.equal(steps.length,1);assert.equal(renders,3);allowed=true;
 frame(700);assert.equal(steps.length,1);assert.equal(owner.ready,true);assert(actives.includes(false));
@@ -244,13 +244,13 @@ const stale=[...callbacks.values()][0];win.emit('madger-native-lifecycle',{detai
 stale(800);assert.equal(renders,5);
 doc.hidden=true;win.emit('madger-native-lifecycle',{detail:{active:true}});assert.equal(callbacks.size,0);
 doc.hidden=false;doc.emit('visibilitychange');assert.equal(callbacks.size,1);frame(2000);assert.equal(steps.length,2);assert.equal(owner.ready,true);
-win.emit('blur');assert.equal(callbacks.size,0);win.emit('focus');assert.equal(callbacks.size,1);frame(3000);assert.equal(steps.length,2);
+win.emit('blur');assert.equal(callbacks.size,0);win.emit('focus');assert.equal(callbacks.size,1);frame(3000);assert.equal(steps.length,2);assert.equal(readyEvents,1);
 const canvas=host.children[0].children[0];let prevented=false;canvas.emit('webglcontextlost',{preventDefault(){prevented=true}});
 assert(prevented);assert.equal(errors.length,1);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(disposes,1);assert.equal(losses,1);assert.equal(viewDisposes,1);assert.equal(inputDisposes,1);
 assert.equal(win.count(),0);assert.equal(doc.count(),0);assert.equal(signal.count(),0);assert.equal(canvas.count(),0);
 owner.dispose();assert.equal(disposes,1);
-const next=mount(host,args,signal);failRender=true;frame(4000);assert.equal(errors.length,2);assert.equal(host.childElementCount,0);assert.equal(disposes,2);assert.equal(callbacks.size,0);assert.equal(next.ready,false);
+const next=mount(host,args,signal);failRender=true;frame(4000);assert.equal(errors.length,2);assert.equal(host.childElementCount,0);assert.equal(disposes,2);assert.equal(callbacks.size,0);assert.equal(next.ready,false);assert.equal(readyEvents,1);
 failRender=false;failMount=true;assert.throws(()=>mount(host,args,signal),/view failed/);assert.equal(disposes,3);assert.equal(host.childElementCount,0);assert.equal(signal.count(),0);
-failMount=false;const aborted=mount(host,args,signal);signal.aborted=true;signal.emit('abort');assert.equal(disposes,4);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(aborted.ready,false);
+failMount=false;const aborted=mount(host,args,signal);signal.aborted=true;signal.emit('abort');assert.equal(disposes,4);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(aborted.ready,false);assert.equal(readyEvents,1);
 
 });
