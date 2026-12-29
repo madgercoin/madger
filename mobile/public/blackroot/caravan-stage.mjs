@@ -1,6 +1,7 @@
 import * as T from './vendor/build/three.module.js';
 import { MadgerHero } from './madger-hero.mjs';
-import {bindSettlementPointer,bindSettlementWheel,createSettlementKeyboardState} from './hub-layout.mjs';
+import {bindSettlementPointer,bindSettlementWheel,createSettlementKeyboardState,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} from './hub-layout.mjs';
+import {createSettlementSurfaceLifetime} from './settlement-texture-lifetime.mjs';
 
 // Local staging only, not a surveyed regional route, additional settlements
 // or new planning days. Bible 3.4 p.11 specifies two water stops, salt grass,
@@ -391,4 +392,90 @@ export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarge
   },
   dispose:retire
  });
+}
+
+
+// Own a dedicated empty encounter surface. The journal alone owns choices
+// and saves. Retire the previous world renderer before mounting here.
+// No native proof or progression is produced by local exploration.
+const caravanSurfaceOwners=new WeakMap();
+export function mountCaravanStageSurface(host,{plan,canInteract,onError,calm=false},signal){
+ if(!host||host.childElementCount!==0||caravanSurfaceOwners.has(host)||!plan||
+  typeof canInteract!=='function'||typeof onError!=='function'||!signal||signal.aborted)throw Error('Invalid caravan surface owner');
+ const doc=host.ownerDocument,win=doc?.defaultView;
+ if(!win)throw Error('Missing caravan document owner');
+ const root=doc.createElement('div'),stick=doc.createElement('div');
+ const owner={};caravanSurfaceOwners.set(host,owner);
+ let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false;
+ let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,density=1.5,timing=[];
+ const life=createSettlementSurfaceLifetime({
+  retire:()=>{active=false;ready=false;},checkpoint:()=>{},
+  beforeListeners:[()=>loop?.dispose(),()=>resize?.disconnect(),()=>input?.dispose()],
+  afterListeners:[()=>view?.dispose(),()=>renderer?.dispose(),()=>renderer?.forceContextLoss(),
+   ()=>root.remove(),()=>{if(caravanSurfaceOwners.get(host)===owner)caravanSurfaceOwners.delete(host);}]
+ });
+ const {listen,dispose}=life;
+ const guard=createSettlementFrameGuard({isDead:()=>life.closed,pause:()=>{active=false;ready=false;},
+  checkpoint:()=>{},dispose,onError});
+ const permitted=()=>active&&ready&&!life.closed&&!signal.aborted&&canInteract();
+ try{
+  listen(signal,'abort',()=>dispose(),{once:true});
+  if(signal.aborted)throw Error('Caravan surface cancelled');
+  const scene=new T.Scene();scene.background=new T.Color('#B9C4C1');scene.fog=new T.FogExp2('#B9C4C1',.021);
+  const camera=new T.PerspectiveCamera(58,1,.05,100);
+  renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});
+  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.02;
+  root.style.cssText='position:relative;width:100%;height:100%;overflow:hidden;background:#26362e;touch-action:none;';
+  root.tabIndex=0;root.setAttribute('aria-label','Caravan encounter exploration');
+  const canvas=renderer.domElement;
+  canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
+  canvas.setAttribute('aria-label','3D caravan terrain; drag to orbit');
+  stick.style.cssText='position:absolute;bottom:14px;left:14px;width:96px;height:96px;border:2px solid #e8d2a1;border-radius:50%;background:rgba(24,39,31,.68);color:#fff;display:grid;place-items:center;touch-action:none;user-select:none;';
+  stick.setAttribute('aria-label','Walk in any direction');stick.textContent='↕ ↔';
+  root.append(canvas,stick);host.append(root);
+  view=new CaravanStageView(scene,camera,plan,{calm});
+  input=bindCaravanStageInput({view,root,stick,cameraSurface:canvas,windowTarget:win,documentTarget:doc,canInteract:permitted});
+  const measured=new T.Vector2();
+  const size=()=>{
+   const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight);
+   const ratio=Math.min(win.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
+   renderer.getSize(measured);
+   if(measured.x!==w||measured.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);
+   if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
+  };
+  const sync=()=>{
+   const next=!signal.aborted&&nativeActive&&focused&&pageVisible&&!doc.hidden;
+   if(next===active)return;
+   active=next;ready=false;last=null;timing=[];
+   input.setActive(false);
+   loop.setActive(active);
+  };
+  const tick=guard.wrap(now=>{
+   if(!active||signal.aborted)return;
+   const raw=last===null?0:now-last;last=now;
+   // Clear held input rather than carrying elapsed motion across a stall.
+   if(!Number.isFinite(raw)||raw<0||raw>250){input.setActive(false);ready=false;timing=[];}
+   else if(ready)input.step(Math.min(.1,raw/1000));
+   size();renderer.render(scene,camera);
+   if(!ready){ready=true;input.setActive(true);}
+   if(raw>0&&raw<=250){
+    timing.push(raw);
+    if(timing.length===24){
+     const p75=[...timing].sort((a,b)=>a-b)[17];
+     density=hubRenderDensity(density,p75,renderer.getPixelRatio());timing=[];
+    }
+   }
+  });
+  loop=createSettlementFrameLoop(tick,win.requestAnimationFrame.bind(win),win.cancelAnimationFrame.bind(win),guard.fail);
+  life.setEventErrorHandler(guard.fail);
+  listen(win,'blur',()=>{focused=false;sync();});listen(win,'focus',()=>{focused=true;sync();});
+  listen(win,'pagehide',()=>{pageVisible=false;sync();});listen(win,'pageshow',()=>{pageVisible=true;sync();});
+  listen(doc,'visibilitychange',sync);
+  listen(win,'madger-native-lifecycle',e=>{nativeActive=e.detail?.active===true;sync();});
+  listen(canvas,'webglcontextlost',e=>{e.preventDefault();guard.fail('Caravan WebGL context lost.');});
+  if(typeof win.ResizeObserver==='function'){resize=new win.ResizeObserver(guard.wrap(size));resize.observe(host);}
+  else listen(win,'resize',size);
+  size();sync();
+  return Object.freeze({dispose, get ready(){return ready&&active&&!life.closed;}});
+ }catch(error){try{dispose();}catch{}throw error;}
 }
