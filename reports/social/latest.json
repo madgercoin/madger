@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-12-28T19:18:34.304Z",
-  "previousGeneratedAt": "2026-12-27T15:30:45.094Z",
+  "generatedAt": "2026-12-29T16:41:45.504Z",
+  "previousGeneratedAt": "2026-12-28T19:18:34.304Z",
   "window": {
-    "start": "2026-11-28T19:18:34.304Z",
-    "end": "2026-12-28T19:18:34.304Z"
+    "start": "2026-11-29T16:41:45.504Z",
+    "end": "2026-12-29T16:41:45.504Z"
   },
   "organization": {
     "id": "6a67aceacff325d8d2d231e9",
@@ -34,9 +34,9 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-28T15:16:34.212Z",
+      "metricsUpdatedAt": null,
       "metrics": {
-        "postCount": 1,
+        "postCount": 0,
         "reactions": 0,
         "comments": 0,
         "engagementRate": 0,
@@ -57,17 +57,17 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-28T06:45:32.805Z",
+      "metricsUpdatedAt": null,
       "metrics": {
-        "postCount": 1,
-        "reactions": 2,
+        "postCount": 0,
+        "reactions": 0,
         "comments": 0,
-        "engagementRate": 50,
-        "views": 10,
+        "engagementRate": 0,
+        "views": 0,
         "shares": 0,
         "saves": 0,
         "follows": 0,
-        "reach": 4,
+        "reach": 0,
         "totalTimeWatched": 0,
         "averageTimeWatched": 0
       },
@@ -83,17 +83,17 @@
       "state": "connected",
       "healthy": true,
       "queuePaused": false,
-      "metricsUpdatedAt": "2026-12-28T19:16:17.379Z",
+      "metricsUpdatedAt": null,
       "metrics": {
-        "postCount": 1,
+        "postCount": 0,
         "reactions": 0,
         "comments": 0,
         "engagementRate": 0,
-        "views": 166,
+        "views": 0,
         "shares": 0,
-        "reach": 160,
-        "totalTimeWatched": 4.93,
-        "averageTimeWatched": 1.68
+        "reach": 0,
+        "totalTimeWatched": 0,
+        "averageTimeWatched": 0
       },
       "requiresCommunityReview": false
     }
