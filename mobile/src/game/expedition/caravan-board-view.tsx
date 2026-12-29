@@ -74,7 +74,7 @@ export function CaravanBoardView({controller,onExit,onRecover,onExplore,canInter
 }
 
 type EncounterSurface={dispose:()=>void;readonly ready:boolean};
-type EncounterOptions={seed:number;stage:number;canInteract:()=>boolean;onError:(message:string)=>void;onReady:()=>void};
+type EncounterOptions={seed:number;stage:number;supplies:CaravanEncounterLease['supplies'];canInteract:()=>boolean;onError:(message:string)=>void;onReady:()=>void};
 declare global {interface Window {madgerMountCaravanEncounter?:(host:HTMLElement,options:EncounterOptions,signal:AbortSignal)=>EncounterSurface;}}
 let encounterLoad:Promise<void>|null=null;
 function loadEncounter(){
@@ -99,7 +99,7 @@ function CaravanEncounterView({lease,canInteract,onBack}:{lease:CaravanEncounter
    if(!live())return;
    const host=document.getElementById('madger-caravan-encounter-host');
    if(!host||!window.madgerMountCaravanEncounter)throw Error('The caravan viewport is unavailable.');
-   const mounted=window.madgerMountCaravanEncounter(host,{seed:lease.seed,stage:lease.stage,
+   const mounted=window.madgerMountCaravanEncounter(host,{seed:lease.seed,stage:lease.stage,supplies:lease.supplies,
     canInteract:()=>live()&&latest.current(),onReady:()=>{if(live())setReady(true);},onError:fail},controller.signal);
    if(!live())mounted.dispose();else surface=mounted;
   }).catch(e=>fail(e instanceof Error?e.message:'The caravan scene could not start.'));
