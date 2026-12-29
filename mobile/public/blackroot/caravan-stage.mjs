@@ -120,6 +120,48 @@ export function caravanStageGuidance(target,pose,yaw){
  return Object.freeze({distance,nearby,label:target.label,direction:nearby?null:direction});
 }
 
+// Inspect only a nearby physical prop using the current local pose and
+// acknowledged journal water. Never estimate a well yield or change supplies.
+export function inspectCaravanStage(plan,pose,supplies){
+ const water=supplies?.water;
+ if(!plan||!pose||!plan.canStand(pose.x,pose.z)||!Array.isArray(water)||water.length!==3||
+  !water.every(n=>Number.isInteger(n)&&n>=0&&n<=3))return null;
+ const items=plan.solids.filter(s=>s.type==='vessel').map((s,i)=>({
+  solid:s,x:s.x,z:s.z,r:s.r,h:.7,id:'vessel-'+(i+1),label:'Inspect vessel '+(i+1),
+  detail:'Saved water: '+water[i]+'/3 units. Refill only through the journal.'
+ }));
+ const well=plan.solids.find(s=>s.type==='well');
+ if(well)items.push({solid:well,x:well.x,z:well.z,r:well.r,h:.6,id:'well',label:'Inspect water stop',
+  detail:'Confirmed water stop. Measure and load supplies through the journal.'});
+ if(plan.landmark?.type==='temporary-shelter'){
+  const l=plan.landmark;
+  items.push({solid:null,x:l.x,z:l.z,r:0,h:1.3,id:'shelter',label:'Inspect shelter',
+   detail:'Temporary storm shelter. Reserve use is recorded through the journal.'});
+ }
+ const y=plan.height(pose.x,pose.z)+1.15;
+ let best=null;
+ for(const item of items){
+  const dx=item.x-pose.x,dz=item.z-pose.z,d=Math.hypot(dx,dz),gap=Math.max(0,d-item.r);
+  if(gap>1.25||(best&&gap>=best.gap))continue;
+  const f=d>0?gap/d:0,ex=dx*f,ez=dz*f,sq=ex*ex+ez*ez;
+  // No interaction through another vessel, rock or shelter support.
+  if(plan.solids.some(s=>{
+   if(s===item.solid)return false;
+   const t=sq>0?clamp(((s.x-pose.x)*ex+(s.z-pose.z)*ez)/sq,0,1):0;
+   return Math.hypot(s.x-pose.x-ex*t,s.z-pose.z-ez*t)<s.r+.05;
+  }))continue;
+  const endY=plan.height(item.x,item.z)+item.h;
+  const steps=Math.max(1,Math.ceil(gap/.15));
+  let clear=true;
+  for(let i=1;i<=steps;i++){
+   const t=i/steps,ground=plan.height(pose.x+ex*t,pose.z+ez*t);
+   if(ground===null||ground>y+(endY-y)*t-.05){clear=false;break;}
+  }
+  if(clear)best={id:item.id,label:item.label,detail:item.detail,gap};
+ }
+ return best?Object.freeze(best):null;
+}
+
 export function caravanGroundGeometry(plan){
  const p=[],colors=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
  for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++){
@@ -353,10 +395,10 @@ export class CaravanStageCamera {
  * profile, reward, travel day or navigation operation is available here.
  */
 export class CaravanStageView {
- #root; #stage; #walker; #hero; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
+ #root; #stage; #walker; #hero; #plan; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
  constructor(parent,camera,plan,{calm=false}={}){
   if(!parent?.isScene||!camera?.isPerspectiveCamera||!plan)throw Error('Invalid caravan view');
-  this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
+  this.#plan=plan;this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
   try{
    parent.add(this.#root);
    this.#stage=new CaravanStageScene(this.#root,plan);
@@ -385,6 +427,7 @@ export class CaravanStageView {
  }
  guidance(){return this.#dead?null:this.#guidance;
  }
+ inspection(supplies){return this.#dead?null:inspectCaravanStage(this.#plan,this.#walker.snapshot(),supplies);}
  orbit(yaw,pitch,radius){return !this.#dead&&this.#camera.orbit(yaw,pitch,radius);}
  advance(screenX,forward,seconds){
   if(this.#dead||![screenX,forward,seconds].every(Number.isFinite)||seconds<0)return null;
@@ -492,15 +535,16 @@ export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarge
 // and saves. Retire the previous world renderer before mounting here.
 // No native proof or progression is produced by local exploration.
 const caravanSurfaceOwners=new WeakMap();
-export function mountCaravanStageSurface(host,{plan,canInteract,onError,onReady,calm=false},signal){
+export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError,onReady,calm=false},signal){
  if(!host||host.childElementCount!==0||caravanSurfaceOwners.has(host)||!plan||
   typeof canInteract!=='function'||typeof onError!=='function'||!signal||signal.aborted)throw Error('Invalid caravan surface owner');
  const doc=host.ownerDocument,win=doc?.defaultView;
  if(!win)throw Error('Missing caravan document owner');
- const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div');
+ const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div'),inspect=doc.createElement('button'),readout=doc.createElement('div');
  const owner={};caravanSurfaceOwners.set(host,owner);
  let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
- let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,density=1.5,timing=[];
+ let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,density=1.5,timing=[],candidate=null;
+ const evidence=Array.isArray(supplies?.water)?Object.freeze({water:Object.freeze([...supplies.water])}):null;
  const life=createSettlementSurfaceLifetime({
   retire:()=>{active=false;ready=false;},checkpoint:()=>{},
   beforeListeners:[()=>loop?.dispose(),()=>resize?.disconnect(),()=>input?.dispose()],
@@ -527,7 +571,11 @@ export function mountCaravanStageSurface(host,{plan,canInteract,onError,onReady,
   stick.setAttribute('aria-label','Walk in any direction');stick.textContent='↕ ↔';
   guide.style.cssText='position:absolute;top:8px;left:8px;right:8px;width:max-content;max-width:calc(100% - 16px);box-sizing:border-box;padding:7px 10px;background:#17291FE6;color:#F9EED6;border-radius:6px;font:600 13px/1.4 system-ui;pointer-events:none;';
   guide.setAttribute('aria-label','Local encounter guidance; straight-line distance');
-  root.append(canvas,stick,guide);host.append(root);
+  inspect.type='button';inspect.hidden=true;inspect.disabled=true;
+  inspect.style.cssText='position:absolute;bottom:14px;right:14px;max-width:calc(100% - 136px);min-height:48px;padding:9px 12px;border:1px solid #E8D2A1;border-radius:8px;background:#253D30;color:#F9EED6;font:700 14px/1.3 system-ui;touch-action:manipulation;';
+  readout.hidden=true;readout.style.cssText='position:absolute;bottom:76px;right:14px;max-width:calc(100% - 28px);padding:8px 10px;border-radius:6px;background:#17291FEF;color:#F9EED6;font:600 13px/1.4 system-ui;pointer-events:none;';
+  readout.setAttribute('aria-live','polite');
+  root.append(canvas,stick,guide,inspect,readout);host.append(root);
   view=new CaravanStageView(scene,camera,plan,{calm});
   input=bindCaravanStageInput({view,root,stick,cameraSurface:canvas,windowTarget:win,documentTarget:doc,canInteract:permitted});
   const measured=new T.Vector2();
@@ -538,10 +586,26 @@ export function mountCaravanStageSurface(host,{plan,canInteract,onError,onReady,
    if(measured.x!==w||measured.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);
    if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
   };
+  const clearInspection=()=>{
+   candidate=null;inspect.hidden=true;inspect.disabled=true;readout.hidden=true;readout.textContent='';
+  };
+  const refreshInspection=()=>{
+   const next=permitted()?view.inspection(evidence):null;
+   if(!next){clearInspection();return;}
+   if(candidate?.id!==next.id){readout.hidden=true;readout.textContent='';}
+   candidate=next;inspect.hidden=false;inspect.disabled=false;
+   if(inspect.textContent!==next.label)inspect.textContent=next.label;
+  };
+  listen(inspect,'click',e=>{
+   if(e.isTrusted!==true||!permitted()||!candidate)return;
+   const actual=view.inspection(evidence);
+   if(!actual||actual.id!==candidate.id){clearInspection();return;}
+   readout.textContent=actual.detail;readout.hidden=false;
+  });
   const sync=()=>{
    const next=!signal.aborted&&nativeActive&&focused&&pageVisible&&!doc.hidden;
    if(next===active)return;
-   active=next;ready=false;last=null;timing=[];
+   active=next;ready=false;last=null;timing=[];clearInspection();
    input.setActive(false);
    loop.setActive(active);
   };
@@ -556,6 +620,7 @@ export function mountCaravanStageSurface(host,{plan,canInteract,onError,onReady,
    const message=g?(g.nearby?g.label+' · Nearby (return to journal for decisions)':g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
    if(guide.textContent!==message)guide.textContent=message;
    if(!ready){ready=true;input.setActive(true);}
+   refreshInspection();
    if(!firstDraw){firstDraw=true;onReady?.();}
    if(raw>0&&raw<=250){
     timing.push(raw);
