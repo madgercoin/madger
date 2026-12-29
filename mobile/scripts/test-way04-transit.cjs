@@ -4,6 +4,7 @@ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'madger-way04-transit-'));
 test.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
 for(const name of ['companions','core','canal-road-course','transit-boards','profile','river','river-journey','render-observation'])
  fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
+require('./caravan-test-fixture.cjs').copyCaravanModules(dir);
 const G=require(path.join(dir,'core.js')),B=require(path.join(dir,'transit-boards.js')),C=require(path.join(dir,'canal-road-course.js')),P=require(path.join(dir,'profile.js')),O=require(path.join(dir,'render-observation.js'));
 const board=()=>({id:'way04-canal-service-road',revision:1}),causeway=()=>({id:'way02-raised-causeway',revision:1});
 const clone=x=>JSON.parse(JSON.stringify(x));
