@@ -144,6 +144,7 @@ export function caravanEncounterLease(store,panel,token){
  if(!record||record.runId!==token.runId||JSON.stringify(record.checkpoint)!==JSON.stringify(token.board.checkpoint))return null;
  const board=inspectCaravan(record.checkpoint);
  if(!board||board.status!=='active'||board.step!==token.board.step)return null;
- return Object.freeze({runId:record.runId,seed:record.checkpoint.seed,stage:board.step,
+ const supplies=Object.freeze({water:Object.freeze([...board.water]),feed:board.feed,cargo:board.cargo,load:board.load,capacity:board.capacity});
+ return Object.freeze({runId:record.runId,seed:record.checkpoint.seed,stage:board.step,supplies,
   isCurrent:()=>ownedPanels.get(store)===panel&&!exitingPanels.has(panel)&&panel.getSnapshot()===token&&store.getSnapshot()===saved});
 }
