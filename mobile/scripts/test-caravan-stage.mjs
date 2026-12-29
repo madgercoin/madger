@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -149,4 +149,56 @@ test('actual hero view maps screen direction against the drawn camera and releas
  geometry.addEventListener('dispose',()=>disposed++);
  view.dispose();view.dispose();assert.equal(disposed,1);assert.equal(parent.children.length,0);
  assert.equal(view.advance(1,0,.1),null);assert.equal(view.orbit(0,.48,8),false);
+});
+
+
+test('caravan input adapter owns real event contracts without owning a frame or journal',()=>{
+ const target=()=>{
+  const handlers=new Map(),captures=new Set();
+  return {children:new Set(),hidden:false,clientHeight:200,
+   contains(x){return x===this||this.children.has(x);},
+   addEventListener(n,f){if(!handlers.has(n))handlers.set(n,new Set());handlers.get(n).add(f);},
+   removeEventListener(n,f){handlers.get(n)?.delete(f);},
+   emit(n,props={}){const e={isTrusted:true,pointerType:'touch',button:0,buttons:1,pointerId:1,
+    clientX:50,clientY:50,defaultPrevented:false,cancelable:true,key:'w',code:'KeyW',
+    preventDefault(){this.defaultPrevented=true;},...props};
+    for(const f of [...(handlers.get(n)??[])])f(e);return e;},
+   setPointerCapture(id){captures.add(id);},hasPointerCapture:id=>captures.has(id),
+   releasePointerCapture(id){captures.delete(id);},getBoundingClientRect(){return {left:0,top:0,width:100,height:100};},
+   count(){return [...handlers.values()].reduce((n,h)=>n+h.size,0);}};
+ };
+ const root=target(),stick=target(),cameraSurface=target(),windowTarget=target(),documentTarget=target();
+ root.children.add(stick);root.children.add(cameraSurface);
+ const steps=[],orbits=[];let stops=0,permission=true;
+ const view={advance(...args){steps.push(args);return args;},orbit(...args){orbits.push(args);return true;},stop(){stops++;}};
+ const input=bindCaravanStageInput({view,root,stick,cameraSurface,windowTarget,documentTarget,canInteract:()=>permission});
+ assert.equal(input.step(.05),null);assert.equal(input.setActive(true),true);
+ root.emit('keydown',{isTrusted:false});assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');assert.deepEqual(input.step(.05),[0,1,.05]);
+ root.emit('keydown',{key:'d',code:'KeyD'});assert.deepEqual(input.step(.05),[1,1,.05]);
+ windowTarget.emit('keyup',{key:'w',code:'KeyW'});assert.deepEqual(input.step(.05),[1,0,.05]);
+ assert.equal(root.emit('keydown',{key:'e',code:'KeyE'}).defaultPrevented,false);
+ stick.emit('pointerdown',{clientX:68});const analog=input.step(.05);
+ assert(analog[0]>.4&&analog[0]<.5);assert.equal(analog[1],0);
+ stick.emit('pointermove',{pointerId:2,clientX:100});assert.deepEqual(input.step(.05),analog);
+ cameraSurface.emit('pointerdown',{pointerId:2});cameraSurface.emit('pointermove',{pointerId:2,clientX:80});
+ assert(orbits.at(-1)[0]<0);assert.deepEqual(input.step(.05),analog);
+ cameraSurface.emit('pointerdown',{pointerId:3,clientX:100});
+ cameraSurface.emit('pointermove',{pointerId:3,clientX:130});
+ assert(orbits.at(-1)[2]<8);assert.deepEqual(input.step(.05),analog);
+ stick.emit('pointerup',{pointerId:99});assert.deepEqual(input.step(.05),analog);
+ stick.emit('pointerup');assert(!stick.hasPointerCapture(1));assert.deepEqual(input.step(.05),[1,0,.05]);
+ stick.emit('pointerdown',{clientY:0});const prior=stops;stick.emit('pointercancel');
+ assert(stops>prior);assert.deepEqual(input.step(.05),[0,0,.05]);assert(!cameraSurface.hasPointerCapture(2));
+ root.emit('keydown');windowTarget.emit('blur');assert.equal(input.step(.05),null);
+ windowTarget.emit('focus');assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');documentTarget.hidden=true;documentTarget.emit('visibilitychange');assert.equal(input.step(.05),null);
+ documentTarget.hidden=false;documentTarget.emit('visibilitychange');assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');permission=false;assert.equal(input.step(.05),null);permission=true;
+ assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');assert.equal(input.setActive(false),false);assert.equal(input.step(.05),null);
+ input.setActive(true);assert.deepEqual(input.step(.05),[0,0,.05]);
+ stick.emit('pointerdown',{clientX:100});input.dispose();input.dispose();
+ assert(!stick.hasPointerCapture(1));assert.equal(input.step(.05),null);assert.equal(input.setActive(true),false);
+ for(const t of [root,stick,cameraSurface,windowTarget,documentTarget])assert.equal(t.count(),0);
 });
