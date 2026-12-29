@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -114,4 +114,39 @@ test('caravan walker reports achieved motion and remains on legal ground through
   for(let i=0;i<80;i++)edge.advance(0,1,0,.1);
   const q=edge.snapshot();assert(p.canStand(q.x,q.z));assert(q.z>23);assert(q.speed<1e-7);
  }
+});
+
+
+test('caravan camera contracts through actual shelter geometry and recovers gradually',()=>{
+ const p=createCaravanStagePlan(42,5),parent=new T.Scene(),stage=new CaravanStageScene(parent,p);
+ const camera=new T.PerspectiveCamera(55,1,.05,100),rig=new CaravanStageCamera(camera,stage);
+ const l=p.landmark,pose={x:l.x,y:p.height(l.x,l.z),z:l.z};
+ rig.orbit(0,.92,8);
+ const close=rig.update(pose,0);assert(close.radius<4);assert(close.radius<=close.limit);
+ const open={...p.spawn,y:p.height(p.spawn.x,p.spawn.z)};
+ const first=rig.update(open,.1);assert(first.radius>close.radius);assert(first.radius<8);assert(first.radius<=first.limit);
+ for(let i=0;i<40;i++)rig.update(open,.1);
+ assert(camera.position.distanceTo(new T.Vector3(open.x,open.y+1.45,open.z))>7.9);
+ assert.equal(rig.orbit(NaN,.4,8),false);assert.equal(rig.update(open,-1),null);
+ stage.dispose();
+});
+
+test('actual hero view maps screen direction against the drawn camera and releases owned resources',()=>{
+ const p=createCaravanStagePlan(42,0),parent=new T.Scene(),camera=new T.PerspectiveCamera(55,1,.05,100);
+ const view=new CaravanStageView(parent,camera,p,{calm:true});
+ const root=parent.children[0],hero=root.getObjectByName('MADGER_AUTHORED_3D_RIG');
+ assert(hero);assert.equal(hero.userData.reference,'MADGER_Approved_Likeness.png');
+ const unchanged=JSON.stringify(p),start=view.advance(0,0,0).pose;
+ let q=view.advance(1,0,.1);assert(q.pose.x>start.x);assert(Math.abs(q.pose.z-start.z)<1e-8);
+ q=view.advance(0,1,.1);assert(q.pose.z<start.z);
+ assert(Math.abs(hero.position.x-q.pose.x)<1e-10);assert(Math.abs(hero.position.y-(q.pose.y-.125))<1e-10);
+ view.stop();view.orbit(Math.PI/2,.48,8);
+ for(let i=0;i<40;i++)view.advance(0,0,.1);
+ const a=view.advance(0,0,0).pose,b=view.advance(0,1,.1).pose;
+ assert(b.x<a.x);assert(Math.abs(b.z-a.z)<1e-5);assert.equal(view.stop().pose.speed,0);
+ assert.equal(JSON.stringify(p),unchanged);
+ const geometry=hero.getObjectByProperty('isMesh',true).geometry;let disposed=0;
+ geometry.addEventListener('dispose',()=>disposed++);
+ view.dispose();view.dispose();assert.equal(disposed,1);assert.equal(parent.children.length,0);
+ assert.equal(view.advance(1,0,.1),null);assert.equal(view.orbit(0,.48,8),false);
 });
