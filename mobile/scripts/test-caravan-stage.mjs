@@ -1,4 +1,7 @@
 import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} from '../public/blackroot/hub-layout.mjs';
+import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {createCaravanStagePlan,stepCaravanStage,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
@@ -201,4 +204,53 @@ test('caravan input adapter owns real event contracts without owning a frame or 
  stick.emit('pointerdown',{clientX:100});input.dispose();input.dispose();
  assert(!stick.hasPointerCapture(1));assert.equal(input.step(.05),null);assert.equal(input.setActive(true),false);
  for(const t of [root,stick,cameraSurface,windowTarget,documentTarget])assert.equal(t.count(),0);
+});
+
+
+// Exact production mount with actual lifecycle helpers and controlled
+// DOM/renderer/input adapters: not real WebGL or trusted input acceptance.
+test('caravan surface owns one frame loop and renderer across save, suspend, failure and disposal',()=>{
+ const file=readFileSync(new URL('../public/blackroot/caravan-stage.mjs',import.meta.url),'utf8');
+ const start=file.indexOf('const caravanSurfaceOwners=new WeakMap();');
+ assert(start>=0);
+ const hostSource=file.slice(start).replace('export function mountCaravanStageSurface','function mountCaravanStageSurface');
+
+let renders=0,contexts=0,disposes=0,losses=0,viewDisposes=0,inputDisposes=0,steps=[],actives=[],failRender=false,failMount=false;
+function target(){const events=new Map();return {addEventListener(n,f){if(!events.has(n))events.set(n,new Set());events.get(n).add(f)},removeEventListener(n,f){events.get(n)?.delete(f)},emit(n,p={}){for(const f of [...(events.get(n)||[])])f(p)},count(){return [...events.values()].reduce((n,x)=>n+x.size,0)}}}
+function node(){const el=Object.assign(target(),{children:[],style:{},setAttribute(){},append(...x){for(const y of x){y.parent=this;this.children.push(y)}},remove(){if(this.parent){this.parent.children=this.parent.children.filter(x=>x!==this);this.parent=null}}});Object.defineProperty(el,'childElementCount',{get(){return this.children.length}});return el;}
+const T={
+ Scene:class{},Color:class{},FogExp2:class{},PerspectiveCamera:class{updateProjectionMatrix(){}},
+ Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
+};
+class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}dispose(){viewDisposes++}}
+function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
+const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
+let callbacks=new Map(),id=0;win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
+const frame=t=>{const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
+const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
+const signal=Object.assign(target(),{aborted:false});
+let errors=[],allowed=true;
+const args={plan:{},canInteract:()=>allowed,onError:e=>errors.push(e)};
+const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity);
+const owner=mount(host,args,signal);
+assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);
+assert.throws(()=>mount(host,args,signal),/Invalid caravan surface owner/);assert.equal(contexts,1);
+frame(100);assert.equal(renders,1);assert.equal(owner.ready,true);assert.equal(steps.length,0);
+frame(116);assert.equal(steps.length,1);assert.equal(steps[0],.016);
+allowed=false;frame(132);assert.equal(steps.length,1);assert.equal(renders,3);allowed=true;
+frame(700);assert.equal(steps.length,1);assert.equal(owner.ready,true);assert(actives.includes(false));
+frame(716);assert.equal(steps.length,2);
+const stale=[...callbacks.values()][0];win.emit('madger-native-lifecycle',{detail:{active:false}});assert.equal(callbacks.size,0);assert.equal(owner.ready,false);
+stale(800);assert.equal(renders,5);
+doc.hidden=true;win.emit('madger-native-lifecycle',{detail:{active:true}});assert.equal(callbacks.size,0);
+doc.hidden=false;doc.emit('visibilitychange');assert.equal(callbacks.size,1);frame(2000);assert.equal(steps.length,2);assert.equal(owner.ready,true);
+win.emit('blur');assert.equal(callbacks.size,0);win.emit('focus');assert.equal(callbacks.size,1);frame(3000);assert.equal(steps.length,2);
+const canvas=host.children[0].children[0];let prevented=false;canvas.emit('webglcontextlost',{preventDefault(){prevented=true}});
+assert(prevented);assert.equal(errors.length,1);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(disposes,1);assert.equal(losses,1);assert.equal(viewDisposes,1);assert.equal(inputDisposes,1);
+assert.equal(win.count(),0);assert.equal(doc.count(),0);assert.equal(signal.count(),0);assert.equal(canvas.count(),0);
+owner.dispose();assert.equal(disposes,1);
+const next=mount(host,args,signal);failRender=true;frame(4000);assert.equal(errors.length,2);assert.equal(host.childElementCount,0);assert.equal(disposes,2);assert.equal(callbacks.size,0);assert.equal(next.ready,false);
+failRender=false;failMount=true;assert.throws(()=>mount(host,args,signal),/view failed/);assert.equal(disposes,3);assert.equal(host.childElementCount,0);assert.equal(signal.count(),0);
+failMount=false;const aborted=mount(host,args,signal);signal.aborted=true;signal.emit('abort');assert.equal(disposes,4);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(aborted.ready,false);
+
 });
