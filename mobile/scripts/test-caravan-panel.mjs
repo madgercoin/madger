@@ -272,3 +272,20 @@ test('local encounter rejects a different acknowledged record even with matching
  assert.equal(exitOwnedCaravanPanel(s,p,t,()=>{assert.equal(a.isCurrent(),false);assert.equal(caravanEncounterLease(s,p,t),null);return false;}),false);
  assert.equal(a.isCurrent(),true);assert.equal(f.writes(),1);p.dispose();
 });
+
+test('encounter supply display is immutable, exact and never changes the acknowledged journal',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('stage-supplies',1),true);
+ const p=openOwnedCaravanPanel(s);let old=null;
+ for(const [i,action] of safe.entries()){
+  const t=p.getSnapshot(),writes=f.writes(),lease=caravanEncounterLease(s,p,t);assert.ok(lease);
+  assert.equal(lease.stage,i);assert.equal(lease.isCurrent(),true);assert(Object.isFrozen(lease.supplies));assert(Object.isFrozen(lease.supplies.water));
+  assert.deepEqual(lease.supplies,{water:t.board.water,feed:t.board.feed,cargo:t.board.cargo,load:t.board.load,capacity:t.board.capacity});
+  assert.notEqual(lease.supplies.water,t.board.water);assert.equal(lease.supplies.water.length,3);
+  assert.equal(lease.supplies.water.reduce((a,b)=>a+b,0)+lease.supplies.feed+lease.supplies.cargo,lease.supplies.load);
+  assert.equal(f.writes(),writes);
+  if(old)assert.equal(old.isCurrent(),false);
+  old=lease;assert.equal(await p.choose(t,action),true);assert.equal(lease.isCurrent(),false);
+ }
+ assert.equal(caravanEncounterLease(s,p,p.getSnapshot()),null);assert.equal(f.writes(),10);
+ assert.equal(f.durable().world.at,'millmere');assert.equal(f.durable().world.gameDays,5);p.dispose();
+});
