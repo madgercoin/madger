@@ -608,7 +608,8 @@ export default function ExpeditionScreen(){
   // asynchronous save acknowledgement, even if a newer map has since closed.
   const opening=mapSerial.current,generation=contextGeneration.current;
   const ownsRoadExit=()=>mounted.current&&focused.current&&mapSerial.current===opening&&contextGeneration.current===generation&&
-   !mapOwner.current&&!settlementOwner.current&&!riverOwner.current&&!store.getSnapshot().profile.riverJourney&&!store.getSnapshot().profile.caravanJourney&&!store.getSnapshot().caravanWritePending;
+   !mapOwner.current&&!settlementOwner.current&&!riverOwner.current&&!caravanOwner.current&&
+   !store.getSnapshot().profile.riverJourney&&!store.getSnapshot().profile.caravanJourney&&!store.getSnapshot().caravanWritePending;
   if(exitInFlight.current||!ownsRoadExit())return false;
   exitInFlight.current=true;setExitWarning(false);
   try{
