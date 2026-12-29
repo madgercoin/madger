@@ -52,11 +52,12 @@ export function createCaravanPanel(session,settle){
 // Opening is read-only; reservation and recovery must be acknowledged first.
 // Disposing releases the view, not any already-started disk transaction.
 const ownedPanels=new WeakMap();
+const recoveringPanels=new WeakSet();
 export function openOwnedCaravanPanel(store){
  if(!store||typeof store.getSnapshot!=='function'||typeof store.caravan?.advance!=='function'||
-  typeof store.caravan?.finish!=='function'||ownedPanels.has(store))return null;
+  typeof store.caravan?.finish!=='function'||ownedPanels.has(store)||recoveringPanels.has(store))return null;
  const s=store.getSnapshot();
- if(!s?.ready||s.saving||s.error)return null;
+ if(!s?.ready||s.saving||s.error||s.profile?.caravanReceipt!==undefined)return null;
  const active=restoreCaravanEnvelope(s.profile,s.profile?.caravanJourney);
  if(!active)return null;
  const session=openCaravanSession(active.record,(before,next)=>store.caravan.advance(before,next));
@@ -69,4 +70,17 @@ export function openOwnedCaravanPanel(store){
  });
  ownedPanels.set(store,owned);
  return owned;
+}
+
+// Host recovery is explicit and owns no journal or gameplay action.
+// A still-live journal must retry its own exact pending operation.
+// A disposed journal can recover only the currently observed store token.
+export async function recoverOwnedCaravanPanel(store,expected){
+ if(!store||typeof store.getSnapshot!=='function'||typeof store.caravan?.recover!=='function'||
+  ownedPanels.has(store)||recoveringPanels.has(store))return false;
+ if(store.getSnapshot()!==expected||!expected?.ready||expected.saving||!expected.error)return false;
+ recoveringPanels.add(store);
+ try{return await store.caravan.recover(expected)===true;}
+ catch{return false;}
+ finally{recoveringPanels.delete(store);}
 }

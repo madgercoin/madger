@@ -227,3 +227,10 @@ Exact fetched pure panel/session/transaction modules were executed with a contro
 The caravan transaction owner accepts exact-current-snapshot recovery for uncertain writes after journal disposal. It validates an active envelope or terminal receipt and resubmits only the same full profile through the existing serialized queue; it cannot choose another action or grant arrival. Stale, unrelated, malformed, competing and already acknowledged snapshots are refused. The journal may reopen only after acknowledgement. Terminal recovery does not reopen a settled journey.
 
 Controlled strict-mode V8 execution of fetched pure transaction/profile/board modules: 6/6 original cases (89 checks), three new cases fail before the API, 9/9 combined cases (189 checks) pass. Simulated failed writes before/after persistence. Full Node suite, actual store and journal recovery integration, typecheck, host binding, trusted input, 3D scene, export and native verification remain required. WAY-08 remains disabled.
+
+
+## WAY-08 host recovery and journal lease (29 December 2026 UTC)
+
+The isolated journal host now exposes explicit recovery of an uncertain current store snapshot after the prior view is gone. A live journal retains its own retry responsibility; concurrent recovery or mounting is refused until the acknowledged transaction completes. No automatic new journal, choice, settlement or progression is created. Terminal recovery retains exact arrival without reopening the route. Competing terminal/active fields are refused at journal mount.
+
+Controlled strict-mode V8 execution of the fetched pure board/profile/session/transaction/panel modules with simulated durable storage: 9/9 baseline cases (118 checks), 13/13 successor cases (164 checks). The four new cases exercise stale tokens, disposed decision, terminal receipt and reservation, overlapping recovery, and a ready notification before acknowledgement resolves. This is not actual store normalization, React host, full Node/typecheck/export, browser/Android input or APK acceptance. Keep route locked until integration and real input/arrival gates. No workflow, dependency or security changes.

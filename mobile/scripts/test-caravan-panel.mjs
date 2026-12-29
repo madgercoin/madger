@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCaravanPanel,openOwnedCaravanPanel} from '../src/game/expedition/caravan-panel.mjs';
+import {createCaravanPanel,openOwnedCaravanPanel,recoverOwnedCaravanPanel} from '../src/game/expedition/caravan-panel.mjs';
 import {openCaravanSession} from '../src/game/expedition/caravan-session.mjs';
 import {reserveCaravan,advanceCaravan,settleCaravan} from '../src/game/expedition/caravan-profile.mjs';
 import {createCaravanTransactions} from '../src/game/expedition/caravan-transactions.mjs';
@@ -127,4 +127,52 @@ test('synchronous disposal before terminal write starts does not grant arrival',
  const q=openOwnedCaravanPanel(s);assert.ok(q);assert.equal(await q.finish(q.getSnapshot()),true);
  assert.equal(f.durable().world.at,'millmere');assert.equal(f.durable().world.gameDays,5);
  assert.equal(f.writes(),3);q.dispose();
+});
+
+test('host recovery rejects live journal and stale token; disposed decision recovers once',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('orphan-view',1),true);
+ const p=openOwnedCaravanPanel(s);f.fail(true);
+ assert.equal(await p.choose(p.getSnapshot(),'balanced'),false);
+ const t=s.getSnapshot();assert.equal(await recoverOwnedCaravanPanel(s,t),false);
+ p.dispose();assert.equal(await recoverOwnedCaravanPanel(s,{...t}),false);
+ assert.equal(openOwnedCaravanPanel(s),null);
+ f.fail(false);assert.equal(await recoverOwnedCaravanPanel(s,t),true);
+ assert.equal(await recoverOwnedCaravanPanel(s,t),false);
+ const q=openOwnedCaravanPanel(s);assert.ok(q);assert.equal(q.getSnapshot().board.step,1);
+ assert.deepEqual(f.durable().caravanJourney.record.checkpoint.actions,['balanced']);
+ assert.equal(f.writes(),3);q.dispose();
+});
+test('disposed terminal recovery preserves exact arrival and does not reopen journal',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('orphan-arrival',1),true);
+ const p=openOwnedCaravanPanel(s);for(const action of safe)assert.equal(await p.choose(p.getSnapshot(),action),true);
+ f.fail(true);assert.equal(await p.finish(p.getSnapshot()),false);p.dispose();
+ const pending=s.getSnapshot(),exact=JSON.parse(JSON.stringify(pending.profile));
+ f.fail(false);assert.equal(await recoverOwnedCaravanPanel(s,pending),true);
+ assert.deepEqual(f.durable(),exact);assert.equal(f.durable().world.at,'ossara');assert.equal(f.durable().world.gameDays,17);
+ assert.equal(f.durable().completedIds.filter(x=>x==='orphan-arrival').length,1);
+ assert.equal(openOwnedCaravanPanel(s),null);assert.equal(f.writes(),12);
+});
+test('uncertain reservation can recover after host disposal without replay; overlapping recovery refused',async()=>{
+ const f=storedOwner(),s=f.store;f.fail(true);assert.equal(await s.caravan.reserve('orphan-reserve',1),false);
+ const token=s.getSnapshot();f.fail(false);let release;f.hold(new Promise(r=>release=r));
+ const work=recoverOwnedCaravanPanel(s,token);
+ assert.equal(await recoverOwnedCaravanPanel(s,s.getSnapshot()),false);assert.equal(openOwnedCaravanPanel(s),null);
+ release();assert.equal(await work,true);
+ const p=openOwnedCaravanPanel(s);assert.ok(p);assert.equal(p.getSnapshot().board.step,0);
+ assert.equal(f.writes(),2);assert.equal(f.durable().world.gameDays,5);p.dispose();
+});
+test('recovery fails closed without a valid token and blocks competing mount through acknowledgement',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await recoverOwnedCaravanPanel(s,s.getSnapshot()),false);
+ assert.equal(await s.caravan.reserve('pending-host',1),true);
+ const active=s.getSnapshot();f.set({profile:{...active.profile,caravanReceipt:{}}});
+ assert.equal(openOwnedCaravanPanel(s),null);
+ f.set(active);f.set({error:'uncertain'});
+ const uncertain=s.getSnapshot();let release;let calls=0;
+ const proxy={getSnapshot:s.getSnapshot,caravan:{...s.caravan,recover:async token=>{
+  calls++;assert.equal(token,uncertain);f.set({error:null});await new Promise(r=>release=r);return true;
+ }}};
+ const work=recoverOwnedCaravanPanel(proxy,uncertain);
+ assert.equal(openOwnedCaravanPanel(proxy),null);assert.equal(await recoverOwnedCaravanPanel(proxy,proxy.getSnapshot()),false);
+ release();assert.equal(await work,true);assert.equal(calls,1);
+ const p=openOwnedCaravanPanel(proxy);assert.ok(p);p.dispose();
 });
