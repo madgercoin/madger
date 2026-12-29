@@ -40,6 +40,13 @@ export function createCaravanStagePlan(seed,stage){
   landmark=Object.freeze({type:'temporary-shelter',x,z});
   for(const dx of [-1.55,1.55])for(const dz of [-1.65,1.65])add('post',x+dx,z+dz,.16);
  }
+ // The same three accessible containers remain in every local encounter,
+ // even when empty. Reserve their footprints before rocks and grass.
+ // This staging does not create a regional stop or define packbeast art.
+ for(let i=0;i<3;i++){
+  const z=5+i*1.35,x=trail(z)+4;
+  add('vessel',x,z,.45);
+ }
  const spawn=Object.freeze({x:trail(15),z:15}),focus=Object.freeze({x:trail(-10),z:-10});
  for(let i=0;i<34;i++){
   const z=-21+rnd()*42,x=(rnd()<.5?-1:1)*(6+rnd()*8),r=.4+rnd()*.65;
@@ -126,6 +133,26 @@ export class CaravanStageScene{
    batch('salt-grass',own(saltGrassGeometry()),grass,plan.grass,s=>{
     dummy.position.set(s.x,s.y,s.z);dummy.rotation.set(0,s.yaw,0);dummy.scale.setScalar(s.scale);color.setScalar(s.shade);
    });
+   // Physical containers are opaque; the acknowledged journal supplies the
+   // exact unit display. Geometry and collision are independent of contents.
+   const vessels=new T.Group();vessels.name='caravan-supply-vessels';this.root.add(vessels);
+   const body=own(new T.LatheGeometry([
+    [0,0],[.24,0],[.36,.08],[.42,.26],[.39,.58],[.25,.77],[.18,.81],[.18,.86],[0,.86]
+   ].map(([x,y])=>new T.Vector2(x,y)),20));
+   const lowerBand=own(new T.TorusGeometry(.405,.022,6,20));
+   const upperBand=own(new T.TorusGeometry(.388,.022,6,20));
+   const cap=own(new T.CylinderGeometry(.185,.185,.065,20));
+   const vesselWood=mat('#98663D',{roughness:.78}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
+   for(const [i,p] of plan.solids.filter(s=>s.type==='vessel').entries()){
+    const group=new T.Group();group.name='water-vessel-'+(i+1);group.position.set(p.x,p.y,p.z);vessels.add(group);
+    const part=(name,g,m,y,ring=false)=>{
+     const o=new T.Mesh(g,m);o.name=name;o.position.y=y;if(ring)o.rotation.x=Math.PI/2;group.add(o);
+    };
+    part('vessel-body',body,vesselWood,0);
+    part('vessel-lower-band',lowerBand,vesselBand,.25,true);
+    part('vessel-upper-band',upperBand,vesselBand,.57,true);
+    part('vessel-cap',cap,timber,.875);
+   }
    const well=plan.solids.find(s=>s.type==='well');
    if(well){
     // Annular masonry and recessed water; visual water never grants a refill.
@@ -221,7 +248,7 @@ export class CaravanStageCamera {
  constructor(camera,scene){
   if(!camera?.isPerspectiveCamera||!scene?.root?.isObject3D)throw Error('Invalid caravan camera');
   this.#camera=camera;
-  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas'].includes(o.name));
+  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
  }
  orbit(yaw,pitch,radius){
@@ -247,7 +274,7 @@ export class CaravanStageCamera {
   for(const [x,y] of [[0,0],[padding,0],[-padding,0],[0,padding],[0,-padding]]){
    this.#origin.copy(this.#look).addScaledVector(this.#right,x).addScaledVector(this.#up,y);
    this.#ray.set(this.#origin,this.#direction);this.#ray.near=0;this.#ray.far=this.#radius;
-   const hit=this.#ray.intersectObjects(this.#solids,false)[0];
+   const hit=this.#ray.intersectObjects(this.#solids,true)[0];
    if(hit)limit=Math.min(limit,Math.max(.03,hit.distance-padding));
   }
   const outward=this.#ready?this.#visibleRadius+(limit-this.#visibleRadius)*(1-Math.exp(-5*dt)):limit;
