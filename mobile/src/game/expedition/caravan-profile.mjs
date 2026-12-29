@@ -22,7 +22,8 @@ function validatedRecord(raw){
 export function reserveCaravan(p,runId,seed){
  if(!caravanWorldEligible(p)||p.caravanJourney!=null||!idOK(runId)||p.completedIds.includes(runId))return null;
  const checkpoint=newCaravanCheckpoint(seed);if(!checkpoint)return null;
- return {...p,caravanJourney:{version:1,originDay:p.world.gameDays,record:{runId,checkpoint}}};
+ const {caravanReceipt:previous,...rest}=p;
+ return {...rest,caravanJourney:{version:1,originDay:p.world.gameDays,record:{runId,checkpoint}}};
 }
 export function restoreCaravanEnvelope(p,raw){
  if(!caravanWorldEligible(p)||!exact(raw,['version','originDay','record'])||
@@ -59,6 +60,24 @@ export function settleCaravan(p,runId){
  const w=p.world,complete=board.status==='complete';
  const world=complete?{...w,at:W.to,visited:[...new Set([...w.visited,W.to])],
   completed:[...new Set([...w.completed,W.routeId])],gameDays:w.gameDays+W.days}:w;
- return {profile:{...rest,world,completedIds:[...p.completedIds,runId].slice(-512)},
+ const caravanReceipt={version:1,originDay:current.originDay,record:current.record};
+ return {profile:{...rest,world,caravanReceipt,completedIds:[...p.completedIds,runId].slice(-512)},
   outcome:board.status,report:complete?board.result:null};
+}
+
+// Re-derive a terminal receipt from the stored history and resulting world.
+// A generic completedIds hit is not a caravan settlement acknowledgement.
+export function restoreCaravanReceipt(p,raw){
+ if(!exact(raw,['version','originDay','record'])||raw.version!==1||
+  !Number.isSafeInteger(raw.originDay)||raw.originDay<0||raw.originDay+W.days>1000000||
+  p?.version!==1||p.caravanJourney!=null||p.checkpoint||p.riverJourney||
+  p.world?.version!==1||p.world.journey!==null||!Array.isArray(p.completedIds))return null;
+ const v=validatedRecord(raw.record);
+ if(!v||v.board.status==='active'||!p.completedIds.includes(v.record.runId))return null;
+ const w=p.world,complete=v.board.status==='complete';
+ if(!Array.isArray(w.visited)||!Array.isArray(w.completed)||
+  !w.visited.includes(W.from)||!(w.completed.includes('WAY-03')||w.completed.includes('WAY-04'))||
+  w.at!==(complete?W.to:W.from)||w.gameDays!==raw.originDay+(complete?W.days:0)||
+  (complete&&(!w.visited.includes(W.to)||!w.completed.includes(W.routeId))))return null;
+ return {version:1,originDay:raw.originDay,record:v.record};
 }
