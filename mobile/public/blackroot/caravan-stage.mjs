@@ -1,5 +1,6 @@
 import * as T from './vendor/build/three.module.js';
 import { MadgerHero } from './madger-hero.mjs';
+import {bindSettlementPointer,bindSettlementWheel,createSettlementKeyboardState} from './hub-layout.mjs';
 
 // Local staging only, not a surveyed regional route, additional settlements
 // or new planning days. Bible 3.4 p.11 specifies two water stops, salt grass,
@@ -304,4 +305,90 @@ export class CaravanStageView {
    try{this.#stage?.dispose();}finally{this.#root.removeFromParent();this.#root.clear();}
   }
  }
+}
+
+
+/** Stage-local trusted input adapter for the externally owned scene and
+ * frame clock. Distinct movement and camera surfaces prevent a second
+ * touch from stealing the walking contact. The host owns lifecycle and
+ * durable journal permissions; this adapter cannot change the board.
+ * Set active only after the mounted renderer is ready and the journal
+ * permits interaction. The host supplies touch-action:none surfaces.
+ */
+export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarget,documentTarget,canInteract}){
+ if(!view||!root?.contains(stick)||!root.contains(cameraSurface)||stick===cameraSurface||
+  stick.contains(cameraSurface)||cameraSurface.contains(stick)||typeof canInteract!=='function')throw Error('Invalid caravan input owner');
+ let active=false,dead=false,focused=true,pageVisible=true,ax=0,az=0,walkId=null,drag=null;
+ let yaw=0,pitch=.48,radius=8,pinchRadius=8,clearWalk=()=>{},clearCamera=()=>{};
+ const keys=createSettlementKeyboardState(),listeners=[];
+ const listen=(target,name,fn,options)=>{
+  target.addEventListener(name,fn,options);listeners.push(()=>target.removeEventListener(name,fn,options));
+ };
+ const blocked=()=>dead||!active||!focused||!pageVisible||documentTarget.hidden||!canInteract();
+ const stop=()=>{
+  keys.clear();clearWalk();clearCamera();ax=az=0;walkId=null;drag=null;
+  return view.stop();
+ };
+ const sync=()=>{if(blocked())stop();};
+ const orbit=()=>view.orbit(yaw,pitch,radius);
+ const stickMove=e=>{
+  const b=stick.getBoundingClientRect(),r=Math.min(b.width,b.height)*.36;
+  if(!Number.isFinite(r)||r<=0||![e.clientX,e.clientY,b.left,b.top].every(Number.isFinite)){ax=az=0;return;}
+  const x=(e.clientX-b.left-b.width/2)/r,z=(b.top+b.height/2-e.clientY)/r,l=Math.hypot(x,z);
+  if(!Number.isFinite(l)||l<.08){ax=az=0;return;}
+  const gain=Math.min(1,(l-.08)/.92)/l;
+  ax=x*gain;az=z*gain;
+ };
+ const retire=()=>{
+  if(dead)return;
+  active=false;dead=true;
+  try{stop();}finally{for(const off of listeners.splice(0).reverse())off();}
+ };
+ try{
+  // Observe the owning cancellation before the common pointer binding
+  // clears its identity. Normal pointerup leaves acceleration-limited coast.
+  for(const name of ['pointercancel','lostpointercapture'])listen(stick,name,e=>{
+   if(e.isTrusted===true&&e.pointerId===walkId)stop();
+  });
+  clearWalk=bindSettlementPointer(listen,stick,{blocked,
+   start:e=>{walkId=e.pointerId;stickMove(e);},move:stickMove,end:()=>{ax=az=0;walkId=null;}});
+  clearCamera=bindSettlementPointer(listen,cameraSurface,{blocked,
+   start:e=>{drag=[e.clientX,e.clientY];},
+   move:e=>{
+    if(!drag||![e.clientX,e.clientY,...drag].every(Number.isFinite)){drag=null;return;}
+    yaw=Math.atan2(Math.sin(yaw-(e.clientX-drag[0])*.008),Math.cos(yaw-(e.clientX-drag[0])*.008));
+    pitch=clamp(pitch+(e.clientY-drag[1])*.005,.26,.92);drag=[e.clientX,e.clientY];orbit();
+   },end:()=>{drag=null;},pinch:(ratio,begin)=>{
+    if(begin){pinchRadius=radius;drag=null;}
+    else if(Number.isFinite(ratio)&&ratio>0){radius=clamp(pinchRadius*ratio,4,12);orbit();}
+   }});
+  bindSettlementWheel(listen,cameraSurface,{blocked:()=>blocked()||clearCamera.isPinching(),adjust:d=>{radius=clamp(radius+d,4,12);orbit();}});
+  listen(root,'keydown',e=>{
+   // Movement only; leave journal activation and other controls untouched.
+   if(typeof e.key!=='string'||['e','shift'].includes(e.key.toLowerCase()))return;
+   keys.press(e,blocked,()=>{});
+  });
+  listen(windowTarget,'keyup',e=>keys.release(e),true);
+  listen(root,'focusin',e=>keys.focus(e),true);
+  listen(root,'focusout',e=>{if(!root.contains(e.relatedTarget))stop();});
+  listen(windowTarget,'blur',()=>{focused=false;sync();});
+  listen(windowTarget,'focus',()=>{focused=true;sync();});
+  listen(windowTarget,'pagehide',()=>{pageVisible=false;sync();});
+  listen(windowTarget,'pageshow',()=>{pageVisible=true;sync();});
+  listen(documentTarget,'visibilitychange',sync);
+ }catch(error){try{retire();}catch{}throw error;}
+ return Object.freeze({
+  setActive(value){if(dead)return false;active=value===true;sync();return !blocked();},
+  step(seconds){
+   if(dead)return null;
+   if(blocked()){stop();return null;}
+   if(!Number.isFinite(seconds)||seconds<0){stop();return null;}
+   const right=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
+   const forward=Number(keys.has('w')||keys.has('arrowup'))-Number(keys.has('s')||keys.has('arrowdown'));
+   // Physical pointer owns analog walking until its release; keyboard
+   // diagonals are normalized by the same real stage walker.
+   return view.advance(walkId===null?right:ax,walkId===null?forward:az,seconds);
+  },
+  dispose:retire
+ });
 }
