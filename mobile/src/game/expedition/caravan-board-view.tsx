@@ -1,0 +1,82 @@
+import {useSyncExternalStore} from 'react';
+import {Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
+
+// This view is deliberately independent of the world route selector. The
+// parent must supply an already-reserved session panel and exact durable
+// arrival acknowledgement. Do not enable WAY-08 until both hosts own it.
+type Choice={id:string;label:string};
+type Stop={stop:number;measured:number;added:number;before:number;after:number;containers:number};
+type Board={status:'active'|'complete'|'lost'|'cancelled';step:number;
+ water:readonly number[];waterTotal:number;feed:number;cargo:number;load:number;capacity:number;fatigue:number;
+ inspected:boolean;reserveUsed:boolean;stops:readonly Stop[];reason:string|null;
+ stage:{title:string;description:string;choices:readonly Choice[]}|null};
+export type CaravanPanelSnapshot={revision:number;phase:string;runId:string;board:Board;
+ canChoose:boolean;canRetry:boolean;canSettle:boolean;canLeave:boolean};
+export type CaravanPanelController={
+ getSnapshot:()=>CaravanPanelSnapshot;subscribe:(listener:()=>void)=>()=>void;
+ choose:(token:CaravanPanelSnapshot,action:string)=>Promise<boolean>;
+ retry:(token:CaravanPanelSnapshot)=>Promise<boolean>;
+ finish:(token:CaravanPanelSnapshot)=>Promise<boolean>;leave:(token:CaravanPanelSnapshot)=>boolean;
+};
+function Action({label,onPress,disabled=false,quiet=false}:{label:string;onPress:()=>void;disabled?:boolean;quiet?:boolean}){
+ return <Pressable accessibilityRole="button" accessibilityState={{disabled}} disabled={disabled}
+  onPress={onPress} style={({pressed})=>[styles.action,quiet&&styles.quiet,disabled&&styles.disabled,pressed&&styles.pressed]}>
+  <Text style={[styles.actionText,quiet&&styles.quietText]}>{label}</Text>
+ </Pressable>;
+}
+function Meter({label,value,max}:{label:string;value:number;max:number}){
+ return <View style={styles.meter}>
+  <Text style={styles.small}>{label} · {value}/{max}</Text>
+  <View style={styles.track} pointerEvents="none"><View style={[styles.fill,{width:`${Math.min(100,Math.max(0,value/max*100))}%`}]}/></View>
+ </View>;
+}
+export function CaravanBoardView({controller,onExit,onRecover}:{controller:CaravanPanelController;onExit:()=>void;onRecover:()=>void}){
+ const s=useSyncExternalStore(controller.subscribe,controller.getSnapshot,controller.getSnapshot),b=s.board;
+ const busy=s.phase==='saving'||s.phase==='settling';
+ const terminal=b.status!=='active';
+ const status=s.phase==='settled'?'Journey record saved.':s.phase==='closed'?'Checkpoint retained.':
+  busy?'Saving the exact journey record…':s.phase==='retry'||s.phase==='settle-retry'?'Save not acknowledged. Retry the same record.':
+  s.phase==='conflict'?'The journey record changed. Reopen from saved progress.':
+  b.status==='complete'?'Inspection complete. Confirm the saved arrival.':
+  b.status==='lost'?'Journey failed. Confirm return to Millmere.':
+  b.status==='cancelled'?'Journey cancelled. Confirm return to Millmere.':'Choose the next caravan action.';
+ return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
+  <Text style={styles.eyebrow}>WAY-08 · CARAVAN JOURNAL</Text>
+  <Text accessibilityRole="header" style={styles.title}>Millmere to Ossara</Text>
+  <Text style={styles.subtitle}>200 km · 12 planning days · includes storm reserve</Text>
+  <View style={styles.card}>
+   <Text style={styles.section}>Itinerary decisions · {Math.min(9,b.step)}/9</Text>
+   <View style={styles.progress} pointerEvents="none">{Array.from({length:9},(_,i)=><View key={i} style={[styles.segment,i<b.step&&styles.done]}/>)}</View>
+   <Meter label="Load" value={b.load} max={b.capacity}/>
+   <Meter label="Animal fatigue" value={b.fatigue} max={4}/>
+   <Text style={styles.section}>Water · {b.waterTotal} units</Text>
+   <View style={styles.containers}>{b.water.map((units,i)=><View key={i} style={styles.container}><Text style={styles.small}>Vessel {i+1}</Text><Meter label="Water" value={units} max={3}/></View>)}</View>
+   <Text style={styles.body}>Feed {b.feed} · Cargo {b.cargo}</Text>
+   <Text style={styles.small}>Harness: {b.inspected?'checked':'pending'} · Storm reserve: {b.reserveUsed?'used':'available'}</Text>
+  </View>
+  <View style={styles.card}>
+   <Text accessibilityRole="header" style={styles.section}>{b.stage?.title??(b.status==='complete'?'Arrival inspection':b.status==='cancelled'?'Cancelled':'Journey interrupted')}</Text>
+   <Text style={styles.body}>{b.stage?.description??b.reason??'The journey record awaits confirmation.'}</Text>
+   <Text accessibilityLiveRegion="polite" style={styles.notice}>{status}</Text>
+   {b.stage?.choices.map(c=><Action key={c.id} label={c.label} quiet={c.id==='cancel'} disabled={!s.canChoose} onPress={()=>{void controller.choose(s,c.id);}}/>)}
+   {s.canRetry&&<Action label="Retry exact save" onPress={()=>{void controller.retry(s);}}/>}
+   {s.canSettle&&<Action label={b.status==='complete'?'Confirm arrival at Ossara':'Confirm return to Millmere'} onPress={()=>{void controller.finish(s);}}/>}
+   {s.canLeave&&<Action quiet label="Leave at saved checkpoint" onPress={()=>{if(controller.leave(s))onExit();}}/>}
+   {s.phase==='conflict'&&<Action quiet label="Reopen saved journey" onPress={onRecover}/>}
+   {s.phase==='settled'&&<Action label="Return to world" onPress={onExit}/>}
+   {terminal&&s.phase!=='settled'&&<Text style={styles.small}>Opening this journal does not award travel days or access.</Text>}
+  </View>
+  {b.stops.length>0&&<View style={styles.card}><Text accessibilityRole="header" style={styles.section}>Measured water ledger</Text>{b.stops.map(stop=><Text key={stop.stop} style={styles.body}>Stop {stop.stop} · measured {stop.measured} · loaded {stop.added} · {stop.before} → {stop.after} units</Text>)}</View>}
+ </ScrollView>;
+}
+const styles=StyleSheet.create({
+ screen:{flex:1,backgroundColor:'#10251F'},content:{padding:16,paddingBottom:32,gap:12,maxWidth:680,width:'100%',alignSelf:'center'},
+ eyebrow:{fontSize:12,fontWeight:'700',letterSpacing:1.5,color:'#D7B375'},title:{fontSize:26,fontWeight:'800',color:'#F9EED6'},subtitle:{color:'#B8CEC1',fontSize:14},
+ card:{padding:14,gap:10,borderWidth:1,borderColor:'#557261',borderRadius:12,backgroundColor:'#1A342B'},
+ section:{color:'#F9EED6',fontSize:17,fontWeight:'700'},body:{color:'#F9EED6',fontSize:15,lineHeight:22},small:{color:'#C0D2C5',fontSize:12},notice:{color:'#FFD078',fontSize:14,lineHeight:21},
+ progress:{flexDirection:'row',gap:4},segment:{flex:1,height:6,borderRadius:3,backgroundColor:'#50665D'},done:{backgroundColor:'#FFD078'},
+ meter:{gap:4},track:{height:7,borderRadius:4,backgroundColor:'#0B1D17',overflow:'hidden'},fill:{height:7,backgroundColor:'#8AE5C7'},
+ containers:{flexDirection:'row',gap:6},container:{flex:1,minWidth:0,padding:8,gap:5,backgroundColor:'#243F35',borderRadius:6},
+ action:{minHeight:48,paddingVertical:12,paddingHorizontal:14,borderRadius:8,backgroundColor:'#FFD078',justifyContent:'center'},
+ actionText:{color:'#10251F',fontSize:15,fontWeight:'700'},quiet:{backgroundColor:'#36574A',borderWidth:1,borderColor:'#7D9F8D'},quietText:{color:'#F9EED6'},disabled:{opacity:.48},pressed:{opacity:.8}
+});
