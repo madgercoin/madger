@@ -286,9 +286,14 @@ export class CaravanStageCamera {
  #direction=new T.Vector3(); #right=new T.Vector3(); #up=new T.Vector3();
  #origin=new T.Vector3(); #desiredYaw=0; #yaw=0; #desiredPitch=.48; #pitch=.48;
  #desiredRadius=8; #radius=8; #visibleRadius=8; #ready=false;
- constructor(camera,scene){
+ #staticCollision=false; #probeKey=null; #probeLimit=0; #probeHits=[];
+ constructor(camera,scene,{staticCollision=false}={}){
   if(!camera?.isPerspectiveCamera||!scene?.root?.isObject3D)throw Error('Invalid caravan camera');
   this.#camera=camera;
+  // Only the owned encounter view opts in: these terrain/prop meshes and
+  // their world transforms remain fixed for the lifetime of its camera.
+  // Other callers keep the live geometry probes by default.
+  this.#staticCollision=staticCollision===true;
   this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
  }
@@ -311,12 +316,27 @@ export class CaravanStageCamera {
   // Five parallel visibility probes bound the near-camera clearance rather
   // than relying on a centre ray alone. This is not a physics sphere cast.
   let limit=this.#radius;
-  const padding=.20;
-  for(const [x,y] of [[0,0],[padding,0],[-padding,0],[0,padding],[0,-padding]]){
-   this.#origin.copy(this.#look).addScaledVector(this.#right,x).addScaledVector(this.#up,y);
-   this.#ray.set(this.#origin,this.#direction);this.#ray.near=0;this.#ray.far=this.#radius;
-   const hit=this.#ray.intersectObjects(this.#solids,true)[0];
-   if(hit)limit=Math.min(limit,Math.max(.03,hit.distance-padding));
+  const key=this.#probeKey;
+  // Exact same ray origins/direction/range only; never quantize a moving
+  // camera or reuse a previous obstruction after a change of pose.
+  if(this.#staticCollision&&key&&key[0]===pose.x&&key[1]===pose.y&&key[2]===pose.z&&
+   key[3]===this.#yaw&&key[4]===this.#pitch&&key[5]===this.#radius){
+   limit=this.#probeLimit;
+  }else{
+   const padding=.20;
+   for(const [x,y] of [[0,0],[padding,0],[-padding,0],[0,padding],[0,-padding]]){
+    this.#origin.copy(this.#look).addScaledVector(this.#right,x).addScaledVector(this.#up,y);
+    this.#ray.set(this.#origin,this.#direction);this.#ray.near=0;this.#ray.far=this.#radius;
+    this.#probeHits.length=0;
+    this.#ray.intersectObjects(this.#solids,true,this.#probeHits);
+    const hit=this.#probeHits[0];
+    if(hit)limit=Math.min(limit,Math.max(.03,hit.distance-padding));
+   }
+   this.#probeHits.length=0;
+   if(this.#staticCollision){
+    this.#probeKey=[pose.x,pose.y,pose.z,this.#yaw,this.#pitch,this.#radius];
+    this.#probeLimit=limit;
+   }
   }
   const outward=this.#ready?this.#visibleRadius+(limit-this.#visibleRadius)*(1-Math.exp(-5*dt)):limit;
   this.#visibleRadius=Math.min(limit,outward);this.#ready=true;
@@ -345,7 +365,7 @@ export class CaravanStageView {
    this.#hero.shadow.visible=false;
    this.#root.add(new T.HemisphereLight('#DCEBFA','#8F785D',1.7));
    const sun=new T.DirectionalLight('#FFE2B4',2.2);sun.position.set(-8,16,6);this.#root.add(sun);
-   this.#camera=new CaravanStageCamera(camera,this.#stage);
+   this.#camera=new CaravanStageCamera(camera,this.#stage,{staticCollision:true});
    this.#present(this.#walker.snapshot(),0);
   }catch(error){try{this.dispose();}catch{}throw error;}
  }
