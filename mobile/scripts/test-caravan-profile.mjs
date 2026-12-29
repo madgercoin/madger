@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {chooseCaravan,inspectCaravan} from '../src/game/expedition/caravan-board.mjs';
+import {openCaravanSession} from '../src/game/expedition/caravan-session.mjs';
+import {caravanWorldEligible,reserveCaravan,restoreCaravanEnvelope,advanceCaravan,settleCaravan} from '../src/game/expedition/caravan-profile.mjs';
+
+const profile=()=>({version:1,coins:77,checkpoint:null,completedIds:['prior'],
+ world:{version:1,at:'millmere',visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5,journey:null}});
+const clone=o=>JSON.parse(JSON.stringify(o));
+const start=(seed=1)=>reserveCaravan(profile(),'caravan-1',seed);
+const record=p=>p.caravanJourney.record;
+const next=(p,action)=>({runId:record(p).runId,checkpoint:chooseCaravan(record(p).checkpoint,action).checkpoint});
+const step=(p,action)=>{const r=advanceCaravan(p,record(p),next(p,action));assert.equal(r.outcome,'committed');return r.profile;};
+const safe=['balanced','steady','inspect','measure-full','steady','shelter','measure-full','steady','reconcile'];
+
+test('reserve only at earned idle Millmere, with a new run identity and safe day budget',()=>{
+ const p=profile();assert.equal(caravanWorldEligible(p),true);assert.equal(p.caravanJourney,undefined);
+ for(const changes of [{checkpoint:{}},{riverJourney:{}},{completedIds:['caravan-1']},{caravanJourney:{}}])
+  assert.equal(reserveCaravan({...p,...changes},'caravan-1',1),null);
+ for(const changes of [{at:'ossara'},{visited:['burrow']},{completed:[]},{journey:{}},{gameDays:999989}])
+  assert.equal(reserveCaravan({...p,world:{...p.world,...changes}},'caravan-1',1),null);
+ assert.equal(reserveCaravan(p,'bad id',1),null);assert.equal(reserveCaravan(p,'ok',-1),null);
+ const j=start();assert.deepEqual(j.world,p.world);
+ assert.equal(j.coins,77);assert.deepEqual(record(j).checkpoint.actions,[]);
+ const river={...p,world:{...p.world,completed:['WAY-03']}};assert.ok(reserveCaravan(river,'river-arrival',1));
+});
+test('cold restore binds exact envelope, earned origin, day and run',()=>{
+ const p=step(start(),'balanced');assert.deepEqual(restoreCaravanEnvelope(p,clone(p.caravanJourney)),p.caravanJourney);
+ for(const changes of [{version:2},{originDay:6},{unknown:1},{record:{...record(p),runId:'prior'}}])
+  assert.equal(restoreCaravanEnvelope(p,{...p.caravanJourney,...changes}),null);
+ const wrong=clone(p);wrong.caravanJourney.record.checkpoint.to='millmere';assert.equal(restoreCaravanEnvelope(wrong,wrong.caravanJourney),null);
+ assert.equal(restoreCaravanEnvelope({...p,world:{...p.world,gameDays:6}},p.caravanJourney),null);
+});
+test('CAS accepts exactly one reachable action and retries only the same transition',()=>{
+ const p=start(),a=record(p),b=next(p,'balanced'),r=advanceCaravan(p,a,b);
+ assert.equal(r.outcome,'committed');assert.deepEqual(record(r.profile),b);assert.deepEqual(record(p),a);
+ assert.equal(advanceCaravan(r.profile,a,b).profile,r.profile);
+ const alternative=next(p,'water-heavy');
+ assert.equal(advanceCaravan(r.profile,a,alternative).outcome,'conflict');
+ const forged=clone(b);forged.checkpoint.seed++;
+ assert.equal(advanceCaravan(p,a,forged).outcome,'conflict');
+ const skip=clone(b);skip.checkpoint.actions.push('steady');
+ assert.equal(advanceCaravan(p,a,skip).outcome,'conflict');
+ assert.equal(advanceCaravan(r.profile,b,a).outcome,'conflict');
+ assert.equal(advanceCaravan(p,{...a,runId:'foreign'},b).outcome,'conflict');
+});
+test('safe journey advances days once, preserves unrelated profile fields and rejects stale settlement',()=>{
+ for(const seed of [0,1,2,7,42,4294967295]){
+  let p=start(seed);assert.equal(settleCaravan(p,'caravan-1'),null);
+  for(const action of safe){p=step(p,action);p={...p,caravanJourney:restoreCaravanEnvelope(p,clone(p.caravanJourney))};assert.ok(p.caravanJourney);}
+  assert.equal(inspectCaravan(record(p).checkpoint).status,'complete');
+  assert.equal(settleCaravan(p,'wrong'),null);
+  const r=settleCaravan(p,'caravan-1');assert.equal(r.outcome,'complete');assert.equal(r.profile.world.at,'ossara');
+  assert.equal(r.profile.world.gameDays,17);assert.equal(r.profile.coins,77);assert.equal(r.report.measuredStops.length,2);
+  assert.deepEqual(r.profile.world.completed,['WAY-01','WAY-04','WAY-08']);
+  assert.equal(r.profile.caravanJourney,undefined);assert.equal(settleCaravan(r.profile,'caravan-1'),null);
+  assert.equal(advanceCaravan(r.profile,record(p),record(p)).outcome,'conflict');
+  assert.equal(p.world.at,'millmere');assert.equal(p.world.gameDays,5);
+ }
+});
+test('loss and cancellation remain at origin without days or new access',()=>{
+ for(const actions of [['cancel'],['balanced','steady','force-shortcut']]){
+  let p=start();for(const a of actions)p=step(p,a);
+  const r=settleCaravan(p,'caravan-1');assert.ok(['lost','cancelled'].includes(r.outcome));
+  assert.deepEqual(r.profile.world,profile().world);assert.equal(r.report,null);
+  assert.ok(r.profile.completedIds.includes('caravan-1'));assert.equal(reserveCaravan(r.profile,'caravan-1',1),null);
+ }
+});
+test('session adapter retries an unknown acknowledgement without a second mutation',async()=>{
+ let p=start(),writes=0,first=true;
+ const owner=openCaravanSession(record(p),async(a,b)=>{
+  const r=advanceCaravan(p,a,b);if(r.profile!==p){writes++;p=r.profile;}
+  if(first){first=false;throw Error('ack lost');}return r.outcome;
+ });
+ assert.equal(await owner.choose(owner.getSnapshot(),'balanced'),false);
+ assert.equal(owner.getSnapshot().phase,'retry');assert.equal(writes,1);
+ assert.equal(await owner.retry(owner.getSnapshot()),true);assert.equal(writes,1);
+ assert.deepEqual(owner.getSnapshot().board.checkpoint.actions,['balanced']);
+ owner.close();const reopened=openCaravanSession(record(p),()=>{throw Error('unexpected write');});
+ assert.deepEqual(reopened.getSnapshot().board.checkpoint.actions,['balanced']);
+});
