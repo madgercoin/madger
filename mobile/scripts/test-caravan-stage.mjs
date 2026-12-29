@@ -15,7 +15,7 @@ test('nine deterministic encounter stages retain two wells and one temporary she
   assert(a.canStand(a.spawn.x,a.spawn.z)&&a.canStand(a.focus.x,a.focus.z));
   for(let z=-23;z<=23;z+=.25)assert(a.canStand(a.trail(z),z));
   for(const s of a.solids){assert(!a.canStand(s.x,s.z));assert.equal(s.y,a.height(s.x,s.z));}
-  assert(a.grass.length<=420);assert(a.solids.length<=39);
+  assert(a.grass.length<=420);assert(a.solids.filter(s=>s.type==='rock').length<=34);assert.equal(a.solids.filter(s=>s.type==='vessel').length,3);
  }
  assert.equal(kinds.size,9);assert.deepEqual(landmarks,['well','temporary-shelter','well']);
  for(const [seed,stage] of [[-1,0],[0,9],[0,1.5],[NaN,2],[0xffffffff+1,2]])assert.equal(createCaravanStagePlan(seed,stage),null);
@@ -253,4 +253,31 @@ const next=mount(host,args,signal);failRender=true;frame(4000);assert.equal(erro
 failRender=false;failMount=true;assert.throws(()=>mount(host,args,signal),/view failed/);assert.equal(disposes,3);assert.equal(host.childElementCount,0);assert.equal(signal.count(),0);
 failMount=false;const aborted=mount(host,args,signal);signal.aborted=true;signal.emit('abort');assert.equal(disposes,4);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(aborted.ready,false);assert.equal(readyEvents,1);
 
+});
+
+test('every stage retains the same three accessible vessel props and matched footprints',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),v=plan.solids.filter(s=>s.type==='vessel');
+  assert.equal(v.length,3);
+  const root=new T.Scene(),scene=new CaravanStageScene(root,plan);
+  const group=scene.root.getObjectByName('caravan-supply-vessels');assert(group);assert.equal(group.children.length,3);
+  root.updateMatrixWorld(true);
+  for(let i=0;i<3;i++){
+   const p=v[i],mesh=group.children[i];
+   assert.equal(mesh.name,'water-vessel-'+(i+1));assert.equal(mesh.children.length,4);
+   assert.equal(mesh.position.x,p.x);assert.equal(mesh.position.y,p.y);assert.equal(mesh.position.z,p.z);
+   assert.equal(p.y,plan.height(p.x,p.z));assert(!plan.canStand(p.x,p.z));
+   assert(!plan.canStand(p.x-p.r-.37,p.z));assert(plan.canStand(plan.trail(p.z),p.z));
+   assert(plan.solids.filter(s=>s!==p).every(s=>Math.hypot(s.x-p.x,s.z-p.z)>s.r+p.r+.30));
+   const box=new T.Box3().setFromObject(mesh);
+   assert(box.min.x>=p.x-p.r-1e-6&&box.max.x<=p.x+p.r+1e-6);
+   assert(box.min.z>=p.z-p.r-1e-6&&box.max.z<=p.z+p.r+1e-6);
+   assert(Math.abs(box.min.y-p.y)<1e-6);assert(box.max.y-p.y>.8);
+   const ray=new T.Raycaster(new T.Vector3(p.x-2,p.y+.4,p.z),new T.Vector3(1,0,0),0,4);
+   const hit=ray.intersectObject(mesh,true)[0];assert(hit);assert(Math.abs(hit.point.x-p.x)<=p.r+1e-6);
+  }
+  const resources=[...scene.geometries,...scene.materials],counts=new Map(resources.map(x=>[x,0]));
+  for(const x of resources)x.addEventListener('dispose',()=>counts.set(x,counts.get(x)+1));
+  scene.dispose();scene.dispose();assert([...counts.values()].every(n=>n===1));assert.equal(root.children.length,0);
+ }
 });
