@@ -115,7 +115,7 @@ function CaravanEncounterView({lease,canInteract,onBack}:{lease:CaravanEncounter
     {error?<Action label="Retry encounter graphics" onPress={()=>{if(lease.isCurrent()&&canInteract()){setReady(false);setError('');setAttempt(a=>a+1);}}}/>:null}
    </View>:null}
   </View>
-  <Text style={styles.encounterFooter}>Walk or orbit freely. Return to the journal to choose the next action. Local movement does not advance the journey.</Text>
+  <Text style={styles.encounterFooter}>Vessels: {lease.supplies.water.map((units,i)=>`${i+1}: ${units}/3`).join(' · ')} · Feed {lease.supplies.feed} · Cargo {lease.supplies.cargo} · Load {lease.supplies.load}/{lease.supplies.capacity}{'\n'}Walk or orbit freely. Return to the journal to choose the next action. Local movement does not advance the journey.</Text>
  </View>;
 }
 
