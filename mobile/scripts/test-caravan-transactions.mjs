@@ -93,3 +93,52 @@ test('foreign run and disposed or unready owner cannot write',async()=>{
  o.set({ready:true});o.tx.dispose();assert.equal(await o.tx.reserve('r1',1),false);
  assert.equal(await o.tx.advance({},{}),'conflict');assert.equal(o.attempts(),0);
 });
+
+test('orphaned reservation and decision acknowledgement retries the identical profile',async()=>{
+ for(const mode of ['before','after']){
+  const o=owner();o.fail(mode);assert.equal(await o.tx.reserve('orphan',42),false);
+  const reservation=o.get(),exact=clone(reservation.profile);
+  assert.equal(await o.tx.recover({...reservation}),false);
+  assert.equal(await o.tx.recover(reservation),true);
+  assert.deepEqual(o.durable(),exact);assert.equal(o.attempts(),2);
+  assert.equal(await o.tx.recover(reservation),false);
+  const a=record(o),b=next(o,'balanced');o.fail(mode);
+  assert.equal(await o.tx.advance(a,b),'retry');
+  const decision=o.get(),same=clone(decision.profile);
+  assert.equal(await o.tx.recover(decision),true);
+  assert.deepEqual(o.durable(),same);
+  assert.deepEqual(o.durable().caravanJourney.record.checkpoint.actions,['balanced']);
+  assert.equal(o.durable().world.at,'millmere');assert.equal(o.durable().world.gameDays,5);
+  assert.equal(o.attempts(),4);
+ }
+});
+test('orphaned terminal receipt recovery does not repeat arrival or cancellation',async()=>{
+ for(const mode of ['before','after'])for(const complete of [true,false]){
+  const o=owner();assert.equal(await o.tx.reserve('orphan-terminal',42),true);
+  for(const a of complete?safe:['cancel'])await step(o,a);
+  o.fail(mode);assert.equal(await o.tx.finish('orphan-terminal'),false);
+  const pending=o.get(),exact=clone(pending.profile),attempts=o.attempts();
+  assert.equal(await o.tx.recover(pending),true);
+  assert.deepEqual(o.durable(),exact);assert.equal(o.attempts(),attempts+1);
+  assert.equal(o.durable().world.at,complete?'ossara':'millmere');
+  assert.equal(o.durable().world.gameDays,complete?17:5);
+  assert.equal(o.durable().completedIds.filter(x=>x==='orphan-terminal').length,1);
+  assert.equal(await o.tx.recover(pending),false);
+ }
+});
+test('orphan recovery refuses unrelated, malformed, stale and competing snapshots',async()=>{
+ const o=owner();o.set({error:'unrelated'});
+ assert.equal(await o.tx.recover(o.get()),false);assert.equal(o.attempts(),0);
+ o.set({error:null});assert.equal(await o.tx.reserve('orphan',1),true);
+ assert.equal(await o.tx.recover(o.get()),false);
+ const a=record(o),b=next(o,'balanced');o.fail('before');assert.equal(await o.tx.advance(a,b),'retry');
+ const expected=o.get();
+ for(const patch of [{ready:false},{saving:true},{profile:{...expected.profile,caravanReceipt:{}}},{profile:{...expected.profile,caravanJourney:{}}}]){
+  o.set(patch);assert.equal(await o.tx.recover(o.get()),false);
+  o.set(expected);assert.equal(await o.tx.recover(expected),false);
+ }
+ const current=o.get();o.fail('hold');const work=o.tx.recover(current);
+ assert.equal(await o.tx.recover(current),false);assert.equal(await o.tx.finish('orphan'),false);
+ o.release();assert.equal(await work,true);assert.equal(o.attempts(),3);
+ o.tx.dispose();assert.equal(await o.tx.recover(o.get()),false);
+});

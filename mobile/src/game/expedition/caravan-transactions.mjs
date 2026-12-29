@@ -45,5 +45,14 @@ export function createCaravanTransactions(getSnapshot,persistProfile){
   const result=settleCaravan(p,runId);
   return result?write(p,result.profile):false;
  }
- return Object.freeze({reserve,advance,finish,dispose:()=>{disposed=true;}});
+ // Recover an uncertain optimistic publication after its original view is gone.
+ // The exact current snapshot is the token; resubmit only the same profile.
+ async function recover(expectedSnapshot){
+  const s=current();if(!s||s!==expectedSnapshot||!s.error)return false;
+  const p=s.profile;
+  if(p.caravanJourney!==undefined&&p.caravanReceipt!==undefined)return false;
+  if(!restoreCaravanEnvelope(p,p.caravanJourney)&&!restoreCaravanReceipt(p,p.caravanReceipt))return false;
+  return write(p,p);
+ }
+ return Object.freeze({reserve,advance,finish,recover,dispose:()=>{disposed=true;}});
 }
