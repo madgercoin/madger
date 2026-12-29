@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -216,14 +216,14 @@ test('caravan surface owns one frame loop and renderer across save, suspend, fai
  assert(start>=0);
  const hostSource=file.slice(start).replace('export function mountCaravanStageSurface','function mountCaravanStageSurface');
 
-let renders=0,contexts=0,disposes=0,losses=0,viewDisposes=0,inputDisposes=0,steps=[],actives=[],failRender=false,failMount=false;
+let renders=0,contexts=0,disposes=0,losses=0,viewDisposes=0,inputDisposes=0,steps=[],actives=[],failRender=false,failMount=false,nearby=false;
 function target(){const events=new Map();return {addEventListener(n,f){if(!events.has(n))events.set(n,new Set());events.get(n).add(f)},removeEventListener(n,f){events.get(n)?.delete(f)},emit(n,p={}){for(const f of [...(events.get(n)||[])])f(p)},count(){return [...events.values()].reduce((n,x)=>n+x.size,0)}}}
 function node(){const el=Object.assign(target(),{children:[],style:{},setAttribute(){},append(...x){for(const y of x){y.parent=this;this.children.push(y)}},remove(){if(this.parent){this.parent.children=this.parent.children.filter(x=>x!==this);this.parent=null}}});Object.defineProperty(el,'childElementCount',{get(){return this.children.length}});return el;}
 const T={
  Scene:class{},Color:class{},FogExp2:class{},PerspectiveCamera:class{updateProjectionMatrix(){}},
  Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
 };
-class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}dispose(){viewDisposes++}}
+class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}inspection(s){return nearby&&s?.water?.[0]===2?{id:'vessel-1',label:'Inspect vessel 1',detail:'Saved water: 2/3 units.'}:null}dispose(){viewDisposes++}}
 function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
 const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
 let callbacks=new Map(),id=0;win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
@@ -231,16 +231,18 @@ const frame=t=>{const all=[...callbacks];callbacks.clear();assert.equal(all.leng
 const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
 const signal=Object.assign(target(),{aborted:false});
 let errors=[],allowed=true,readyEvents=0;
-const args={plan:{},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++};
+const args={plan:{},supplies:{water:[2,0,1]},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++};
 const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity);
 const owner=mount(host,args,signal);
 assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);assert.equal(readyEvents,0);
 assert.throws(()=>mount(host,args,signal),/Invalid caravan surface owner/);assert.equal(contexts,1);
 frame(100);assert.equal(host.children[0].children[2].textContent,'Water stop approach · 8 m direct · ahead');assert.equal(renders,1);assert.equal(owner.ready,true);assert.equal(steps.length,0);assert.equal(readyEvents,1);
 frame(116);assert.equal(steps.length,1);assert.equal(steps[0],.016);
-allowed=false;frame(132);assert.equal(steps.length,1);assert.equal(renders,3);allowed=true;
+nearby=true;const button=host.children[0].children[3],readout=host.children[0].children[4];assert(button.hidden);
+allowed=false;frame(132);assert.equal(steps.length,1);assert.equal(renders,3);assert(button.hidden);allowed=true;
 frame(700);assert.equal(steps.length,1);assert.equal(owner.ready,true);assert(actives.includes(false));
-frame(716);assert.equal(steps.length,2);
+assert(!button.hidden);button.emit('click',{isTrusted:false});assert(readout.hidden);button.emit('click',{isTrusted:true});assert(!readout.hidden);assert.equal(readout.textContent,'Saved water: 2/3 units.');
+nearby=false;frame(716);assert.equal(steps.length,2);assert(button.hidden);assert(readout.hidden);
 const stale=[...callbacks.values()][0];win.emit('madger-native-lifecycle',{detail:{active:false}});assert.equal(callbacks.size,0);assert.equal(owner.ready,false);
 stale(800);assert.equal(renders,5);
 doc.hidden=true;win.emit('madger-native-lifecycle',{detail:{active:true}});assert.equal(callbacks.size,0);
@@ -342,4 +344,31 @@ test('owned static encounter camera reuses only exact probes while recovering id
  // Default callers still probe on every update, even if the pose is fixed.
  const before=probes;live.update(open,0);live.update(open,0);assert.equal(probes-before,10);
  stage.dispose();
+});
+
+test('local inspection requires reachable actual props and reports only acknowledged water',()=>{
+ const supplies=Object.freeze({water:Object.freeze([0,2,3])});
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)])for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage),before=JSON.stringify(p),v=p.solids.filter(s=>s.type==='vessel');
+  assert.equal(inspectCaravanStage(p,p.spawn,supplies),null);
+  for(let i=0;i<3;i++){
+   const s=v[i],pose={x:s.x-s.r-.45,z:s.z};
+   assert(p.canStand(pose.x,pose.z));
+   const found=inspectCaravanStage(p,pose,supplies);
+   assert(found&&Object.isFrozen(found));assert.equal(found.id,'vessel-'+(i+1));
+   assert(found.detail.includes(supplies.water[i]+'/3 units'));
+   assert.equal(inspectCaravanStage(p,s,supplies),null);
+   assert.equal(inspectCaravanStage(p,pose,{water:[4,0,0]}),null);
+  }
+  if(p.landmark?.type==='well'){
+   const w=p.solids.find(s=>s.type==='well'),pose={x:w.x+(stage===6?1:-1)*(w.r+.45),z:w.z};
+   assert.equal(inspectCaravanStage(p,pose,supplies)?.id,'well');
+  }
+  if(p.landmark?.type==='temporary-shelter')assert.equal(inspectCaravanStage(p,p.landmark,supplies)?.id,'shelter');
+  assert.equal(JSON.stringify(p),before);
+ }
+ const p=createCaravanStagePlan(42,0),s=p.solids.filter(x=>x.type==='vessel')[0],pose={x:s.x-s.r-1,z:s.z};
+ const blocked={...p,solids:[...p.solids,{type:'rock',x:pose.x+.5,z:pose.z,r:.24}]};
+ assert.equal(inspectCaravanStage(blocked,pose,supplies),null);
+ assert.equal(inspectCaravanStage(p,pose,null),null);
 });
