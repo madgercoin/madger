@@ -151,3 +151,55 @@ export class CaravanStageScene{
   this.root.clear();this.instances.clear();this.geometries.clear();this.materials.clear();
  }
 }
+
+/** Session-local locomotion for a single encounter stage. The scene host
+ * supplies normalized input and camera yaw (+Z forward at yaw 0). Only
+ * actual swept motion contributes to speed/heading; no save or board
+ * operation is performed here. Dispose with the owning stage/context.
+ */
+export class CaravanStageWalker {
+ #plan; #position; #vx=0; #vz=0; #heading=0; #speed=0; #dead=false;
+ constructor(plan){
+  if(!plan||!plan.spawn||!plan.canStand(plan.spawn.x,plan.spawn.z))throw Error('Invalid caravan walker stage');
+  this.#plan=plan;this.#position=Object.freeze({...plan.spawn,y:plan.height(plan.spawn.x,plan.spawn.z)});
+ }
+ snapshot(){
+  return Object.freeze({...this.#position,heading:this.#heading,speed:this.#speed});
+ }
+ // Immediate stop on pause, focus loss or pointer cancellation. Ordinary
+ // neutral analog input uses acceleration-limited deceleration instead.
+ stop(){
+  this.#vx=0;this.#vz=0;this.#speed=0;
+  return this.snapshot();
+ }
+ dispose(){this.stop();this.#dead=true;}
+ advance(axisX,axisZ,cameraYaw,seconds){
+  if(this.#dead||![axisX,axisZ,cameraYaw,seconds].every(Number.isFinite)||seconds<0)return null;
+  const length=Math.hypot(axisX,axisZ);if(!Number.isFinite(length))return null;
+  const elapsed=Math.min(seconds,.1);
+  if(elapsed===0)return this.snapshot();
+  const norm=Math.max(1,length),c=Math.cos(cameraYaw),s=Math.sin(cameraYaw);
+  const tx=4*(axisX/norm*c+axisZ/norm*s),tz=4*(axisZ/norm*c-axisX/norm*s);
+  const n=Math.ceil(elapsed*120),dt=elapsed/n;
+  let travelled=0;
+  for(let i=0;i<n;i++){
+   const dx=tx-this.#vx,dz=tz-this.#vz,delta=Math.hypot(dx,dz);
+   const limit=(length===0?16:12)*dt;
+   const f=delta===0?0:Math.min(1,limit/delta);
+   this.#vx+=dx*f;this.#vz+=dz*f;
+   const before=this.#position,next=stepCaravanStage(this.#plan,before,this.#vx/4,this.#vz/4,dt);
+   // Use achieved, rather than requested, velocity after swept collision.
+   if(!next){this.stop();return null;}
+   const mx=next.x-before.x,mz=next.z-before.z,moved=Math.hypot(mx,mz);
+   this.#position=next;this.#vx=mx/dt;this.#vz=mz/dt;travelled+=moved;
+   if(moved>1e-7){
+    const target=Math.atan2(mx,mz),angle=target-this.#heading;
+    const shortest=Math.atan2(Math.sin(angle),Math.cos(angle));
+    this.#heading+=clamp(shortest,-8*dt,8*dt);
+    this.#heading=Math.atan2(Math.sin(this.#heading),Math.cos(this.#heading));
+   }
+  }
+  this.#speed=travelled/elapsed;
+  return this.snapshot();
+ }
+}
