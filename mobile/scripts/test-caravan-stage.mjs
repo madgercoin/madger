@@ -307,3 +307,39 @@ test('local caravan advice follows collision-matched approaches and never advanc
  assert.equal(caravanStageGuidance(target,pose,NaN),null);
  assert.equal(caravanStageTarget(null),null);
 });
+
+test('owned static encounter camera reuses only exact probes while recovering identically',()=>{
+ const p=createCaravanStagePlan(42,5),stage=new CaravanStageScene(new T.Scene(),p);
+ const liveCamera=new T.PerspectiveCamera(55,1,.05,100),cachedCamera=new T.PerspectiveCamera(55,1,.05,100);
+ const live=new CaravanStageCamera(liveCamera,stage),cached=new CaravanStageCamera(cachedCamera,stage,{staticCollision:true});
+ let probes=0;
+ const original=stage.ground.raycast;
+ stage.ground.raycast=function(...args){probes++;return original.apply(this,args);};
+ const compare=(pose,dt)=>{
+  const a=live.update(pose,dt),b=cached.update(pose,dt);
+  assert.deepEqual(b,a);
+  assert.deepEqual(cachedCamera.position.toArray(),liveCamera.position.toArray());
+  assert.deepEqual(cachedCamera.quaternion.toArray(),liveCamera.quaternion.toArray());
+  return b;
+ };
+ const l=p.landmark,close={x:l.x,y:p.height(l.x,l.z),z:l.z},open={...p.spawn,y:p.height(p.spawn.x,p.spawn.z)};
+ live.orbit(0,.92,8);cached.orbit(0,.92,8);
+ const a=compare(close,0);assert(a.radius<4);
+ assert.equal(probes,10);
+ for(let i=0;i<60;i++)compare(close,1/60);
+ assert.equal(probes,10+60*5);
+ const b=compare(open,.1);assert(b.radius>a.radius&&b.radius<b.limit);
+ assert.equal(probes,10+60*5+10);
+ for(let i=0;i<120;i++)compare(open,1/60);
+ assert.equal(probes,20+180*5);
+ assert(cachedCamera.position.distanceTo(new T.Vector3(open.x,open.y+1.45,open.z))>7.9);
+ // Moving and orbiting must retain exact live collision and camera results.
+ for(let i=0;i<24;i++){
+  const z=open.z-i*.2,x=p.trail(z),pose={x,y:p.height(x,z),z};
+  live.orbit(i*.03,.48+i*.005,7+i*.05);cached.orbit(i*.03,.48+i*.005,7+i*.05);
+  const before=probes;compare(pose,.016);assert.equal(probes-before,10);
+ }
+ // Default callers still probe on every update, even if the pose is fixed.
+ const before=probes;live.update(open,0);live.update(open,0);assert.equal(probes-before,10);
+ stage.dispose();
+});
