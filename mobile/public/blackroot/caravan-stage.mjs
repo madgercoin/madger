@@ -81,6 +81,45 @@ export function stepCaravanStage(plan,pos,axisX,axisZ,seconds){
  }
  return Object.freeze({x,z,y:plan.height(x,z)});
 }
+// Advisory local waypoints only. Pick an approach on actual walkable
+// ground, never inside the vessel/well footprint. No route or journal writes.
+export function caravanStageTarget(plan){
+ if(!plan)return null;
+ let object=null,label='Trail viewpoint',clearance=0;
+ if(plan.landmark?.type==='well'){
+  object=plan.landmark;label='Water stop approach';clearance=1.9;
+ }else if(plan.landmark?.type==='temporary-shelter'){
+  object=plan.landmark;label='Storm shelter approach';
+ }else if(plan.stage===0||plan.stage===8){
+  object=plan.solids.filter(s=>s.type==='vessel')[1];label='Supply vessel approach';clearance=1.45;
+ }
+ if(!object)return Object.freeze({...plan.focus,y:plan.height(plan.focus.x,plan.focus.z),label});
+ const z=object.z,origin=plan.trail(z),direction=Math.sign(object.x-origin);
+ const wanted=object.x-direction*clearance;
+ // A short swept approach from the clear trail, including actual slopes.
+ // If a rock intervenes, keep the marker on the last reachable ground.
+ let pos={x:origin,z};
+ for(let i=0;i<100;i++){
+  const gap=wanted-pos.x;if(Math.abs(gap)<1e-7)break;
+  const next=stepCaravanStage(plan,pos,Math.sign(gap)*Math.min(1,Math.abs(gap)/.1),0,.025);
+  if(!next||Math.abs(next.x-pos.x)<1e-7)break;
+  pos=next;
+ }
+ if(Math.abs(pos.x-wanted)>.15)label='Trail viewpoint near '+(plan.landmark?.type==='well'?'water stop':plan.landmark?'storm shelter':'supply vessels');
+ return Object.freeze({x:pos.x,z,y:plan.height(pos.x,z),label});
+}
+
+export function caravanStageGuidance(target,pose,yaw){
+ if(!target||!pose||![target.x,target.z,pose.x,pose.z,yaw].every(Number.isFinite))return null;
+ const dx=target.x-pose.x,dz=target.z-pose.z,distance=Math.hypot(dx,dz);
+ if(!Number.isFinite(distance))return null;
+ const angle=Math.atan2(Math.sin(Math.atan2(dx,dz)-yaw),Math.cos(Math.atan2(dx,dz)-yaw));
+ const sector=(Math.round(angle/(Math.PI/4))+8)%8;
+ const direction=['ahead','ahead left','left','behind left','behind','behind right','right','ahead right'][sector];
+ const nearby=distance<=.85;
+ return Object.freeze({distance,nearby,label:target.label,direction:nearby?null:direction});
+}
+
 export function caravanGroundGeometry(plan){
  const p=[],colors=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
  for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++){
@@ -153,6 +192,8 @@ export class CaravanStageScene{
     part('vessel-upper-band',upperBand,vesselBand,.57,true);
     part('vessel-cap',cap,timber,.875);
    }
+   this.target=caravanStageTarget(plan);
+   this.marker=mesh('advisory-encounter-marker',own(new T.OctahedronGeometry(.27)),mat('#F1CC79',{emissive:'#CF8B2E',emissiveIntensity:.35}),this.target.x,this.target.y+1.6,this.target.z);
    const well=plan.solids.find(s=>s.type==='well');
    if(well){
     // Annular masonry and recessed water; visual water never grants a refill.
@@ -292,7 +333,7 @@ export class CaravanStageCamera {
  * profile, reward, travel day or navigation operation is available here.
  */
 export class CaravanStageView {
- #root; #stage; #walker; #hero; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm;
+ #root; #stage; #walker; #hero; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
  constructor(parent,camera,plan,{calm=false}={}){
   if(!parent?.isScene||!camera?.isPerspectiveCamera||!plan)throw Error('Invalid caravan view');
   this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
@@ -317,7 +358,12 @@ export class CaravanStageView {
   this.#hero.root.rotation.y=pose.heading+Math.PI;
   this.#hero.shadow.visible=false;
   this.#drawn=this.#camera.update(pose,dt);
+  const previous=this.#guidance;
+  this.#guidance=caravanStageGuidance(this.#stage.target,pose,this.#drawn.yaw);
+  if(previous?.nearby!==this.#guidance.nearby)this.#stage.marker.material.color.set(this.#guidance.nearby?'#A4E6B7':'#F1CC79');
   return Object.freeze({pose,camera:this.#drawn});
+ }
+ guidance(){return this.#dead?null:this.#guidance;
  }
  orbit(yaw,pitch,radius){return !this.#dead&&this.#camera.orbit(yaw,pitch,radius);}
  advance(screenX,forward,seconds){
@@ -431,7 +477,7 @@ export function mountCaravanStageSurface(host,{plan,canInteract,onError,onReady,
   typeof canInteract!=='function'||typeof onError!=='function'||!signal||signal.aborted)throw Error('Invalid caravan surface owner');
  const doc=host.ownerDocument,win=doc?.defaultView;
  if(!win)throw Error('Missing caravan document owner');
- const root=doc.createElement('div'),stick=doc.createElement('div');
+ const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div');
  const owner={};caravanSurfaceOwners.set(host,owner);
  let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
  let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,density=1.5,timing=[];
@@ -459,7 +505,9 @@ export function mountCaravanStageSurface(host,{plan,canInteract,onError,onReady,
   canvas.setAttribute('aria-label','3D caravan terrain; drag to orbit');
   stick.style.cssText='position:absolute;bottom:14px;left:14px;width:96px;height:96px;border:2px solid #e8d2a1;border-radius:50%;background:rgba(24,39,31,.68);color:#fff;display:grid;place-items:center;touch-action:none;user-select:none;';
   stick.setAttribute('aria-label','Walk in any direction');stick.textContent='↕ ↔';
-  root.append(canvas,stick);host.append(root);
+  guide.style.cssText='position:absolute;top:8px;left:8px;right:8px;width:max-content;max-width:calc(100% - 16px);box-sizing:border-box;padding:7px 10px;background:#17291FE6;color:#F9EED6;border-radius:6px;font:600 13px/1.4 system-ui;pointer-events:none;';
+  guide.setAttribute('aria-label','Local encounter guidance; straight-line distance');
+  root.append(canvas,stick,guide);host.append(root);
   view=new CaravanStageView(scene,camera,plan,{calm});
   input=bindCaravanStageInput({view,root,stick,cameraSurface:canvas,windowTarget:win,documentTarget:doc,canInteract:permitted});
   const measured=new T.Vector2();
@@ -484,6 +532,9 @@ export function mountCaravanStageSurface(host,{plan,canInteract,onError,onReady,
    if(!Number.isFinite(raw)||raw<0||raw>250){input.setActive(false);ready=false;timing=[];}
    else if(ready)input.step(Math.min(.1,raw/1000));
    size();renderer.render(scene,camera);
+   const g=view.guidance();
+   const message=g?(g.nearby?g.label+' · Nearby (return to journal for decisions)':g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
+   if(guide.textContent!==message)guide.textContent=message;
    if(!ready){ready=true;input.setActive(true);}
    if(!firstDraw){firstDraw=true;onReady?.();}
    if(raw>0&&raw<=250){
