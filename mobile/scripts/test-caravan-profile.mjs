@@ -135,3 +135,38 @@ test('cold-loader retains exact terminal acknowledgement but cannot grant arriva
   assert.equal(restoreCaravanFields(clone(forged),base),base);
  }
 });
+
+test('caravan recovery cannot erase falsy malformed competing records',()=>{
+ const p=step(start(),'balanced'),base=baseWithoutCaravan(p);
+ for(const invalid of [false,0,'',null]){
+  const wrongRiver={...p,riverJourney:invalid};
+  assert.equal(caravanWorldEligible(wrongRiver),false);
+  assert.equal(restoreCaravanEnvelope(wrongRiver,p.caravanJourney),null);
+  assert.throws(()=>restoreCaravanFields(clone(wrongRiver),base));
+  assert.equal(reserveCaravan({...base,riverJourney:invalid},'new-run',1),null);
+  const wrongReceipt={...p,caravanReceipt:invalid};
+  assert.equal(restoreCaravanEnvelope(wrongReceipt,p.caravanJourney),null);
+  assert.equal(advanceCaravan(wrongReceipt,record(p),next(p,'steady')).outcome,'conflict');
+  assert.equal(reserveCaravan({...base,caravanJourney:invalid},'new-run',1),null);
+ }
+ for(const invalid of [false,0,'',undefined]){
+  const wrongRoad={...p,checkpoint:invalid};
+  assert.equal(caravanWorldEligible(wrongRoad),false);
+  assert.equal(restoreCaravanEnvelope(wrongRoad,p.caravanJourney),null);
+  assert.throws(()=>restoreCaravanFields(clone(wrongRoad),base));
+ }
+ assert.deepEqual(restoreCaravanFields(clone(p),base),p);
+});
+test('terminal receipt recovery retires malformed conflicting state without awarding progress',()=>{
+ const terminal=settleCaravan(step(start(),'cancel'),'caravan-1').profile;
+ const base=baseWithoutCaravan(terminal);
+ for(const key of ['checkpoint','riverJourney','caravanJourney']){
+  for(const invalid of [false,0,'']){
+   const damaged={...terminal,[key]:invalid};
+   if(key==='caravanJourney')assert.throws(()=>restoreCaravanFields(damaged,base));
+   else assert.equal(restoreCaravanFields(damaged,base),base);
+  }
+ }
+ assert.deepEqual(restoreCaravanFields(clone(terminal),base),terminal);
+ assert.equal(base.world.gameDays,5);
+});

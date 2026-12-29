@@ -1347,3 +1347,66 @@ test('caravan journal unmount and cold reentry bind to the actual serialized pro
   second.dispose();assert.equal(openOwnedCaravanPanel(store),null);
   assert.equal(writes,5);store.dispose();
 });
+
+test('orphaned caravan writes recover through the actual store, before and after persistence',async()=>{
+ const {openOwnedCaravanPanel,recoverOwnedCaravanPanel}=require('../src/game/expedition/caravan-panel.mjs');
+ const initial={...P.emptyExpeditionProfile(),coins:79,world:{...P.freshWorld(),at:'millmere',visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5}};
+ for(const mode of ['before','after']){
+  let text=JSON.stringify(initial),failure=mode,writes=0;
+  const storage={getItem:async()=>text,setItem:async(k,v)=>{
+   writes++;if(failure==='before')throw Error('write interrupted');
+   text=v;if(failure==='after')throw Error('ack interrupted');
+  }};
+  let store=P.createExpeditionStore(storage);await store.init();
+  const recover=async previous=>{
+   const token=store.getSnapshot(),expected=JSON.stringify(token.profile),count=writes;
+   assert.ok(token.error);assert.equal(token.saving,false);
+   assert.equal(openOwnedCaravanPanel(store),null);
+   assert.equal(text,mode==='before'?previous:expected);
+   assert.equal(await recoverOwnedCaravanPanel(store,{...token}),false);
+   failure=null;assert.equal(await recoverOwnedCaravanPanel(store,token),true);
+   assert.equal(writes,count+1);assert.equal(text,expected);
+   assert.equal(await recoverOwnedCaravanPanel(store,token),false);
+   assert.equal(writes,count+1);assert.equal(store.getSnapshot().error,null);
+  };
+  let previous=text;
+  assert.equal(await store.caravan.reserve('orphan-'+mode,42),false);
+  await recover(previous);
+  let panel=openOwnedCaravanPanel(store);assert.ok(panel);
+  assert.equal(panel.getSnapshot().board.step,0);
+  previous=text;failure=mode;
+  assert.equal(await panel.choose(panel.getSnapshot(),'balanced'),false);
+  const token=store.getSnapshot();assert.equal(await recoverOwnedCaravanPanel(store,token),false);
+  panel.dispose();await recover(previous);
+  store.dispose();store=P.createExpeditionStore(storage);await store.init();
+  panel=openOwnedCaravanPanel(store);assert.ok(panel);assert.equal(panel.getSnapshot().board.step,1);
+  for(const action of ['steady','inspect','measure-full','steady','shelter','measure-full','steady','reconcile'])
+   assert.equal(await panel.choose(panel.getSnapshot(),action),true);
+  previous=text;failure=mode;
+  assert.equal(await panel.finish(panel.getSnapshot()),false);
+  panel.dispose();await recover(previous);
+  const final=JSON.parse(text);
+  assert.equal(final.world.at,'ossara');assert.equal(final.world.gameDays,17);assert.equal(final.coins,79);
+  assert.equal(final.completedIds.filter(x=>x==='orphan-'+mode).length,1);
+  assert.equal(final.caravanJourney,undefined);assert.equal(openOwnedCaravanPanel(store),null);
+  store.dispose();store=P.createExpeditionStore(storage);await store.init();
+  assert.equal(store.getSnapshot().ready,true);assert.equal(store.getSnapshot().profile.world.at,'ossara');
+  assert.equal(await store.caravan.finish('orphan-'+mode),true);
+  assert.equal(JSON.parse(text).world.gameDays,17);
+  assert.equal(JSON.parse(text).completedIds.filter(x=>x==='orphan-'+mode).length,1);
+  store.dispose();
+ }
+});
+test('cold store rejects malformed falsy competitors without replacing the caravan record',async()=>{
+ const {reserveCaravan}=require('../src/game/expedition/caravan-profile.mjs');
+ const p=reserveCaravan({...P.emptyExpeditionProfile(),world:{...P.freshWorld(),at:'millmere',visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5}},'malformed-competitor',42);
+ assert.ok(p);
+ for(const [key,value] of [['checkpoint',false],['checkpoint',0],['checkpoint',''],['riverJourney',null],['riverJourney',false],['riverJourney',0],['riverJourney',''],['caravanReceipt',null]]){
+  const raw=JSON.stringify({...p,[key]:value});let writes=0;
+  const store=P.createExpeditionStore({getItem:async()=>raw,setItem:async()=>{writes++;}});
+  await store.init();assert.equal(store.getSnapshot().ready,false);assert.ok(store.getSnapshot().error);
+  assert.equal(await store.caravan.reserve('new',42),false);
+  await store.retry();await store.preferences({sound:false});
+  assert.equal(writes,0);store.dispose();
+ }
+});

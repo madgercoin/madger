@@ -12,7 +12,7 @@ export function caravanWorldEligible(p){
   Array.isArray(w.visited)&&w.visited.includes(W.from)&&Array.isArray(w.completed)&&
   (w.completed.includes('WAY-03')||w.completed.includes('WAY-04'))&&
   Number.isSafeInteger(w.gameDays)&&w.gameDays>=0&&w.gameDays+W.days<=1000000&&
-  Array.isArray(p.completedIds)&&!p.checkpoint&&!p.riverJourney);
+  Array.isArray(p.completedIds)&&p.checkpoint===null&&p.riverJourney===undefined);
 }
 function validatedRecord(raw){
  if(!exact(raw,['runId','checkpoint'])||!idOK(raw.runId))return null;
@@ -20,13 +20,13 @@ function validatedRecord(raw){
  return board?{record:{runId:raw.runId,checkpoint:board.checkpoint},board}:null;
 }
 export function reserveCaravan(p,runId,seed){
- if(!caravanWorldEligible(p)||p.caravanJourney!=null||!idOK(runId)||p.completedIds.includes(runId))return null;
+ if(!caravanWorldEligible(p)||p.caravanJourney!==undefined||!idOK(runId)||p.completedIds.includes(runId))return null;
  const checkpoint=newCaravanCheckpoint(seed);if(!checkpoint)return null;
  const {caravanReceipt:previous,...rest}=p;
  return {...rest,caravanJourney:{version:1,originDay:p.world.gameDays,record:{runId,checkpoint}}};
 }
 export function restoreCaravanEnvelope(p,raw){
- if(!caravanWorldEligible(p)||!exact(raw,['version','originDay','record'])||
+ if(!caravanWorldEligible(p)||p.caravanReceipt!==undefined||!exact(raw,['version','originDay','record'])||
   raw.version!==1||raw.originDay!==p.world.gameDays)return null;
  const v=validatedRecord(raw.record);
  if(!v||p.completedIds.includes(v.record.runId))return null;
@@ -70,7 +70,7 @@ export function settleCaravan(p,runId){
 export function restoreCaravanReceipt(p,raw){
  if(!exact(raw,['version','originDay','record'])||raw.version!==1||
   !Number.isSafeInteger(raw.originDay)||raw.originDay<0||raw.originDay+W.days>1000000||
-  p?.version!==1||p.caravanJourney!=null||p.checkpoint||p.riverJourney||
+  p?.version!==1||p.caravanJourney!==undefined||p.checkpoint!==null||p.riverJourney!==undefined||
   p.world?.version!==1||p.world.journey!==null||!Array.isArray(p.completedIds))return null;
  const v=validatedRecord(raw.record);
  if(!v||v.board.status==='active'||!p.completedIds.includes(v.record.runId))return null;
