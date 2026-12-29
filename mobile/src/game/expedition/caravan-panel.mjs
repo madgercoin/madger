@@ -1,3 +1,6 @@
+import {restoreCaravanEnvelope} from './caravan-profile.mjs';
+import {openCaravanSession} from './caravan-session.mjs';
+
 // Presentation owner for an already reserved caravan session. Neither
 // leaving nor rendering grants progress. settle(runId) must acknowledge
 // the exact durable terminal transaction, including idempotent retries.
@@ -25,15 +28,45 @@ export function createCaravanPanel(session,settle){
  async function finish(token){
   if(!valid(token)||!(view.canSettle||phase==='settle-retry'))return false;
   pending=true;phase='settling';const runId=view.runId;publish();
+  // A synchronous unmount during notification must not start a new write.
+  if(closed){pending=false;return false;}
   let ok=false;
   try{ok=await settle(runId)===true;}catch{/* Retry exact terminal receipt. */}
-  pending=false;phase=ok?'settled':'settle-retry';publish();return ok;
+  pending=false;if(closed)return false;
+  phase=ok?'settled':'settle-retry';publish();return ok;
  }
  function leave(token){
   if(!valid(token)||!view.canLeave)return false;
-  closed=true;phase='closed';session.close();publish();return true;
+  closed=true;phase='closed';session.close();publish();listeners.clear();return true;
  }
- return Object.freeze({getSnapshot:()=>view,subscribe:f=>{listeners.add(f);return()=>listeners.delete(f);},
+ function dispose(){
+  if(closed)return;
+  closed=true;phase='closed';session.close();listeners.clear();publish();
+ }
+ return Object.freeze({getSnapshot:()=>view,subscribe:f=>{if(closed)return()=>{};listeners.add(f);return()=>listeners.delete(f);},
   choose:(token,action)=>perform(token,action),retry:token=>phase==='settle-retry'?finish(token):perform(token,null,true),
-  finish,leave});
+  finish,leave,dispose});
+}
+
+// Bind the existing serialized profile owner to a single live journal.
+// Opening is read-only; reservation and recovery must be acknowledged first.
+// Disposing releases the view, not any already-started disk transaction.
+const ownedPanels=new WeakMap();
+export function openOwnedCaravanPanel(store){
+ if(!store||typeof store.getSnapshot!=='function'||typeof store.caravan?.advance!=='function'||
+  typeof store.caravan?.finish!=='function'||ownedPanels.has(store))return null;
+ const s=store.getSnapshot();
+ if(!s?.ready||s.saving||s.error)return null;
+ const active=restoreCaravanEnvelope(s.profile,s.profile?.caravanJourney);
+ if(!active)return null;
+ const session=openCaravanSession(active.record,(before,next)=>store.caravan.advance(before,next));
+ const panel=createCaravanPanel(session,id=>store.caravan.finish(id));
+ if(!panel)return null;
+ const release=()=>{if(ownedPanels.get(store)===owned)ownedPanels.delete(store);};
+ const owned=Object.freeze({...panel,
+  leave:token=>{const left=panel.leave(token);if(left)release();return left;},
+  dispose:()=>{panel.dispose();release();},
+ });
+ ownedPanels.set(store,owned);
+ return owned;
 }
