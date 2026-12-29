@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
 import type {createExpeditionStore,StoreSnapshot} from './profile';
-import {caravanHostStatus,caravanExitDisposition,openOwnedCaravanPanel,recoverOwnedCaravanPanel,type OwnedCaravanPanel} from './caravan-panel.mjs';
+import {caravanHostStatus,caravanExitDisposition,openOwnedCaravanPanel,recoverOwnedCaravanPanel,exitOwnedCaravanPanel,type OwnedCaravanPanel} from './caravan-panel.mjs';
 import {Pressable,ScrollView,StyleSheet,Text,View} from 'react-native';
 
 // This view is deliberately independent of the world route selector. The
@@ -32,7 +32,7 @@ function Meter({label,value,max}:{label:string;value:number;max:number}){
   <View style={styles.track} pointerEvents="none"><View style={[styles.fill,{width:`${Math.min(100,Math.max(0,value/max*100))}%`}]}/></View>
  </View>;
 }
-export function CaravanBoardView({controller,onExit,onRecover,canInteract=()=>true}:{controller:CaravanPanelController;onExit:()=>void;onRecover:()=>void;canInteract?:()=>boolean}){
+export function CaravanBoardView({controller,onExit,onRecover,canInteract=()=>true}:{controller:CaravanPanelController;onExit:(token:CaravanPanelSnapshot)=>void;onRecover:()=>void;canInteract?:()=>boolean}){
  const s=useSyncExternalStore(controller.subscribe,controller.getSnapshot,controller.getSnapshot),b=s.board;
  const busy=s.phase==='saving'||s.phase==='settling';
  const terminal=b.status!=='active';
@@ -63,9 +63,9 @@ export function CaravanBoardView({controller,onExit,onRecover,canInteract=()=>tr
    {b.stage?.choices.map(c=><Action key={c.id} label={c.label} quiet={c.id==='cancel'} disabled={!s.canChoose} onPress={()=>{if(canInteract())void controller.choose(s,c.id);}}/>)}
    {s.canRetry&&<Action label="Retry exact save" onPress={()=>{if(canInteract())void controller.retry(s);}}/>}
    {s.canSettle&&<Action label={b.status==='complete'?'Confirm arrival at Ossara':'Confirm return to Millmere'} onPress={()=>{if(canInteract())void controller.finish(s);}}/>}
-   {s.canLeave&&<Action quiet label="Leave at saved checkpoint" onPress={()=>{if(canInteract()&&controller.leave(s))onExit();}}/>}
+   {s.canLeave&&<Action quiet label="Leave at saved checkpoint" onPress={()=>{if(canInteract())onExit(s);}}/>}
    {s.phase==='conflict'&&<Action quiet label="Reopen saved journey" onPress={()=>{if(canInteract())onRecover();}}/>}
-   {s.phase==='settled'&&<Action label="Return to world" onPress={()=>{if(canInteract())onExit();}}/>}
+   {s.phase==='settled'&&<Action label="Return to world" onPress={()=>{if(canInteract())onExit(s);}}/>}
    {terminal&&s.phase!=='settled'&&<Text style={styles.small}>Opening this journal does not award travel days or access.</Text>}
   </View>
   {b.stops.length>0&&<View style={styles.card}><Text accessibilityRole="header" style={styles.section}>Measured water ledger</Text>{b.stops.map(stop=><Text key={stop.stop} style={styles.body}>Stop {stop.stop} · measured {stop.measured} · loaded {stop.added} · {stop.before} → {stop.after} units</Text>)}</View>}
@@ -94,10 +94,9 @@ export function CaravanRecoveryHost({store,saved,canInteract,onExit}:{store:Cara
   if(!canInteract()||token!==store.getSnapshot()||!caravanExitDisposition(token,runId))return false;
   return onExit(token,runId);
  };
- if(panel)return <CaravanBoardView controller={panel} canInteract={canInteract} onRecover={close} onExit={()=>{
+ if(panel)return <CaravanBoardView controller={panel} canInteract={canInteract} onRecover={close} onExit={token=>{
   if(owner.current!==panel)return;
-  const s=panel.getSnapshot();if(s.phase!=='closed'&&s.phase!=='settled')return;
-  const token=store.getSnapshot();leave(token,s.runId);close();
+  if(exitOwnedCaravanPanel(store,panel,token,leave)&&owner.current===panel)close();
  }}/>;
  const canLeave=status.runId!==null&&caravanExitDisposition(saved,status.runId)==='checkpoint';
  return <ScrollView style={styles.screen} contentContainerStyle={styles.content}>
