@@ -17,3 +17,5 @@ export type CaravanHostStatus={kind:'blocked'|'saving'|'recover'|'journal'|'sett
 export function caravanSurfaceRequired(s:StoreSnapshot):boolean;
 export function caravanHostStatus(s:StoreSnapshot):CaravanHostStatus;
 export function caravanExitDisposition(s:StoreSnapshot,runId:string):'checkpoint'|'terminal'|null;
+
+export function exitOwnedCaravanPanel(store:Pick<ReturnType<typeof createExpeditionStore>,'getSnapshot'|'caravan'>,panel:OwnedCaravanPanel,token:CaravanPanelSnapshot,onExit:(saved:StoreSnapshot,runId:string)=>boolean):boolean;
