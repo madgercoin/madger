@@ -1312,3 +1312,38 @@ test('completed caravan survives cold store reentry and grants its actual arriva
   assert.equal(JSON.parse(text).completedIds.filter(x=>x==='earned-caravan').length,1);
   store.dispose();
 });
+
+test('caravan journal unmount and cold reentry bind to the actual serialized profile owner',async()=>{
+  const {openOwnedCaravanPanel}=require('../src/game/expedition/caravan-panel.mjs');
+  const initial={...P.emptyExpeditionProfile(),coins:79,world:{...P.freshWorld(),at:'millmere',visited:['burrow','latchford','millmere'],completed:['WAY-01','WAY-04'],gameDays:5}};
+  let text=JSON.stringify(initial),hold=null,failAfter=false,writes=0;
+  const storage={getItem:async()=>text,setItem:async(k,v)=>{writes++;text=v;if(hold)await hold;if(failAfter)throw Error('ack lost');}};
+  let store=P.createExpeditionStore(storage);await store.init();
+  assert.equal(openOwnedCaravanPanel(store),null);
+  assert.equal(await store.caravan.reserve('journal-owner',42),true);
+  const first=openOwnedCaravanPanel(store);assert.ok(first);
+  assert.equal(openOwnedCaravanPanel(store),null);
+  let release;hold=new Promise(r=>{release=r;});
+  const decision=first.choose(first.getSnapshot(),'balanced');await turn();
+  assert.equal(store.getSnapshot().saving,true);
+  first.dispose();assert.equal(openOwnedCaravanPanel(store),null);
+  release();hold=null;assert.equal(await decision,false);
+  assert.equal(first.getSnapshot().phase,'closed');
+  assert.deepEqual(JSON.parse(text).caravanJourney.record.checkpoint.actions,['balanced']);
+  store.dispose();store=P.createExpeditionStore(storage);await store.init();
+  const second=openOwnedCaravanPanel(store);assert.ok(second);
+  assert.equal(second.getSnapshot().board.step,1);
+  assert.equal(await second.choose(second.getSnapshot(),'cancel'),true);
+  failAfter=true;assert.equal(await second.finish(second.getSnapshot()),false);
+  assert.equal(second.getSnapshot().phase,'settle-retry');
+  assert.equal(openOwnedCaravanPanel(store),null);
+  failAfter=false;assert.equal(await second.retry(second.getSnapshot()),true);
+  assert.equal(second.getSnapshot().phase,'settled');
+  const final=JSON.parse(text);
+  assert.equal(final.world.at,'millmere');assert.equal(final.world.gameDays,5);
+  assert.equal(final.coins,79);assert.equal(final.caravanJourney,undefined);
+  assert.equal(final.completedIds.filter(id=>id==='journal-owner').length,1);
+  assert.equal(final.world.visited.includes('ossara'),false);
+  second.dispose();assert.equal(openOwnedCaravanPanel(store),null);
+  assert.equal(writes,5);store.dispose();
+});
