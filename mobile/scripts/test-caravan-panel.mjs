@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCaravanPanel,openOwnedCaravanPanel,recoverOwnedCaravanPanel,caravanSurfaceRequired,caravanHostStatus,caravanExitDisposition} from '../src/game/expedition/caravan-panel.mjs';
+import {createCaravanPanel,openOwnedCaravanPanel,recoverOwnedCaravanPanel,caravanSurfaceRequired,caravanHostStatus,caravanExitDisposition,exitOwnedCaravanPanel} from '../src/game/expedition/caravan-panel.mjs';
 import {openCaravanSession} from '../src/game/expedition/caravan-session.mjs';
 import {reserveCaravan,advanceCaravan,settleCaravan} from '../src/game/expedition/caravan-profile.mjs';
 import {createCaravanTransactions} from '../src/game/expedition/caravan-transactions.mjs';
@@ -206,4 +206,44 @@ test('shared host requires only an active or truly uncertain caravan and fails c
  assert.equal(caravanExitDisposition({...terminal,caravanWritePending:true},'host-record'),null);
  assert.equal(caravanHostStatus({...terminal,profile:{...terminal.profile,caravanJourney:a.profile.caravanJourney}}).kind,'blocked');
  assert.equal(f.durable().world.gameDays,5);
+});
+
+test('journal keeps the live checkpoint when navigation rejects or throws; exact retry exits once',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('exit-checkpoint',1),true);
+ const p=openOwnedCaravanPanel(s);assert.ok(p);const old=p.getSnapshot();
+ assert.equal(await p.choose(old,'balanced'),true);const t=p.getSnapshot();let calls=0;
+ assert.equal(exitOwnedCaravanPanel(s,p,old,()=>{calls++;return true;}),false);
+ assert.equal(exitOwnedCaravanPanel(s,p,t,()=>{calls++;return false;}),false);
+ assert.equal(exitOwnedCaravanPanel(s,p,t,()=>{calls++;throw Error('host rejected');}),false);
+ assert.equal(p.getSnapshot(),t);assert.equal(openOwnedCaravanPanel(s),null);assert.equal(f.writes(),2);
+ const exit=(saved,id)=>{calls++;assert.equal(saved,s.getSnapshot());assert.equal(id,'exit-checkpoint');
+  assert.equal(exitOwnedCaravanPanel(s,p,t,exit),false);return true;};
+ assert.equal(exitOwnedCaravanPanel(s,p,t,exit),true);assert.equal(p.getSnapshot().phase,'closed');
+ assert.equal(exitOwnedCaravanPanel(s,p,t,exit),false);assert.equal(calls,3);
+ const q=openOwnedCaravanPanel(s);assert.ok(q);assert.equal(q.getSnapshot().board.step,1);
+ assert.equal(exitOwnedCaravanPanel(s,p,t,exit),false);q.dispose();assert.equal(f.writes(),2);
+});
+test('terminal journal navigation is withheld until exact acknowledgement and retained on rejected exit',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('exit-arrival',1),true);
+ const p=openOwnedCaravanPanel(s);
+ for(const a of safe)assert.equal(await p.choose(p.getSnapshot(),a),true);
+ let calls=0;const exit=()=>{calls++;return true;};
+ assert.equal(exitOwnedCaravanPanel(s,p,p.getSnapshot(),exit),false);
+ f.fail(true);assert.equal(await p.finish(p.getSnapshot()),false);
+ assert.equal(exitOwnedCaravanPanel(s,p,p.getSnapshot(),exit),false);
+ f.fail(false);assert.equal(await p.retry(p.getSnapshot()),true);
+ const t=p.getSnapshot();assert.equal(t.phase,'settled');
+ assert.equal(exitOwnedCaravanPanel(s,p,t,()=>{calls++;return false;}),false);
+ assert.equal(p.getSnapshot(),t);assert.equal(exitOwnedCaravanPanel(s,p,t,exit),true);
+ assert.equal(exitOwnedCaravanPanel(s,p,t,exit),false);assert.equal(calls,2);
+ assert.equal(f.durable().world.gameDays,17);
+ assert.equal(f.durable().completedIds.filter(x=>x==='exit-arrival').length,1);
+ assert.equal(openOwnedCaravanPanel(s),null);assert.equal(f.writes(),12);
+});
+test('synchronous host unmount during acknowledged navigation cannot release a new journal',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('exit-reentry',1),true);
+ const p=openOwnedCaravanPanel(s),t=p.getSnapshot();let q;
+ assert.equal(exitOwnedCaravanPanel(s,p,t,()=>{p.dispose();q=openOwnedCaravanPanel(s);return true;}),true);
+ assert.ok(q);assert.equal(openOwnedCaravanPanel(s),null);
+ assert.equal(q.getSnapshot().phase,'ready');q.dispose();assert.equal(f.writes(),1);
 });
