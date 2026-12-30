@@ -249,6 +249,58 @@ export function caravanGroundGeometry(plan){
  g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);
  g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();return g;
 }
+// Owned hero contact decal: reuse the actual terrain's grid and diagonal.
+// Four cells per axis contain the soft one-metre radius at every cell
+// crossing. This affects presentation only, never walkability or physics.
+export function writeCaravanContactPatch(plan,x,z,positions,uvs,previousCell=-1){
+ if(!plan||!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X||Math.abs(z)>Z||
+  positions?.length!==75||uvs?.length!==50)return null;
+ const left=clamp(Math.floor(x)-1,-X,X-4),back=clamp(Math.floor(z)-1,-Z,Z-4);
+ const cell=(back+Z)*ROW+left+X;
+ for(let j=0;j<5;j++)for(let i=0;i<5;i++){
+  const n=j*5+i,gx=left+i,gz=back+j;
+  if(cell!==previousCell){
+   positions[n*3]=gx;positions[n*3+1]=plan.height(gx,gz)+.012;positions[n*3+2]=gz;
+  }
+  uvs[n*2]=.5+(gx-x)/2;uvs[n*2+1]=.5+(gz-z)/2;
+ }
+ return cell;
+}
+export function createCaravanContactShadow(stage,plan){
+ const positions=new Float32Array(75),uvs=new Float32Array(50),indices=[];
+ for(let j=0;j<4;j++)for(let i=0;i<4;i++){
+  const a=j*5+i,b=a+1,c=a+5,d=c+1;indices.push(a,c,b,b,c,d);
+ }
+ const g=new T.BufferGeometry();stage.geometries.add(g);
+ const p=new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage);
+ const uv=new T.BufferAttribute(uvs,2).setUsage(T.DynamicDrawUsage);
+ g.setAttribute('position',p);g.setAttribute('uv',uv);g.setIndex(indices);
+ // Zero-alpha border is preserved by clamp-to-edge sampling.
+ const size=32,rgba=new Uint8Array(size*size*4);
+ for(let j=0;j<size;j++)for(let i=0;i<size;i++){
+  const r=Math.hypot(2*i/(size-1)-1,2*j/(size-1)-1),f=clamp((1-r)/.75,0,1);
+  rgba[(j*size+i)*4+3]=Math.round(255*f*f*(3-2*f));
+ }
+ const map=new T.DataTexture(rgba,size,size,T.RGBAFormat,T.UnsignedByteType);stage.textures.add(map);
+ map.name='caravan-contact-opacity';map.wrapS=map.wrapT=T.ClampToEdgeWrapping;
+ map.colorSpace=T.NoColorSpace;map.magFilter=map.minFilter=T.LinearFilter;map.generateMipmaps=false;map.needsUpdate=true;
+ const material=new T.MeshBasicMaterial({color:0x000000,map,transparent:true,opacity:.36,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+ stage.materials.add(material);
+ const mesh=new T.Mesh(g,material);mesh.name='caravan-hero-contact';mesh.visible=false;
+ // Not a solid camera obstacle; no stale frustum bound during cell changes.
+ mesh.frustumCulled=false;stage.root.add(mesh);
+ let lastX=NaN,lastZ=NaN,cell=-1;
+ return {mesh,update(pose){
+  if(!pose||!plan.canStand(pose.x,pose.z)){mesh.visible=false;return false;}
+  mesh.visible=true;
+  if(pose.x===lastX&&pose.z===lastZ)return true;
+  const next=writeCaravanContactPatch(plan,pose.x,pose.z,positions,uvs,cell);
+  if(next===null){mesh.visible=false;return false;}
+  if(next!==cell)p.needsUpdate=true;
+  uv.needsUpdate=true;cell=next;lastX=pose.x;lastZ=pose.z;return true;
+ }};
+}
+
 function saltGrassGeometry(){
  const p=[],i=[],colors=[];
  for(let blade=0;blade<5;blade++){
@@ -602,13 +654,14 @@ export class CaravanStageCamera {
  * profile, reward, travel day or navigation operation is available here.
  */
 export class CaravanStageView {
- #root; #stage; #walker; #hero; #plan; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
+ #root; #stage; #walker; #hero; #contact; #plan; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
  constructor(parent,camera,plan,{calm=false}={}){
   if(!parent?.isScene||!camera?.isPerspectiveCamera||!plan)throw Error('Invalid caravan view');
   this.#plan=plan;this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
   try{
    parent.add(this.#root);
    this.#stage=new CaravanStageScene(this.#root,plan);
+   this.#contact=createCaravanContactShadow(this.#stage,plan);
    this.#walker=new CaravanStageWalker(plan);
    this.#hero=new MadgerHero(this.#root,()=>0,null,()=>0);
    this.#hero.shadow.visible=false;
@@ -626,6 +679,7 @@ export class CaravanStageView {
   this.#hero.root.position.set(pose.x,pose.y-.125,pose.z);
   this.#hero.root.rotation.y=pose.heading+Math.PI;
   this.#hero.shadow.visible=false;
+  this.#contact.update(pose);
   this.#drawn=this.#camera.update(pose,dt);
   const previous=this.#guidance;
   this.#guidance=caravanStageGuidance(this.#stage.target,pose,this.#drawn.yaw);
