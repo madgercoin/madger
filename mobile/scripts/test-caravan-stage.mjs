@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanGroundGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -143,6 +143,7 @@ test('actual hero view maps screen direction against the drawn camera and releas
  const marker=root.getObjectByName('advisory-encounter-marker');assert(marker);assert.equal(marker.position.x,caravanStageTarget(p).x);assert.equal(view.guidance().nearby,false);
  let q=view.advance(1,0,.1);assert(q.pose.x>start.x);assert(Math.abs(q.pose.z-start.z)<1e-8);
  q=view.advance(0,1,.1);assert(q.pose.z<start.z);
+ const contact=root.getObjectByName('caravan-hero-contact');assert(contact?.visible);assert.equal(contact.geometry.index.count,96);
  assert(Math.abs(hero.position.x-q.pose.x)<1e-10);assert(Math.abs(hero.position.y-(q.pose.y-.125))<1e-10);
  view.stop();view.orbit(Math.PI/2,.48,8);
  for(let i=0;i<40;i++)view.advance(0,0,.1);
@@ -682,4 +683,42 @@ test('cached caravan terrain noise preserves the original RGBA bytes',()=>{
   const expected=referenceCaravanGroundDetail(seed,stage),actual=caravanGroundDetail(seed,stage);
   assert.equal(actual.size,expected.size);assert.deepEqual(actual.rgba,expected.rgba);
  }
+});
+
+test('caravan hero contact decal follows exact terrain triangles and reuses owned buffers',()=>{
+ const positions=new Float32Array(75),uvs=new Float32Array(50);
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage);let cell=-1;
+  for(let i=0;i<80;i++){
+   const x=-16+32*((i*31%81)/80),z=-24+48*((i*17%83)/82);
+   cell=writeCaravanContactPatch(plan,x,z,positions,uvs,cell);
+   assert(Number.isSafeInteger(cell));
+   for(let n=0;n<25;n++){
+    const gx=positions[n*3],gz=positions[n*3+2];
+    assert(Math.abs(positions[n*3+1]-plan.height(gx,gz)-.012)<1e-6);
+    assert(Math.abs(uvs[n*2]-(.5+(gx-x)/2))<1e-6);
+    assert(Math.abs(uvs[n*2+1]-(.5+(gz-z)/2))<1e-6);
+   }
+   for(let j=0;j<4;j++)for(let k=0;k<4;k++){
+    const gx=positions[(j*5+k)*3],gz=positions[(j*5+k)*3+2];
+    for(const [u,v] of [[.2,.3],[.7,.8]]){
+     const a=(j*5+k)*3+1,b=a+3,c=a+15,d=c+3;
+     const y=u+v<=1?positions[a]+(positions[b]-positions[a])*u+(positions[c]-positions[a])*v:positions[d]+(positions[c]-positions[d])*(1-u)+(positions[b]-positions[d])*(1-v);
+     assert(Math.abs(y-plan.height(gx+u,gz+v)-.012)<1e-6);
+    }
+   }
+  }
+ }
+ const plan=createCaravanStagePlan(42,4),parent=new T.Scene(),stage=new CaravanStageScene(parent,plan);
+ const {mesh,update}=createCaravanContactShadow(stage,plan),g=mesh.geometry,p=g.attributes.position,uv=g.attributes.uv,map=mesh.material.map;
+ assert(!mesh.visible);assert(update(plan.spawn));assert(mesh.visible);
+ assert.equal(g.index.count,96);assert.equal(p.count,25);assert.equal(uv.count,25);
+ assert.equal(mesh.material.depthWrite,false);assert.equal(map.image.data.length,4096);
+ for(let j=0;j<32;j++)for(let i=0;i<32;i++)if(i===0||i===31||j===0||j===31)assert.equal(map.image.data[(j*32+i)*4+3],0);
+ assert(map.image.data[(16*32+16)*4+3]>240);
+ const pv=p.version,uvv=uv.version;assert(update(plan.spawn));assert.equal(p.version,pv);assert.equal(uv.version,uvv);
+ const next={x:plan.spawn.x+.001,z:plan.spawn.z};assert(update(next));assert.equal(p.version,pv);assert.equal(uv.version,uvv+1);
+ assert.equal(update({x:NaN,z:0}),false);assert(!mesh.visible);assert(update(next));assert(mesh.visible);
+ let disposals=0;for(const res of [g,mesh.material,map])res.addEventListener('dispose',()=>disposals++);
+ stage.dispose();stage.dispose();assert.equal(disposals,3);assert.equal(parent.children.length,0);
 });
