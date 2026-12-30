@@ -182,10 +182,31 @@ export function inspectCaravanStage(plan,pose,supplies){
  return best?Object.freeze(best):null;
 }
 
+// Original periodic detail modulates the authored vertex palette in linear
+// light. World-space UVs leave surveyed height and collision unchanged.
+export function caravanGroundDetail(seed,stage){
+ if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff||
+  !Number.isSafeInteger(stage)||stage<0||stage>=kinds.length)return null;
+ const size=128,rnd=random(seed^Math.imul(stage+1,0x85ebca6b)),rgba=new Uint8Array(size*size*4);
+ const layers=[8,16,32,64].map(n=>({n,values:Float32Array.from({length:n*n},()=>rnd())}));
+ const noise=(layer,x,z)=>{
+  const {n,values}=layer,u=x*n/size,v=z*n/size,ix=Math.floor(u),iz=Math.floor(v);
+  let a=u-ix,b=v-iz;a=a*a*(3-2*a);b=b*b*(3-2*b);
+  const at=(i,j)=>values[(j%n)*n+i%n],p=at(ix,iz),q=at(ix+1,iz),r=at(ix,iz+1),s=at(ix+1,iz+1);
+  const t=p+(q-p)*a;return t+(r+(s-r)*a-t)*b;
+ };
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const a=noise(layers[0],x+.5,z+.5),b=noise(layers[1],x+.5,z+.5),
+   c=noise(layers[2],x+.5,z+.5),d=noise(layers[3],x+.5,z+.5);
+  const value=Math.round(clamp(.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6),0,1)*255);
+  const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
 export function caravanGroundGeometry(plan){
- const p=[],colors=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
+ const p=[],colors=[],uv=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
  for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++){
-  const y=plan.height(x,z);p.push(x,y,z);
+  const y=plan.height(x,z);p.push(x,y,z);uv.push(x/4,z/4);
   const c=road.clone().lerp(bank,clamp((Math.abs(x-plan.trail(z))-1.6)/2.7,0,1)).lerp(stone,clamp(y*.18,0,.5));
   c.multiplyScalar(.91+.06*Math.sin(x*2.21+z*1.79)+.035*Math.cos(x*4.13-z*2.32));colors.push(c.r,c.g,c.b);
  }
@@ -193,18 +214,19 @@ export function caravanGroundGeometry(plan){
   const a=z*ROW+x,b=a+1,c=a+ROW,d=c+1;indices.push(a,c,b,b,c,d);
  }
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));
- g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setIndex(indices);
+ g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);
  g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();return g;
 }
 function saltGrassGeometry(){
- const p=[],i=[];
+ const p=[],i=[],colors=[];
  for(let blade=0;blade<5;blade++){
   const a=blade*Math.PI*2/5,dx=Math.cos(a),dz=Math.sin(a),sx=-dz,sz=dx,h=.36+blade*.045,o=p.length/3;
   p.push(-sx*.03,0,-sz*.03,sx*.03,0,sz*.03,dx*.12-sx*.018,h*.6,dz*.12-sz*.018,
    dx*.12+sx*.018,h*.6,dz*.12+sz*.018,dx*.24,h,dz*.24);
   i.push(o,o+1,o+2,o+1,o+3,o+2,o+2,o+3,o+4);
+  colors.push(.48,.44,.34,.48,.44,.34,.78,.79,.65,.78,.79,.65,1,.97,.81);
  }
- const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setIndex(i);g.computeVertexNormals();return g;
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setIndex(i);g.computeVertexNormals();return g;
 }
 
 // Real Three scene resources, no actor substitute and no WebGL context
@@ -213,14 +235,20 @@ export class CaravanStageScene{
  constructor(parent,plan){
   if(!parent?.isObject3D||!plan)throw Error('Invalid caravan stage');
   this.root=new T.Group();this.root.name='WAY08_STAGE_'+plan.kind;this.dead=false;
-  this.geometries=new Set();this.materials=new Set();this.instances=new Set();
+  this.geometries=new Set();this.materials=new Set();this.instances=new Set();this.textures=new Set();
   const own=g=>{this.geometries.add(g);return g;};
   const mat=(color,extra={})=>{const m=new T.MeshStandardMaterial({color,roughness:.88,...extra});this.materials.add(m);return m;};
   const mesh=(name,g,m,x,y,z)=>{const a=new T.Mesh(g,m);a.name=name;a.position.set(x,y,z);this.root.add(a);return a;};
   try{
    parent.add(this.root);
-   this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true}),0,0,0);
-   const stone=mat('#847A68'),timber=mat('#62472F'),grass=mat('#9C9F62',{side:T.DoubleSide});
+   const detail=caravanGroundDetail(plan.seed,plan.stage);
+   const groundMap=new T.DataTexture(detail.rgba,detail.size,detail.size,T.RGBAFormat,T.UnsignedByteType);
+   this.textures.add(groundMap);groundMap.name='caravan-ground-detail';
+   groundMap.wrapS=groundMap.wrapT=T.RepeatWrapping;groundMap.colorSpace=T.NoColorSpace;
+   groundMap.magFilter=T.LinearFilter;groundMap.minFilter=T.LinearMipmapLinearFilter;
+   groundMap.generateMipmaps=true;groundMap.needsUpdate=true;
+   this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true,map:groundMap}),0,0,0);
+   const stone=mat('#847A68'),timber=mat('#62472F'),grass=mat('#9C9F62',{side:T.DoubleSide,vertexColors:true});
    const dummy=new T.Object3D(),color=new T.Color();
    const batch=(name,g,m,items,pose)=>{
     const b=new T.InstancedMesh(g,m,items.length);b.name=name;this.instances.add(b);this.root.add(b);
@@ -319,7 +347,8 @@ export class CaravanStageScene{
  dispose(){
   if(this.dead)return;this.dead=true;this.root.removeFromParent();
   for(const b of this.instances)b.dispose();for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
-  this.root.clear();this.instances.clear();this.geometries.clear();this.materials.clear();
+  for(const t of this.textures)t.dispose();
+  this.root.clear();this.instances.clear();this.geometries.clear();this.materials.clear();this.textures.clear();
  }
 }
 
