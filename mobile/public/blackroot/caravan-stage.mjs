@@ -250,6 +250,20 @@ export function caravanGroundDetail(seed,stage){
  }
  return {size,rgba};
 }
+// Original periodic woven cloth detail in linear light. The repeat and
+// mipmaps retain the broad canvas shading when threads are subpixel.
+export function caravanShelterWeave(){
+ const size=64,rgba=new Uint8Array(size*size*4);
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const warp=.5+.5*Math.cos((x+.5)*Math.PI/2),weft=.5+.5*Math.cos((z+.5)*Math.PI/2);
+  const over=(Math.floor(x/4)+Math.floor(z/4))%2===0;
+  const thread=over?warp:weft,under=over?weft:warp;
+  const mottling=.5+.5*Math.sin((x+.5)*Math.PI/16)*Math.cos((z+.5)*Math.PI/8);
+  const v=Math.round(255*(.73+.13*thread+.045*under+.045*mottling));
+  const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=v;rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
 export function caravanGroundGeometry(plan){
  const p=[],colors=[],uv=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
  for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++){
@@ -484,11 +498,16 @@ export class CaravanStageScene{
    }
    if(plan.landmark?.type==='temporary-shelter'){
     const l=plan.landmark,roofY=plan.height(l.x,l.z)+2.55,pole=own(new T.CylinderGeometry(.12,.16,1,8));
+    const foot=own(new T.CylinderGeometry(.16,.16,1,12));
     // Tensioned cloth has a shallow sag, actual support heights and sewn
     // panel shading. Ground collision and the canonical stop are unchanged.
     const clothY=x=>{const u=Math.abs(x)/1.9;return .62*(1-u)-.44*u*(1-u);};
     for(const s of plan.solids.filter(s=>s.type==='post')){
-     const h=roofY+clothY(s.x-l.x)-s.y,post=mesh('shelter-post',pole,timber,s.x,s.y+h/2,s.z);post.scale.y=h;
+     const range=caravanPropGroundRange(plan,s.x,s.z,s.r);
+     const bottom=range.low-.025,seat=range.high+.025,top=roofY+clothY(s.x-l.x);
+     const footing=mesh('shelter-post-footing',foot,stone,s.x,(bottom+seat)/2,s.z);
+     footing.scale.y=seat-bottom;
+     const post=mesh('shelter-post',pole,timber,s.x,(seat+top)/2,s.z);post.scale.y=top-seat;
     }
     // The existing recursive camera probe includes both fabric and timber.
     const canopy=new T.Group();canopy.name='temporary-canvas';canopy.position.set(l.x,roofY,l.z);this.root.add(canopy);
@@ -511,7 +530,13 @@ export class CaravanStageScene{
     g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
     g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
-    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96}));
+    const weave=caravanShelterWeave();
+    const canvasMap=new T.DataTexture(weave.rgba,weave.size,weave.size,T.RGBAFormat,T.UnsignedByteType);
+    canvasMap.name='caravan-shelter-weave';this.textures.add(canvasMap);
+    canvasMap.wrapS=canvasMap.wrapT=T.RepeatWrapping;canvasMap.repeat.set(4,4);
+    canvasMap.colorSpace=T.NoColorSpace;canvasMap.magFilter=T.LinearFilter;
+    canvasMap.minFilter=T.LinearMipmapLinearFilter;canvasMap.generateMipmaps=true;canvasMap.needsUpdate=true;
+    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96,map:canvasMap}));
     cloth.name='shelter-tensioned-cloth';canopy.add(cloth);
     const unit=own(new T.BoxGeometry(1,1,1));
     for(const x of [-1.55,0,1.55]){
@@ -610,7 +635,7 @@ export class CaravanStageCamera {
   // their world transforms remain fixed for the lifetime of its camera.
   // Other callers keep the live geometry probes by default.
   this.#staticCollision=staticCollision===true;
-  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
+  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','shelter-post-footing','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
  }
  orbit(yaw,pitch,radius){
