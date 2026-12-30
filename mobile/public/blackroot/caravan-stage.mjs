@@ -601,7 +601,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div'),inspect=doc.createElement('button'),readout=doc.createElement('div'),decision=doc.createElement('button');
  const owner={};caravanSurfaceOwners.set(host,owner);
  let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
- let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,density=1.5,timing=[],candidate=null,reviewed=null;
+ let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,lastDrawAt=null,density=1.5,timing=[],candidate=null,reviewed=null;
  const evidence=Array.isArray(supplies?.water)?Object.freeze({water:Object.freeze([...supplies.water]),feed:supplies.feed,cargo:supplies.cargo,load:supplies.load,capacity:supplies.capacity}):null;
  const life=createSettlementSurfaceLifetime({
   retire:()=>{active=false;ready=false;},checkpoint:()=>{},
@@ -612,7 +612,14 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  const {listen,dispose}=life;
  const guard=createSettlementFrameGuard({isDead:()=>life.closed,pause:()=>{active=false;ready=false;},
   checkpoint:()=>{},dispose,onError});
- const permitted=()=>active&&ready&&!life.closed&&!signal.aborted&&canInteract();
+ // An input event can be delivered after a stalled frame but before the next
+ // animation callback. Only a completed draw, not a scheduled callback or
+ // stale visible control, supplies the monotonic freshness receipt.
+ const freshDraw=()=>{
+  const now=win.performance?.now?.();
+  return Number.isFinite(lastDrawAt)&&Number.isFinite(now)&&now>=lastDrawAt&&now-lastDrawAt<=250;
+ };
+ const permitted=()=>active&&ready&&!life.closed&&!signal.aborted&&freshDraw()&&canInteract();
  try{
   listen(signal,'abort',()=>dispose(),{once:true});
   if(signal.aborted)throw Error('Caravan surface cancelled');
@@ -659,8 +666,12 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    candidate=next;inspect.hidden=false;inspect.disabled=false;
    if(inspect.textContent!==next.label)inspect.textContent=next.label;
   };
+  const retireStaleDraw=()=>{
+   if(freshDraw())return false;
+   ready=false;lastDrawAt=null;input.setActive(false);clearInspection();return true;
+  };
   listen(inspect,'click',e=>{
-   if(e.isTrusted!==true||!permitted()||!candidate)return;
+   if(e.isTrusted!==true||retireStaleDraw()||!permitted()||!candidate)return;
    const actual=view.inspection(evidence);
    if(!actual||actual.id!==candidate.id){clearInspection();return;}
    reviewed=actual.id;readout.textContent=actual.detail;readout.hidden=false;
@@ -669,7 +680,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    }
   });
   listen(decision,'click',e=>{
-   if(e.isTrusted!==true||!permitted()||decision.hidden||decision.disabled||!reviewed||!action||action.prop!==reviewed)return;
+   if(e.isTrusted!==true||retireStaleDraw()||!permitted()||decision.hidden||decision.disabled||!reviewed||!action||action.prop!==reviewed)return;
    const actual=view.inspection(evidence);
    if(!actual||actual.id!==reviewed||candidate?.id!==reviewed){clearInspection();return;}
    const prop=reviewed;clearInspection();
@@ -680,7 +691,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   const sync=()=>{
    const next=!signal.aborted&&nativeActive&&focused&&pageVisible&&!doc.hidden;
    if(next===active)return;
-   active=next;ready=false;last=null;timing=[];clearInspection();
+   active=next;ready=false;last=null;lastDrawAt=null;timing=[];clearInspection();
    input.setActive(false);
    loop.setActive(active);
   };
@@ -688,9 +699,10 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(!active||signal.aborted)return;
    const raw=last===null?0:now-last;last=now;
    // Clear held input rather than carrying elapsed motion across a stall.
-   if(!Number.isFinite(raw)||raw<0||raw>250){input.setActive(false);ready=false;timing=[];clearInspection();}
+   if(!Number.isFinite(raw)||raw<0||raw>250){input.setActive(false);ready=false;lastDrawAt=null;timing=[];clearInspection();}
    else if(ready)input.step(Math.min(.1,raw/1000));
    size();renderer.render(scene,camera);
+   lastDrawAt=win.performance?.now?.();
    const g=view.guidance();
    const message=g?(g.nearby?g.label+' · Nearby (return to journal for decisions)':g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
    if(guide.textContent!==message)guide.textContent=message;
@@ -715,7 +727,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   if(typeof win.ResizeObserver==='function'){resize=new win.ResizeObserver(guard.wrap(size));resize.observe(host);}
   else listen(win,'resize',size);
   size();sync();
-  return Object.freeze({dispose, get ready(){return ready&&active&&!life.closed;}});
+  return Object.freeze({dispose, get ready(){return ready&&active&&!life.closed&&freshDraw();}});
  }catch(error){try{dispose();}catch{}throw error;}
 }
 
