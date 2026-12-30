@@ -333,14 +333,50 @@ export class CaravanStageScene{
    }
    if(plan.landmark?.type==='temporary-shelter'){
     const l=plan.landmark,roofY=plan.height(l.x,l.z)+2.55,pole=own(new T.CylinderGeometry(.12,.16,1,8));
+    // Tensioned cloth has a shallow sag, actual support heights and sewn
+    // panel shading. Ground collision and the canonical stop are unchanged.
+    const clothY=x=>{const u=Math.abs(x)/1.9;return .62*(1-u)-.44*u*(1-u);};
     for(const s of plan.solids.filter(s=>s.type==='post')){
-     const h=roofY-s.y,post=mesh('shelter-post',pole,timber,s.x,s.y+h/2,s.z);post.scale.y=h;
+     const h=roofY+clothY(s.x-l.x)-s.y,post=mesh('shelter-post',pole,timber,s.x,s.y+h/2,s.z);post.scale.y=h;
+    }
+    // The existing recursive camera probe includes both fabric and timber.
+    const canopy=new T.Group();canopy.name='temporary-canvas';canopy.position.set(l.x,roofY,l.z);this.root.add(canopy);
+    const xs=[-1.9,-1.55,-1.35,-1.05,-.75,-.45,-.15,0,.15,.45,.75,1.05,1.35,1.55,1.9];
+    const pos=[],colors=[],uv=[],indices=[];
+    for(let j=0;j<=12;j++){
+     const z=-2.05+4.1*j/12;
+     for(const x of xs){
+      pos.push(x,clothY(x),z);uv.push((x+1.9)/3.8,j/12);
+      const hem=Math.abs(x)>1.89||j===0||j===12;
+      const shade=hem?.76:(j%3===0?.86:.96-.025*Math.abs(x)/1.9);
+      colors.push(shade,shade,shade);
+     }
+    }
+    const stride=xs.length;
+    for(let j=0;j<12;j++)for(let i=0;i<stride-1;i++){
+     const a=j*stride+i,b=a+1,c=a+stride,d=c+1;indices.push(a,c,b,b,c,d);
     }
     const g=own(new T.BufferGeometry());
-    g.setAttribute('position',new T.Float32BufferAttribute([
-     -1.9,0,-2.05,0,.62,-2.05,1.9,0,-2.05,-1.9,0,2.05,0,.62,2.05,1.9,0,2.05
-    ],3));g.setIndex([0,3,1,1,3,4,1,4,2,2,4,5]);g.computeVertexNormals();
-    mesh('temporary-canvas',g,mat('#C4AC80',{side:T.DoubleSide}),l.x,roofY,l.z);
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
+    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96}));
+    cloth.name='shelter-tensioned-cloth';canopy.add(cloth);
+    const unit=own(new T.BoxGeometry(1,1,1));
+    for(const x of [-1.55,0,1.55]){
+     const beam=new T.Mesh(unit,timber);beam.name='shelter-longitudinal-rail';
+     beam.position.set(x,clothY(x)-.115,0);beam.scale.set(.12,.12,3.48);canopy.add(beam);
+    }
+    // Bent cross frames follow the roof underneath the fabric.
+    for(const z of [-1.65,1.65]){
+     const frame=[-1.55,-.75,0,.75,1.55];
+     for(let i=1;i<frame.length;i++){
+      const a=frame[i-1],b=frame[i],ay=clothY(a)-.14,by=clothY(b)-.14;
+      const beam=new T.Mesh(unit,timber);beam.name='shelter-cross-frame';
+      beam.position.set((a+b)/2,(ay+by)/2,z);beam.scale.set(Math.hypot(b-a,by-ay),.12,.13);
+      beam.rotation.z=Math.atan2(by-ay,b-a);canopy.add(beam);
+     }
+    }
    }
   }catch(e){this.dispose();throw e;}
  }
