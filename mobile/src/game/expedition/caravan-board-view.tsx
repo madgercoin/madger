@@ -74,7 +74,7 @@ export function CaravanBoardView({controller,onExit,onRecover,onExplore,canInter
 }
 
 type EncounterSurface={dispose:()=>void;readonly ready:boolean};
-type EncounterOptions={seed:number;stage:number;supplies:CaravanEncounterLease['supplies'];canInteract:()=>boolean;onError:(message:string)=>void;onReady:()=>void};
+type EncounterOptions={seed:number;stage:number;supplies:CaravanEncounterLease['supplies'];canInteract:()=>boolean;onError:(message:string)=>void;onReady:()=>void;action:CaravanEncounterLease['localAction'];onAction:(propId:string,actionId:string)=>void};
 declare global {interface Window {madgerMountCaravanEncounter?:(host:HTMLElement,options:EncounterOptions,signal:AbortSignal)=>EncounterSurface;}}
 let encounterLoad:Promise<void>|null=null;
 function loadEncounter(){
@@ -87,9 +87,9 @@ function loadEncounter(){
  });
  return encounterLoad;
 }
-function CaravanEncounterView({lease,canInteract,onBack}:{lease:CaravanEncounterLease;canInteract:()=>boolean;onBack:()=>void}){
+function CaravanEncounterView({lease,canInteract,onBack,onAction}:{lease:CaravanEncounterLease;canInteract:()=>boolean;onBack:()=>void;onAction:(propId:string,actionId:string)=>void}){
  const [ready,setReady]=useState(false),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
- const latest=useRef(canInteract);useEffect(()=>{latest.current=canInteract;},[canInteract]);
+ const latest=useRef(canInteract),latestAction=useRef(onAction);useEffect(()=>{latest.current=canInteract;latestAction.current=onAction;},[canInteract,onAction]);
  useEffect(()=>{
   if(Platform.OS!=='web')return;
   const controller=new AbortController();let surface:EncounterSurface|null=null;
@@ -100,7 +100,7 @@ function CaravanEncounterView({lease,canInteract,onBack}:{lease:CaravanEncounter
    const host=document.getElementById('madger-caravan-encounter-host');
    if(!host||!window.madgerMountCaravanEncounter)throw Error('The caravan viewport is unavailable.');
    const mounted=window.madgerMountCaravanEncounter(host,{seed:lease.seed,stage:lease.stage,supplies:lease.supplies,
-    canInteract:()=>live()&&latest.current(),onReady:()=>{if(live())setReady(true);},onError:fail},controller.signal);
+    canInteract:()=>live()&&latest.current(),action:lease.localAction,onAction:(propId,actionId)=>{if(live()&&latest.current())latestAction.current(propId,actionId);},onReady:()=>{if(live())setReady(true);},onError:fail},controller.signal);
    if(!live())mounted.dispose();else surface=mounted;
   }).catch(e=>fail(e instanceof Error?e.message:'The caravan scene could not start.'));
   return()=>{try{controller.abort();}finally{surface?.dispose();}};
@@ -115,7 +115,7 @@ function CaravanEncounterView({lease,canInteract,onBack}:{lease:CaravanEncounter
     {error?<Action label="Retry encounter graphics" onPress={()=>{if(lease.isCurrent()&&canInteract()){setReady(false);setError('');setAttempt(a=>a+1);}}}/>:null}
    </View>:null}
   </View>
-  <Text style={styles.encounterFooter}>Vessels: {lease.supplies.water.map((units,i)=>`${i+1}: ${units}/3`).join(' · ')} · Feed {lease.supplies.feed} · Cargo {lease.supplies.cargo} · Load {lease.supplies.load}/{lease.supplies.capacity}{'\n'}Walk or orbit freely. Return to the journal to choose the next action. Local movement does not advance the journey.</Text>
+  <Text style={styles.encounterFooter}>Vessels: {lease.supplies.water.map((units,i)=>`${i+1}: ${units}/3`).join(' · ')} · Feed {lease.supplies.feed} · Cargo {lease.supplies.cargo} · Load {lease.supplies.load}/{lease.supplies.capacity}{'\n'}Walk or orbit freely. Inspect the water stop or shelter for its journal action, or return to the journal for all choices. Local movement does not advance the journey.</Text>
  </View>;
 }
 
@@ -143,7 +143,7 @@ export function CaravanRecoveryHost({store,saved,canInteract,onExit}:{store:Cara
   return onExit(token,runId);
  };
  useEffect(()=>{if(encounter&&!encounter.isCurrent())setEncounter(null);},[encounter,saved]);
- if(panel&&encounter&&encounter.isCurrent())return <CaravanEncounterView lease={encounter} canInteract={canInteract} onBack={()=>setEncounter(null)}/>;
+ if(panel&&encounter&&encounter.isCurrent())return <CaravanEncounterView lease={encounter} canInteract={canInteract} onBack={()=>setEncounter(null)} onAction={(propId,actionId)=>{if(!canInteract()||owner.current!==panel||!encounter.isCurrent()||encounter.localAction?.prop!==propId||encounter.localAction.id!==actionId)return;void encounter.chooseLocalAction(propId,actionId);setEncounter(null);}}/>;
  if(panel)return <CaravanBoardView controller={panel} canInteract={canInteract} onRecover={close}
  onExplore={Platform.OS==='web'?token=>{
   if(!canInteract()||owner.current!==panel)return;
