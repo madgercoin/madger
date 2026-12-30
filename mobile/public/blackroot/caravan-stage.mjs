@@ -40,6 +40,9 @@ export function createCaravanStagePlan(seed,stage){
   landmark=Object.freeze({type:'temporary-shelter',x,z});
   for(const dx of [-1.55,1.55])for(const dz of [-1.65,1.65])add('post',x+dx,z+dz,.16);
  }
+ // A detached harness on a field stand is a local inspection prop, not
+ // a substitute design for the canonical six-legged sailfin.
+ if(stage===2){const z=-10;add('harness',trail(z)+4.6,z,.8);}
  // The same three accessible containers remain in every local encounter,
  // even when empty. Reserve their footprints before rocks and grass.
  // This staging does not create a regional stop or define packbeast art.
@@ -90,6 +93,8 @@ export function caravanStageTarget(plan){
   object=plan.landmark;label='Water stop approach';clearance=1.9;
  }else if(plan.landmark?.type==='temporary-shelter'){
   object=plan.landmark;label='Storm shelter approach';
+ }else if(plan.stage===2){
+  object=plan.solids.find(s=>s.type==='harness');label='Harness inspection approach';clearance=1.6;
  }else if(plan.stage===0||plan.stage===8){
   object=plan.solids.filter(s=>s.type==='vessel')[1];label='Supply vessel approach';clearance=1.45;
  }
@@ -105,7 +110,7 @@ export function caravanStageTarget(plan){
   if(!next||Math.abs(next.x-pos.x)<1e-7)break;
   pos=next;
  }
- if(Math.abs(pos.x-wanted)>.15)label='Trail viewpoint near '+(plan.landmark?.type==='well'?'water stop':plan.landmark?'storm shelter':'supply vessels');
+ if(Math.abs(pos.x-wanted)>.15)label='Trail viewpoint near '+(plan.landmark?.type==='well'?'water stop':plan.landmark?'storm shelter':plan.stage===2?'harness':'supply vessels');
  return Object.freeze({x:pos.x,z,y:plan.height(pos.x,z),label});
 }
 
@@ -130,6 +135,9 @@ export function inspectCaravanStage(plan,pose,supplies){
   solid:s,x:s.x,z:s.z,r:s.r,h:.7,id:'vessel-'+(i+1),label:'Inspect vessel '+(i+1),
   detail:'Saved water: '+water[i]+'/3 units. Refill only through the journal.'
  }));
+ const harness=plan.solids.find(s=>s.type==='harness');
+ if(harness)items.push({solid:harness,x:harness.x,z:harness.z,r:harness.r,h:1.05,id:'harness',label:'Inspect harness',
+  detail:'Check the straps and fittings before judging the shortcut. Record the check through the journal.'});
  const well=plan.solids.find(s=>s.type==='well');
  if(well)items.push({solid:well,x:well.x,z:well.z,r:well.r,h:.6,id:'well',label:'Inspect water stop',
   detail:'Confirmed water stop. Measure and load supplies through the journal.'});
@@ -234,6 +242,27 @@ export class CaravanStageScene{
     part('vessel-upper-band',upperBand,vesselBand,.57,true);
     part('vessel-cap',cap,timber,.875);
    }
+   const harness=plan.solids.find(s=>s.type==='harness');
+   if(harness){
+    const stand=new T.Group();stand.name='caravan-harness-stand';stand.position.set(harness.x,harness.y,harness.z);this.root.add(stand);
+    const leather=mat('#59402C',{roughness:.92}),fitting=mat('#A18B59',{roughness:.48,metalness:.45});
+    const unit=own(new T.BoxGeometry(1,1,1)),loop=own(new T.TorusGeometry(.22,.035,8,24)),buckle=own(new T.TorusGeometry(.073,.014,6,12));
+    const part=(name,g,m,x,y,z,sx=1,sy=1,sz=1)=>{
+     const o=new T.Mesh(g,m);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);stand.add(o);return o;
+    };
+    const feet=[-.42,.42].map(z=>({z,y:plan.height(harness.x,harness.z+z)-harness.y}));
+    const top=Math.max(...feet.map(f=>f.y))+1.14;
+    for(const f of feet){
+     part('stand-upright',unit,timber,0,(f.y+top)/2,f.z,.13,top-f.y,.13);
+     part('stand-foot',unit,timber,0,f.y+.065,f.z,.55,.13,.16);
+    }
+    part('stand-crossbar',unit,timber,0,top,0,.18,.14,1.04);
+    for(const z of [-.25,.25]){
+     part('leather-harness-loop',loop,leather,0,top-.22,z,1,1.3,1);
+     part('harness-strap',unit,leather,-.21,top-.32,z,.045,.53,.13);
+     part('brass-harness-fitting',buckle,fitting,-.24,top-.43,z).rotation.y=Math.PI/2;
+    }
+   }
    this.target=caravanStageTarget(plan);
    this.marker=mesh('advisory-encounter-marker',own(new T.OctahedronGeometry(.27)),mat('#F1CC79',{emissive:'#CF8B2E',emissiveIntensity:.35}),this.target.x,this.target.y+1.6,this.target.z);
    const well=plan.solids.find(s=>s.type==='well');
@@ -336,7 +365,7 @@ export class CaravanStageCamera {
   // their world transforms remain fixed for the lifetime of its camera.
   // Other callers keep the live geometry probes by default.
   this.#staticCollision=staticCollision===true;
-  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels'].includes(o.name));
+  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels','caravan-harness-stand'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
  }
  orbit(yaw,pitch,radius){
