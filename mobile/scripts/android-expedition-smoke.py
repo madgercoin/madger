@@ -91,7 +91,9 @@ def deep_gap_input_budget(responses, observation, input_s, speed):
                 or response.get('run_id') != observation['run_id']
                 or response.get('route') != state['route'] or response.get('lane') != state['lane']):
             continue
-        before, after = response['before'], response['after']
+        before, after = response.get('before'), response.get('after')
+        if not isinstance(before, dict) or not isinstance(after, dict):
+            continue
         if (before.get('run_id') != observation['run_id'] or after.get('run_id') != observation['run_id']
                 or before.get('phase') != 'running' or after.get('phase') != 'running'
                 or before['hud']['route'] != state['route'] or after['hud']['route'] != state['route']
@@ -1838,7 +1840,7 @@ def self_test_frame_observer():
     hypothetical = 8 - .5 - 1.55 - 11.25 * .121
     assert 11.25 * (.22 + .117) < hypothetical <= 11.25 * (.22 + budget)
     checks += 3
-    for bad in ("foreign", "lane", "phase", "notconfirmed", "old", "jump", "future", "burrow"):
+    for bad in ("foreign", "lane", "phase", "notconfirmed", "old", "jump", "future", "burrow", "missing"):
         rejected = copy.deepcopy(earlier_jumps)
         for record in rejected:
             if bad == "foreign": record["run_id"] = "other"
@@ -1851,6 +1853,7 @@ def self_test_frame_observer():
             if bad == "jump": record["after"]["proof"]["current"]["jumpAt"] = -100
             if bad == "future": record["after"]["proof"]["rendered"]["at"] = 1798653183389
             if bad == "burrow": record["control"] = "BURROW"
+            if bad == "missing": record["after"] = None
         assert deep_gap_input_budget(rejected, failed, .117, 11.25) == (.117, [])
         checks += 1
     assert deep_gap_input_budget([], failed, .117, 11.25) == (.117, [])
