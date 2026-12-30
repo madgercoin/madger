@@ -206,18 +206,32 @@ export function caravanGroundDetail(seed,stage){
  if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff||
   !Number.isSafeInteger(stage)||stage<0||stage>=kinds.length)return null;
  const size=128,rnd=random(seed^Math.imul(stage+1,0x85ebca6b)),rgba=new Uint8Array(size*size*4);
- const layers=[8,16,32,64].map(n=>({n,values:Float32Array.from({length:n*n},()=>rnd())}));
- const noise=(layer,x,z)=>{
-  const {n,values}=layer,u=x*n/size,v=z*n/size,ix=Math.floor(u),iz=Math.floor(v);
-  let a=u-ix,b=v-iz;a=a*a*(3-2*a);b=b*b*(3-2*b);
-  const at=(i,j)=>values[(j%n)*n+i%n],p=at(ix,iz),q=at(ix+1,iz),r=at(ix,iz+1),s=at(ix+1,iz+1);
+ // The two axes have identical sampling coordinates. Precompute wrapped
+ // cell indices and smoothstep weights once per layer, not per texel.
+ // Preserve the original RNG order and interpolation arithmetic exactly.
+ const layers=[8,16,32,64].map(n=>{
+  const values=Float32Array.from({length:n*n},()=>rnd());
+  const lo=new Uint8Array(size),hi=new Uint8Array(size),weight=new Float64Array(size);
+  for(let i=0;i<size;i++){
+   const u=(i+.5)*n/size,k=Math.floor(u);let a=u-k;a=a*a*(3-2*a);
+   lo[i]=k;hi[i]=(k+1)%n;weight[i]=a;
+  }
+  return {n,values,lo,hi,weight,row0:0,row1:0,b:0};
+ });
+ const noise=(layer,x)=>{
+  const {values,lo,hi,weight,row0,row1,b}=layer,i=lo[x],j=hi[x],a=weight[x];
+  const p=values[row0+i],q=values[row0+j],r=values[row1+i],s=values[row1+j];
   const t=p+(q-p)*a;return t+(r+(s-r)*a-t)*b;
  };
- for(let z=0;z<size;z++)for(let x=0;x<size;x++){
-  const a=noise(layers[0],x+.5,z+.5),b=noise(layers[1],x+.5,z+.5),
-   c=noise(layers[2],x+.5,z+.5),d=noise(layers[3],x+.5,z+.5);
-  const value=Math.round(clamp(.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6),0,1)*255);
-  const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
+ for(let z=0;z<size;z++){
+  for(const layer of layers){
+   layer.row0=layer.lo[z]*layer.n;layer.row1=layer.hi[z]*layer.n;layer.b=layer.weight[z];
+  }
+  for(let x=0;x<size;x++){
+   const a=noise(layers[0],x),b=noise(layers[1],x),c=noise(layers[2],x),d=noise(layers[3],x);
+   const value=Math.round(clamp(.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6),0,1)*255);
+   const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
+  }
  }
  return {size,rgba};
 }
