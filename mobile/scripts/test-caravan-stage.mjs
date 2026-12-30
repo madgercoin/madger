@@ -722,3 +722,29 @@ test('caravan hero contact decal follows exact terrain triangles and reuses owne
  let disposals=0;for(const res of [g,mesh.material,map])res.addEventListener('dispose',()=>disposals++);
  stage.dispose();stage.dispose();assert.equal(disposals,3);assert.equal(parent.children.length,0);
 });
+
+test('caravan collision broad phase is identical to the original circular oracle at cell edges, tangencies and during walking',()=>{
+ const seeds=[0,1,2,17,42,73,99,123,65535,0x80000000,0xffffffff];
+ for(const seed of seeds)for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage);
+  const oracle=(x,z)=>Number.isFinite(x)&&Number.isFinite(z)&&Math.abs(x)<=16-.38&&Math.abs(z)<=24-.38&&
+   !p.solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.38);
+  const check=(x,z)=>assert.equal(p.canStand(x,z),oracle(x,z));
+  for(let z=-24;z<=24;z+=1)for(let x=-16;x<=16;x+=1)check(x,z);
+  for(let z=-24;z<=24;z+=4)for(let x=-16;x<=16;x+=4)
+   for(const d of [-1e-10,0,1e-10]){check(x+d,z);check(x,z+d);}
+  for(const s of p.solids)for(let i=0;i<24;i++){
+   const a=i*Math.PI/12;
+   for(const d of [-1e-10,0,1e-10])check(s.x+(s.r+.38+d)*Math.cos(a),s.z+(s.r+.38+d)*Math.sin(a));
+  }
+  for(const x of [NaN,Infinity,-Infinity,16-.38,-16+.38,16-.38+1e-10])check(x,0);
+  for(const z of [NaN,Infinity,-Infinity,24-.38,-24+.38,24-.38+1e-10])check(0,z);
+  const reference={...p,canStand:oracle};
+  let a=p.spawn,b=p.spawn;
+  for(let i=0;i<900;i++){
+   const heading=i*.011,ax=Math.sin(heading),az=-Math.cos(heading);
+   a=stepCaravanStage(p,a,ax,az,.025);b=stepCaravanStage(reference,b,ax,az,.025);
+   assert.deepEqual(a,b);
+  }
+ }
+});
