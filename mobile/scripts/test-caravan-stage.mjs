@@ -381,3 +381,33 @@ test('local inspection requires reachable actual props and reports only acknowle
  assert.equal(inspectCaravanStage(blocked,pose,supplies),null);
  assert.equal(inspectCaravanStage(p,pose,null),null);
 });
+
+
+test('harness stand is a stage-two physical prop with a reachable inspection, exact collision and actual geometry',()=>{
+ const supplies={water:[4-1,2,1]};
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  for(let step=0;step<9;step++){
+   const p=createCaravanStagePlan(seed,step),props=p.solids.filter(s=>s.type==='harness');
+   assert.equal(props.length,step===2?1:0);
+   if(step!==2)continue;
+   const h=props[0],target=caravanStageTarget(p),before=JSON.stringify(p);
+   assert(!p.canStand(h.x,h.z));assert(p.canStand(target.x,target.z));
+   assert.equal(target.label,'Harness inspection approach');
+   assert.equal(inspectCaravanStage(p,target,supplies)?.id,'harness');
+   assert.equal(inspectCaravanStage(p,p.spawn,supplies),null);
+   assert.equal(inspectCaravanStage(p,h,supplies),null);
+   const blocked={...p,solids:[...p.solids,{type:'rock',x:target.x+.4,z:target.z,r:.12}]};
+   assert.equal(inspectCaravanStage(blocked,target,supplies),null);
+   const root=new T.Scene(),scene=new CaravanStageScene(root,p),stand=scene.root.getObjectByName('caravan-harness-stand');
+   assert(stand);root.updateMatrixWorld(true);
+   const box=new T.Box3().setFromObject(stand);
+   for(const x of [box.min.x,box.max.x])for(const z of [box.min.z,box.max.z])assert(Math.hypot(x-h.x,z-h.z)<=h.r);
+   assert.equal(stand.children.filter(o=>o.name==='leather-harness-loop').length,2);
+   assert.equal(stand.children.filter(o=>o.name==='brass-harness-fitting').length,2);
+   const ray=new T.Raycaster(new T.Vector3(h.x-2,stand.position.y+stand.children.find(o=>o.name==='stand-crossbar').position.y,h.z),new T.Vector3(1,0,0),0,4);
+   assert(ray.intersectObject(stand,true).length>0);
+   assert.equal(JSON.stringify(p),before);
+   scene.dispose();assert.equal(root.children.length,0);
+  }
+ }
+});
