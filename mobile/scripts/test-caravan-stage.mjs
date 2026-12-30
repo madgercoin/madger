@@ -654,3 +654,32 @@ test('harness and ledger timber rests on terrain-seated stone within existing fo
  assert.equal(caravanPropGroundRange(plan,0,0,.1,0),null);
  assert.equal(caravanPropGroundRange(plan,0,0,.1,Infinity),null);
 });
+
+// Independent pre-cache implementation: do not share the optimized axis
+// tables, row offsets or RNG helper with production.
+function referenceCaravanGroundDetail(seed,stage){
+ if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff||
+  !Number.isSafeInteger(stage)||stage<0||stage>=9)return null;
+ const size=128,rnd=(()=>{let s=(seed^Math.imul(stage+1,0x85ebca6b))>>>0;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};})(),rgba=new Uint8Array(size*size*4);
+ const layers=[8,16,32,64].map(n=>({n,values:Float32Array.from({length:n*n},()=>rnd())}));
+ const noise=(layer,x,z)=>{
+  const {n,values}=layer,u=x*n/size,v=z*n/size,ix=Math.floor(u),iz=Math.floor(v);
+  let a=u-ix,b=v-iz;a=a*a*(3-2*a);b=b*b*(3-2*b);
+  const at=(i,j)=>values[(j%n)*n+i%n],p=at(ix,iz),q=at(ix+1,iz),r=at(ix,iz+1),s=at(ix+1,iz+1);
+  const t=p+(q-p)*a;return t+(r+(s-r)*a-t)*b;
+ };
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const a=noise(layers[0],x+.5,z+.5),b=noise(layers[1],x+.5,z+.5),
+   c=noise(layers[2],x+.5,z+.5),d=noise(layers[3],x+.5,z+.5);
+  const value=Math.round(Math.max(0,Math.min(1,.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6)))*255);
+  const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
+
+test('cached caravan terrain noise preserves the original RGBA bytes',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:12},(_,i)=>Math.imul(i+1,2654435761)>>>0)])for(let stage=0;stage<9;stage++){
+  const expected=referenceCaravanGroundDetail(seed,stage),actual=caravanGroundDetail(seed,stage);
+  assert.equal(actual.size,expected.size);assert.deepEqual(actual.rgba,expected.rgba);
+ }
+});
