@@ -324,11 +324,42 @@ export class CaravanStageScene{
    this.marker=mesh('advisory-encounter-marker',own(new T.OctahedronGeometry(.27)),mat('#F1CC79',{emissive:'#CF8B2E',emissiveIntensity:.35}),this.target.x,this.target.y+1.6,this.target.z);
    const well=plan.solids.find(s=>s.type==='well');
    if(well){
-    // Annular masonry and recessed water; visual water never grants a refill.
-    const ring=mesh('well-stone-rim',own(new T.TorusGeometry(.87,.23,8,24)),stone,well.x,well.y+.58,well.z);
-    ring.rotation.x=Math.PI/2;
-    mesh('well-base',own(new T.CylinderGeometry(1.05,1.1,.52,24)),stone,well.x,well.y+.26,well.z);
-    const water=mesh('well-water',own(new T.CircleGeometry(.65,24)),mat('#345B5F',{roughness:.28}),well.x,well.y+.525,well.z);
+    // Continuous annular masonry: the opening is real, not a painted disk
+    // over a solid cylinder. Bound the actual triangulated ground by its
+    // surrounding grid vertices, so the foundation and water cannot float
+    // or intersect exposed terrain even on a sloped water-stop site.
+    let low=Infinity,high=-Infinity;
+    for(let x=Math.floor(well.x-well.r);x<=Math.ceil(well.x+well.r);x++)
+     for(let z=Math.floor(well.z-well.r);z<=Math.ceil(well.z+well.r);z++){
+      const y=plan.height(x,z)-well.y;low=Math.min(low,y);high=Math.max(high,y);
+     }
+    const bottom=low-.12,top=high+.70,neck=top-.16;
+    const masonry=mat('#847A68',{vertexColors:true,roughness:.94});
+    const ashlar=(profile)=>{
+     const g=own(new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),48));
+     const p=g.attributes.position,colors=[];
+     for(let i=0;i<p.count;i++){
+      const ring=i%profile.length,sector=Math.floor(i/profile.length)%48;
+      const shade=profile[ring][2]*(.91+.09*Math.sin(Math.floor(sector/4)*2.17+ring*.31)**2);
+      colors.push(shade,shade,shade);
+     }
+     g.setAttribute('color',new T.Float32BufferAttribute(colors,3));return g;
+    };
+    const h=(neck-bottom)/3;
+    const wall=[[.72,bottom,.67],[1.04,bottom,.76],[1.08,bottom+.055,.89]];
+    for(let i=1;i<=2;i++){
+     const y=bottom+h*i;
+     wall.push([1.08,y-.025,.97],[1.045,y-.008,.72],[1.045,y+.008,.72],[1.08,y+.025,.96]);
+    }
+    wall.push([1.08,neck,.95],[.72,neck,.73],[.72,bottom,.67]);
+    mesh('well-base',ashlar(wall),masonry,well.x,well.y,well.z);
+    mesh('well-stone-rim',ashlar([[.72,neck,.72],[1.075,neck,.8],[1.1,neck+.04,.93],
+     [1.1,top-.045,.98],[1.055,top,1],[.765,top,.95],[.72,top-.04,.78],[.72,neck,.72]]),
+     masonry,well.x,well.y,well.z);
+    // The slightly overlapping water disk seals the inner polygon; its
+    // height is visual only and never changes the acknowledged refill.
+    const water=mesh('well-water',own(new T.CircleGeometry(.735,48)),
+     mat('#345B5F',{roughness:.24}),well.x,well.y+top-.29,well.z);
     water.rotation.x=-Math.PI/2;
    }
    if(plan.landmark?.type==='temporary-shelter'){
