@@ -115,7 +115,7 @@ function CaravanEncounterView({lease,canInteract,onBack,onAction}:{lease:Caravan
     {error?<Action label="Retry encounter graphics" onPress={()=>{if(lease.isCurrent()&&canInteract()){setReady(false);setError('');setAttempt(a=>a+1);}}}/>:null}
    </View>:null}
   </View>
-  <Text style={styles.encounterFooter}>Vessels: {lease.supplies.water.map((units,i)=>`${i+1}: ${units}/3`).join(' · ')} · Feed {lease.supplies.feed} · Cargo {lease.supplies.cargo} · Load {lease.supplies.load}/{lease.supplies.capacity}{'\n'}Walk or orbit freely. Inspect the harness, water stop or shelter for its journal action, or return to the journal for all choices. Local movement does not advance the journey.</Text>
+  <Text style={styles.encounterFooter}>Vessels: {lease.supplies.water.map((units,i)=>`${i+1}: ${units}/3`).join(' · ')} · Feed {lease.supplies.feed} · Cargo {lease.supplies.cargo} · Load {lease.supplies.load}/{lease.supplies.capacity}{'\n'}Walk or orbit freely. Inspect the harness, water stop, shelter or arrival ledger for its journal action, or return to the journal for all choices. Local movement does not advance the journey.</Text>
  </View>;
 }
 
