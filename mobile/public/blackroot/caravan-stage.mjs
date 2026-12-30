@@ -1,0 +1,836 @@
+import * as T from './vendor/build/three.module.js';
+import { MadgerHero } from './madger-hero.mjs';
+import {bindSettlementPointer,bindSettlementWheel,createSettlementKeyboardState,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} from './hub-layout.mjs';
+import {createSettlementSurfaceLifetime} from './settlement-texture-lifetime.mjs';
+
+// Local staging only, not a surveyed regional route, additional settlements
+// or new planning days. Bible 3.4 p.11 specifies two water stops, salt grass,
+// animal rest and a storm reserve. The decision core remains the sole owner
+// of the caravan's supplies, outcomes and progression.
+const X=16,Z=24,ROW=33,R=.38;
+const kinds=Object.freeze(['manifest','approach','harness','water-1','plateau','shelter','water-2','final-leg','inspection']);
+const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
+function random(seed){let s=seed>>>0;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
+export function createCaravanStagePlan(seed,stage){
+ if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff||!Number.isSafeInteger(stage)||stage<0||stage>=kinds.length)return null;
+ const rnd=random(seed^Math.imul(stage+1,0x9e3779b9)),phase=rnd()*Math.PI*2;
+ const trail=z=>1.7*Math.sin(z*.075+phase)+.65*Math.sin(z*.19+phase*.5);
+ const relief=stage===4?2.1:stage===2?1.5:.85;
+ const field=(x,z)=>{
+  const d=clamp((Math.abs(x-trail(z))-2.5)/7,0,1);
+  return .18*Math.sin(z*.13+phase)+d*d*relief*(.48+.28*Math.sin(x*.31+z*.12+phase)+.20*Math.cos(z*.37-x*.16+phase));
+ };
+ const heights=new Float32Array(ROW*49);
+ for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++)heights[(z+Z)*ROW+x+X]=field(x,z);
+ // Interpolate the actual indexed triangles (not a second terrain model).
+ const height=(x,z)=>{
+  if(!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X||Math.abs(z)>Z)return null;
+  const ix=Math.min(31,Math.floor(x+X)),iz=Math.min(47,Math.floor(z+Z));
+  const u=x+X-ix,v=z+Z-iz,i=iz*ROW+ix,a=heights[i],b=heights[i+1],c=heights[i+ROW],d=heights[i+ROW+1];
+  return u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v);
+ };
+ const solids=[],grass=[];
+ const add=(type,x,z,r)=>solids.push(Object.freeze({type,x,z,y:height(x,z),r}));
+ let landmark=null;
+ if(stage===3||stage===6){
+  const z=-10,x=trail(z)+(stage===6?-5.3:5.3);
+  add('well',x,z,1.1);landmark=Object.freeze({type:'well',x,z});
+ }else if(stage===5){
+  const z=-10,x=trail(z)+5.4;
+  landmark=Object.freeze({type:'temporary-shelter',x,z});
+  for(const dx of [-1.55,1.55])for(const dz of [-1.65,1.65])add('post',x+dx,z+dz,.16);
+ }
+ // A detached harness on a field stand is a local inspection prop, not
+ // a substitute design for the canonical six-legged sailfin.
+ if(stage===2){const z=-10;add('harness',trail(z)+4.6,z,.8);}
+ // Local arrival ledger stand; no new regional stop or arrival authority.
+ if(stage===8){const z=-10;add('ledger',trail(z)+4.6,z,.8);}
+ // The same three accessible containers remain in every local encounter,
+ // even when empty. Reserve their footprints before rocks and grass.
+ // This staging does not create a regional stop or define packbeast art.
+ for(let i=0;i<3;i++){
+  const z=5+i*1.35,x=trail(z)+4;
+  add('vessel',x,z,.45);
+ }
+ const spawn=Object.freeze({x:trail(15),z:15}),focus=Object.freeze({x:trail(-10),z:-10});
+ for(let i=0;i<34;i++){
+  const z=-21+rnd()*42,x=(rnd()<.5?-1:1)*(6+rnd()*8),r=.4+rnd()*.65;
+  if(Math.abs(x-trail(z))<3.3+r||(landmark&&Math.hypot(x-landmark.x,z-landmark.z)<4+r)||
+   solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+r+.35))continue;
+  add('rock',x,z,r);
+ }
+ for(let i=0;i<420;i++){
+  const x=-15+rnd()*30,z=-23+rnd()*46;
+  if(Math.abs(x-trail(z))<2.65||solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.3)||
+   (landmark?.type==='temporary-shelter'&&Math.abs(x-landmark.x)<2&&Math.abs(z-landmark.z)<2))continue;
+  grass.push(Object.freeze({x,z,y:height(x,z),yaw:rnd()*Math.PI*2,scale:.45+rnd()*.65,shade:.68+rnd()*.32}));
+ }
+ const canStand=(x,z)=>Number.isFinite(x)&&Number.isFinite(z)&&Math.abs(x)<=X-R&&Math.abs(z)<=Z-R&&
+  !solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+R);
+ return Object.freeze({seed,stage,kind:kinds[stage],trail,height,canStand,spawn,focus,landmark,solids:Object.freeze(solids),grass:Object.freeze(grass)});
+}
+
+// Swept walking primitive for the future real input host. Analog magnitude
+// is preserved and terrain is free-roam; no path snap or progress mutation.
+export function stepCaravanStage(plan,pos,axisX,axisZ,seconds){
+ if(!plan||!pos||!plan.canStand(pos.x,pos.z)||!Number.isFinite(axisX)||!Number.isFinite(axisZ)||
+  !Number.isFinite(seconds)||seconds<0)return null;
+ let {x,z}=pos;const len=Math.hypot(axisX,axisZ);if(!Number.isFinite(len))return null;
+ const scale=4*Math.min(seconds,.1)/Math.max(1,len),dx=axisX*scale,dz=axisZ*scale;
+ const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.1)),sx=dx/n,sz=dz/n;
+ const legal=(a,b)=>plan.canStand(a,b)&&Math.abs(plan.height(a,b)-plan.height(x,z))<=.7*Math.hypot(a-x,b-z)+1e-6;
+ for(let i=0;i<n;i++){
+  if(legal(x+sx,z+sz)){x+=sx;z+=sz;}
+  else if(Math.abs(sx)>=Math.abs(sz)){if(legal(x+sx,z))x+=sx;if(legal(x,z+sz))z+=sz;}
+  else{if(legal(x,z+sz))z+=sz;if(legal(x+sx,z))x+=sx;}
+ }
+ return Object.freeze({x,z,y:plan.height(x,z)});
+}
+// Advisory local waypoints only. Pick an approach on actual walkable
+// ground, never inside the vessel/well footprint. No route or journal writes.
+export function caravanStageTarget(plan){
+ if(!plan)return null;
+ let object=null,label='Trail viewpoint',clearance=0;
+ if(plan.landmark?.type==='well'){
+  object=plan.landmark;label='Water stop approach';clearance=1.9;
+ }else if(plan.landmark?.type==='temporary-shelter'){
+  object=plan.landmark;label='Storm shelter approach';
+ }else if(plan.stage===2){
+  object=plan.solids.find(s=>s.type==='harness');label='Harness inspection approach';clearance=1.6;
+ }else if(plan.stage===8){
+  object=plan.solids.find(s=>s.type==='ledger');label='Arrival ledger approach';clearance=1.6;
+ }else if(plan.stage===0){
+  object=plan.solids.filter(s=>s.type==='vessel')[1];label='Supply vessel approach';clearance=1.45;
+ }
+ if(!object)return Object.freeze({...plan.focus,y:plan.height(plan.focus.x,plan.focus.z),label});
+ const z=object.z,origin=plan.trail(z),direction=Math.sign(object.x-origin);
+ const wanted=object.x-direction*clearance;
+ // A short swept approach from the clear trail, including actual slopes.
+ // If a rock intervenes, keep the marker on the last reachable ground.
+ let pos={x:origin,z};
+ for(let i=0;i<100;i++){
+  const gap=wanted-pos.x;if(Math.abs(gap)<1e-7)break;
+  const next=stepCaravanStage(plan,pos,Math.sign(gap)*Math.min(1,Math.abs(gap)/.1),0,.025);
+  if(!next||Math.abs(next.x-pos.x)<1e-7)break;
+  pos=next;
+ }
+ if(Math.abs(pos.x-wanted)>.15)label='Trail viewpoint near '+(plan.landmark?.type==='well'?'water stop':plan.landmark?'storm shelter':plan.stage===2?'harness':plan.stage===8?'arrival ledger':'supply vessels');
+ return Object.freeze({x:pos.x,z,y:plan.height(pos.x,z),label});
+}
+
+export function caravanStageGuidance(target,pose,yaw){
+ if(!target||!pose||![target.x,target.z,pose.x,pose.z,yaw].every(Number.isFinite))return null;
+ const dx=target.x-pose.x,dz=target.z-pose.z,distance=Math.hypot(dx,dz);
+ if(!Number.isFinite(distance))return null;
+ const angle=Math.atan2(Math.sin(Math.atan2(dx,dz)-yaw),Math.cos(Math.atan2(dx,dz)-yaw));
+ const sector=(Math.round(angle/(Math.PI/4))+8)%8;
+ const direction=['ahead','ahead left','left','behind left','behind','behind right','right','ahead right'][sector];
+ const nearby=distance<=.85;
+ return Object.freeze({distance,nearby,label:target.label,direction:nearby?null:direction});
+}
+
+// Inspect only a nearby physical prop using the current local pose and
+// acknowledged journal water. Never estimate a well yield or change supplies.
+export function inspectCaravanStage(plan,pose,supplies){
+ const water=supplies?.water;
+ if(!plan||!pose||!plan.canStand(pose.x,pose.z)||!Array.isArray(water)||water.length!==3||
+  ![0,1,2].every(i=>Number.isInteger(water[i])&&water[i]>=0&&water[i]<=3))return null;
+ const items=plan.solids.filter(s=>s.type==='vessel').map((s,i)=>({
+  solid:s,x:s.x,z:s.z,r:s.r,h:.7,id:'vessel-'+(i+1),label:'Inspect vessel '+(i+1),
+  detail:'Saved water: '+water[i]+'/3 units. Refill only through the journal.'
+ }));
+ const harness=plan.solids.find(s=>s.type==='harness');
+ if(harness)items.push({solid:harness,x:harness.x,z:harness.z,r:harness.r,h:1.05,id:'harness',label:'Inspect harness',
+  detail:'Check the straps and fittings before judging the shortcut. Record the check through the journal.'});
+ const ledger=plan.solids.find(s=>s.type==='ledger');
+ // A ledger inspection must have a coherent acknowledged inventory. Never
+ // infer supplies from the props or manufacture a reconciliation.
+ if(ledger&&[supplies.feed,supplies.cargo,supplies.load,supplies.capacity].every(Number.isSafeInteger)&&
+  supplies.feed>=0&&supplies.cargo>=0&&supplies.capacity===18&&supplies.load>=0&&supplies.load<=supplies.capacity&&
+  water.reduce((a,b)=>a+b,0)+supplies.feed+supplies.cargo===supplies.load)
+  items.push({solid:ledger,x:ledger.x,z:ledger.z,r:ledger.r,h:1.05,id:'ledger',label:'Inspect arrival ledger',
+   detail:'Saved load '+supplies.load+'/'+supplies.capacity+' · Water '+water.reduce((a,b)=>a+b,0)+' · Feed '+supplies.feed+' · Cargo '+supplies.cargo+'. Reconcile through the journal; arrival still requires confirmation.'});
+ const well=plan.solids.find(s=>s.type==='well');
+ if(well)items.push({solid:well,x:well.x,z:well.z,r:well.r,h:.6,id:'well',label:'Inspect water stop',
+  detail:'Confirmed water stop. Measure and load supplies through the journal.'});
+ if(plan.landmark?.type==='temporary-shelter'){
+  const l=plan.landmark;
+  items.push({solid:null,x:l.x,z:l.z,r:0,h:1.3,id:'shelter',label:'Inspect shelter',
+   detail:'Temporary storm shelter. Reserve use is recorded through the journal.'});
+ }
+ const y=plan.height(pose.x,pose.z)+1.15;
+ let best=null;
+ for(const item of items){
+  const dx=item.x-pose.x,dz=item.z-pose.z,d=Math.hypot(dx,dz),gap=Math.max(0,d-item.r);
+  if(gap>1.25||(best&&gap>=best.gap))continue;
+  const f=d>0?gap/d:0,ex=dx*f,ez=dz*f,sq=ex*ex+ez*ez;
+  // No interaction through another vessel, rock or shelter support.
+  if(plan.solids.some(s=>{
+   if(s===item.solid)return false;
+   const t=sq>0?clamp(((s.x-pose.x)*ex+(s.z-pose.z)*ez)/sq,0,1):0;
+   return Math.hypot(s.x-pose.x-ex*t,s.z-pose.z-ez*t)<s.r+.05;
+  }))continue;
+  const endY=plan.height(item.x,item.z)+item.h;
+  const steps=Math.max(1,Math.ceil(gap/.15));
+  let clear=true;
+  for(let i=1;i<=steps;i++){
+   const t=i/steps,ground=plan.height(pose.x+ex*t,pose.z+ez*t);
+   if(ground===null||ground>y+(endY-y)*t-.05){clear=false;break;}
+  }
+  if(clear)best={id:item.id,label:item.label,detail:item.detail,gap};
+ }
+ return best?Object.freeze(best):null;
+}
+
+// Original periodic detail modulates the authored vertex palette in linear
+// light. World-space UVs leave surveyed height and collision unchanged.
+export function caravanGroundDetail(seed,stage){
+ if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff||
+  !Number.isSafeInteger(stage)||stage<0||stage>=kinds.length)return null;
+ const size=128,rnd=random(seed^Math.imul(stage+1,0x85ebca6b)),rgba=new Uint8Array(size*size*4);
+ const layers=[8,16,32,64].map(n=>({n,values:Float32Array.from({length:n*n},()=>rnd())}));
+ const noise=(layer,x,z)=>{
+  const {n,values}=layer,u=x*n/size,v=z*n/size,ix=Math.floor(u),iz=Math.floor(v);
+  let a=u-ix,b=v-iz;a=a*a*(3-2*a);b=b*b*(3-2*b);
+  const at=(i,j)=>values[(j%n)*n+i%n],p=at(ix,iz),q=at(ix+1,iz),r=at(ix,iz+1),s=at(ix+1,iz+1);
+  const t=p+(q-p)*a;return t+(r+(s-r)*a-t)*b;
+ };
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const a=noise(layers[0],x+.5,z+.5),b=noise(layers[1],x+.5,z+.5),
+   c=noise(layers[2],x+.5,z+.5),d=noise(layers[3],x+.5,z+.5);
+  const value=Math.round(clamp(.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6),0,1)*255);
+  const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
+export function caravanGroundGeometry(plan){
+ const p=[],colors=[],uv=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
+ for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++){
+  const y=plan.height(x,z);p.push(x,y,z);uv.push(x/4,z/4);
+  const c=road.clone().lerp(bank,clamp((Math.abs(x-plan.trail(z))-1.6)/2.7,0,1)).lerp(stone,clamp(y*.18,0,.5));
+  c.multiplyScalar(.91+.06*Math.sin(x*2.21+z*1.79)+.035*Math.cos(x*4.13-z*2.32));colors.push(c.r,c.g,c.b);
+ }
+ for(let z=0;z<48;z++)for(let x=0;x<32;x++){
+  const a=z*ROW+x,b=a+1,c=a+ROW,d=c+1;indices.push(a,c,b,b,c,d);
+ }
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));
+ g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);
+ g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();return g;
+}
+function saltGrassGeometry(){
+ const p=[],i=[],colors=[];
+ for(let blade=0;blade<5;blade++){
+  const a=blade*Math.PI*2/5,dx=Math.cos(a),dz=Math.sin(a),sx=-dz,sz=dx,h=.36+blade*.045,o=p.length/3;
+  p.push(-sx*.03,0,-sz*.03,sx*.03,0,sz*.03,dx*.12-sx*.018,h*.6,dz*.12-sz*.018,
+   dx*.12+sx*.018,h*.6,dz*.12+sz*.018,dx*.24,h,dz*.24);
+  i.push(o,o+1,o+2,o+1,o+3,o+2,o+2,o+3,o+4);
+  colors.push(.48,.44,.34,.48,.44,.34,.78,.79,.65,.78,.79,.65,1,.97,.81);
+ }
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setIndex(i);g.computeVertexNormals();return g;
+}
+
+// Real Three scene resources, no actor substitute and no WebGL context
+// created here. An eventual host owns the camera, renderer and actual input.
+export class CaravanStageScene{
+ constructor(parent,plan){
+  if(!parent?.isObject3D||!plan)throw Error('Invalid caravan stage');
+  this.root=new T.Group();this.root.name='WAY08_STAGE_'+plan.kind;this.dead=false;
+  this.geometries=new Set();this.materials=new Set();this.instances=new Set();this.textures=new Set();
+  const own=g=>{this.geometries.add(g);return g;};
+  const mat=(color,extra={})=>{const m=new T.MeshStandardMaterial({color,roughness:.88,...extra});this.materials.add(m);return m;};
+  const mesh=(name,g,m,x,y,z)=>{const a=new T.Mesh(g,m);a.name=name;a.position.set(x,y,z);this.root.add(a);return a;};
+  try{
+   parent.add(this.root);
+   const detail=caravanGroundDetail(plan.seed,plan.stage);
+   const groundMap=new T.DataTexture(detail.rgba,detail.size,detail.size,T.RGBAFormat,T.UnsignedByteType);
+   this.textures.add(groundMap);groundMap.name='caravan-ground-detail';
+   groundMap.wrapS=groundMap.wrapT=T.RepeatWrapping;groundMap.colorSpace=T.NoColorSpace;
+   groundMap.magFilter=T.LinearFilter;groundMap.minFilter=T.LinearMipmapLinearFilter;
+   groundMap.generateMipmaps=true;groundMap.needsUpdate=true;
+   this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true,map:groundMap}),0,0,0);
+   const stone=mat('#847A68'),timber=mat('#62472F'),grass=mat('#9C9F62',{side:T.DoubleSide,vertexColors:true});
+   const dummy=new T.Object3D(),color=new T.Color();
+   const batch=(name,g,m,items,pose)=>{
+    const b=new T.InstancedMesh(g,m,items.length);b.name=name;this.instances.add(b);this.root.add(b);
+    items.forEach((s,i)=>{pose(s,i);dummy.updateMatrix();b.setMatrixAt(i,dummy.matrix);b.setColorAt(i,color);});
+    b.instanceMatrix.needsUpdate=true;if(b.instanceColor)b.instanceColor.needsUpdate=true;b.computeBoundingSphere();return b;
+   };
+   batch('solid-rocks',own(new T.IcosahedronGeometry(1,1)),stone,plan.solids.filter(s=>s.type==='rock'),(s,i)=>{
+    dummy.position.set(s.x,s.y+s.r*.32,s.z);dummy.rotation.set(0,i*2.4,0);dummy.scale.set(s.r,s.r*.77,s.r);
+    color.setScalar(.78+.17*Math.sin(i*2.7)**2);
+   });
+   batch('salt-grass',own(saltGrassGeometry()),grass,plan.grass,s=>{
+    dummy.position.set(s.x,s.y,s.z);dummy.rotation.set(0,s.yaw,0);dummy.scale.setScalar(s.scale);color.setScalar(s.shade);
+   });
+   // Physical containers are opaque; the acknowledged journal supplies the
+   // exact unit display. Geometry and collision are independent of contents.
+   const vessels=new T.Group();vessels.name='caravan-supply-vessels';this.root.add(vessels);
+   const body=own(new T.LatheGeometry([
+    [0,0],[.24,0],[.36,.08],[.42,.26],[.39,.58],[.25,.77],[.18,.81],[.18,.86],[0,.86]
+   ].map(([x,y])=>new T.Vector2(x,y)),20));
+   const lowerBand=own(new T.TorusGeometry(.405,.022,6,20));
+   const upperBand=own(new T.TorusGeometry(.388,.022,6,20));
+   const cap=own(new T.CylinderGeometry(.185,.185,.065,20));
+   const vesselWood=mat('#98663D',{roughness:.78}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
+   for(const [i,p] of plan.solids.filter(s=>s.type==='vessel').entries()){
+    const group=new T.Group();group.name='water-vessel-'+(i+1);group.position.set(p.x,p.y,p.z);vessels.add(group);
+    const part=(name,g,m,y,ring=false)=>{
+     const o=new T.Mesh(g,m);o.name=name;o.position.y=y;if(ring)o.rotation.x=Math.PI/2;group.add(o);
+    };
+    part('vessel-body',body,vesselWood,0);
+    part('vessel-lower-band',lowerBand,vesselBand,.25,true);
+    part('vessel-upper-band',upperBand,vesselBand,.57,true);
+    part('vessel-cap',cap,timber,.875);
+   }
+   const harness=plan.solids.find(s=>s.type==='harness');
+   if(harness){
+    const stand=new T.Group();stand.name='caravan-harness-stand';stand.position.set(harness.x,harness.y,harness.z);this.root.add(stand);
+    const leather=mat('#59402C',{roughness:.92}),fitting=mat('#A18B59',{roughness:.48,metalness:.45});
+    const unit=own(new T.BoxGeometry(1,1,1)),loop=own(new T.TorusGeometry(.22,.035,8,24)),buckle=own(new T.TorusGeometry(.073,.014,6,12));
+    const part=(name,g,m,x,y,z,sx=1,sy=1,sz=1)=>{
+     const o=new T.Mesh(g,m);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);stand.add(o);return o;
+    };
+    const feet=[-.42,.42].map(z=>({z,y:plan.height(harness.x,harness.z+z)-harness.y}));
+    const top=Math.max(...feet.map(f=>f.y))+1.14;
+    for(const f of feet){
+     part('stand-upright',unit,timber,0,(f.y+top)/2,f.z,.13,top-f.y,.13);
+     part('stand-foot',unit,timber,0,f.y+.065,f.z,.55,.13,.16);
+    }
+    part('stand-crossbar',unit,timber,0,top,0,.18,.14,1.04);
+    for(const z of [-.25,.25]){
+     part('leather-harness-loop',loop,leather,0,top-.22,z,1,1.3,1);
+     part('harness-strap',unit,leather,-.21,top-.32,z,.045,.53,.13);
+     part('brass-harness-fitting',buckle,fitting,-.24,top-.43,z).rotation.y=Math.PI/2;
+    }
+   }
+   const ledger=plan.solids.find(s=>s.type==='ledger');
+   if(ledger){
+    const stand=new T.Group();stand.name='caravan-arrival-ledger';stand.position.set(ledger.x,ledger.y,ledger.z);this.root.add(stand);
+    const unit=own(new T.BoxGeometry(1,1,1)),paper=mat('#D8C69D'),ink=mat('#69543A'),binding=mat('#573A29');
+    const part=(name,m,x,y,z,sx,sy,sz)=>{
+     const o=new T.Mesh(unit,m);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);stand.add(o);return o;
+    };
+    const feet=[-.34,.34].flatMap(x=>[-.26,.26].map(z=>({x,z,y:plan.height(ledger.x+x,ledger.z+z)-ledger.y})));
+    const top=Math.max(...feet.map(f=>f.y))+1.04;
+    for(const f of feet)part('ledger-leg',timber,f.x,(f.y+top)/2,f.z,.1,top-f.y,.1);
+    part('ledger-desk',timber,0,top,0,.88,.12,.68);
+    part('ledger-binding',binding,0,top+.092,0,.62,.064,.48);
+    for(const x of [-.145,.145]){
+     part('ledger-page',paper,x,top+.132,0,.28,.024,.44);
+     for(let i=0;i<4;i++)part('ledger-rule',ink,x,top+.146,-.14+i*.08,.21,.004,.012);
+    }
+   }
+   this.target=caravanStageTarget(plan);
+   this.marker=mesh('advisory-encounter-marker',own(new T.OctahedronGeometry(.27)),mat('#F1CC79',{emissive:'#CF8B2E',emissiveIntensity:.35}),this.target.x,this.target.y+1.6,this.target.z);
+   const well=plan.solids.find(s=>s.type==='well');
+   if(well){
+    // Continuous annular masonry: the opening is real, not a painted disk
+    // over a solid cylinder. Bound the actual triangulated ground by its
+    // surrounding grid vertices, so the foundation and water cannot float
+    // or intersect exposed terrain even on a sloped water-stop site.
+    let low=Infinity,high=-Infinity;
+    for(let x=Math.floor(well.x-well.r);x<=Math.ceil(well.x+well.r);x++)
+     for(let z=Math.floor(well.z-well.r);z<=Math.ceil(well.z+well.r);z++){
+      const y=plan.height(x,z)-well.y;low=Math.min(low,y);high=Math.max(high,y);
+     }
+    const bottom=low-.12,top=high+.70,neck=top-.16;
+    const masonry=mat('#847A68',{vertexColors:true,roughness:.94});
+    const ashlar=(profile)=>{
+     const g=own(new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),48));
+     const p=g.attributes.position,colors=[];
+     for(let i=0;i<p.count;i++){
+      const ring=i%profile.length,sector=Math.floor(i/profile.length)%48;
+      const shade=profile[ring][2]*(.91+.09*Math.sin(Math.floor(sector/4)*2.17+ring*.31)**2);
+      colors.push(shade,shade,shade);
+     }
+     g.setAttribute('color',new T.Float32BufferAttribute(colors,3));return g;
+    };
+    const h=(neck-bottom)/3;
+    const wall=[[.72,bottom,.67],[1.04,bottom,.76],[1.08,bottom+.055,.89]];
+    for(let i=1;i<=2;i++){
+     const y=bottom+h*i;
+     wall.push([1.08,y-.025,.97],[1.045,y-.008,.72],[1.045,y+.008,.72],[1.08,y+.025,.96]);
+    }
+    wall.push([1.08,neck,.95],[.72,neck,.73],[.72,bottom,.67]);
+    mesh('well-base',ashlar(wall),masonry,well.x,well.y,well.z);
+    mesh('well-stone-rim',ashlar([[.72,neck,.72],[1.075,neck,.8],[1.1,neck+.04,.93],
+     [1.1,top-.045,.98],[1.055,top,1],[.765,top,.95],[.72,top-.04,.78],[.72,neck,.72]]),
+     masonry,well.x,well.y,well.z);
+    // The slightly overlapping water disk seals the inner polygon; its
+    // height is visual only and never changes the acknowledged refill.
+    const water=mesh('well-water',own(new T.CircleGeometry(.735,48)),
+     mat('#345B5F',{roughness:.24}),well.x,well.y+top-.29,well.z);
+    water.rotation.x=-Math.PI/2;
+   }
+   if(plan.landmark?.type==='temporary-shelter'){
+    const l=plan.landmark,roofY=plan.height(l.x,l.z)+2.55,pole=own(new T.CylinderGeometry(.12,.16,1,8));
+    // Tensioned cloth has a shallow sag, actual support heights and sewn
+    // panel shading. Ground collision and the canonical stop are unchanged.
+    const clothY=x=>{const u=Math.abs(x)/1.9;return .62*(1-u)-.44*u*(1-u);};
+    for(const s of plan.solids.filter(s=>s.type==='post')){
+     const h=roofY+clothY(s.x-l.x)-s.y,post=mesh('shelter-post',pole,timber,s.x,s.y+h/2,s.z);post.scale.y=h;
+    }
+    // The existing recursive camera probe includes both fabric and timber.
+    const canopy=new T.Group();canopy.name='temporary-canvas';canopy.position.set(l.x,roofY,l.z);this.root.add(canopy);
+    const xs=[-1.9,-1.55,-1.35,-1.05,-.75,-.45,-.15,0,.15,.45,.75,1.05,1.35,1.55,1.9];
+    const pos=[],colors=[],uv=[],indices=[];
+    for(let j=0;j<=12;j++){
+     const z=-2.05+4.1*j/12;
+     for(const x of xs){
+      pos.push(x,clothY(x),z);uv.push((x+1.9)/3.8,j/12);
+      const hem=Math.abs(x)>1.89||j===0||j===12;
+      const shade=hem?.76:(j%3===0?.86:.96-.025*Math.abs(x)/1.9);
+      colors.push(shade,shade,shade);
+     }
+    }
+    const stride=xs.length;
+    for(let j=0;j<12;j++)for(let i=0;i<stride-1;i++){
+     const a=j*stride+i,b=a+1,c=a+stride,d=c+1;indices.push(a,c,b,b,c,d);
+    }
+    const g=own(new T.BufferGeometry());
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
+    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96}));
+    cloth.name='shelter-tensioned-cloth';canopy.add(cloth);
+    const unit=own(new T.BoxGeometry(1,1,1));
+    for(const x of [-1.55,0,1.55]){
+     const beam=new T.Mesh(unit,timber);beam.name='shelter-longitudinal-rail';
+     beam.position.set(x,clothY(x)-.115,0);beam.scale.set(.12,.12,3.48);canopy.add(beam);
+    }
+    // Bent cross frames follow the roof underneath the fabric.
+    for(const z of [-1.65,1.65]){
+     const frame=[-1.55,-.75,0,.75,1.55];
+     for(let i=1;i<frame.length;i++){
+      const a=frame[i-1],b=frame[i],ay=clothY(a)-.14,by=clothY(b)-.14;
+      const beam=new T.Mesh(unit,timber);beam.name='shelter-cross-frame';
+      beam.position.set((a+b)/2,(ay+by)/2,z);beam.scale.set(Math.hypot(b-a,by-ay),.12,.13);
+      beam.rotation.z=Math.atan2(by-ay,b-a);canopy.add(beam);
+     }
+    }
+   }
+  }catch(e){this.dispose();throw e;}
+ }
+ dispose(){
+  if(this.dead)return;this.dead=true;this.root.removeFromParent();
+  for(const b of this.instances)b.dispose();for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
+  for(const t of this.textures)t.dispose();
+  this.root.clear();this.instances.clear();this.geometries.clear();this.materials.clear();this.textures.clear();
+ }
+}
+
+/** Session-local locomotion for a single encounter stage. The scene host
+ * supplies normalized input and camera yaw (+Z forward at yaw 0). Only
+ * actual swept motion contributes to speed/heading; no save or board
+ * operation is performed here. Dispose with the owning stage/context.
+ */
+export class CaravanStageWalker {
+ #plan; #position; #vx=0; #vz=0; #heading=0; #speed=0; #dead=false;
+ constructor(plan){
+  if(!plan||!plan.spawn||!plan.canStand(plan.spawn.x,plan.spawn.z))throw Error('Invalid caravan walker stage');
+  this.#plan=plan;this.#position=Object.freeze({...plan.spawn,y:plan.height(plan.spawn.x,plan.spawn.z)});
+ }
+ snapshot(){
+  return Object.freeze({...this.#position,heading:this.#heading,speed:this.#speed});
+ }
+ // Immediate stop on pause, focus loss or pointer cancellation. Ordinary
+ // neutral analog input uses acceleration-limited deceleration instead.
+ stop(){
+  this.#vx=0;this.#vz=0;this.#speed=0;
+  return this.snapshot();
+ }
+ dispose(){this.stop();this.#dead=true;}
+ advance(axisX,axisZ,cameraYaw,seconds){
+  if(this.#dead||![axisX,axisZ,cameraYaw,seconds].every(Number.isFinite)||seconds<0)return null;
+  const length=Math.hypot(axisX,axisZ);if(!Number.isFinite(length))return null;
+  const elapsed=Math.min(seconds,.1);
+  if(elapsed===0)return this.snapshot();
+  const norm=Math.max(1,length),c=Math.cos(cameraYaw),s=Math.sin(cameraYaw);
+  const tx=4*(axisX/norm*c+axisZ/norm*s),tz=4*(axisZ/norm*c-axisX/norm*s);
+  const n=Math.ceil(elapsed*120),dt=elapsed/n;
+  let travelled=0;
+  for(let i=0;i<n;i++){
+   const dx=tx-this.#vx,dz=tz-this.#vz,delta=Math.hypot(dx,dz);
+   const limit=(length===0?16:12)*dt;
+   const f=delta===0?0:Math.min(1,limit/delta);
+   this.#vx+=dx*f;this.#vz+=dz*f;
+   const before=this.#position,next=stepCaravanStage(this.#plan,before,this.#vx/4,this.#vz/4,dt);
+   // Use achieved, rather than requested, velocity after swept collision.
+   if(!next){this.stop();return null;}
+   const mx=next.x-before.x,mz=next.z-before.z,moved=Math.hypot(mx,mz);
+   this.#position=next;this.#vx=mx/dt;this.#vz=mz/dt;travelled+=moved;
+   if(moved>1e-7){
+    const target=Math.atan2(mx,mz),angle=target-this.#heading;
+    const shortest=Math.atan2(Math.sin(angle),Math.cos(angle));
+    this.#heading+=clamp(shortest,-8*dt,8*dt);
+    this.#heading=Math.atan2(Math.sin(this.#heading),Math.cos(this.#heading));
+   }
+  }
+  this.#speed=travelled/elapsed;
+  return this.snapshot();
+ }
+}
+
+
+/** Third-person encounter camera. The probes use the actual rendered solid
+ * geometry, including the pitched shelter canvas; grass and the actor never
+ * obstruct the view. Inward clipping is immediate; outward recovery is damped.
+ * The caller supplies the sole camera/context. No renderer or RAF is allocated.
+ */
+export class CaravanStageCamera {
+ #camera; #solids; #ray=new T.Raycaster(); #look=new T.Vector3();
+ #direction=new T.Vector3(); #right=new T.Vector3(); #up=new T.Vector3();
+ #origin=new T.Vector3(); #desiredYaw=0; #yaw=0; #desiredPitch=.48; #pitch=.48;
+ #desiredRadius=8; #radius=8; #visibleRadius=8; #ready=false;
+ #staticCollision=false; #probeKey=null; #probeLimit=0; #probeHits=[];
+ constructor(camera,scene,{staticCollision=false}={}){
+  if(!camera?.isPerspectiveCamera||!scene?.root?.isObject3D)throw Error('Invalid caravan camera');
+  this.#camera=camera;
+  // Only the owned encounter view opts in: these terrain/prop meshes and
+  // their world transforms remain fixed for the lifetime of its camera.
+  // Other callers keep the live geometry probes by default.
+  this.#staticCollision=staticCollision===true;
+  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
+  scene.root.updateWorldMatrix(true,true);
+ }
+ orbit(yaw,pitch,radius){
+  if(![yaw,pitch,radius].every(Number.isFinite))return false;
+  this.#desiredYaw=Math.atan2(Math.sin(yaw),Math.cos(yaw));
+  this.#desiredPitch=clamp(pitch,.26,.92);this.#desiredRadius=clamp(radius,4,12);return true;
+ }
+ update(pose,seconds){
+  if(!pose||![pose.x,pose.y,pose.z,seconds].every(Number.isFinite)||seconds<0)return null;
+  const dt=Math.min(.1,seconds),f=this.#ready?1-Math.exp(-10*dt):1;
+  const delta=this.#desiredYaw-this.#yaw;
+  this.#yaw+=Math.atan2(Math.sin(delta),Math.cos(delta))*f;
+  this.#pitch+=(this.#desiredPitch-this.#pitch)*f;this.#radius+=(this.#desiredRadius-this.#radius)*f;
+  this.#look.set(pose.x,pose.y+1.45,pose.z);
+  const c=Math.cos(this.#pitch);
+  this.#direction.set(Math.sin(this.#yaw)*c,Math.sin(this.#pitch),Math.cos(this.#yaw)*c);
+  this.#right.set(Math.cos(this.#yaw),0,-Math.sin(this.#yaw));
+  this.#up.crossVectors(this.#direction,this.#right).normalize();
+  // Five parallel visibility probes bound the near-camera clearance rather
+  // than relying on a centre ray alone. This is not a physics sphere cast.
+  let limit=this.#radius;
+  const key=this.#probeKey;
+  // Exact same ray origins/direction/range only; never quantize a moving
+  // camera or reuse a previous obstruction after a change of pose.
+  if(this.#staticCollision&&key&&key[0]===pose.x&&key[1]===pose.y&&key[2]===pose.z&&
+   key[3]===this.#yaw&&key[4]===this.#pitch&&key[5]===this.#radius){
+   limit=this.#probeLimit;
+  }else{
+   const padding=.20;
+   for(const [x,y] of [[0,0],[padding,0],[-padding,0],[0,padding],[0,-padding]]){
+    this.#origin.copy(this.#look).addScaledVector(this.#right,x).addScaledVector(this.#up,y);
+    this.#ray.set(this.#origin,this.#direction);this.#ray.near=0;this.#ray.far=this.#radius;
+    this.#probeHits.length=0;
+    this.#ray.intersectObjects(this.#solids,true,this.#probeHits);
+    const hit=this.#probeHits[0];
+    if(hit)limit=Math.min(limit,Math.max(.03,hit.distance-padding));
+   }
+   this.#probeHits.length=0;
+   if(this.#staticCollision){
+    this.#probeKey=[pose.x,pose.y,pose.z,this.#yaw,this.#pitch,this.#radius];
+    this.#probeLimit=limit;
+   }
+  }
+  const outward=this.#ready?this.#visibleRadius+(limit-this.#visibleRadius)*(1-Math.exp(-5*dt)):limit;
+  this.#visibleRadius=Math.min(limit,outward);this.#ready=true;
+  this.#camera.position.copy(this.#look).addScaledVector(this.#direction,this.#visibleRadius);
+  this.#camera.lookAt(this.#look);this.#camera.updateMatrixWorld(true);
+  // View forward is opposite eye orbit. Walker's mathematical +X axis is
+  // opposite screen-right for its +Z-forward convention; the view maps it.
+  return Object.freeze({yaw:Math.atan2(-this.#direction.x,-this.#direction.z),radius:this.#visibleRadius,limit});
+ }
+}
+
+/** The real shipped hero rig and terrain share one owner. A browser/native
+ * host supplies an existing camera, frame clock and real input. No board,
+ * profile, reward, travel day or navigation operation is available here.
+ */
+export class CaravanStageView {
+ #root; #stage; #walker; #hero; #plan; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
+ constructor(parent,camera,plan,{calm=false}={}){
+  if(!parent?.isScene||!camera?.isPerspectiveCamera||!plan)throw Error('Invalid caravan view');
+  this.#plan=plan;this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
+  try{
+   parent.add(this.#root);
+   this.#stage=new CaravanStageScene(this.#root,plan);
+   this.#walker=new CaravanStageWalker(plan);
+   this.#hero=new MadgerHero(this.#root,()=>0,null,()=>0);
+   this.#hero.shadow.visible=false;
+   this.#root.add(new T.HemisphereLight('#DCEBFA','#8F785D',1.7));
+   const sun=new T.DirectionalLight('#FFE2B4',2.2);sun.position.set(-8,16,6);this.#root.add(sun);
+   this.#camera=new CaravanStageCamera(camera,this.#stage,{staticCollision:true});
+   this.#present(this.#walker.snapshot(),0);
+  }catch(error){try{this.dispose();}catch{}throw error;}
+ }
+ #present(pose,dt){
+  this.#clock+=dt;this.#distance+=pose.speed*dt;
+  this.#hero.update({id:'way08-stage',board:'overgrown',route:'main',mode:pose.speed>.03?'running':'ready',
+   distance:this.#distance,x:0,vx:0,y:0,speed:pose.speed,slide:0,slideAge:0,time:this.#clock,
+   hubGaitDelta:dt,hubGaitSpeed:pose.speed},this.#clock,this.#calm,true);
+  this.#hero.root.position.set(pose.x,pose.y-.125,pose.z);
+  this.#hero.root.rotation.y=pose.heading+Math.PI;
+  this.#hero.shadow.visible=false;
+  this.#drawn=this.#camera.update(pose,dt);
+  const previous=this.#guidance;
+  this.#guidance=caravanStageGuidance(this.#stage.target,pose,this.#drawn.yaw);
+  if(previous?.nearby!==this.#guidance.nearby)this.#stage.marker.material.color.set(this.#guidance.nearby?'#A4E6B7':'#F1CC79');
+  return Object.freeze({pose,camera:this.#drawn});
+ }
+ guidance(){return this.#dead?null:this.#guidance;
+ }
+ inspection(supplies){return this.#dead?null:inspectCaravanStage(this.#plan,this.#walker.snapshot(),supplies);}
+ orbit(yaw,pitch,radius){return !this.#dead&&this.#camera.orbit(yaw,pitch,radius);}
+ advance(screenX,forward,seconds){
+  if(this.#dead||![screenX,forward,seconds].every(Number.isFinite)||seconds<0)return null;
+  const pose=this.#walker.advance(-screenX,forward,this.#drawn.yaw,seconds);
+  return pose?this.#present(pose,Math.min(.1,seconds)):null;
+ }
+ stop(){return this.#dead?null:this.#present(this.#walker.stop(),0);}
+ dispose(){
+  if(this.#dead)return;this.#dead=true;
+  this.#walker?.dispose();
+  try{this.#hero?.dispose();}finally{
+   try{this.#stage?.dispose();}finally{this.#root.removeFromParent();this.#root.clear();}
+  }
+ }
+}
+
+
+/** Stage-local trusted input adapter for the externally owned scene and
+ * frame clock. Distinct movement and camera surfaces prevent a second
+ * touch from stealing the walking contact. The host owns lifecycle and
+ * durable journal permissions; this adapter cannot change the board.
+ * Set active only after the mounted renderer is ready and the journal
+ * permits interaction. The host supplies touch-action:none surfaces.
+ */
+export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarget,documentTarget,canInteract}){
+ if(!view||!root?.contains(stick)||!root.contains(cameraSurface)||stick===cameraSurface||
+  stick.contains(cameraSurface)||cameraSurface.contains(stick)||typeof canInteract!=='function')throw Error('Invalid caravan input owner');
+ let active=false,dead=false,focused=true,pageVisible=true,ax=0,az=0,walkId=null,drag=null;
+ let yaw=0,pitch=.48,radius=8,pinchRadius=8,clearWalk=()=>{},clearCamera=()=>{};
+ const keys=createSettlementKeyboardState(),listeners=[];
+ const listen=(target,name,fn,options)=>{
+  target.addEventListener(name,fn,options);listeners.push(()=>target.removeEventListener(name,fn,options));
+ };
+ const blocked=()=>dead||!active||!focused||!pageVisible||documentTarget.hidden||!canInteract();
+ const stop=()=>{
+  keys.clear();clearWalk();clearCamera();ax=az=0;walkId=null;drag=null;
+  return view.stop();
+ };
+ const sync=()=>{if(blocked())stop();};
+ const orbit=()=>view.orbit(yaw,pitch,radius);
+ const stickMove=e=>{
+  const b=stick.getBoundingClientRect(),r=Math.min(b.width,b.height)*.36;
+  if(!Number.isFinite(r)||r<=0||![e.clientX,e.clientY,b.left,b.top].every(Number.isFinite)){ax=az=0;return;}
+  const x=(e.clientX-b.left-b.width/2)/r,z=(b.top+b.height/2-e.clientY)/r,l=Math.hypot(x,z);
+  if(!Number.isFinite(l)||l<.08){ax=az=0;return;}
+  const gain=Math.min(1,(l-.08)/.92)/l;
+  ax=x*gain;az=z*gain;
+ };
+ const retire=()=>{
+  if(dead)return;
+  active=false;dead=true;
+  try{stop();}finally{for(const off of listeners.splice(0).reverse())off();}
+ };
+ try{
+  // Observe the owning cancellation before the common pointer binding
+  // clears its identity. Normal pointerup leaves acceleration-limited coast.
+  for(const name of ['pointercancel','lostpointercapture'])listen(stick,name,e=>{
+   if(e.isTrusted===true&&e.pointerId===walkId)stop();
+  });
+  clearWalk=bindSettlementPointer(listen,stick,{blocked,
+   start:e=>{walkId=e.pointerId;stickMove(e);},move:stickMove,end:()=>{ax=az=0;walkId=null;}});
+  clearCamera=bindSettlementPointer(listen,cameraSurface,{blocked,
+   start:e=>{drag=[e.clientX,e.clientY];},
+   move:e=>{
+    if(!drag||![e.clientX,e.clientY,...drag].every(Number.isFinite)){drag=null;return;}
+    yaw=Math.atan2(Math.sin(yaw-(e.clientX-drag[0])*.008),Math.cos(yaw-(e.clientX-drag[0])*.008));
+    pitch=clamp(pitch+(e.clientY-drag[1])*.005,.26,.92);drag=[e.clientX,e.clientY];orbit();
+   },end:()=>{drag=null;},pinch:(ratio,begin)=>{
+    if(begin){pinchRadius=radius;drag=null;}
+    else if(Number.isFinite(ratio)&&ratio>0){radius=clamp(pinchRadius*ratio,4,12);orbit();}
+   }});
+  bindSettlementWheel(listen,cameraSurface,{blocked:()=>blocked()||clearCamera.isPinching(),adjust:d=>{radius=clamp(radius+d,4,12);orbit();}});
+  listen(root,'keydown',e=>{
+   // Movement only; leave journal activation and other controls untouched.
+   if(typeof e.key!=='string'||['e','shift'].includes(e.key.toLowerCase()))return;
+   keys.press(e,blocked,()=>{});
+  });
+  listen(windowTarget,'keyup',e=>keys.release(e),true);
+  listen(root,'focusin',e=>keys.focus(e),true);
+  listen(root,'focusout',e=>{if(!root.contains(e.relatedTarget))stop();});
+  listen(windowTarget,'blur',()=>{focused=false;sync();});
+  listen(windowTarget,'focus',()=>{focused=true;sync();});
+  listen(windowTarget,'pagehide',()=>{pageVisible=false;sync();});
+  listen(windowTarget,'pageshow',()=>{pageVisible=true;sync();});
+  listen(documentTarget,'visibilitychange',sync);
+ }catch(error){try{retire();}catch{}throw error;}
+ return Object.freeze({
+  setActive(value){if(dead)return false;active=value===true;sync();return !blocked();},
+  step(seconds){
+   if(dead)return null;
+   if(blocked()){stop();return null;}
+   if(!Number.isFinite(seconds)||seconds<0){stop();return null;}
+   const right=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
+   const forward=Number(keys.has('w')||keys.has('arrowup'))-Number(keys.has('s')||keys.has('arrowdown'));
+   // Physical pointer owns analog walking until its release; keyboard
+   // diagonals are normalized by the same real stage walker.
+   return view.advance(walkId===null?right:ax,walkId===null?forward:az,seconds);
+  },
+  dispose:retire
+ });
+}
+
+
+// Own a dedicated empty encounter surface. The journal alone owns choices
+// and saves. Retire the previous world renderer before mounting here.
+// No native proof or progression is produced by local exploration.
+const caravanSurfaceOwners=new WeakMap();
+export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError,onReady,action=null,onAction,calm=false},signal){
+ if(!host||host.childElementCount!==0||caravanSurfaceOwners.has(host)||!plan||
+  typeof canInteract!=='function'||typeof onError!=='function'||!signal||signal.aborted)throw Error('Invalid caravan surface owner');
+ const doc=host.ownerDocument,win=doc?.defaultView;
+ if(!win)throw Error('Missing caravan document owner');
+ const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div'),inspect=doc.createElement('button'),readout=doc.createElement('div'),decision=doc.createElement('button');
+ const owner={};caravanSurfaceOwners.set(host,owner);
+ let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
+ let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,lastDrawAt=null,density=1.5,timing=[],candidate=null,reviewed=null;
+ const evidence=Array.isArray(supplies?.water)?Object.freeze({water:Object.freeze([...supplies.water]),feed:supplies.feed,cargo:supplies.cargo,load:supplies.load,capacity:supplies.capacity}):null;
+ const life=createSettlementSurfaceLifetime({
+  retire:()=>{active=false;ready=false;},checkpoint:()=>{},
+  beforeListeners:[()=>loop?.dispose(),()=>resize?.disconnect(),()=>input?.dispose()],
+  afterListeners:[()=>view?.dispose(),()=>renderer?.dispose(),()=>renderer?.forceContextLoss(),
+   ()=>root.remove(),()=>{if(caravanSurfaceOwners.get(host)===owner)caravanSurfaceOwners.delete(host);}]
+ });
+ const {listen,dispose}=life;
+ const guard=createSettlementFrameGuard({isDead:()=>life.closed,pause:()=>{active=false;ready=false;},
+  checkpoint:()=>{},dispose,onError});
+ // An input event can be delivered after a stalled frame but before the next
+ // animation callback. Only a completed draw, not a scheduled callback or
+ // stale visible control, supplies the monotonic freshness receipt.
+ const freshDraw=()=>{
+  const now=win.performance?.now?.();
+  return Number.isFinite(lastDrawAt)&&Number.isFinite(now)&&now>=lastDrawAt&&now-lastDrawAt<=250;
+ };
+ const permitted=()=>active&&ready&&!life.closed&&!signal.aborted&&freshDraw()&&canInteract();
+ try{
+  listen(signal,'abort',()=>dispose(),{once:true});
+  if(signal.aborted)throw Error('Caravan surface cancelled');
+  const scene=new T.Scene();scene.background=new T.Color('#B9C4C1');scene.fog=new T.FogExp2('#B9C4C1',.021);
+  const camera=new T.PerspectiveCamera(58,1,.05,100);
+  renderer=new T.WebGLRenderer({antialias:false,alpha:false,powerPreference:'high-performance'});
+  renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.02;
+  root.style.cssText='position:relative;width:100%;height:100%;overflow:hidden;background:#26362e;touch-action:none;';
+  root.tabIndex=0;root.setAttribute('aria-label','Caravan encounter exploration');
+  const canvas=renderer.domElement;
+  canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
+  canvas.setAttribute('aria-label','3D caravan terrain; drag to orbit');
+  stick.style.cssText='position:absolute;bottom:14px;left:14px;width:96px;height:96px;border:2px solid #e8d2a1;border-radius:50%;background:rgba(24,39,31,.68);color:#fff;display:grid;place-items:center;touch-action:none;user-select:none;';
+  stick.setAttribute('aria-label','Walk in any direction');stick.textContent='↕ ↔';
+  guide.style.cssText='position:absolute;top:8px;left:8px;right:8px;width:max-content;max-width:calc(100% - 16px);box-sizing:border-box;padding:7px 10px;background:#17291FE6;color:#F9EED6;border-radius:6px;font:600 13px/1.4 system-ui;pointer-events:none;';
+  guide.setAttribute('aria-label','Local encounter guidance; straight-line distance');
+  inspect.type='button';inspect.hidden=true;inspect.disabled=true;
+  inspect.style.cssText='position:absolute;bottom:14px;right:14px;max-width:calc(100% - 136px);min-height:48px;padding:9px 12px;border:1px solid #E8D2A1;border-radius:8px;background:#253D30;color:#F9EED6;font:700 14px/1.3 system-ui;touch-action:manipulation;';
+  readout.hidden=true;readout.style.cssText='position:absolute;bottom:76px;right:14px;max-width:calc(100% - 28px);padding:8px 10px;border-radius:6px;background:#17291FEF;color:#F9EED6;font:600 13px/1.4 system-ui;pointer-events:none;';
+  readout.setAttribute('aria-live','polite');
+  decision.type='button';decision.hidden=true;decision.disabled=true;
+  decision.style.cssText='position:absolute;bottom:76px;right:14px;max-width:calc(100% - 28px);min-height:48px;padding:9px 12px;border:1px solid #E8D2A1;border-radius:8px;background:#FFD078;color:#17291F;font:700 14px/1.3 system-ui;touch-action:manipulation;';
+  root.append(canvas,stick,guide,inspect,readout,decision);host.append(root);
+  view=new CaravanStageView(scene,camera,plan,{calm});
+  input=bindCaravanStageInput({view,root,stick,cameraSurface:canvas,windowTarget:win,documentTarget:doc,canInteract:permitted});
+  const measured=new T.Vector2();
+  const size=()=>{
+   const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight);
+   const ratio=Math.min(win.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
+   renderer.getSize(measured);
+   if(measured.x!==w||measured.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);
+   if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
+  };
+  const clearReview=()=>{
+   reviewed=null;decision.hidden=true;decision.disabled=true;readout.hidden=true;readout.textContent='';readout.style.bottom='76px';
+  };
+  const clearInspection=()=>{
+   candidate=null;inspect.hidden=true;inspect.disabled=true;clearReview();
+  };
+  const refreshInspection=()=>{
+   const next=permitted()?view.inspection(evidence):null;
+   if(!next){clearInspection();return;}
+   if(candidate?.id!==next.id)clearReview();
+   candidate=next;inspect.hidden=false;inspect.disabled=false;
+   if(inspect.textContent!==next.label)inspect.textContent=next.label;
+  };
+  const retireStaleDraw=()=>{
+   if(freshDraw())return false;
+   ready=false;lastDrawAt=null;input.setActive(false);clearInspection();return true;
+  };
+  listen(inspect,'click',e=>{
+   if(e.isTrusted!==true||retireStaleDraw()||!permitted()||!candidate)return;
+   const actual=view.inspection(evidence);
+   if(!actual||actual.id!==candidate.id){clearInspection();return;}
+   reviewed=actual.id;readout.textContent=actual.detail;readout.hidden=false;
+   if(action?.prop===reviewed&&typeof action.id==='string'&&typeof action.label==='string'&&typeof onAction==='function'){
+    decision.textContent=action.label;decision.hidden=false;decision.disabled=false;readout.style.bottom='156px';
+   }
+  });
+  listen(decision,'click',e=>{
+   if(e.isTrusted!==true||retireStaleDraw()||!permitted()||decision.hidden||decision.disabled||!reviewed||!action||action.prop!==reviewed)return;
+   const actual=view.inspection(evidence);
+   if(!actual||actual.id!==reviewed||candidate?.id!==reviewed){clearInspection();return;}
+   const prop=reviewed;clearInspection();
+   // Intent only: the host checks the acknowledged journal lease and
+   // submits its normal decision transaction.
+   onAction(prop,action.id);
+  });
+  const sync=()=>{
+   const next=!signal.aborted&&nativeActive&&focused&&pageVisible&&!doc.hidden;
+   if(next===active)return;
+   active=next;ready=false;last=null;lastDrawAt=null;timing=[];clearInspection();
+   input.setActive(false);
+   loop.setActive(active);
+  };
+  const tick=guard.wrap(now=>{
+   if(!active||signal.aborted)return;
+   const raw=last===null?0:now-last;last=now;
+   // Clear held input rather than carrying elapsed motion across a stall.
+   if(!Number.isFinite(raw)||raw<0||raw>250||(ready&&!freshDraw())){input.setActive(false);ready=false;lastDrawAt=null;timing=[];clearInspection();}
+   else if(ready)input.step(Math.min(.1,raw/1000));
+   size();renderer.render(scene,camera);
+   lastDrawAt=win.performance?.now?.();
+   const g=view.guidance();
+   const message=g?(g.nearby?g.label+' · Nearby (return to journal for decisions)':g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
+   if(guide.textContent!==message)guide.textContent=message;
+   if(!ready){ready=true;input.setActive(true);}
+   refreshInspection();
+   if(!firstDraw){firstDraw=true;onReady?.();}
+   if(raw>0&&raw<=250){
+    timing.push(raw);
+    if(timing.length===24){
+     const p75=[...timing].sort((a,b)=>a-b)[17];
+     density=hubRenderDensity(density,p75,renderer.getPixelRatio());timing=[];
+    }
+   }
+  });
+  loop=createSettlementFrameLoop(tick,win.requestAnimationFrame.bind(win),win.cancelAnimationFrame.bind(win),guard.fail);
+  life.setEventErrorHandler(guard.fail);
+  listen(win,'blur',()=>{focused=false;sync();});listen(win,'focus',()=>{focused=true;sync();});
+  listen(win,'pagehide',()=>{pageVisible=false;sync();});listen(win,'pageshow',()=>{pageVisible=true;sync();});
+  listen(doc,'visibilitychange',sync);
+  listen(win,'madger-native-lifecycle',e=>{nativeActive=e.detail?.active===true;sync();});
+  listen(canvas,'webglcontextlost',e=>{e.preventDefault();guard.fail('Caravan WebGL context lost.');});
+  if(typeof win.ResizeObserver==='function'){resize=new win.ResizeObserver(guard.wrap(size));resize.observe(host);}
+  else listen(win,'resize',size);
+  size();sync();
+  return Object.freeze({dispose, get ready(){return ready&&active&&!life.closed&&freshDraw();}});
+ }catch(error){try{dispose();}catch{}throw error;}
+}
+
+// Offline browser and bundled Android WebView use this same entrypoint.
+// The host passes only the acknowledged stage identity; no save capability.
+if(typeof window!=='undefined')window.madgerMountCaravanEncounter=(host,{seed,stage,...options},signal)=>{
+ const plan=createCaravanStagePlan(seed,stage);
+ if(!plan)throw Error('Invalid caravan encounter identity');
+ return mountCaravanStageSurface(host,{...options,plan},signal);
+};

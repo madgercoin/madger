@@ -274,10 +274,10 @@ const {readWay02Page}=require('./way02-journey-browser.cjs');
   const roadEffect=roadScreen?.body.statements.find(n=>roadTs.isExpressionStatement(n)&&n.getText(roadSource).includes("window.addEventListener('keydown',onKey)"));
   assert(roadHelper&&roadEffect);
   const roadHarness=[
-   "const Platform={OS:'web'},runRef={current:{mode:'running'}},actions=[],receipts=[];let riverActive=false,hubOpen=false,latchfordOpen=false,reedbankOpen=false,millmereOpen=false,worldMap=false,journal=false,crew=false,shop=false;",
+   "const Platform={OS:'web'},runRef={current:{mode:'running'}},actions=[],receipts=[];let caravanActive=false,riverActive=false,hubOpen=false,latchfordOpen=false,reedbankOpen=false,millmereOpen=false,worldMap=false,journal=false,crew=false,shop=false;",
    "const command=a=>actions.push(a),useEffect=fn=>fn();",
    roadHelper.getText(roadSource),roadEffect.getText(roadSource),
-   "window.addEventListener('keydown',e=>receipts.push({trusted:e.isTrusted,prevented:e.defaultPrevented,repeat:e.repeat}));window.roadProof=()=>({actions:[...actions],last:receipts.at(-1)});window.roadMode=m=>runRef.current.mode=m;window.roadOwner=v=>{riverActive=v==='riverActive';hubOpen=v==='hubOpen';latchfordOpen=v==='latchfordOpen';reedbankOpen=v==='reedbankOpen';millmereOpen=v==='millmereOpen';worldMap=v==='worldMap';journal=v==='journal';crew=v==='crew';shop=v==='shop';};"
+   "window.addEventListener('keydown',e=>receipts.push({trusted:e.isTrusted,prevented:e.defaultPrevented,repeat:e.repeat}));window.roadProof=()=>({actions:[...actions],last:receipts.at(-1)});window.roadMode=m=>runRef.current.mode=m;window.roadOwner=v=>{caravanActive=v==='caravanActive';riverActive=v==='riverActive';hubOpen=v==='hubOpen';latchfordOpen=v==='latchfordOpen';reedbankOpen=v==='reedbankOpen';millmereOpen=v==='millmereOpen';worldMap=v==='worldMap';journal=v==='journal';crew=v==='crew';shop=v==='shop';};"
   ].join('\n');
   await roadPage.addScriptTag({content:roadTs.transpileModule(roadHarness,{compilerOptions:{target:roadTs.ScriptTarget.ES2022}}).outputText});
   const roadProof=()=>roadPage.evaluate(()=>window.roadProof()),roadKey=roadPage.keyboard;
@@ -298,7 +298,7 @@ const {readWay02Page}=require('./way02-journey-browser.cjs');
   }
   await roadPage.locator('#action').focus();await roadPress('Space',[],false);assert.equal(await roadPage.evaluate(()=>window.activated),1);
   await roadPage.locator('body').click({position:{x:700,y:300}});
-  for(const owner of ['riverActive','hubOpen','latchfordOpen','reedbankOpen','millmereOpen','worldMap','journal','crew','shop']){
+  for(const owner of ['caravanActive','riverActive','hubOpen','latchfordOpen','reedbankOpen','millmereOpen','worldMap','journal','crew','shop']){
    await roadPage.evaluate(v=>window.roadOwner(v),owner);await roadPress('ArrowUp',[],false);await roadPress('Escape',[],false);
   }
   await roadPage.evaluate(()=>window.roadOwner(null));await roadPress('ArrowUp',['jump'],true);

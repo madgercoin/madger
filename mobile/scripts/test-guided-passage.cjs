@@ -8,6 +8,7 @@ for(const name of ['companions','core','canal-road-course','transit-boards','pro
  const {outputText}=ts.transpileModule(fs.readFileSync(file,'utf8'),{fileName:file,compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}});
  fs.writeFileSync(path.join(dir,name+'.js'),outputText);
 }
+require('./caravan-test-fixture.cjs').copyCaravanModules(dir);
 const P=require(path.join(dir,'profile.js')),G=require(path.join(dir,'core.js'));
 const willow=()=>({...P.freshWorld(),at:'willowmere',visited:['burrow','latchford','willowmere'],completed:['WAY-01','WAY-06'],gameDays:7});
 const profile=()=>({...P.emptyExpeditionProfile(),best:512,coins:27,gems:4,runs:2,world:willow()});

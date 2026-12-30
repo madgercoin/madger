@@ -56,15 +56,26 @@ function validateObservation(observation,runId,hostNow=observation.receivedAt){
 function createRoadPlanner(){
  let runId=null,previousDistance=-1;
  let samples=[],cues=[],responses=[];
+ // Capture and confirmed steering observations can establish real pace
+ // without interpreting a warning or dispatching any input. Never seed a
+ // guessed speed, reuse a previous document, or weaken the decision gate.
+ function observeMotion(observation,hostNow){
+  const current=validateObservation(observation,runId??observation.runId,hostNow);
+  assert.equal(current.mode,'running','Visible road decisions require a running journey');
+  const at=current.hudAt,hud=current.hud;
+  assert(hud.distance>=previousDistance,'Journey progress moved backwards');
+  assert(!samples.length||at>=samples.at(-1).at,'Journey HUD observation time moved backwards');
+  runId??=current.runId;previousDistance=hud.distance;
+  if(!samples.length||at>samples.at(-1).at)samples.push({at,distance:hud.distance});
+  samples=samples.filter(sample=>at-sample.at<=1400);
+  return current;
+ }
  return {
+  primeMotion(observation,{hostNow=observation.receivedAt}={}){
+   observeMotion(observation,hostNow);
+  },
   decide(observation,{inputSeconds=.1,hostNow=observation.receivedAt}={}){
-   runId??=observation.runId;
-   const current=validateObservation(observation,runId,hostNow);
-   assert.equal(current.mode,'running','Visible road decisions require a running journey');
-   assert(current.hud.distance>=previousDistance,'Journey progress moved backwards');previousDistance=current.hud.distance;
-   const at=current.hudAt,hud=current.hud;
-   if(!samples.length||at>samples.at(-1).at)samples.push({at,distance:hud.distance});
-   samples=samples.filter(sample=>at-sample.at<=1400);
+   const current=observeMotion(observation,hostNow),at=current.hudAt,hud=current.hud;
    const rates=samples.filter(sample=>at-sample.at>=350&&hud.distance-sample.distance>=3)
     .map(sample=>(hud.distance-sample.distance)*1000/(at-sample.at)).sort((a,b)=>a-b);
    let speed=rates.length?rates[Math.floor(rates.length/2)]:null;

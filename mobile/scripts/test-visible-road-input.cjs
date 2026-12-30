@@ -529,3 +529,56 @@ test('branch steering during a pose still rejects late, stale and foreign observ
  const p=createRoadPlanner();p.decide(initial);
  assert.equal(p.decide({...active,hud:{...active.hud,lane:1}}),null);
 });
+
+
+// Actual sparse read sequence from Build 65, CI 52400062136, archive
+// 18092519866 (sha256 72fa4325607a3778e15ab2d8e7acae0f7d152a7cced9ca2388d3f02963edf4d9).
+// Keep the captured browser/host clocks, visible warning and lane changes.
+// The fixture is not a replay of actual game input or evidence of a win.
+function build65DepartureSamples(){
+ const row=(distance,lane,hint,at,hudAt,drawAt,receivedAt,roundTripMs,hudVersion,drawFrames)=>observation({
+  runId:'expedition-1798498127553-3627831378',at,hudAt,drawAt,receivedAt,roundTripMs,hudVersion,drawFrames,
+  hud:{distance,lane,action:'running',route:'main',score:250},hint
+ });
+ return {
+  captured:row(64,0,'HIGH ROUTE · CENTRE/RIGHT OPEN · 12m',276841.1,276839.9,276726,624843.495521,120.04186700005084,58,90),
+  before:row(65,0,'HIGH ROUTE · CENTRE/RIGHT OPEN · 11m',276955.80000000005,276955,276845.6,624958.063488,102.30153900000732,59,91),
+  after:row(69,-1,'BARRICADE · JUMP OR BURST · 7m · CENTRE/RIGHT OPEN',277291,277290.19999999995,277181.5,625293.553073,116.01196200004779,61,94),
+  first:row(70,-1,'BARRICADE · JUMP OR BURST · 6m · CENTRE/RIGHT OPEN',277410.80000000005,277409.69999999995,277295,625413.502449,95.2701019999804,62,95),
+  late:row(75,-1,'BARRICADE · JUMP OR BURST · 1m · CENTRE/RIGHT OPEN',277879.6,277878.80000000005,277762.80000000005,625881.892238,77.53566499997396,66,99)
+ };
+}
+test('Build 65 first causeway warning retains measured departure pace without a discarded input plan',()=>{
+ const {captured,before,after,first,late}=build65DepartureSamples(),inputSeconds=.10798366599995643;
+ const old=createRoadPlanner();
+ assert.equal(old.decide(first,{inputSeconds}),null);
+ assert.throws(()=>old.decide(late,{inputSeconds}),/Missed visible road response window/);
+ const planner=createRoadPlanner();
+ const key=receipt({code:'ArrowLeft',key:'ArrowLeft',at:277064.30000000005});
+ assert.equal(confirmInput(before,after,'LEFT',[key]),true);
+ assert.equal(planner.primeMotion(captured),undefined);
+ assert.equal(planner.primeMotion(before),undefined);
+ assert.equal(planner.primeMotion(after),undefined);
+ const plan=planner.decide(first,{inputSeconds});
+ assert.equal(plan.control,'JUMP');assert.equal(plan.row,76);
+ assert(plan.remainingAdjusted>.5&&plan.remainingAdjusted<=plan.speed*plan.leadSeconds);
+ planner.dispatched(plan);
+ assert.equal(planner.decide(late,{inputSeconds}),null);
+});
+test('motion priming fails closed for wrong run, pause, stale proof and backward HUD',()=>{
+ const {captured,before,after}=build65DepartureSamples();
+ const planner=createRoadPlanner();planner.primeMotion(captured);
+ assert.throws(()=>planner.primeMotion({...before,runId:'foreign'}),/identity/);
+ assert.throws(()=>planner.primeMotion({...before,mode:'paused'}),/running journey/);
+ assert.throws(()=>planner.primeMotion(before,{hostNow:before.receivedAt+2001}),/stale/);
+ planner.primeMotion(before);
+ assert.throws(()=>planner.primeMotion(captured),/backwards/);
+ assert.throws(()=>planner.primeMotion({...after,hudAt:captured.hudAt}),/time moved backwards/);
+ planner.primeMotion(after);
+});
+test('expired motion primes cannot supply an invented approach speed',()=>{
+ const planner=createRoadPlanner(),{captured}=build65DepartureSamples();planner.primeMotion(captured);
+ const later={...captured,at:captured.at+2000,hudAt:captured.hudAt+2000,drawAt:captured.drawAt+2000,
+  receivedAt:captured.receivedAt+2000,hud:{...captured.hud,distance:85},hint:'BROKEN TRAIL · JUMP · 4m'};
+ assert.equal(planner.decide(later),null);
+});

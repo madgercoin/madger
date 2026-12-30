@@ -6,6 +6,11 @@ for(const name of ['companions','core','canal-road-course','transit-boards','pro
  const source=fs.readFileSync(path.join(__dirname,'../src/game/expedition',name+'.ts'),'utf8');
  fs.writeFileSync(path.join(dir,name+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 }
+// profile.ts imports native ESM caravan helpers. Preserve their extensions
+// and copy the complete local caravan dependency closure before loading it.
+for(const name of ['caravan-board','caravan-profile','caravan-transactions']){
+ fs.copyFileSync(path.join(__dirname,'../src/game/expedition',name+'.mjs'),path.join(dir,name+'.mjs'));
+}
 const G=require(path.join(dir,'core.js')),C=require(path.join(dir,'canal-road-course.js'));
 const B=require(path.join(dir,'transit-boards.js')),P=require(path.join(dir,'profile.js'));
 const descriptor=()=>({id:'way04-canal-service-road',revision:1});

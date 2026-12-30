@@ -1,0 +1,594 @@
+import test from 'node:test';
+import {readFileSync} from 'node:fs';
+import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} from '../public/blackroot/hub-layout.mjs';
+import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
+import assert from 'node:assert/strict';
+import * as T from '../public/blackroot/vendor/build/three.module.js';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanGroundDetail,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+
+test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
+ const kinds=new Set(),landmarks=[];
+ for(let stage=0;stage<9;stage++){
+  const a=createCaravanStagePlan(42,stage),b=createCaravanStagePlan(42,stage),c=createCaravanStagePlan(43,stage);
+  kinds.add(a.kind);if(a.landmark)landmarks.push(a.landmark.type);
+  assert.deepEqual(a.solids,b.solids);assert.deepEqual(a.grass,b.grass);assert.notDeepEqual(a.grass,c.grass);
+  assert(a.canStand(a.spawn.x,a.spawn.z)&&a.canStand(a.focus.x,a.focus.z));
+  for(let z=-23;z<=23;z+=.25)assert(a.canStand(a.trail(z),z));
+  for(const s of a.solids){assert(!a.canStand(s.x,s.z));assert.equal(s.y,a.height(s.x,s.z));}
+  assert(a.grass.length<=420);assert(a.solids.filter(s=>s.type==='rock').length<=34);assert.equal(a.solids.filter(s=>s.type==='vessel').length,3);
+ }
+ assert.equal(kinds.size,9);assert.deepEqual(landmarks,['well','temporary-shelter','well']);
+ for(const [seed,stage] of [[-1,0],[0,9],[0,1.5],[NaN,2],[0xffffffff+1,2]])assert.equal(createCaravanStagePlan(seed,stage),null);
+});
+test('real Three terrain raycasts match collision heights and outward normals',()=>{
+ const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0);
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),g=caravanGroundGeometry(plan),m=new T.Mesh(g,new T.MeshBasicMaterial());
+  m.updateMatrixWorld(true);assert.equal(g.index.count,32*48*6);assert.equal(g.attributes.position.count,33*49);
+  for(let i=0;i<40;i++){
+   const x=-15.9+31.8*((i*31%41)/41),z=-23.9+47.8*((i*17%43)/43);
+   ray.set(new T.Vector3(x,10,z),down);const hit=ray.intersectObject(m,false)[0];
+   assert(hit);assert(Math.abs(hit.point.y-plan.height(x,z))<1e-6);assert(hit.face.normal.y>.5);
+  }
+  assert.equal(plan.height(-17,0),null);assert.equal(plan.height(0,25),null);m.material.dispose();g.dispose();
+ }
+});
+test('bounded swept analog movement allows off-road travel and respects every solid footprint',()=>{
+ for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(42,stage);
+  let pos={...p.spawn,y:p.height(p.spawn.x,p.spawn.z)};
+  const start={...pos},small=stepCaravanStage(p,pos,.25,0,.1);assert(Math.abs(small.x-pos.x-.1)<1e-9);assert.deepEqual(pos,start);
+  for(let i=0;i<800;i++){
+   const old=pos;pos=stepCaravanStage(p,pos,Math.sin(i*.071),Math.cos(i*.071),1);
+   assert(pos);assert(Math.hypot(pos.x-old.x,pos.z-old.z)<=.400000001);assert(p.canStand(pos.x,pos.z));assert.equal(pos.y,p.height(pos.x,pos.z));
+  }
+  for(const s of p.solids){
+   const x=s.x-s.r-.39,z=s.z;if(!p.canStand(x,z))continue;let q={x,z};
+   for(let i=0;i<8;i++){q=stepCaravanStage(p,q,1,0,.1);assert(q);assert(p.canStand(q.x,q.z));assert(q.x<=s.x-s.r-.38+1e-6);}
+  }
+  assert.equal(stepCaravanStage(p,pos,NaN,0,.1),null);assert.equal(stepCaravanStage(p,pos,0,0,-1),null);
+  let free={...p.spawn};for(let i=0;i<12;i++)free=stepCaravanStage(p,free,1,0,.1);
+  assert(Math.abs(free.x-p.trail(free.z))>3);
+ }
+});
+test('scene construction and disposal own exact resources, not gameplay progress',()=>{
+ for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(19,stage),before=JSON.stringify(p),parent=new T.Scene(),view=new CaravanStageScene(parent,p);
+  assert.equal(parent.children.length,1);assert.equal(JSON.stringify(p),before);
+  assert.equal(view.instances.size,2);assert(view.root.children.length<=10);
+  const resources=[...view.geometries,...view.materials,...view.instances],count=new Map(resources.map(x=>[x,0]));
+  for(const x of resources)x.addEventListener('dispose',()=>count.set(x,count.get(x)+1));
+  assert.equal(view.root.children.some(x=>x.name==='well-water'),stage===3||stage===6);
+  assert.equal(view.root.children.filter(x=>x.name==='shelter-post').length,stage===5?4:0);
+  view.dispose();view.dispose();assert.equal(parent.children.length,0);assert([...count.values()].every(n=>n===1));assert.equal(JSON.stringify(p),before);
+ }
+});
+
+test('caravan walker preserves analog magnitude, camera-relative heading and bounded time',()=>{
+ const p=createCaravanStagePlan(42,0),a=new CaravanStageWalker(p);
+ const first=a.advance(0,1,0,.1);
+ assert(first.z>p.spawn.z);assert(first.z-p.spawn.z<.4);
+ assert(Math.abs(first.x-p.spawn.x)<1e-9);
+ assert(first.speed>0&&first.speed<4);
+ const b=new CaravanStageWalker(p),q=b.advance(0,1,Math.PI/2,.1);
+ assert(q.x>p.spawn.x);assert(Math.abs(q.z-p.spawn.z)<1e-9);
+ assert(q.heading>0&&q.heading<=.8+1e-9);
+ const c=new CaravanStageWalker(p),d=new CaravanStageWalker(p);
+ for(let i=0;i<8;i++){c.advance(.25,0,0,.1);d.advance(1,0,0,.1);}
+ assert(Math.abs(c.snapshot().speed-1)<1e-7);assert(Math.abs(d.snapshot().speed-4)<1e-7);
+ const e=new CaravanStageWalker(p),f=new CaravanStageWalker(p);
+ e.advance(1,1,0,10);f.advance(1,1,0,.1);assert.deepEqual(e.snapshot(),f.snapshot());
+ const g=new CaravanStageWalker(p),h=new CaravanStageWalker(p);
+ for(let i=0;i<6;i++)g.advance(0,-1,0,.1);
+ for(let i=0;i<36;i++)h.advance(0,-1,0,1/60);
+ assert(Math.hypot(g.snapshot().x-h.snapshot().x,g.snapshot().z-h.snapshot().z)<1e-7);
+ assert(Object.isFrozen(g.snapshot()));
+});
+test('caravan walker releases immediately on pause and cannot move a retired stage',()=>{
+ const p=createCaravanStagePlan(0,0),w=new CaravanStageWalker(p);
+ for(let i=0;i<5;i++)w.advance(0,-1,0,.1);
+ const active=w.snapshot();assert(active.speed>3.9);
+ const slowing=w.advance(0,0,0,.1);assert(slowing.speed>0&&slowing.speed<active.speed);
+ const stopped=w.stop();assert.equal(stopped.speed,0);
+ assert.deepEqual(w.advance(0,0,Math.PI,.1),stopped);
+ for(const args of [[NaN,0,0,.1],[0,0,Infinity,.1],[0,0,0,-1],[Number.MAX_VALUE,Number.MAX_VALUE,0,.1]]){
+  assert.equal(w.advance(...args),null);assert.deepEqual(w.snapshot(),stopped);
+ }
+ const bounded=w.advance(1e308,1e308,0,.1);
+ assert(bounded&&p.canStand(bounded.x,bounded.z)&&bounded.speed<=4.000001);
+ w.dispose();w.dispose();const retired=w.snapshot();
+ assert.equal(retired.speed,0);assert.equal(w.advance(1,0,0,.1),null);
+ assert.deepEqual(w.snapshot(),retired);
+});
+test('caravan walker reports achieved motion and remains on legal ground through all encounters',()=>{
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage),w=new CaravanStageWalker(p);
+  let previous=w.snapshot();
+  for(let i=0;i<500;i++){
+   const yaw=Math.sin(i*.02)*Math.PI;
+   const q=w.advance(Math.cos(i*.047),Math.sin(i*.081),yaw,.05);
+   assert(q);assert(p.canStand(q.x,q.z));assert.equal(q.y,p.height(q.x,q.z));
+   assert(q.speed<=4.000001);assert(Math.hypot(q.x-previous.x,q.z-previous.z)<=q.speed*.05+1e-8);
+   const angle=q.heading-previous.heading;assert(Math.abs(Math.atan2(Math.sin(angle),Math.cos(angle)))<=.4+1e-8);
+   previous=q;
+  }
+  // Push into the southern stage boundary; actual speed must settle at zero.
+  const edge=new CaravanStageWalker(p);
+  for(let i=0;i<80;i++)edge.advance(0,1,0,.1);
+  const q=edge.snapshot();assert(p.canStand(q.x,q.z));assert(q.z>23);assert(q.speed<1e-7);
+ }
+});
+
+
+test('caravan camera contracts through actual shelter geometry and recovers gradually',()=>{
+ const p=createCaravanStagePlan(42,5),parent=new T.Scene(),stage=new CaravanStageScene(parent,p);
+ const camera=new T.PerspectiveCamera(55,1,.05,100),rig=new CaravanStageCamera(camera,stage);
+ const l=p.landmark,pose={x:l.x,y:p.height(l.x,l.z),z:l.z};
+ rig.orbit(0,.92,8);
+ const close=rig.update(pose,0);assert(close.radius<4);assert(close.radius<=close.limit);
+ const open={...p.spawn,y:p.height(p.spawn.x,p.spawn.z)};
+ const first=rig.update(open,.1);assert(first.radius>close.radius);assert(first.radius<8);assert(first.radius<=first.limit);
+ for(let i=0;i<40;i++)rig.update(open,.1);
+ assert(camera.position.distanceTo(new T.Vector3(open.x,open.y+1.45,open.z))>7.9);
+ assert.equal(rig.orbit(NaN,.4,8),false);assert.equal(rig.update(open,-1),null);
+ stage.dispose();
+});
+
+test('actual hero view maps screen direction against the drawn camera and releases owned resources',()=>{
+ const p=createCaravanStagePlan(42,0),parent=new T.Scene(),camera=new T.PerspectiveCamera(55,1,.05,100);
+ const view=new CaravanStageView(parent,camera,p,{calm:true});
+ const root=parent.children[0],hero=root.getObjectByName('MADGER_AUTHORED_3D_RIG');
+ assert(hero);assert.equal(hero.userData.reference,'MADGER_Approved_Likeness.png');
+ const unchanged=JSON.stringify(p),start=view.advance(0,0,0).pose;
+ const marker=root.getObjectByName('advisory-encounter-marker');assert(marker);assert.equal(marker.position.x,caravanStageTarget(p).x);assert.equal(view.guidance().nearby,false);
+ let q=view.advance(1,0,.1);assert(q.pose.x>start.x);assert(Math.abs(q.pose.z-start.z)<1e-8);
+ q=view.advance(0,1,.1);assert(q.pose.z<start.z);
+ assert(Math.abs(hero.position.x-q.pose.x)<1e-10);assert(Math.abs(hero.position.y-(q.pose.y-.125))<1e-10);
+ view.stop();view.orbit(Math.PI/2,.48,8);
+ for(let i=0;i<40;i++)view.advance(0,0,.1);
+ const a=view.advance(0,0,0).pose,b=view.advance(0,1,.1).pose;
+ assert(b.x<a.x);assert(Math.abs(b.z-a.z)<1e-5);assert.equal(view.stop().pose.speed,0);
+ assert.equal(JSON.stringify(p),unchanged);
+ const geometry=hero.getObjectByProperty('isMesh',true).geometry;let disposed=0;
+ geometry.addEventListener('dispose',()=>disposed++);
+ view.dispose();view.dispose();assert.equal(disposed,1);assert.equal(parent.children.length,0);
+ assert.equal(view.advance(1,0,.1),null);assert.equal(view.orbit(0,.48,8),false);
+});
+
+
+test('caravan input adapter owns real event contracts without owning a frame or journal',()=>{
+ const target=()=>{
+  const handlers=new Map(),captures=new Set();
+  return {children:new Set(),hidden:false,clientHeight:200,
+   contains(x){return x===this||this.children.has(x);},
+   addEventListener(n,f){if(!handlers.has(n))handlers.set(n,new Set());handlers.get(n).add(f);},
+   removeEventListener(n,f){handlers.get(n)?.delete(f);},
+   emit(n,props={}){const e={isTrusted:true,pointerType:'touch',button:0,buttons:1,pointerId:1,
+    clientX:50,clientY:50,defaultPrevented:false,cancelable:true,key:'w',code:'KeyW',
+    preventDefault(){this.defaultPrevented=true;},...props};
+    for(const f of [...(handlers.get(n)??[])])f(e);return e;},
+   setPointerCapture(id){captures.add(id);},hasPointerCapture:id=>captures.has(id),
+   releasePointerCapture(id){captures.delete(id);},getBoundingClientRect(){return {left:0,top:0,width:100,height:100};},
+   count(){return [...handlers.values()].reduce((n,h)=>n+h.size,0);}};
+ };
+ const root=target(),stick=target(),cameraSurface=target(),windowTarget=target(),documentTarget=target();
+ root.children.add(stick);root.children.add(cameraSurface);
+ const steps=[],orbits=[];let stops=0,permission=true;
+ const view={advance(...args){steps.push(args);return args;},orbit(...args){orbits.push(args);return true;},stop(){stops++;}};
+ const input=bindCaravanStageInput({view,root,stick,cameraSurface,windowTarget,documentTarget,canInteract:()=>permission});
+ assert.equal(input.step(.05),null);assert.equal(input.setActive(true),true);
+ root.emit('keydown',{isTrusted:false});assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');assert.deepEqual(input.step(.05),[0,1,.05]);
+ root.emit('keydown',{key:'d',code:'KeyD'});assert.deepEqual(input.step(.05),[1,1,.05]);
+ windowTarget.emit('keyup',{key:'w',code:'KeyW'});assert.deepEqual(input.step(.05),[1,0,.05]);
+ assert.equal(root.emit('keydown',{key:'e',code:'KeyE'}).defaultPrevented,false);
+ stick.emit('pointerdown',{clientX:68});const analog=input.step(.05);
+ assert(analog[0]>.4&&analog[0]<.5);assert.equal(analog[1],0);
+ stick.emit('pointermove',{pointerId:2,clientX:100});assert.deepEqual(input.step(.05),analog);
+ cameraSurface.emit('pointerdown',{pointerId:2});cameraSurface.emit('pointermove',{pointerId:2,clientX:80});
+ assert(orbits.at(-1)[0]<0);assert.deepEqual(input.step(.05),analog);
+ cameraSurface.emit('pointerdown',{pointerId:3,clientX:100});
+ cameraSurface.emit('pointermove',{pointerId:3,clientX:130});
+ assert(orbits.at(-1)[2]<8);assert.deepEqual(input.step(.05),analog);
+ stick.emit('pointerup',{pointerId:99});assert.deepEqual(input.step(.05),analog);
+ stick.emit('pointerup');assert(!stick.hasPointerCapture(1));assert.deepEqual(input.step(.05),[1,0,.05]);
+ stick.emit('pointerdown',{clientY:0});const prior=stops;stick.emit('pointercancel');
+ assert(stops>prior);assert.deepEqual(input.step(.05),[0,0,.05]);assert(!cameraSurface.hasPointerCapture(2));
+ root.emit('keydown');windowTarget.emit('blur');assert.equal(input.step(.05),null);
+ windowTarget.emit('focus');assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');documentTarget.hidden=true;documentTarget.emit('visibilitychange');assert.equal(input.step(.05),null);
+ documentTarget.hidden=false;documentTarget.emit('visibilitychange');assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');permission=false;assert.equal(input.step(.05),null);permission=true;
+ assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');assert.equal(input.setActive(false),false);assert.equal(input.step(.05),null);
+ input.setActive(true);assert.deepEqual(input.step(.05),[0,0,.05]);
+ stick.emit('pointerdown',{clientX:100});input.dispose();input.dispose();
+ assert(!stick.hasPointerCapture(1));assert.equal(input.step(.05),null);assert.equal(input.setActive(true),false);
+ for(const t of [root,stick,cameraSurface,windowTarget,documentTarget])assert.equal(t.count(),0);
+});
+
+
+// Exact production mount with actual lifecycle helpers and controlled
+// DOM/renderer/input adapters: not real WebGL or trusted input acceptance.
+test('caravan surface owns one frame loop and renderer across save, suspend, failure and disposal',()=>{
+ const file=readFileSync(new URL('../public/blackroot/caravan-stage.mjs',import.meta.url),'utf8');
+ const start=file.indexOf('const caravanSurfaceOwners=new WeakMap();');
+ assert(start>=0);
+ const hostSource=file.slice(start).replace('export function mountCaravanStageSurface','function mountCaravanStageSurface');
+
+let renders=0,contexts=0,disposes=0,losses=0,viewDisposes=0,inputDisposes=0,steps=[],actives=[],failRender=false,failMount=false,nearby=false;
+function target(){const events=new Map();return {addEventListener(n,f){if(!events.has(n))events.set(n,new Set());events.get(n).add(f)},removeEventListener(n,f){events.get(n)?.delete(f)},emit(n,p={}){for(const f of [...(events.get(n)||[])])f(p)},count(){return [...events.values()].reduce((n,x)=>n+x.size,0)}}}
+function node(){const el=Object.assign(target(),{children:[],style:{},setAttribute(){},append(...x){for(const y of x){y.parent=this;this.children.push(y)}},remove(){if(this.parent){this.parent.children=this.parent.children.filter(x=>x!==this);this.parent=null}}});Object.defineProperty(el,'childElementCount',{get(){return this.children.length}});return el;}
+const T={
+ Scene:class{},Color:class{},FogExp2:class{},PerspectiveCamera:class{updateProjectionMatrix(){}},
+ Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
+};
+class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}inspection(s){return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}dispose(){viewDisposes++}}
+function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
+const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
+let callbacks=new Map(),id=0,clock=0;win.performance={now:()=>clock};win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
+const frame=(t,actual=t)=>{clock=actual;const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
+const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
+const signal=Object.assign(target(),{aborted:false});
+let errors=[],allowed=true,readyEvents=0,intents=[];
+const args={plan:{},supplies:{water:[2,0,1]},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++,action:{prop:'well',id:'measure-full',label:'Measure and refill'},onAction:(...args)=>intents.push(args)};
+const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity);
+const owner=mount(host,args,signal);
+assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);assert.equal(readyEvents,0);
+assert.throws(()=>mount(host,args,signal),/Invalid caravan surface owner/);assert.equal(contexts,1);
+frame(100);assert.equal(host.children[0].children[2].textContent,'Water stop approach · 8 m direct · ahead');assert.equal(renders,1);assert.equal(owner.ready,true);assert.equal(steps.length,0);assert.equal(readyEvents,1);
+frame(116);assert.equal(steps.length,1);assert.equal(steps[0],.016);
+nearby=true;const button=host.children[0].children[3],readout=host.children[0].children[4];assert(button.hidden);
+allowed=false;frame(132);assert.equal(steps.length,1);assert.equal(renders,3);assert(button.hidden);allowed=true;
+frame(700);assert.equal(steps.length,1);assert.equal(owner.ready,true);assert(actives.includes(false));
+const decision=host.children[0].children[5];
+assert(!button.hidden);assert(decision.hidden);decision.emit('click',{isTrusted:true});assert.deepEqual(intents,[]);
+button.emit('click',{isTrusted:false});assert(readout.hidden);assert(decision.hidden);button.emit('click',{isTrusted:true});assert(!readout.hidden);assert.equal(readout.textContent,'Confirmed water stop.');
+assert(!decision.hidden);decision.emit('click',{isTrusted:false});assert.deepEqual(intents,[]);
+nearby=false;decision.emit('click',{isTrusted:true});assert.deepEqual(intents,[]);assert(decision.hidden);
+nearby=true;frame(708);button.emit('click',{isTrusted:true});assert(!decision.hidden);
+allowed=false;decision.emit('click',{isTrusted:true});assert.deepEqual(intents,[]);allowed=true;
+decision.emit('click',{isTrusted:true});assert.deepEqual(intents,[['well','measure-full']]);assert(decision.hidden);
+decision.emit('click',{isTrusted:true});assert.equal(intents.length,1);
+nearby=false;frame(716);assert.equal(steps.length,3);assert(button.hidden);assert(readout.hidden);button.emit('click',{isTrusted:true});assert(readout.hidden);
+const stale=[...callbacks.values()][0];win.emit('madger-native-lifecycle',{detail:{active:false}});assert.equal(callbacks.size,0);assert.equal(owner.ready,false);
+stale(800);assert.equal(renders,6);
+doc.hidden=true;win.emit('madger-native-lifecycle',{detail:{active:true}});assert.equal(callbacks.size,0);
+doc.hidden=false;doc.emit('visibilitychange');assert.equal(callbacks.size,1);frame(2000);assert.equal(steps.length,3);assert.equal(owner.ready,true);
+win.emit('blur');assert.equal(callbacks.size,0);win.emit('focus');assert.equal(callbacks.size,1);frame(3000);assert.equal(steps.length,3);assert.equal(readyEvents,1);
+const canvas=host.children[0].children[0];let prevented=false;canvas.emit('webglcontextlost',{preventDefault(){prevented=true}});
+assert(prevented);assert.equal(errors.length,1);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(disposes,1);assert.equal(losses,1);assert.equal(viewDisposes,1);assert.equal(inputDisposes,1);
+assert.equal(win.count(),0);assert.equal(doc.count(),0);assert.equal(signal.count(),0);assert.equal(canvas.count(),0);
+owner.dispose();assert.equal(disposes,1);
+const next=mount(host,args,signal);failRender=true;frame(4000);assert.equal(errors.length,2);assert.equal(host.childElementCount,0);assert.equal(disposes,2);assert.equal(callbacks.size,0);assert.equal(next.ready,false);assert.equal(readyEvents,1);
+failRender=false;failMount=true;assert.throws(()=>mount(host,args,signal),/view failed/);assert.equal(disposes,3);assert.equal(host.childElementCount,0);assert.equal(signal.count(),0);
+failMount=false;const aborted=mount(host,args,signal);signal.aborted=true;signal.emit('abort');assert.equal(disposes,4);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(aborted.ready,false);assert.equal(readyEvents,1);
+
+// Deliver real-handler contract events after a stalled clock but BEFORE
+// the next animation callback. Neither an old decision nor an old inspect
+// button may act; a newly drawn frame and explicit reinspection are required.
+nearby=true;const freshSignal=Object.assign(target(),{aborted:false});
+const freshOwner=mount(host,args,freshSignal);
+frame(5000);
+const controls=host.children[0].children,oldInspect=controls[3],oldReadout=controls[4],oldDecision=controls[5];
+oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+clock=5250;assert.equal(freshOwner.ready,true);
+clock=5251;assert.equal(freshOwner.ready,false);
+oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);assert(oldDecision.hidden);assert(oldReadout.hidden);
+frame(5260);assert(freshOwner.ready);assert(!oldInspect.hidden);assert(oldDecision.hidden);
+clock=5511;oldInspect.emit('click',{isTrusted:true});assert(oldInspect.hidden);assert(oldReadout.hidden);assert(oldDecision.hidden);
+frame(5520);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+clock=5519;oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);assert(oldDecision.hidden);
+frame(5536);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+// A RAF timestamp can still be within 250ms even though the actual
+// callback starts late. The review must retire before the next draw.
+frame(5776,5787);assert(freshOwner.ready);assert(oldDecision.hidden);assert(oldReadout.hidden);
+oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);
+oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+oldDecision.emit('click',{isTrusted:true});assert.deepEqual(intents,[['well','measure-full'],['well','measure-full']]);
+freshOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
+
+});
+
+test('every stage retains the same three accessible vessel props and matched footprints',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),v=plan.solids.filter(s=>s.type==='vessel');
+  assert.equal(v.length,3);
+  const root=new T.Scene(),scene=new CaravanStageScene(root,plan);
+  const group=scene.root.getObjectByName('caravan-supply-vessels');assert(group);assert.equal(group.children.length,3);
+  root.updateMatrixWorld(true);
+  for(let i=0;i<3;i++){
+   const p=v[i],mesh=group.children[i];
+   assert.equal(mesh.name,'water-vessel-'+(i+1));assert.equal(mesh.children.length,4);
+   assert.equal(mesh.position.x,p.x);assert.equal(mesh.position.y,p.y);assert.equal(mesh.position.z,p.z);
+   assert.equal(p.y,plan.height(p.x,p.z));assert(!plan.canStand(p.x,p.z));
+   assert(!plan.canStand(p.x-p.r-.37,p.z));assert(plan.canStand(plan.trail(p.z),p.z));
+   assert(plan.solids.filter(s=>s!==p).every(s=>Math.hypot(s.x-p.x,s.z-p.z)>s.r+p.r+.30));
+   const box=new T.Box3().setFromObject(mesh);
+   assert(box.min.x>=p.x-p.r-1e-6&&box.max.x<=p.x+p.r+1e-6);
+   assert(box.min.z>=p.z-p.r-1e-6&&box.max.z<=p.z+p.r+1e-6);
+   assert(Math.abs(box.min.y-p.y)<1e-6);assert(box.max.y-p.y>.8);
+   const ray=new T.Raycaster(new T.Vector3(p.x-2,p.y+.4,p.z),new T.Vector3(1,0,0),0,4);
+   const hit=ray.intersectObject(mesh,true)[0];assert(hit);assert(Math.abs(hit.point.x-p.x)<=p.r+1e-6);
+  }
+  const resources=[...scene.geometries,...scene.materials],counts=new Map(resources.map(x=>[x,0]));
+  for(const x of resources)x.addEventListener('dispose',()=>counts.set(x,counts.get(x)+1));
+  scene.dispose();scene.dispose();assert([...counts.values()].every(n=>n===1));assert.equal(root.children.length,0);
+ }
+});
+
+test('local caravan advice follows collision-matched approaches and never advances progress',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>(Math.imul(i,2654435761)>>>0))])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),before=JSON.stringify(plan),target=caravanStageTarget(plan);
+  assert(target&&Object.isFrozen(target));assert(plan.canStand(target.x,target.z));assert.equal(target.y,plan.height(target.x,target.z));
+  let pos={x:plan.trail(target.z),z:target.z};
+  for(let i=0;i<100;i++){
+   const gap=target.x-pos.x;if(Math.abs(gap)<1e-7)break;
+   const next=stepCaravanStage(plan,pos,Math.sign(gap)*Math.min(1,Math.abs(gap)/.1),0,.025);
+   assert(next&&plan.canStand(next.x,next.z));pos=next;
+  }
+  assert(Math.abs(pos.x-target.x)<1e-6);
+  const g=caravanStageGuidance(target,plan.spawn,0);
+  assert(g&&Object.isFrozen(g));assert.equal(g.distance,Math.hypot(target.x-plan.spawn.x,target.z-plan.spawn.z));
+  assert.equal(caravanStageGuidance(target,target,0).nearby,true);
+  assert.equal(JSON.stringify(plan),before);
+ }
+ const target={x:0,z:4,label:'Trail viewpoint'},pose={x:0,z:0};
+ assert.equal(caravanStageGuidance(target,pose,0).direction,'ahead');
+ assert.equal(caravanStageGuidance(target,pose,Math.PI/2).direction,'right');
+ assert.equal(caravanStageGuidance(target,pose,-Math.PI/2).direction,'left');
+ assert.equal(caravanStageGuidance(target,pose,Math.PI).direction,'behind');
+ assert.equal(caravanStageGuidance(target,pose,NaN),null);
+ assert.equal(caravanStageTarget(null),null);
+});
+
+test('owned static encounter camera reuses only exact probes while recovering identically',()=>{
+ const p=createCaravanStagePlan(42,5),stage=new CaravanStageScene(new T.Scene(),p);
+ const liveCamera=new T.PerspectiveCamera(55,1,.05,100),cachedCamera=new T.PerspectiveCamera(55,1,.05,100);
+ const live=new CaravanStageCamera(liveCamera,stage),cached=new CaravanStageCamera(cachedCamera,stage,{staticCollision:true});
+ let probes=0;
+ const original=stage.ground.raycast;
+ stage.ground.raycast=function(...args){probes++;return original.apply(this,args);};
+ const compare=(pose,dt)=>{
+  const a=live.update(pose,dt),b=cached.update(pose,dt);
+  assert.deepEqual(b,a);
+  assert.deepEqual(cachedCamera.position.toArray(),liveCamera.position.toArray());
+  assert.deepEqual(cachedCamera.quaternion.toArray(),liveCamera.quaternion.toArray());
+  return b;
+ };
+ const l=p.landmark,close={x:l.x,y:p.height(l.x,l.z),z:l.z},open={...p.spawn,y:p.height(p.spawn.x,p.spawn.z)};
+ live.orbit(0,.92,8);cached.orbit(0,.92,8);
+ const a=compare(close,0);assert(a.radius<4);
+ assert.equal(probes,10);
+ for(let i=0;i<60;i++)compare(close,1/60);
+ assert.equal(probes,10+60*5);
+ const b=compare(open,.1);assert(b.radius>a.radius&&b.radius<b.limit);
+ assert.equal(probes,10+60*5+10);
+ for(let i=0;i<120;i++)compare(open,1/60);
+ assert.equal(probes,20+180*5);
+ assert(cachedCamera.position.distanceTo(new T.Vector3(open.x,open.y+1.45,open.z))>7.9);
+ // Moving and orbiting must retain exact live collision and camera results.
+ for(let i=0;i<24;i++){
+  const z=open.z-i*.2,x=p.trail(z),pose={x,y:p.height(x,z),z};
+  live.orbit(i*.03,.48+i*.005,7+i*.05);cached.orbit(i*.03,.48+i*.005,7+i*.05);
+  const before=probes;compare(pose,.016);assert.equal(probes-before,10);
+ }
+ // Default callers still probe on every update, even if the pose is fixed.
+ const before=probes;live.update(open,0);live.update(open,0);assert.equal(probes-before,10);
+ stage.dispose();
+});
+
+test('local inspection requires reachable actual props and reports only acknowledged water',()=>{
+ const supplies=Object.freeze({water:Object.freeze([0,2,3])});
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)])for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage),before=JSON.stringify(p),v=p.solids.filter(s=>s.type==='vessel');
+  assert.equal(inspectCaravanStage(p,p.spawn,supplies),null);
+  for(let i=0;i<3;i++){
+   const s=v[i],pose={x:s.x-s.r-.45,z:s.z};
+   assert(p.canStand(pose.x,pose.z));
+   const found=inspectCaravanStage(p,pose,supplies);
+   assert(found&&Object.isFrozen(found));assert.equal(found.id,'vessel-'+(i+1));
+   assert(found.detail.includes(supplies.water[i]+'/3 units'));
+   assert.equal(inspectCaravanStage(p,s,supplies),null);
+   assert.equal(inspectCaravanStage(p,pose,{water:[4,0,0]}),null);
+   assert.equal(inspectCaravanStage(p,pose,{water:new Array(3)}),null);
+  }
+  if(p.landmark?.type==='well'){
+   const w=p.solids.find(s=>s.type==='well'),pose={x:w.x+(stage===6?1:-1)*(w.r+.45),z:w.z};
+   assert.equal(inspectCaravanStage(p,pose,supplies)?.id,'well');
+  }
+  if(p.landmark?.type==='temporary-shelter')assert.equal(inspectCaravanStage(p,p.landmark,supplies)?.id,'shelter');
+  assert.equal(JSON.stringify(p),before);
+ }
+ const p=createCaravanStagePlan(42,0),s=p.solids.filter(x=>x.type==='vessel')[0],pose={x:s.x-s.r-1,z:s.z};
+ const blocked={...p,solids:[...p.solids,{type:'rock',x:pose.x+.5,z:pose.z,r:.24}]};
+ assert.equal(inspectCaravanStage(blocked,pose,supplies),null);
+ assert.equal(inspectCaravanStage(p,pose,null),null);
+});
+
+
+test('harness stand is a stage-two physical prop with a reachable inspection, exact collision and actual geometry',()=>{
+ const supplies={water:[4-1,2,1]};
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  for(let step=0;step<9;step++){
+   const p=createCaravanStagePlan(seed,step),props=p.solids.filter(s=>s.type==='harness');
+   assert.equal(props.length,step===2?1:0);
+   if(step!==2)continue;
+   const h=props[0],target=caravanStageTarget(p),before=JSON.stringify(p);
+   assert(!p.canStand(h.x,h.z));assert(p.canStand(target.x,target.z));
+   assert.equal(target.label,'Harness inspection approach');
+   assert.equal(inspectCaravanStage(p,target,supplies)?.id,'harness');
+   assert.equal(inspectCaravanStage(p,p.spawn,supplies),null);
+   assert.equal(inspectCaravanStage(p,h,supplies),null);
+   const blocked={...p,solids:[...p.solids,{type:'rock',x:target.x+.4,z:target.z,r:.12}]};
+   assert.equal(inspectCaravanStage(blocked,target,supplies),null);
+   const root=new T.Scene(),scene=new CaravanStageScene(root,p),stand=scene.root.getObjectByName('caravan-harness-stand');
+   assert(stand);root.updateMatrixWorld(true);
+   const box=new T.Box3().setFromObject(stand);
+   for(const x of [box.min.x,box.max.x])for(const z of [box.min.z,box.max.z])assert(Math.hypot(x-h.x,z-h.z)<=h.r);
+   assert.equal(stand.children.filter(o=>o.name==='leather-harness-loop').length,2);
+   assert.equal(stand.children.filter(o=>o.name==='brass-harness-fitting').length,2);
+   const ray=new T.Raycaster(new T.Vector3(h.x-2,stand.position.y+stand.children.find(o=>o.name==='stand-crossbar').position.y,h.z),new T.Vector3(1,0,0),0,4);
+   assert(ray.intersectObject(stand,true).length>0);
+   assert.equal(JSON.stringify(p),before);
+   scene.dispose();assert.equal(root.children.length,0);
+  }
+ }
+});
+
+
+test('arrival ledger is reachable only in the final encounter and reads a coherent acknowledged inventory',()=>{
+ const supplies={water:[0,2,3],feed:2,cargo:4,load:11,capacity:18};
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  for(let step=0;step<9;step++){
+   const p=createCaravanStagePlan(seed,step),props=p.solids.filter(s=>s.type==='ledger');
+   assert.equal(props.length,step===8?1:0);
+   if(step!==8)continue;
+   const h=props[0],target=caravanStageTarget(p),before=JSON.stringify(p);
+   assert(!p.canStand(h.x,h.z));assert(p.canStand(target.x,target.z));
+   assert.equal(target.label,'Arrival ledger approach');
+   const inspection=inspectCaravanStage(p,target,supplies);
+   assert.equal(inspection?.id,'ledger');assert(inspection.detail.includes('Saved load 11/18'));
+   assert(inspection.detail.includes('Water 5 · Feed 2 · Cargo 4'));
+   assert.equal(inspectCaravanStage(p,p.spawn,supplies),null);
+   assert.equal(inspectCaravanStage(p,h,supplies),null);
+   for(const invalid of [{...supplies,load:12},{...supplies,cargo:-1},{...supplies,capacity:19},{water:[0,2,3]}])
+    assert.equal(inspectCaravanStage(p,target,invalid),null);
+   const blocked={...p,solids:[...p.solids,{type:'rock',x:target.x+.4,z:target.z,r:.12}]};
+   assert.equal(inspectCaravanStage(blocked,target,supplies),null);
+   const root=new T.Scene(),scene=new CaravanStageScene(root,p),stand=scene.root.getObjectByName('caravan-arrival-ledger');
+   assert(stand);root.updateMatrixWorld(true);
+   const box=new T.Box3().setFromObject(stand);
+   for(const x of [box.min.x,box.max.x])for(const z of [box.min.z,box.max.z])assert(Math.hypot(x-h.x,z-h.z)<=h.r);
+   assert.equal(stand.children.filter(o=>o.name==='ledger-page').length,2);
+   const ray=new T.Raycaster(new T.Vector3(h.x-2,stand.position.y+stand.children.find(o=>o.name==='ledger-desk').position.y,h.z),new T.Vector3(1,0,0),0,4);
+   assert(ray.intersectObject(stand,true).length>0);
+   assert.equal(JSON.stringify(p),before);
+   scene.dispose();assert.equal(root.children.length,0);
+  }
+ }
+});
+
+test('caravan ground detail is deterministic, world-anchored and owned once per stage',()=>{
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage),saved=JSON.stringify(p),detail=caravanGroundDetail(seed,stage),again=caravanGroundDetail(seed,stage);
+  assert.equal(detail.size,128);assert.equal(detail.rgba.length,128*128*4);
+  assert.deepEqual(detail.rgba,again.rgba);assert.notEqual(detail.rgba,again.rgba);
+  assert.notDeepEqual(detail.rgba,caravanGroundDetail(seed,(stage+1)%9).rgba);
+  let lo=255,hi=0,seam=0,channels=true;
+  for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+   const i=(y*128+x)*4,v=detail.rgba[i];lo=Math.min(lo,v);hi=Math.max(hi,v);
+   channels=channels&&detail.rgba[i+1]===v&&detail.rgba[i+2]===v&&detail.rgba[i+3]===255;
+   if(x===0)seam=Math.max(seam,Math.abs(v-detail.rgba[(y*128+127)*4]));
+   if(y===0)seam=Math.max(seam,Math.abs(v-detail.rgba[(127*128+x)*4]));
+  }
+  assert(channels);assert(lo>=201&&hi<=255&&hi-lo>=12);assert(seam<=35);
+  const parent=new T.Scene(),scene=new CaravanStageScene(parent,p),ground=scene.ground;
+  const tex=ground.material.map,uv=ground.geometry.attributes.uv,pos=ground.geometry.attributes.position;
+  assert.equal(scene.textures.size,1);assert(scene.textures.has(tex));assert(tex.isDataTexture);
+  assert.equal(tex.wrapS,T.RepeatWrapping);assert.equal(tex.wrapT,T.RepeatWrapping);
+  assert.equal(tex.minFilter,T.LinearMipmapLinearFilter);assert.equal(tex.magFilter,T.LinearFilter);
+  assert.equal(tex.colorSpace,T.NoColorSpace);assert.equal(tex.generateMipmaps,true);
+  assert.deepEqual(tex.image.data,detail.rgba);assert.equal(uv.count,pos.count);
+  assert.equal(ground.geometry.index.count,32*48*6);
+  for(let i=0;i<pos.count;i++){
+   assert.equal(uv.getX(i),pos.getX(i)/4);assert.equal(uv.getY(i),pos.getZ(i)/4);
+   assert(Math.abs(pos.getY(i)-p.height(pos.getX(i),pos.getZ(i)))<1e-6);
+  }
+  const grass=scene.root.getObjectByName('salt-grass'),color=grass.geometry.attributes.color;
+  assert.equal(grass.material.vertexColors,true);assert.equal(color.count,grass.geometry.attributes.position.count);
+  assert.equal(grass.geometry.index.count,45);
+  for(let i=0;i<25;i+=5)assert(color.getX(i)<color.getX(i+2)&&color.getX(i+2)<color.getX(i+4));
+  let released=0;tex.addEventListener('dispose',()=>released++);scene.dispose();scene.dispose();
+  assert.equal(released,1);assert.equal(scene.textures.size,0);assert.equal(parent.children.length,0);
+  assert.equal(JSON.stringify(p),saved);
+ }
+ for(const args of [[-1,0],[0,9],[0,1.5],[NaN,0],[0xffffffff+1,0]])assert.equal(caravanGroundDetail(...args),null);
+});
+
+test('storm shelter cloth and timber follow the real supported roof and preserve walkable ground',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  const p=createCaravanStagePlan(seed,5),before=JSON.stringify(p),root=new T.Scene(),scene=new CaravanStageScene(root,p),l=p.landmark;
+  const canopy=scene.root.getObjectByName('temporary-canvas'),cloth=canopy.getObjectByName('shelter-tensioned-cloth');
+  assert(cloth,'tensioned cloth is present');root.updateMatrixWorld(true);
+  const pos=cloth.geometry.attributes.position,colors=cloth.geometry.attributes.color;
+  assert.equal(pos.count,195);assert.equal(colors.count,pos.count);assert.equal(cloth.geometry.index.count,1008);
+  assert.equal(cloth.geometry.attributes.uv.count,pos.count);assert.equal(cloth.material.vertexColors,true);
+  assert.equal(canopy.children.filter(o=>o.name==='shelter-longitudinal-rail').length,3);
+  assert.equal(canopy.children.filter(o=>o.name==='shelter-cross-frame').length,8);
+  const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0);
+  const hitAt=(x,z)=>{ray.set(new T.Vector3(x,10,z),down);return ray.intersectObject(cloth,false)[0];};
+  for(const post of scene.root.children.filter(o=>o.name==='shelter-post')){
+   const hit=hitAt(post.position.x,post.position.z);assert(hit,'post roof intersection');
+   assert(Math.abs(hit.point.y-(post.position.y+post.scale.y/2))<1e-5,'post reaches fabric');
+   assert(!p.canStand(post.position.x,post.position.z));
+  }
+  for(let i=0;i<=12;i++)for(let j=0;j<=12;j++){
+   const x=l.x-1.89+3.78*i/12,z=l.z-2.04+4.08*j/12,hit=hitAt(x,z);
+   assert(hit,'roof coverage');assert(hit.face.normal.y>.75,'roof normals');
+   assert(hit.point.y-p.height(x,z)>2.2,'cloth ground clearance');
+   if(i!==6&&i!==0&&i!==12){
+    const oldRoof=canopy.position.y+.62*(1-Math.abs(x-l.x)/1.9);
+    assert(hit.point.y<oldRoof-0.01,'cloth tension profile');
+   }
+  }
+  for(const beam of canopy.children.filter(o=>o!==cloth)){
+   const b=beam.geometry.attributes.position;
+   for(let i=0;i<b.count;i++){
+    const v=new T.Vector3().fromBufferAttribute(b,i).applyMatrix4(beam.matrixWorld);
+    const hit=hitAt(v.x,v.z);assert(hit,'beam below footprint');assert(v.y<=hit.point.y+1e-5,'beam penetrates canvas '+seed+' '+beam.name);
+    assert(v.y-p.height(v.x,v.z)>2.0,'beam ground clearance '+seed);
+   }
+  }
+  const camera=new T.PerspectiveCamera(55,1,.05,100),rig=new CaravanStageCamera(camera,scene);
+  rig.orbit(0,.92,8);assert(rig.update({x:l.x,z:l.z,y:p.height(l.x,l.z)},0).radius<4);
+  assert(p.canStand(l.x,l.z));assert.equal(JSON.stringify(p),before);
+  const resources=[...scene.geometries,...scene.materials],counts=new Map(resources.map(x=>[x,0]));
+  for(const x of resources)x.addEventListener('dispose',()=>counts.set(x,counts.get(x)+1));
+  scene.dispose();scene.dispose();assert([...counts.values()].every(n=>n===1));
+ }
+});
+
+test('both water stops have recessed water, terrain-seated masonry and a bounded collision footprint',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:32},(_,i)=>Math.imul(i,2654435761)>>>0)])for(const stage of [3,6]){
+  const p=createCaravanStagePlan(seed,stage),saved=JSON.stringify(p),w=p.solids.find(s=>s.type==='well');
+  const root=new T.Scene(),scene=new CaravanStageScene(root,p);
+  const base=scene.root.getObjectByName('well-base'),rim=scene.root.getObjectByName('well-stone-rim'),water=scene.root.getObjectByName('well-water');
+  root.updateMatrixWorld(true);
+  assert.equal(base.geometry.type,'LatheGeometry');assert.equal(rim.geometry.type,'LatheGeometry');
+  assert(scene.root.children.length<=10);assert(!p.canStand(w.x,w.z));
+  const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0);
+  for(let i=0;i<48;i++){
+   const angle=(i+.37)*Math.PI*2/48;
+   for(const radius of [0,.4,.69,.87,1.025]){
+    const x=w.x+Math.cos(angle)*radius,z=w.z+Math.sin(angle)*radius;
+    ray.set(new T.Vector3(x,10,z),down);
+    const hits=ray.intersectObjects([base,rim,water,scene.ground],false);
+    assert(hits.length>0);
+    const hit=hits[0];assert.equal(hit.object,radius<.7?water:rim);
+    assert(hit.point.y>p.height(x,z)+.25);
+    if(radius<.7)assert(hit.face.normal.z>.99);else assert(hit.face.normal.y>.1);
+   }
+  }
+  // Verify the inner wall actually faces the opening and the foundation
+  // remains buried at every outer-ring terrain sample.
+  for(let i=0;i<48;i++){
+   const angle=(i+.5)*Math.PI*2/48,dx=Math.cos(angle),dz=Math.sin(angle);
+   ray.set(new T.Vector3(w.x,water.position.y-.08,w.z),new T.Vector3(dx,0,dz));
+   const hit=ray.intersectObject(base,false)[0];assert(hit);
+   assert(hit.distance>.70&&hit.distance<.73);
+   const v=base.geometry.attributes.position;
+   const x=w.x+dx*1.04,z=w.z+dz*1.04;
+   assert(base.position.y+v.getY(0)<p.height(x,z));
+  }
+  for(const o of [base,rim]){
+   const v=o.geometry.attributes.position,c=o.geometry.attributes.color;
+   assert.equal(v.count,c.count);assert.equal(o.material.vertexColors,true);
+   for(let i=0;i<v.count;i++)assert(Math.hypot(v.getX(i),v.getZ(i))<=w.r+1e-6);
+  }
+  const resources=[...scene.geometries,...scene.materials,...scene.textures],counts=new Map(resources.map(v=>[v,0]));
+  for(const v of resources)v.addEventListener('dispose',()=>counts.set(v,counts.get(v)+1));
+  scene.dispose();scene.dispose();assert([...counts.values()].every(x=>x===1));assert.equal(root.children.length,0);
+  assert.equal(JSON.stringify(p),saved);
+ }
+});

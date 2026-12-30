@@ -10,6 +10,7 @@ for(const f of ['atlas-plan','river','river-session','river-journey','river-boun
  const source=readFileSync(new URL('../src/game/expedition/'+f+'.ts',import.meta.url),'utf8');
  writeFileSync(join(dir,f+'.js'),ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
 }
+require('./caravan-test-fixture.cjs').copyCaravanModules(dir);
 const P=require(join(dir,'profile.js')),A=require(join(dir,'atlas-plan.js'));
 const bible=JSON.parse(readFileSync(new URL('../docs/world-bible.json',import.meta.url),'utf8'));
 test('Atlas coordinates, local-only sites and all scheduled outward legs match the Bible',()=>{

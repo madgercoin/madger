@@ -287,7 +287,7 @@ test('settlement hosts read live storage error, show retry, and block known fail
 test('native Back delegates to the mounted settlement departure owner',()=>{
  const screen=fs.readFileSync(new URL('../src/app/expedition.tsx',import.meta.url),'utf8');
  const hook=fs.readFileSync(new URL('../src/game/expedition/use-settlement-exit.ts',import.meta.url),'utf8');
- assert(screen.includes('if(riverActive||millmereOpen||hubOpen||latchfordOpen||reedbankOpen)return;'));
+ assert(screen.includes('if(caravanActive||riverActive||millmereOpen||hubOpen||latchfordOpen||reedbankOpen)return;'));
  assert(hook.includes("window.addEventListener('madger-native-back',back)"));
  assert(hook.includes("window.removeEventListener('madger-native-back',back)"));
  assert(hook.indexOf('locked.current=true;')<hook.indexOf('await confirmSettlementExit'));

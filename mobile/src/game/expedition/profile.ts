@@ -1,11 +1,13 @@
 import { TRACK_LENGTH, bonusDeckAt, BONUS_LEDGE_HEIGHT, overgrownPathWidth, clamp, freshExpedition, freshOvergrownExpedition, OVERGROWN_ROUTES, MAJOR_FORKS, SUB_FORKS, CHAMBERS, HERO_SHARD_TARGET, LEGACY_HERO_SHARD_TARGET, type Expedition, type Mode, type Upgrade } from './core';
 import { sanitizeCompanions, type CompanionId } from './companions';
 import { buildExpeditionCourse, parseTransitBoard, sameTransitBoard, transitBoardForJourney, transitBoardMatchesJourney, type TransitBoard } from './transit-boards';
+import {restoreCaravanFields, type CaravanEnvelope} from './caravan-profile.mjs';
+import {createCaravanTransactions} from './caravan-transactions.mjs';
 import { beginRiverJourney, restoreRiverJourney, checkpointRiverJourney, settleRiverJourney, normalizeRiverArrival, riverWorldEligible, type RiverJourney, type RiverArrival } from './river-journey';
 export const EXPEDITION_KEY = 'madger-expedition-3d-v1';
 export type ExpeditionResult = {id:string; score:number; coins:number; gems:number; secrets:string[]; distance:number; won:boolean; hits:number; date:string};
 export type MetaUpgrade='armor'|'magnet'|'fortune';
-export type ExpeditionProfile = {version:1; best:number; runs:number; gems:number; coins:number; heroShards:Record<CompanionId,number>; heroUnlocks:Record<CompanionId,boolean>; upgrades:Record<MetaUpgrade,number>; discoveries:string[]; history:ExpeditionResult[]; completedIds:string[]; checkpoint:Expedition|null; settings:{sound:boolean;calm:boolean;music:boolean};world?:WorldProgress;riverJourney?:RiverJourney;riverArrival?:RiverArrival;};
+export type ExpeditionProfile = {version:1; best:number; runs:number; gems:number; coins:number; heroShards:Record<CompanionId,number>; heroUnlocks:Record<CompanionId,boolean>; upgrades:Record<MetaUpgrade,number>; discoveries:string[]; history:ExpeditionResult[]; completedIds:string[]; checkpoint:Expedition|null; settings:{sound:boolean;calm:boolean;music:boolean};world?:WorldProgress;riverJourney?:RiverJourney;riverArrival?:RiverArrival;caravanJourney?:CaravanEnvelope;caravanReceipt?:CaravanEnvelope;};
 export type StorageAdapter = {getItem:(key:string)=>Promise<string|null>;setItem:(key:string,value:string)=>Promise<void>};
 const int=(value:unknown,max=100000000)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?Math.min(value,max):0;
 const finite=(value:unknown,lo:number,hi:number,fallback=0)=>typeof value==='number'&&Number.isFinite(value)?clamp(value,lo,hi):fallback;
@@ -162,7 +164,8 @@ export function normalizeProfile(input:unknown):ExpeditionProfile {
   // A malformed competing road record must not become a river departure.
   if(!p.checkpoint&&!p.world?.journey){const river=restoreRiverJourney(d,p.riverJourney);if(river)d.riverJourney=river;}
   const arrival=normalizeRiverArrival(d,p.riverArrival);if(arrival)d.riverArrival=arrival;
-  d.settings={sound:p.settings?.sound!==false,calm:p.settings?.calm===true,music:p.settings?.music!==false};return d;
+  d.settings={sound:p.settings?.sound!==false,calm:p.settings?.calm===true,music:p.settings?.music!==false};
+  return restoreCaravanFields(input,d);
 }
 // An active checkpoint owns the run, deterministic course and timeline.
 // Equal ticks remain valid for pause, resume and other actions between steps.
@@ -180,7 +183,7 @@ function roadTickIsCurrent(run:Expedition,checkpoint:Expedition|null){
       run.tick>=checkpoint.tick&&run.distance>=checkpoint.distance));
 }
 export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new Date().toISOString()):ExpeditionProfile {
-  if(profile.riverJourney||!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;
+  if(profile.caravanJourney||profile.riverJourney||!run.finished||!['won','lost'].includes(run.mode)||profile.completedIds.includes(run.id)||!supportedTransitState(run))return profile;
   if(!roadTickIsCurrent(run,profile.checkpoint)||!roadRewardsCanRecover(run)||
     !Number.isFinite(run.distance)||run.distance<0||run.distance>1080||typeof date!=='string'||!Number.isFinite(Date.parse(date)))return profile;
   const journey=profile.world?.journey;
@@ -199,11 +202,12 @@ export function bankExpedition(profile:ExpeditionProfile,run:Expedition,date=new
     discoveries:discoveries([...profile.discoveries,...run.secrets]),history:[result,...profile.history].slice(0,40),
     completedIds:[...profile.completedIds,run.id].slice(-512),checkpoint:profile.checkpoint?.id===run.id?null:profile.checkpoint};
 }
-export type StoreSnapshot={profile:ExpeditionProfile;ready:boolean;saving:boolean;error:string|null};
+// In-memory ownership of the exact uncertain caravan write, not a persisted unlock.
+export type StoreSnapshot={profile:ExpeditionProfile;ready:boolean;saving:boolean;error:string|null;caravanWritePending?:true};
 /** Serialized writes prevent a delayed checkpoint from resurrecting a finished run. */
 export function createExpeditionStore(storage:StorageAdapter) {
   let snapshot:StoreSnapshot={profile:emptyExpeditionProfile(),ready:false,saving:false,error:null};
-  let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false,gateDeparture=false;
+  let queue=Promise.resolve(),loadPromise:Promise<void>|null=null,pending=0,disposed=false,gateDeparture=false,caravanWriting=false;
   // The most recent exact payload owns its durable acknowledgement. Identical
   // road and river lifecycle callbacks can join it without another native write.
   let lastWrite:{payload:string;acknowledged:boolean;completion:Promise<void>}|null=null;
@@ -266,9 +270,28 @@ export function createExpeditionStore(storage:StorageAdapter) {
     snapshot={...snapshot,profile};
     return persist(()=>{written=true;}).then(()=>written);
   };
+  // The caravan uses this same queue. Publish the write lock before emit(),
+  // including terminal writes that remove the active journey field. Failed
+  // terminal acknowledgements retain ownership until the exact retry succeeds.
+  const caravanOwnsProfile=()=>Boolean(caravanWriting||snapshot.profile.caravanJourney||snapshot.caravanWritePending);
+  const caravan=createCaravanTransactions(()=>snapshot,(expected,next)=>{
+    if(disposed||caravanWriting||!snapshot.ready||snapshot.saving||snapshot.profile!==expected||
+       (snapshot.error&&!snapshot.caravanWritePending))return Promise.resolve(false);
+    const before=snapshot;
+    caravanWriting=true;gateDeparture=false;
+    // A historical terminal receipt can coexist with later failed ordinary
+    // writes. Only the actual caravan transaction owns its ACK recovery.
+    snapshot={...snapshot,caravanWritePending:true};
+    try{return persistPosition(next).then(ok=>{
+      if(ok){const {caravanWritePending:acknowledged,...rest}=snapshot;void acknowledged;snapshot=rest;}
+      return ok;
+    }).finally(()=>{caravanWriting=false;emit();});}
+    catch(error){snapshot=before;caravanWriting=false;throw error;}
+  });
   return {
+    caravan,
     init:load,subscribe:(listener:()=>void)=>{listeners.add(listener);return()=>listeners.delete(listener);},getSnapshot:()=>snapshot,
-    checkpoint:(run:Expedition)=>{if(!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run)||!liveRoadSampleCanRecover(run))return Promise.resolve(false);
+    checkpoint:(run:Expedition)=>{if(caravanOwnsProfile()||!snapshot.ready||snapshot.profile.riverJourney||run.finished||snapshot.profile.completedIds.includes(run.id)||run.mode==='ready'||!supportedTransitState(run)||!liveRoadSampleCanRecover(run))return Promise.resolve(false);
       if(!roadTickIsCurrent(run,snapshot.profile.checkpoint))return Promise.resolve(false);
       const journey=snapshot.profile.world?.journey;
       if(journey&&(journey.runId!==run.id||(snapshot.profile.checkpoint&&snapshot.profile.checkpoint.seed!==run.seed)))return Promise.resolve(false);
@@ -283,7 +306,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
     },
     finishGuidedPassage:(result:GuidedPassageResult):Promise<boolean>=>{
       const p=snapshot.profile;
-      if(disposed||!snapshot.ready||snapshot.saving||snapshot.error||!p.world||
+      if(disposed||caravanOwnsProfile()||!snapshot.ready||snapshot.saving||snapshot.error||!p.world||
          p.world.journey||p.checkpoint||p.riverJourney)return Promise.resolve(false);
       const world=completeGuidedPassage(p.world,result);
       if(!world)return Promise.resolve(false);
@@ -295,14 +318,14 @@ export function createExpeditionStore(storage:StorageAdapter) {
     // Separate river transaction; never route this through the road board.
     departRiver:(runId:string,seed:number)=>{
       const p=snapshot.profile;
-      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney)return false;
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney)return false;
       const journey=beginRiverJourney(p,runId,seed);if(!journey)return false;
       gateDeparture=false;
       snapshot={...snapshot,profile:{...p,riverJourney:journey}};void persist();return true;
     },
     saveRiverCheckpoint:(runId:string,state:unknown)=>{
       const p=snapshot.profile;
-      if(!snapshot.ready||!p.riverJourney)return Promise.resolve(false);
+      if(caravanOwnsProfile()||!snapshot.ready||!p.riverJourney)return Promise.resolve(false);
       const journey=checkpointRiverJourney(p,p.riverJourney,runId,state);
       if(!journey)return Promise.resolve(false);
       const profile={...p,riverJourney:journey};
@@ -320,7 +343,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
     finishRiver:(runId:string)=>{
       const p=snapshot.profile;
       // The terminal checkpoint must be durable before it can grant arrival.
-      if(!snapshot.ready||snapshot.error||snapshot.saving||!p.riverJourney)return Promise.resolve(false);
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||snapshot.saving||!p.riverJourney)return Promise.resolve(false);
       const result=settleRiverJourney(p,p.riverJourney,runId);if(!result)return Promise.resolve(false);
       const {riverJourney:completed,...profile}=result.profile;
       void completed;
@@ -329,7 +352,7 @@ export function createExpeditionStore(storage:StorageAdapter) {
       return persist(()=>{written=true;}).then(()=>written);
     },
     cancelGateDeparture:()=>{gateDeparture=false;},
-    depart:(run:Expedition,routeId:RouteId)=>{if(!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run)||!liveRoadSampleCanRecover(run))return false;
+    depart:(run:Expedition,routeId:RouteId)=>{if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||snapshot.saving||run.finished||run.mode!=='countdown'||snapshot.profile.riverJourney||snapshot.profile.checkpoint||snapshot.profile.completedIds.includes(run.id)||!supportedTransitState(run)||!liveRoadSampleCanRecover(run))return false;
       if(!roadTickIsCurrent(run,null))return false;
       const origin=snapshot.profile.world??freshWorld();
       if(origin.at==='burrow'&&(!gateDeparture||!nearHubStation('gate',normalizeHub(origin.hub).position)))return false;
@@ -342,66 +365,66 @@ export function createExpeditionStore(storage:StorageAdapter) {
       snapshot={...snapshot,profile:{...snapshot.profile,world,checkpoint:copy}};void persist();return true;},
     saveHubPosition:(position:HubPosition)=>{
       const p=snapshot.profile,world=p.world??freshWorld();
-      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey||!hubPositionAllowed(position))return Promise.resolve(false);
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey||!hubPositionAllowed(position))return Promise.resolve(false);
       const local=normalizeHub(world.hub),hub=normalizeHub({...local,position});
       if(!nearHubStation('gate',hub.position))gateDeparture=false;
       return persistPosition({...p,world:{...world,hub}});},
     interactHub:(station:HubStation,position:HubPosition):HubReply=>{
       const p=snapshot.profile,world=p.world??freshWorld();
-      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:normalizeHub(world.hub).stage};
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='burrow'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:normalizeHub(world.hub).stage};
       const result=hubInteraction(p,station,position);
       gateDeparture=result.reply.open==='map';
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
     saveLatchfordPosition:(position:HubPosition)=>{
       const p=snapshot.profile,world=p.world??freshWorld();
-      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey||!latchfordPositionAllowed(position))return Promise.resolve(false);
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey||!latchfordPositionAllowed(position))return Promise.resolve(false);
       const local=normalizeLatchford(world.settlements?.latchford),room=latchfordRoomAt(position);
       const next=normalizeLatchford({...local,position,visitedRooms:room?[...local.visitedRooms,room]:local.visitedRooms});
       return persistPosition({...p,world:{...world,settlements:{...world.settlements,latchford:next}}});},
     interactLatchford:(station:LatchfordStation,position:HubPosition):LatchfordReply=>{
       const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford);
-      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='latchford'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
       const result=latchfordInteraction(p,station,position);
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
     saveReedbankPosition:(position:HubPosition)=>{
       const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
-      if(!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey||!reedbankPositionAllowed(position,local.stage))return Promise.resolve(false);
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey||!reedbankPositionAllowed(position,local.stage))return Promise.resolve(false);
       const room=reedbankRoomAt(position)!;
       const next=normalizeReedbank({...local,position,visitedRooms:[...local.visitedRooms,room]});
       return persistPosition({...p,world:{...world,settlements:{...world.settlements,reedbank:next}}});},
     interactReedbank:(station:ReedbankStation,position:HubPosition):ReedbankReply=>{
       const p=snapshot.profile,world=p.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
-      if(!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||snapshot.saving||p.riverJourney||p.checkpoint||world.at!=='reedbank'||world.journey)return {message:'Progress is saving or a journey is active. Try again shortly.',stage:local.stage};
       const result=reedbankInteraction(p,station,position);
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;},
     saveMillmerePosition:(position:HubPosition)=>{
       const p=snapshot.profile;
-      if(!snapshot.ready||snapshot.error||!millmereEligible(p)||!millmerePositionAllowed(position))return Promise.resolve(false);
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||!millmereEligible(p)||!millmerePositionAllowed(position))return Promise.resolve(false);
       const world=p.world!,local=normalizeMillmere(world.settlements?.millmere);
       const next=normalizeMillmere({...local,position,visitedRooms:[...local.visitedRooms,millmereRoomAt(position)!]});
       return persistPosition({...p,world:{...world,settlements:{...world.settlements,millmere:next}}});},
     interactMillmere:(station:MillmereStation,position:HubPosition):MillmereReply=>{
       const p=snapshot.profile,local=normalizeMillmere(p.world?.settlements?.millmere);
-      if(!snapshot.ready||snapshot.error||snapshot.saving)return {message:'Progress is saving. Try again shortly.',stage:local.stage};
+      if(caravanOwnsProfile()||!snapshot.ready||snapshot.error||snapshot.saving)return {message:'Progress is saving. Try again shortly.',stage:local.stage};
       const result=millmereInteraction(p,station,position);
       if(result.profile!==p){snapshot={...snapshot,profile:result.profile};void persist();}
       return result.reply;
     },
-    finish:(run:Expedition)=>{if(!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
-    preferences:(settings:Partial<ExpeditionProfile['settings']>)=>{if(!snapshot.ready)return Promise.resolve();snapshot={...snapshot,profile:{...snapshot.profile,settings:{...snapshot.profile.settings,...settings}}};return persist();},
-    buy:(id:MetaUpgrade)=>{if(!snapshot.ready||snapshot.error)return Promise.resolve(false);
+    finish:(run:Expedition)=>{if(caravanOwnsProfile()||!snapshot.ready)return Promise.resolve();const next=bankExpedition(snapshot.profile,run);if(next===snapshot.profile)return Promise.resolve();snapshot={...snapshot,profile:next};return persist();},
+    preferences:(settings:Partial<ExpeditionProfile['settings']>)=>{if(caravanOwnsProfile()||!snapshot.ready)return Promise.resolve();snapshot={...snapshot,profile:{...snapshot.profile,settings:{...snapshot.profile.settings,...settings}}};return persist();},
+    buy:(id:MetaUpgrade)=>{if(caravanOwnsProfile()||!snapshot.ready||snapshot.error)return Promise.resolve(false);
       const p=snapshot.profile,level=p.upgrades[id],cost=upgradeCost(id,level);
       if(level>=3||p.coins<cost)return Promise.resolve(false);
       snapshot={...snapshot,profile:{...p,coins:p.coins-cost,upgrades:{...p.upgrades,[id]:level+1}}};
       let written=false;
       return persist(()=>{written=true;}).then(()=>written);
     },
-    retry:()=>snapshot.ready?persist():load(),
+    retry:()=>caravanWriting?queue:snapshot.caravanWritePending?Promise.resolve():snapshot.ready?persist():load(),
     flush:()=>queue,
-    dispose:()=>{disposed=true;listeners.clear();},
+    dispose:()=>{disposed=true;caravan.dispose();listeners.clear();},
   };
 }
 /** An exit needs the exact paused road checkpoint, not merely an empty
@@ -414,7 +437,7 @@ export async function confirmRoadExit(
   const written=await write;
   await store.flush();
   const current=getRun(),saved=store.getSnapshot();
-  if(!written||saved.error||saved.saving||JSON.stringify(current)!==expected)return false;
+  if(!written||saved.error||saved.saving||saved.caravanWritePending||saved.profile.caravanJourney||JSON.stringify(current)!==expected)return false;
   if(current.mode==='ready')return true;
   return saved.ready&&(current.finished?saved.profile.completedIds.includes(current.id):
     JSON.stringify(saved.profile.checkpoint)===expected);
@@ -423,27 +446,27 @@ export async function confirmRoadExit(
  * All activity transitions must wait for the banked profile, not just an
  * idle write queue: a rejected terminal callback queues no write at all. */
 export function roadActivityReady(saved:StoreSnapshot,run:Pick<Expedition,'id'|'mode'|'finished'>):boolean{
-  if(!saved.ready||saved.saving||saved.error||saved.profile.checkpoint||saved.profile.riverJourney||saved.profile.world?.journey)return false;
+  if(!saved.ready||saved.saving||saved.error||saved.caravanWritePending||saved.profile.checkpoint||saved.profile.riverJourney||saved.profile.caravanJourney||saved.profile.world?.journey)return false;
   return run.finished?(run.mode==='won'||run.mode==='lost')&&saved.profile.completedIds.includes(run.id):run.mode==='ready';
 }
 /** Resume only from the exact durable paused sample. A pending or rejected
  * checkpoint must not be advanced by a second tap or keyboard toggle. */
 export function roadResumeReady(saved:StoreSnapshot,run:Expedition):boolean{
-  return saved.ready&&!saved.saving&&!saved.error&&!saved.profile.riverJourney&&
+  return saved.ready&&!saved.saving&&!saved.error&&!saved.caravanWritePending&&!saved.profile.riverJourney&&!saved.profile.caravanJourney&&
     run.mode==='paused'&&!run.finished&&
     JSON.stringify(saved.profile.checkpoint)===JSON.stringify(run);
 }
 /** A branching decision is part of the recovery point. Do not consume a
  * secret, select a path or leave a workshop until that exact sample is saved. */
 export function roadDecisionReady(saved:StoreSnapshot,run:Expedition,mode:'fork'|'chamber'|'upgrade'):boolean{
-  return saved.ready&&!saved.saving&&!saved.error&&!saved.profile.riverJourney&&
+  return saved.ready&&!saved.saving&&!saved.error&&!saved.caravanWritePending&&!saved.profile.riverJourney&&!saved.profile.caravanJourney&&
     (mode==='fork'||mode==='chamber'||mode==='upgrade')&&run.mode===mode&&!run.finished&&
     JSON.stringify(saved.profile.checkpoint)===JSON.stringify(run);
 }
 /** A departure or choice must be durable before the next simulation step.
  * A later unrelated successful write or an unchanged in-memory profile cannot replace its receipt. */
 export function roadDecisionContinuation(saved:StoreSnapshot,run:Expedition,expected:string,acknowledged:boolean|null,expectedMode:'running'|'countdown'='running'):'hold'|'release'|'reject'{
-  if(!saved.ready||saved.error||saved.profile.riverJourney||(expectedMode!=='running'&&expectedMode!=='countdown')||run.mode!==expectedMode||run.finished||JSON.stringify(run)!==expected||acknowledged===false)return 'reject';
+  if(!saved.ready||saved.error||saved.caravanWritePending||saved.profile.riverJourney||saved.profile.caravanJourney||(expectedMode!=='running'&&expectedMode!=='countdown')||run.mode!==expectedMode||run.finished||JSON.stringify(run)!==expected||acknowledged===false)return 'reject';
   if(acknowledged===null)return 'hold';
   if(JSON.stringify(saved.profile.checkpoint)!==expected)return 'reject';
   return saved.saving?'hold':'release';
@@ -629,7 +652,7 @@ function nearHubStation(station:HubStation,position:HubPosition):boolean {
 export function hubInteraction(profile:ExpeditionProfile,station:HubStation,position:HubPosition):{profile:ExpeditionProfile;reply:HubReply}{
  const world=profile.world??freshWorld(),hub=normalizeHub(world.hub);
  const deny=(message:string)=>({profile,reply:{message,stage:hub.stage,terraceErrand:hub.terraceErrand}});
- if(world.at!=='burrow'||world.journey||profile.riverJourney||profile.checkpoint||!HUB_STATIONS.includes(station))return deny('Finish the current journey first.');
+ if(world.at!=='burrow'||world.journey||profile.riverJourney||profile.caravanJourney||profile.checkpoint||!HUB_STATIONS.includes(station))return deny('Finish the current journey first.');
  if(!nearHubStation(station,position))return deny('Move closer to interact.');
  const next=normalizeHub({...hub,position,visited:[...hub.visited,station]});
  let message='Welcome to the Burrow.',open:HubReply['open'],reward=0;
@@ -708,7 +731,7 @@ export function normalizeLatchford(input:unknown):LatchfordProgress {
 export function latchfordInteraction(profile:ExpeditionProfile,station:LatchfordStation,position:HubPosition):{profile:ExpeditionProfile;reply:LatchfordReply}{
  const world=profile.world??freshWorld(),local=normalizeLatchford(world.settlements?.latchford),point=LATCHFORD_POINTS[station];
  const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
- if(world.at!=='latchford'||world.journey||profile.riverJourney||profile.checkpoint||!Object.prototype.hasOwnProperty.call(LATCHFORD_POINTS,station))return deny('Finish the current journey before exploring Latchford.');
+ if(world.at!=='latchford'||world.journey||profile.riverJourney||profile.caravanJourney||profile.checkpoint||!Object.prototype.hasOwnProperty.call(LATCHFORD_POINTS,station))return deny('Finish the current journey before exploring Latchford.');
  // Each task station occupies one convex measured room. Requiring that room
  // prevents talking through its walls, even when a nearby doorway is open.
  if(!latchfordPositionAllowed(position)||latchfordRoomAt(position)!==point.room||Math.hypot(position[0]-point.at[0],position[1]-point.at[1])>2.45)return deny('Enter the indicated room and move closer to interact.');
@@ -796,7 +819,7 @@ export function normalizeReedbank(input:unknown):ReedbankProgress {
 export function reedbankInteraction(profile:ExpeditionProfile,station:ReedbankStation,position:HubPosition):{profile:ExpeditionProfile;reply:ReedbankReply}{
  const world=profile.world??freshWorld(),local=normalizeReedbank(world.settlements?.reedbank);
  const deny=(message:string)=>({profile,reply:{message,stage:local.stage}});
- if(world.at!=='reedbank'||world.journey||profile.riverJourney||profile.checkpoint||!Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,station))return deny('Finish the current journey before entering Reedbank Kitchen.');
+ if(world.at!=='reedbank'||world.journey||profile.riverJourney||profile.caravanJourney||profile.checkpoint||!Object.prototype.hasOwnProperty.call(REEDBANK_POINTS,station))return deny('Finish the current journey before entering Reedbank Kitchen.');
  if(!nearReedbankStation(station,position,local.stage))return deny('Enter the indicated room and move closer to use this furnishing.');
  let stage=local.stage,message='',reward=0,open:ReedbankReply['open'];
  if(station==='serving'){
@@ -866,13 +889,13 @@ export function normalizeMillmere(input:unknown):MillmereProgress{
 }
 export function millmereEligible(p:ExpeditionProfile){
  const w=p.world;
- return Boolean(w?.at==='millmere'&&w.visited.includes('millmere')&&w.completed.includes('WAY-03')&&!w.journey&&!p.checkpoint&&!p.riverJourney&&normalizeRiverArrival(p,p.riverArrival));
+ return Boolean(w?.at==='millmere'&&w.visited.includes('millmere')&&w.completed.includes('WAY-03')&&!w.journey&&!p.checkpoint&&!p.riverJourney&&!p.caravanJourney&&normalizeRiverArrival(p,p.riverArrival));
 }
 export type RecordsHouseAtlasStatus='needs-river'|'earned-away'|'ready'|'notices-read'|'complete'|'journey-active';
 /** Presentation only: use the existing retained arrival and public visit rules. */
 export function recordsHouseAtlasStatus(p:ExpeditionProfile):RecordsHouseAtlasStatus{
  const w=p.world;
- if(w?.journey||p.checkpoint||p.riverJourney)return 'journey-active';
+ if(w?.journey||p.checkpoint||p.riverJourney||p.caravanJourney)return 'journey-active';
  if(!normalizeRiverArrival(p,p.riverArrival))return 'needs-river';
  if(!millmereEligible(p))return 'earned-away';
  const stage=normalizeMillmere(w?.settlements?.millmere).stage;

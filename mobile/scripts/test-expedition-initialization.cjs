@@ -64,6 +64,7 @@ function contextHarness(){
   courseRef:ref([]),runRef:ref({}),visualTime:ref(0),preferences:ref({calm:false}),renderedSnapshot:ref({old:true}),
   rendererEvidence:ref('old'),lastObservedAction:ref('old'),lastObservation:ref(123),needsDraw:ref(false),lastFrame:ref(50),
   Platform:{OS:'web'},window:{madgerActiveRenderer:'pbr'},nativeGameHost:()=>({}),frame:()=>{},
+   caravanOwner:ref(false),caravanSurfaceRequired:s=>Boolean(s.ready&&(s.caravanWritePending||s.profile?.caravanJourney!==undefined)),store:{getSnapshot:()=>({ready:true,profile:{}})},
   stopAndSave:()=>{throw Error('unexpected checkpoint in canvas fixture');},
   useCallback:fn=>fn,requestAnimationFrame:fn=>{frames.push(fn);return frames.length;},cancelAnimationFrame:id=>cancelled.push(id),
   setRenderError:e=>errors.push(e),setReady3d:v=>ready.push(v),console:{error(){}},Error,
@@ -197,7 +198,7 @@ test('paused causeway draws refresh without advancing, resaving or inventing fra
  lastDrawn:ref({id:'',mode:null,calm:false,at:0}),needsDraw:ref(true),atlasVisible:ref(false),lastDrawMs:ref(0),renderedSnapshot:ref(null),renderedFrames:ref(0),contextGeneration:ref(2),rendererEvidence:ref(''),raf:ref(null),
  window:{},performance:{now:()=>now},Date,Math,console:{warn(){},error(){}},nativeGameHost:()=>false,nearbyHint:()=>undefined,environmentZone:()=>0,
  renderSnapshot:s=>({runId:s.id,mode:s.mode,distance_m:Math.floor(s.distance)}),pausedCausewayDrawDue:obsEnv.exports.pausedCausewayDrawDue,
- advance:()=>{advances++;},checkpoint:()=>{saves++;},onEvents:()=>{},publish:()=>{publishes++;},stopAndSave:()=>{stops++;},store:{finish(){throw Error('Unexpected finish');}},
+ advance:()=>{advances++;},checkpoint:()=>{saves++;},onEvents:()=>{},publish:()=>{publishes++;},stopAndSave:()=>{stops++;},store:{getSnapshot:()=>({ready:true,profile:{}}),finish(){throw Error('Unexpected finish');}},
  setRenderError:()=>{},setReady3d:()=>{},useCallback:fn=>fn,scheduleFrame:()=>{env.raf.current=1;},retireFrame:()=>{env.raf.current=null;}};
  vm.runInNewContext(code,env);
  const tick=t=>{now=t;env.exports.frame(t);};
@@ -521,7 +522,7 @@ const roadKeyHelper=parsed.statements.find(node=>ts.isFunctionDeclaration(node)&
 const roadKeyEffect=screen.body.statements.find(node=>ts.isExpressionStatement(node)&&node.getText(parsed).includes("window.addEventListener('keydown',onKey)"));
 assert(roadKeyHelper&&roadKeyEffect,'Expected actual road keyboard policy and registration');
 const roadKeyCode=ts.transpileModule(roadKeyHelper.getText(parsed)+'\n'+roadKeyEffect.getText(parsed),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-const roadOwners=['riverActive','hubOpen','latchfordOpen','reedbankOpen','millmereOpen','worldMap','journal','crew','shop'];
+const roadOwners=['caravanActive','riverActive','hubOpen','latchfordOpen','reedbankOpen','millmereOpen','worldMap','journal','crew','shop'];
 function mountRoadKeys(mode='running',owner=null,os='web'){
  const events=new Map(),commands=[],runRef={current:{mode}};let cleanup;
  const state=Object.fromEntries(roadOwners.map(name=>[name,name===owner]));
@@ -862,7 +863,7 @@ const roadExitCode=ts.transpileModule(roadExitDeclaration.getText(parsed)+'\nexp
 function roadExitHarness(native=true){
  const ref=current=>({current}),actions=[],warnings=[],writes=[],snapshot={profile:{riverJourney:null},error:null};
  let complete;
- const env={exports:{},mounted:ref(true),focused:ref(true),mapSerial:ref(0),contextGeneration:ref(1),mapOwner:ref(null),settlementOwner:ref(null),riverOwner:ref(null),
+ const env={exports:{},mounted:ref(true),focused:ref(true),mapSerial:ref(0),contextGeneration:ref(1),mapOwner:ref(null),settlementOwner:ref(null),riverOwner:ref(null),caravanOwner:ref(false),
   exitInFlight:ref(false),runRef:ref({id:'lobby',mode:'ready'}),snapshot,store:{getSnapshot:()=>snapshot},
   setExitWarning:v=>warnings.push(v),stopAndSave:()=>{writes.push('save');return Promise.resolve(true);},
   confirmRoadExit:()=>new Promise(resolve=>{complete=resolve;}),
@@ -874,6 +875,11 @@ const competingRoadExitSurfaces=[
  ['unmounted',e=>{e.mounted.current=false;}],['unfocused',e=>{e.focused.current=false;}],
  ['atlas',e=>{e.mapOwner.current={};}],['settlement',e=>{e.settlementOwner.current={};}],
  ['river screen',e=>{e.riverOwner.current={};}],['pending river',e=>{e.snapshot.profile.riverJourney={};}],
+ ['restored caravan',e=>{e.snapshot.profile.caravanJourney={};}],
+ ['unacknowledged caravan write',e=>{e.snapshot.caravanWritePending=true;}],
+ // The terminal write has already cleared active intent and its pending flag,
+ // but the journal still owns the viewport until the player returns to the world.
+ ['acknowledged caravan terminal surface',e=>{e.caravanOwner.current=true;e.snapshot.profile.caravanReceipt={runId:'caravan'};}],
 ];
 for(const [label,takeOwnership] of competingRoadExitSurfaces){
  test('queued road exit cannot start behind '+label,async()=>{
@@ -890,6 +896,11 @@ for(const [label,takeOwnership] of [...competingRoadExitSurfaces,
   assert.equal(await pending,false);assert.deepEqual(h.actions,[]);assert.deepEqual(h.warnings,[false]);assert.equal(h.env.exitInFlight.current,false);
  });
 }
+test('historical caravan receipt alone does not block an ordinary road exit',async()=>{
+ const h=roadExitHarness();h.env.snapshot.profile.caravanReceipt={runId:'old-caravan'};
+ const pending=h.exit();assert.equal(h.hasConfirmation(),true);h.complete(true);
+ assert.equal(await pending,true);assert.deepEqual(h.writes,['save']);assert.deepEqual(h.actions,['{"type":"exit"}']);
+});
 for(const native of [true,false])test('owned road exit confirms once using '+(native?'native host':'browser router'),async()=>{
  const h=roadExitHarness(native),pending=h.exit();assert.equal(await h.exit(),false);assert.deepEqual(h.writes,['save']);
  h.complete(true);assert.equal(await pending,true);assert.deepEqual(h.actions,[native?'{"type":"exit"}':'/legacy']);assert.equal(h.env.exitInFlight.current,false);
@@ -952,4 +963,10 @@ test('a rejected native navigation can retry its exact voyage',async()=>{
  h.env.nativeGameHost=()=>({postMessage(){throw Error('host interrupted');}});
  await assert.rejects(h.exit(h.receipt.runId,h.state),/host interrupted/);assert.equal(h.env.riverExitRequested.current,null);
  h.env.nativeGameHost=host;assert.equal(await h.exit(h.receipt.runId,h.state),true);assert.deepEqual(h.actions,['{"type":"exit"}']);
+});
+
+test('restored caravan cancels an in-flight road canvas before installation',async()=>{
+ const h=contextHarness(),scene=h.scene(),load=h.context({});
+ h.env.caravanOwner.current=true;h.loads[0].resolve(scene);await load;
+ assert.equal(scene.disposals,1);assert.equal(scene.draws,0);assert.equal(h.env.sceneRef.current,null);assert.equal(h.frames.length,0);
 });
