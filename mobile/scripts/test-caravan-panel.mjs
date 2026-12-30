@@ -290,13 +290,13 @@ test('encounter supply display is immutable, exact and never changes the acknowl
  assert.equal(f.durable().world.at,'millmere');assert.equal(f.durable().world.gameDays,5);p.dispose();
 });
 
-test('physical harness, well and shelter actions use the exact acknowledged journal once',async()=>{
+test('physical harness, well, shelter and arrival ledger actions use the exact acknowledged journal once',async()=>{
  const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('physical-choices',1),true);
  const p=openOwnedCaravanPanel(s);let previous=null;
  for(const [i,id] of safe.entries()){
   const token=p.getSnapshot(),lease=caravanEncounterLease(s,p,token),before=f.writes();
   assert.ok(lease);if(previous)assert.equal(await previous.chooseLocalAction('well','measure-full'),false);
-  const prop=i===2?'harness':i===3||i===6?'well':i===5?'shelter':null;
+  const prop=i===2?'harness':i===3||i===6?'well':i===5?'shelter':i===8?'ledger':null;
   if(!prop){assert.equal(lease.localAction,null);assert.equal(await lease.chooseLocalAction('well','measure-full'),false);assert.equal(f.writes(),before);assert.equal(await p.choose(token,id),true);}
   else{
    assert(Object.isFrozen(lease.localAction));assert.equal(lease.localAction.prop,prop);assert.equal(lease.localAction.id,id);
