@@ -699,7 +699,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(!active||signal.aborted)return;
    const raw=last===null?0:now-last;last=now;
    // Clear held input rather than carrying elapsed motion across a stall.
-   if(!Number.isFinite(raw)||raw<0||raw>250){input.setActive(false);ready=false;lastDrawAt=null;timing=[];clearInspection();}
+   if(!Number.isFinite(raw)||raw<0||raw>250||(ready&&!freshDraw())){input.setActive(false);ready=false;lastDrawAt=null;timing=[];clearInspection();}
    else if(ready)input.step(Math.min(.1,raw/1000));
    size();renderer.render(scene,camera);
    lastDrawAt=win.performance?.now?.();
