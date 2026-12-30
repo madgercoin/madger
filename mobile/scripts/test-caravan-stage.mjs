@@ -226,8 +226,8 @@ const T={
 class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}inspection(s){return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}dispose(){viewDisposes++}}
 function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
 const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
-let callbacks=new Map(),id=0;win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
-const frame=t=>{const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
+let callbacks=new Map(),id=0,clock=0;win.performance={now:()=>clock};win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
+const frame=t=>{clock=t;const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
 const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
 const signal=Object.assign(target(),{aborted:false});
 let errors=[],allowed=true,readyEvents=0,intents=[];
@@ -263,6 +263,25 @@ owner.dispose();assert.equal(disposes,1);
 const next=mount(host,args,signal);failRender=true;frame(4000);assert.equal(errors.length,2);assert.equal(host.childElementCount,0);assert.equal(disposes,2);assert.equal(callbacks.size,0);assert.equal(next.ready,false);assert.equal(readyEvents,1);
 failRender=false;failMount=true;assert.throws(()=>mount(host,args,signal),/view failed/);assert.equal(disposes,3);assert.equal(host.childElementCount,0);assert.equal(signal.count(),0);
 failMount=false;const aborted=mount(host,args,signal);signal.aborted=true;signal.emit('abort');assert.equal(disposes,4);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(aborted.ready,false);assert.equal(readyEvents,1);
+
+// Deliver real-handler contract events after a stalled clock but BEFORE
+// the next animation callback. Neither an old decision nor an old inspect
+// button may act; a newly drawn frame and explicit reinspection are required.
+nearby=true;const freshSignal=Object.assign(target(),{aborted:false});
+const freshOwner=mount(host,args,freshSignal);
+frame(5000);
+const controls=host.children[0].children,oldInspect=controls[3],oldReadout=controls[4],oldDecision=controls[5];
+oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+clock=5250;assert.equal(freshOwner.ready,true);
+clock=5251;assert.equal(freshOwner.ready,false);
+oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);assert(oldDecision.hidden);assert(oldReadout.hidden);
+frame(5260);assert(freshOwner.ready);assert(!oldInspect.hidden);assert(oldDecision.hidden);
+clock=5511;oldInspect.emit('click',{isTrusted:true});assert(oldInspect.hidden);assert(oldReadout.hidden);assert(oldDecision.hidden);
+frame(5520);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+clock=5519;oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);assert(oldDecision.hidden);
+frame(5536);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+oldDecision.emit('click',{isTrusted:true});assert.deepEqual(intents,[['well','measure-full'],['well','measure-full']]);
+freshOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
 
 });
 
