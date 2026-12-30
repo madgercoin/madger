@@ -548,3 +548,47 @@ test('storm shelter cloth and timber follow the real supported roof and preserve
   scene.dispose();scene.dispose();assert([...counts.values()].every(n=>n===1));
  }
 });
+
+test('both water stops have recessed water, terrain-seated masonry and a bounded collision footprint',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:32},(_,i)=>Math.imul(i,2654435761)>>>0)])for(const stage of [3,6]){
+  const p=createCaravanStagePlan(seed,stage),saved=JSON.stringify(p),w=p.solids.find(s=>s.type==='well');
+  const root=new T.Scene(),scene=new CaravanStageScene(root,p);
+  const base=scene.root.getObjectByName('well-base'),rim=scene.root.getObjectByName('well-stone-rim'),water=scene.root.getObjectByName('well-water');
+  root.updateMatrixWorld(true);
+  assert.equal(base.geometry.type,'LatheGeometry');assert.equal(rim.geometry.type,'LatheGeometry');
+  assert(scene.root.children.length<=10);assert(!p.canStand(w.x,w.z));
+  const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0);
+  for(let i=0;i<48;i++){
+   const angle=(i+.37)*Math.PI*2/48;
+   for(const radius of [0,.4,.69,.87,1.025]){
+    const x=w.x+Math.cos(angle)*radius,z=w.z+Math.sin(angle)*radius;
+    ray.set(new T.Vector3(x,10,z),down);
+    const hits=ray.intersectObjects([base,rim,water,scene.ground],false);
+    assert(hits.length>0);
+    const hit=hits[0];assert.equal(hit.object,radius<.7?water:rim);
+    assert(hit.point.y>p.height(x,z)+.25);
+    if(radius<.7)assert(hit.face.normal.z>.99);else assert(hit.face.normal.y>.1);
+   }
+  }
+  // Verify the inner wall actually faces the opening and the foundation
+  // remains buried at every outer-ring terrain sample.
+  for(let i=0;i<48;i++){
+   const angle=(i+.5)*Math.PI*2/48,dx=Math.cos(angle),dz=Math.sin(angle);
+   ray.set(new T.Vector3(w.x,water.position.y-.08,w.z),new T.Vector3(dx,0,dz));
+   const hit=ray.intersectObject(base,false)[0];assert(hit);
+   assert(hit.distance>.70&&hit.distance<.73);
+   const v=base.geometry.attributes.position;
+   const x=w.x+dx*1.04,z=w.z+dz*1.04;
+   assert(base.position.y+v.getY(0)<p.height(x,z));
+  }
+  for(const o of [base,rim]){
+   const v=o.geometry.attributes.position,c=o.geometry.attributes.color;
+   assert.equal(v.count,c.count);assert.equal(o.material.vertexColors,true);
+   for(let i=0;i<v.count;i++)assert(Math.hypot(v.getX(i),v.getZ(i))<=w.r+1e-6);
+  }
+  const resources=[...scene.geometries,...scene.materials,...scene.textures],counts=new Map(resources.map(v=>[v,0]));
+  for(const v of resources)v.addEventListener('dispose',()=>counts.set(v,counts.get(v)+1));
+  scene.dispose();scene.dispose();assert([...counts.values()].every(x=>x===1));assert.equal(root.children.length,0);
+  assert.equal(JSON.stringify(p),saved);
+ }
+});
