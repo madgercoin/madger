@@ -619,3 +619,38 @@ test('vessel supports bound real clipped terrain cells without changing movement
  const p=createCaravanStagePlan(42,0);
  for(const args of [[16,0,.32],[0,24,.32],[0,0,0],[NaN,0,.32]])assert.equal(caravanPropGroundRange(p,...args),null);
 });
+
+test('harness and ledger timber rests on terrain-seated stone within existing footprints',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:16},(_,i)=>Math.imul(i,2654435761)>>>0)])for(const stage of [2,8]){
+  const plan=createCaravanStagePlan(seed,stage),saved=JSON.stringify(plan);
+  const prop=plan.solids.find(s=>s.type===(stage===2?'harness':'ledger'));
+  const root=new T.Scene(),scene=new CaravanStageScene(root,plan);
+  try{
+   root.updateMatrixWorld(true);
+   const stand=scene.root.getObjectByName(stage===2?'caravan-harness-stand':'caravan-arrival-ledger');
+   const supports=stand.children.filter(o=>o.name===(stage===2?'stand-stone-sill':'ledger-stone-pad'));
+   assert.equal(supports.length,stage===2?2:4);
+   const timber=stand.children.filter(o=>o.name===(stage===2?'stand-foot':'ledger-leg'));
+   assert.equal(timber.length,supports.length);
+   const envelope=new T.Box3().setFromObject(stand);
+   for(const x of [envelope.min.x,envelope.max.x])for(const z of [envelope.min.z,envelope.max.z])
+    assert(Math.hypot(x-prop.x,z-prop.z)<=prop.r+1e-6);
+   for(const [i,pad] of supports.entries()){
+    const box=new T.Box3().setFromObject(pad),wood=new T.Box3().setFromObject(timber[i]);
+    assert(Math.abs(wood.min.y-box.max.y)<1e-6);
+    for(let a=0;a<=12;a++)for(let b=0;b<=12;b++){
+     const x=box.min.x+(box.max.x-box.min.x)*a/12,z=box.min.z+(box.max.z-box.min.z)*b/12;
+     const y=plan.height(x,z);
+     assert(y>=box.min.y-1e-6&&y<=box.max.y+1e-6);
+     assert(!plan.canStand(x,z));
+    }
+   }
+   assert.equal(JSON.stringify(plan),saved);
+  }finally{scene.dispose();}
+  assert.equal(root.children.length,0);
+ }
+ const plan=createCaravanStagePlan(42,2);
+ assert.equal(caravanPropGroundRange(plan,0,23.9,.1,.2),null);
+ assert.equal(caravanPropGroundRange(plan,0,0,.1,0),null);
+ assert.equal(caravanPropGroundRange(plan,0,0,.1,Infinity),null);
+});
