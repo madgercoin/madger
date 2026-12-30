@@ -54,10 +54,15 @@ ERROR_LABELS = (
 def jump_command_diagnostics(lines, pids):
     """Post-run diagnostic only; never satisfies input or rendered-frame proof."""
     records = []
-    marker = "INFO: MADGER_OFFLINE_JUMP_COMMAND "
+    # Android WebView ConsoleMessage reports console.log as LOG, not INFO.
+    # Retain INFO compatibility and accept only exact native-host markers.
+    markers = ("INFO: MADGER_OFFLINE_JUMP_COMMAND ", "LOG: MADGER_OFFLINE_JUMP_COMMAND ")
     for number, line in enumerate(lines, 1):
         parsed = re.fullmatch(r"\d\d-\d\d\s+[\d:.]+\s+(\d+)\s+\d+\s+I\s+MadgerOfflineGame\s*:\s*(.*)", line)
-        if not parsed or parsed[1] not in pids or not parsed[2].startswith(marker):
+        if not parsed or parsed[1] not in pids:
+            continue
+        marker = next((candidate for candidate in markers if parsed[2].startswith(candidate)), None)
+        if marker is None:
             continue
         try:
             proof = json.loads(parsed[2][len(marker):])
@@ -2015,6 +2020,21 @@ def self_test_frame_observer():
         {"pid": "456", "line": len(lines), "receipt": {**receipt, "veto": "no-frame"}}]
     assert jump_command_diagnostics(lines, set()) == []
     assert jump_command_diagnostics([], {"123"}) == []
+    checks += 3
+
+    # Exact Build67 Lavapipe logcat receipt (CI 52803045458, artifact
+    # 18263869231): command took off, but following frame reset jumpAt.
+    # A diagnostic receipt alone still cannot pass the rendered-response gate.
+    actual = '12-30 17:53:04.002  2905  2905 I MadgerOfflineGame: LOG: MADGER_OFFLINE_JUMP_COMMAND {"receivedAt":1798653183859,"runId":"expedition-1798653144108-2944935786","veto":null,"takeoff":true,"before":{"mode":"running","time":36.424999999998576,"distance":379.2787588689179,"lane":0,"y":0,"vy":0,"groundHeight":0,"slide":0,"jumpAt":-100,"jumpBuffer":0},"after":{"mode":"running","time":36.424999999998576,"distance":379.2787588689179,"lane":0,"y":0.025,"vy":8.7,"groundHeight":0,"slide":0,"jumpAt":36.424999999998576,"jumpBuffer":0}}'
+    expected = json.loads(actual.split("MADGER_OFFLINE_JUMP_COMMAND ", 1)[1])
+    assert jump_command_diagnostics([actual], {"2905"}) == [
+        {"pid": "2905", "line": 1, "receipt": expected}]
+    assert jump_command_diagnostics([actual], {"123"}) == []
+    assert jump_command_diagnostics([
+        actual.replace("LOG: ", "unrelated LOG: ", 1),
+        actual.replace(" I MadgerOfflineGame", " W MadgerOfflineGame"),
+        actual.replace(" I MadgerOfflineGame", " I ReactNativeJS"),
+        actual[:-1]], {"2905"}) == []
     checks += 3
 
     print(f"{checks} post-draw observer contract tests passed (not native acceptance)")
