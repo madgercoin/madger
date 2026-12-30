@@ -43,6 +43,8 @@ export function createCaravanStagePlan(seed,stage){
  // A detached harness on a field stand is a local inspection prop, not
  // a substitute design for the canonical six-legged sailfin.
  if(stage===2){const z=-10;add('harness',trail(z)+4.6,z,.8);}
+ // Local arrival ledger stand; no new regional stop or arrival authority.
+ if(stage===8){const z=-10;add('ledger',trail(z)+4.6,z,.8);}
  // The same three accessible containers remain in every local encounter,
  // even when empty. Reserve their footprints before rocks and grass.
  // This staging does not create a regional stop or define packbeast art.
@@ -95,7 +97,9 @@ export function caravanStageTarget(plan){
   object=plan.landmark;label='Storm shelter approach';
  }else if(plan.stage===2){
   object=plan.solids.find(s=>s.type==='harness');label='Harness inspection approach';clearance=1.6;
- }else if(plan.stage===0||plan.stage===8){
+ }else if(plan.stage===8){
+  object=plan.solids.find(s=>s.type==='ledger');label='Arrival ledger approach';clearance=1.6;
+ }else if(plan.stage===0){
   object=plan.solids.filter(s=>s.type==='vessel')[1];label='Supply vessel approach';clearance=1.45;
  }
  if(!object)return Object.freeze({...plan.focus,y:plan.height(plan.focus.x,plan.focus.z),label});
@@ -110,7 +114,7 @@ export function caravanStageTarget(plan){
   if(!next||Math.abs(next.x-pos.x)<1e-7)break;
   pos=next;
  }
- if(Math.abs(pos.x-wanted)>.15)label='Trail viewpoint near '+(plan.landmark?.type==='well'?'water stop':plan.landmark?'storm shelter':plan.stage===2?'harness':'supply vessels');
+ if(Math.abs(pos.x-wanted)>.15)label='Trail viewpoint near '+(plan.landmark?.type==='well'?'water stop':plan.landmark?'storm shelter':plan.stage===2?'harness':plan.stage===8?'arrival ledger':'supply vessels');
  return Object.freeze({x:pos.x,z,y:plan.height(pos.x,z),label});
 }
 
@@ -138,6 +142,14 @@ export function inspectCaravanStage(plan,pose,supplies){
  const harness=plan.solids.find(s=>s.type==='harness');
  if(harness)items.push({solid:harness,x:harness.x,z:harness.z,r:harness.r,h:1.05,id:'harness',label:'Inspect harness',
   detail:'Check the straps and fittings before judging the shortcut. Record the check through the journal.'});
+ const ledger=plan.solids.find(s=>s.type==='ledger');
+ // A ledger inspection must have a coherent acknowledged inventory. Never
+ // infer supplies from the props or manufacture a reconciliation.
+ if(ledger&&[supplies.feed,supplies.cargo,supplies.load,supplies.capacity].every(Number.isSafeInteger)&&
+  supplies.feed>=0&&supplies.cargo>=0&&supplies.capacity===18&&supplies.load>=0&&supplies.load<=supplies.capacity&&
+  water.reduce((a,b)=>a+b,0)+supplies.feed+supplies.cargo===supplies.load)
+  items.push({solid:ledger,x:ledger.x,z:ledger.z,r:ledger.r,h:1.05,id:'ledger',label:'Inspect arrival ledger',
+   detail:'Saved load '+supplies.load+'/'+supplies.capacity+' · Water '+water.reduce((a,b)=>a+b,0)+' · Feed '+supplies.feed+' · Cargo '+supplies.cargo+'. Reconcile through the journal; arrival still requires confirmation.'});
  const well=plan.solids.find(s=>s.type==='well');
  if(well)items.push({solid:well,x:well.x,z:well.z,r:well.r,h:.6,id:'well',label:'Inspect water stop',
   detail:'Confirmed water stop. Measure and load supplies through the journal.'});
@@ -263,6 +275,23 @@ export class CaravanStageScene{
      part('brass-harness-fitting',buckle,fitting,-.24,top-.43,z).rotation.y=Math.PI/2;
     }
    }
+   const ledger=plan.solids.find(s=>s.type==='ledger');
+   if(ledger){
+    const stand=new T.Group();stand.name='caravan-arrival-ledger';stand.position.set(ledger.x,ledger.y,ledger.z);this.root.add(stand);
+    const unit=own(new T.BoxGeometry(1,1,1)),paper=mat('#D8C69D'),ink=mat('#69543A'),binding=mat('#573A29');
+    const part=(name,m,x,y,z,sx,sy,sz)=>{
+     const o=new T.Mesh(unit,m);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);stand.add(o);return o;
+    };
+    const feet=[-.34,.34].flatMap(x=>[-.26,.26].map(z=>({x,z,y:plan.height(ledger.x+x,ledger.z+z)-ledger.y})));
+    const top=Math.max(...feet.map(f=>f.y))+1.04;
+    for(const f of feet)part('ledger-leg',timber,f.x,(f.y+top)/2,f.z,.1,top-f.y,.1);
+    part('ledger-desk',timber,0,top,0,.88,.12,.68);
+    part('ledger-binding',binding,0,top+.092,0,.62,.064,.48);
+    for(const x of [-.145,.145]){
+     part('ledger-page',paper,x,top+.132,0,.28,.024,.44);
+     for(let i=0;i<4;i++)part('ledger-rule',ink,x,top+.146,-.14+i*.08,.21,.004,.012);
+    }
+   }
    this.target=caravanStageTarget(plan);
    this.marker=mesh('advisory-encounter-marker',own(new T.OctahedronGeometry(.27)),mat('#F1CC79',{emissive:'#CF8B2E',emissiveIntensity:.35}),this.target.x,this.target.y+1.6,this.target.z);
    const well=plan.solids.find(s=>s.type==='well');
@@ -365,7 +394,7 @@ export class CaravanStageCamera {
   // their world transforms remain fixed for the lifetime of its camera.
   // Other callers keep the live geometry probes by default.
   this.#staticCollision=staticCollision===true;
-  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels','caravan-harness-stand'].includes(o.name));
+  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
  }
  orbit(yaw,pitch,radius){
@@ -573,7 +602,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  const owner={};caravanSurfaceOwners.set(host,owner);
  let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
  let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,density=1.5,timing=[],candidate=null,reviewed=null;
- const evidence=Array.isArray(supplies?.water)?Object.freeze({water:Object.freeze([...supplies.water])}):null;
+ const evidence=Array.isArray(supplies?.water)?Object.freeze({water:Object.freeze([...supplies.water]),feed:supplies.feed,cargo:supplies.cargo,load:supplies.load,capacity:supplies.capacity}):null;
  const life=createSettlementSurfaceLifetime({
   retire:()=>{active=false;ready=false;},checkpoint:()=>{},
   beforeListeners:[()=>loop?.dispose(),()=>resize?.disconnect(),()=>input?.dispose()],
