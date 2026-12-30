@@ -505,3 +505,46 @@ test('caravan ground detail is deterministic, world-anchored and owned once per 
  }
  for(const args of [[-1,0],[0,9],[0,1.5],[NaN,0],[0xffffffff+1,0]])assert.equal(caravanGroundDetail(...args),null);
 });
+
+test('storm shelter cloth and timber follow the real supported roof and preserve walkable ground',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  const p=createCaravanStagePlan(seed,5),before=JSON.stringify(p),root=new T.Scene(),scene=new CaravanStageScene(root,p),l=p.landmark;
+  const canopy=scene.root.getObjectByName('temporary-canvas'),cloth=canopy.getObjectByName('shelter-tensioned-cloth');
+  assert(cloth,'tensioned cloth is present');root.updateMatrixWorld(true);
+  const pos=cloth.geometry.attributes.position,colors=cloth.geometry.attributes.color;
+  assert.equal(pos.count,195);assert.equal(colors.count,pos.count);assert.equal(cloth.geometry.index.count,1008);
+  assert.equal(cloth.geometry.attributes.uv.count,pos.count);assert.equal(cloth.material.vertexColors,true);
+  assert.equal(canopy.children.filter(o=>o.name==='shelter-longitudinal-rail').length,3);
+  assert.equal(canopy.children.filter(o=>o.name==='shelter-cross-frame').length,8);
+  const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0);
+  const hitAt=(x,z)=>{ray.set(new T.Vector3(x,10,z),down);return ray.intersectObject(cloth,false)[0];};
+  for(const post of scene.root.children.filter(o=>o.name==='shelter-post')){
+   const hit=hitAt(post.position.x,post.position.z);assert(hit,'post roof intersection');
+   assert(Math.abs(hit.point.y-(post.position.y+post.scale.y/2))<1e-5,'post reaches fabric');
+   assert(!p.canStand(post.position.x,post.position.z));
+  }
+  for(let i=0;i<=12;i++)for(let j=0;j<=12;j++){
+   const x=l.x-1.89+3.78*i/12,z=l.z-2.04+4.08*j/12,hit=hitAt(x,z);
+   assert(hit,'roof coverage');assert(hit.face.normal.y>.75,'roof normals');
+   assert(hit.point.y-p.height(x,z)>2.2,'cloth ground clearance');
+   if(i!==6&&i!==0&&i!==12){
+    const oldRoof=canopy.position.y+.62*(1-Math.abs(x-l.x)/1.9);
+    assert(hit.point.y<oldRoof-0.01,'cloth tension profile');
+   }
+  }
+  for(const beam of canopy.children.filter(o=>o!==cloth)){
+   const b=beam.geometry.attributes.position;
+   for(let i=0;i<b.count;i++){
+    const v=new T.Vector3().fromBufferAttribute(b,i).applyMatrix4(beam.matrixWorld);
+    const hit=hitAt(v.x,v.z);assert(hit,'beam below footprint');assert(v.y<=hit.point.y+1e-5,'beam penetrates canvas '+seed+' '+beam.name);
+    assert(v.y-p.height(v.x,v.z)>2.0,'beam ground clearance '+seed);
+   }
+  }
+  const camera=new T.PerspectiveCamera(55,1,.05,100),rig=new CaravanStageCamera(camera,scene);
+  rig.orbit(0,.92,8);assert(rig.update({x:l.x,z:l.z,y:p.height(l.x,l.z)},0).radius<4);
+  assert(p.canStand(l.x,l.z));assert.equal(JSON.stringify(p),before);
+  const resources=[...scene.geometries,...scene.materials],counts=new Map(resources.map(x=>[x,0]));
+  for(const x of resources)x.addEventListener('dispose',()=>counts.set(x,counts.get(x)+1));
+  scene.dispose();scene.dispose();assert([...counts.values()].every(n=>n===1));
+ }
+});
