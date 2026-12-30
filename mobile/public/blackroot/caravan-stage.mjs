@@ -182,6 +182,24 @@ export function inspectCaravanStage(plan,pose,supplies){
  return best?Object.freeze(best):null;
 }
 
+// The terrain is piecewise linear on a unit grid. Extrema on a clipped
+// rectangle occur at its corners and its intersections with cell diagonals.
+export function caravanPropGroundRange(plan,x,z,radius){
+ if(!plan||![x,z,radius].every(Number.isFinite)||radius<=0||
+  Math.abs(x)+radius>X||Math.abs(z)+radius>Z)return null;
+ const left=x-radius,right=x+radius,front=z-radius,back=z+radius;
+ let low=Infinity,high=-Infinity;
+ const sample=(a,b)=>{const y=plan.height(a,b);low=Math.min(low,y);high=Math.max(high,y);};
+ for(let ix=Math.floor(left);ix<Math.ceil(right);ix++)for(let iz=Math.floor(front);iz<Math.ceil(back);iz++){
+  const a=Math.max(left,ix),b=Math.min(right,ix+1),c=Math.max(front,iz),d=Math.min(back,iz+1);
+  sample(a,c);sample(a,d);sample(b,c);sample(b,d);
+  const diagonal=ix+iz+1;
+  for(const u of [a,b]){const v=diagonal-u;if(v>=c&&v<=d)sample(u,v);}
+  for(const v of [c,d]){const u=diagonal-v;if(u>=a&&u<=b)sample(u,v);}
+ }
+ return Object.freeze({low,high});
+}
+
 // Original periodic detail modulates the authored vertex palette in linear
 // light. World-space UVs leave surveyed height and collision unchanged.
 export function caravanGroundDetail(seed,stage){
@@ -271,16 +289,23 @@ export class CaravanStageScene{
    const lowerBand=own(new T.TorusGeometry(.405,.022,6,20));
    const upperBand=own(new T.TorusGeometry(.388,.022,6,20));
    const cap=own(new T.CylinderGeometry(.185,.185,.065,20));
+   const vesselFooting=own(new T.CylinderGeometry(.32,.32,1,20));
    const vesselWood=mat('#98663D',{roughness:.78}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
    for(const [i,p] of plan.solids.filter(s=>s.type==='vessel').entries()){
     const group=new T.Group();group.name='water-vessel-'+(i+1);group.position.set(p.x,p.y,p.z);vessels.add(group);
     const part=(name,g,m,y,ring=false)=>{
      const o=new T.Mesh(g,m);o.name=name;o.position.y=y;if(ring)o.rotation.x=Math.PI/2;group.add(o);
     };
-    part('vessel-body',body,vesselWood,0);
-    part('vessel-lower-band',lowerBand,vesselBand,.25,true);
-    part('vessel-upper-band',upperBand,vesselBand,.57,true);
-    part('vessel-cap',cap,timber,.875);
+    // Support the upright container across its complete footprint, even
+    // on a slope. The buried stone remains inside the existing collision.
+    const range=caravanPropGroundRange(plan,p.x,p.z,.32);
+    const bottom=range.low-p.y-.025,top=range.high-p.y+.035;
+    const footing=new T.Mesh(vesselFooting,stone);
+    footing.name='vessel-stone-footing';footing.position.y=(top+bottom)/2;footing.scale.y=top-bottom;group.add(footing);
+    part('vessel-body',body,vesselWood,top);
+    part('vessel-lower-band',lowerBand,vesselBand,top+.25,true);
+    part('vessel-upper-band',upperBand,vesselBand,top+.57,true);
+    part('vessel-cap',cap,timber,top+.875);
    }
    const harness=plan.solids.find(s=>s.type==='harness');
    if(harness){
