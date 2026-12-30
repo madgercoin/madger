@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanGroundDetail,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -467,4 +467,41 @@ test('arrival ledger is reachable only in the final encounter and reads a cohere
    scene.dispose();assert.equal(root.children.length,0);
   }
  }
+});
+
+test('caravan ground detail is deterministic, world-anchored and owned once per stage',()=>{
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage),saved=JSON.stringify(p),detail=caravanGroundDetail(seed,stage),again=caravanGroundDetail(seed,stage);
+  assert.equal(detail.size,128);assert.equal(detail.rgba.length,128*128*4);
+  assert.deepEqual(detail.rgba,again.rgba);assert.notEqual(detail.rgba,again.rgba);
+  assert.notDeepEqual(detail.rgba,caravanGroundDetail(seed,(stage+1)%9).rgba);
+  let lo=255,hi=0,seam=0,channels=true;
+  for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+   const i=(y*128+x)*4,v=detail.rgba[i];lo=Math.min(lo,v);hi=Math.max(hi,v);
+   channels=channels&&detail.rgba[i+1]===v&&detail.rgba[i+2]===v&&detail.rgba[i+3]===255;
+   if(x===0)seam=Math.max(seam,Math.abs(v-detail.rgba[(y*128+127)*4]));
+   if(y===0)seam=Math.max(seam,Math.abs(v-detail.rgba[(127*128+x)*4]));
+  }
+  assert(channels);assert(lo>=201&&hi<=255&&hi-lo>=12);assert(seam<=35);
+  const parent=new T.Scene(),scene=new CaravanStageScene(parent,p),ground=scene.ground;
+  const tex=ground.material.map,uv=ground.geometry.attributes.uv,pos=ground.geometry.attributes.position;
+  assert.equal(scene.textures.size,1);assert(scene.textures.has(tex));assert(tex.isDataTexture);
+  assert.equal(tex.wrapS,T.RepeatWrapping);assert.equal(tex.wrapT,T.RepeatWrapping);
+  assert.equal(tex.minFilter,T.LinearMipmapLinearFilter);assert.equal(tex.magFilter,T.LinearFilter);
+  assert.equal(tex.colorSpace,T.NoColorSpace);assert.equal(tex.generateMipmaps,true);
+  assert.deepEqual(tex.image.data,detail.rgba);assert.equal(uv.count,pos.count);
+  assert.equal(ground.geometry.index.count,32*48*6);
+  for(let i=0;i<pos.count;i++){
+   assert.equal(uv.getX(i),pos.getX(i)/4);assert.equal(uv.getY(i),pos.getZ(i)/4);
+   assert(Math.abs(pos.getY(i)-p.height(pos.getX(i),pos.getZ(i)))<1e-6);
+  }
+  const grass=scene.root.getObjectByName('salt-grass'),color=grass.geometry.attributes.color;
+  assert.equal(grass.material.vertexColors,true);assert.equal(color.count,grass.geometry.attributes.position.count);
+  assert.equal(grass.geometry.index.count,45);
+  for(let i=0;i<25;i+=5)assert(color.getX(i)<color.getX(i+2)&&color.getX(i+2)<color.getX(i+4));
+  let released=0;tex.addEventListener('dispose',()=>released++);scene.dispose();scene.dispose();
+  assert.equal(released,1);assert.equal(scene.textures.size,0);assert.equal(parent.children.length,0);
+  assert.equal(JSON.stringify(p),saved);
+ }
+ for(const args of [[-1,0],[0,9],[0,1.5],[NaN,0],[0xffffffff+1,0]])assert.equal(caravanGroundDetail(...args),null);
 });
