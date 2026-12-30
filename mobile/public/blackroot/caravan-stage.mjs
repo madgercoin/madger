@@ -65,8 +65,23 @@ export function createCaravanStagePlan(seed,stage){
    (landmark?.type==='temporary-shelter'&&Math.abs(x-landmark.x)<2&&Math.abs(z-landmark.z)<2))continue;
   grass.push(Object.freeze({x,z,y:height(x,z),yaw:rnd()*Math.PI*2,scale:.45+rnd()*.65,shade:.68+rnd()*.32}));
  }
- const canStand=(x,z)=>Number.isFinite(x)&&Number.isFinite(z)&&Math.abs(x)<=X-R&&Math.abs(z)<=Z-R&&
-  !solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+R);
+ // Conservative static broad phase: a cell owns every solid whose
+ // expanded footprint AABB touches it. The original strict circular test
+ // remains authoritative, including exact tangency. The tiny AABB padding
+ // covers floating-point cell-boundary rounding; it does not expand collision.
+ const cell=4,columns=2*X/cell,rows=2*Z/cell,bins=Array.from({length:columns*rows},()=>[]);
+ const col=x=>clamp(Math.floor((x+X)/cell),0,columns-1);
+ const row=z=>clamp(Math.floor((z+Z)/cell),0,rows-1);
+ for(const solid of solids){
+  const reach=solid.r+R+1e-9;
+  for(let iz=row(solid.z-reach);iz<=row(solid.z+reach);iz++)
+   for(let ix=col(solid.x-reach);ix<=col(solid.x+reach);ix++)bins[iz*columns+ix].push(solid);
+ }
+ const canStand=(x,z)=>{
+  if(!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X-R||Math.abs(z)>Z-R)return false;
+  for(const solid of bins[row(z)*columns+col(x)])if(Math.hypot(x-solid.x,z-solid.z)<solid.r+R)return false;
+  return true;
+ };
  return Object.freeze({seed,stage,kind:kinds[stage],trail,height,canStand,spawn,focus,landmark,solids:Object.freeze(solids),grass:Object.freeze(grass)});
 }
 
