@@ -51,6 +51,31 @@ ERROR_LABELS = (
 )
 
 
+def jump_command_diagnostics(lines, pids):
+    """Post-run diagnostic only; never satisfies input or rendered-frame proof."""
+    records = []
+    marker = "INFO: MADGER_OFFLINE_JUMP_COMMAND "
+    for number, line in enumerate(lines, 1):
+        parsed = re.fullmatch(r"\d\d-\d\d\s+[\d:.]+\s+(\d+)\s+\d+\s+I\s+MadgerOfflineGame\s*:\s*(.*)", line)
+        if not parsed or parsed[1] not in pids or not parsed[2].startswith(marker):
+            continue
+        try:
+            proof = json.loads(parsed[2][len(marker):])
+        except ValueError:
+            continue  # Raw lines remain in logcat.txt.
+        if not isinstance(proof, dict):
+            continue
+        received = proof.get("receivedAt")
+        if (type(received) not in (int, float) or not (0 < received <= 9007199254740991)
+                or not isinstance(proof.get("runId"), str) or not proof["runId"]
+                or type(proof.get("takeoff")) is not bool or "veto" not in proof
+                or (proof["veto"] is not None and not isinstance(proof["veto"], str))
+                or not isinstance(proof.get("before"), dict) or not isinstance(proof.get("after"), dict)):
+            continue
+        records.append({"pid": parsed[1], "line": number, "receipt": proof})
+    return records
+
+
 class Smoke:
     def __init__(self):
         self.serial = os.environ.get("MADGER_ANDROID_SERIAL") or os.environ.get("ANDROID_SERIAL")
@@ -1413,6 +1438,7 @@ class Smoke:
                     except ValueError:
                         pass  # The complete unmodified line remains in logcat.txt.
             self.report["render_metrics"] = metrics
+            self.report["jump_command_diagnostics"] = jump_command_diagnostics(lines, self.pids)
             # Nonblank animation is insufficient: prove actual authored PBR draws
             # from the app-scoped offline Android host, not another log source.
             authored = []
@@ -1972,6 +1998,24 @@ def self_test_frame_observer():
                 assert case == "delayed-running", case
                 assert observed["proof"]["rendered"]["at"] == 100200
             checks += 1
+
+    # Keep command receipts separate from accepted gameplay proof.
+    receipt = {"receivedAt": 100000, "runId": "run-a", "veto": None, "takeoff": False,
+               "before": {"jumpAt": -100}, "after": {"jumpAt": -100}}
+    def log(payload, pid="123", tag="MadgerOfflineGame", level="I", prefix="INFO: "):
+        return f"11-02 05:00:00.001 {pid} 456 {level} {tag}: {prefix}MADGER_OFFLINE_JUMP_COMMAND " + json.dumps(payload)
+    lines = [log(receipt), log(receipt, pid="999"), log(receipt, tag="ReactNativeJS"),
+             log(receipt, level="W"), log(receipt, prefix="unrelated INFO: "), log(receipt)[:-1],
+             log([]), log({**receipt, "receivedAt": True}), log({**receipt, "receivedAt": float('nan')}),
+             log({**receipt, "takeoff": 1}), log({**receipt, "runId": ""}),
+             log({**receipt, "after": None}), log({k: v for k, v in receipt.items() if k != "veto"}),
+             log({**receipt, "veto": "no-frame"}, pid="456")]
+    assert jump_command_diagnostics(lines, {"123", "456"}) == [
+        {"pid": "123", "line": 1, "receipt": receipt},
+        {"pid": "456", "line": len(lines), "receipt": {**receipt, "veto": "no-frame"}}]
+    assert jump_command_diagnostics(lines, set()) == []
+    assert jump_command_diagnostics([], {"123"}) == []
+    checks += 3
 
     print(f"{checks} post-draw observer contract tests passed (not native acceptance)")
     return 0

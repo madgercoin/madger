@@ -260,10 +260,23 @@ export default function ExpeditionScreen(){
  },[stopAndSave,store]);
  // Ref-based ownership also protects input queued before the error UI rerenders.
  const command=useCallback((action:Command)=>{
-  const s=runRef.current,save=store.getSnapshot();if(!save.ready||save.error||save.caravanWritePending||save.profile?.caravanJourney!==undefined||!focused.current||!sceneRef.current||raf.current===null||!roadForegroundNow()||(decisionReceipt.current&&action!=='pause'))return;
+  const s=runRef.current,save=store.getSnapshot();
+  // Diagnostic only: distinguish a delivered jump command, a live ownership veto
+  // and a physics rejection. No new bridge, input path, or acceptance evidence.
+  const observeJump=action==='jump'&&Boolean(nativeGameHost());
+  const jumpState=()=>({mode:s.mode,time:s.time,distance:s.distance,lane:s.lane,y:s.y,vy:s.vy,groundHeight:s.groundHeight??0,slide:s.slide,jumpAt:s.lastJumpAt,jumpBuffer:s.jumpBuffer});
+  const before=observeJump?jumpState():null,receivedAt=observeJump?Date.now():0;
+  const reportJump=(veto:string|null,takeoff:boolean)=>{
+   if(!before)return;
+   try{console.info('MADGER_OFFLINE_JUMP_COMMAND',JSON.stringify({receivedAt,runId:s.id,veto,takeoff,before,after:jumpState()}));}catch{/* A diagnostic sink cannot change input handling. */}
+  };
+  // Keep the same short-circuit order, including the live foreground check.
+  const veto=!save.ready?'save-not-ready':save.error?'save-error':save.caravanWritePending?'caravan-write':save.profile?.caravanJourney!==undefined?'caravan-owner':!focused.current?'unfocused':!sceneRef.current?'no-scene':raf.current===null?'no-frame':!roadForegroundNow()?'background':decisionReceipt.current&&action!=='pause'?'decision':null;
+  if(veto){reportJump(veto,false);return;}
   const events:GameEvent[]=[];
   if(action==='pause'){if(s.mode==='running'||s.mode==='countdown')stopAndSave();else if(roadResumeReady(save,s)){resume(s);lastFrame.current=null;audioRef.current?.active(true,environmentZone(runRef.current));}publish();return;}
   if(action==='left')steer(s,-1);if(action==='right')steer(s,1);if(action==='jump')jump(s,events);if(action==='burrow')burrow(s,events);if(action==='burst')burst(s,events);
+  if(observeJump)reportJump(null,events.some(e=>e.kind==='jump'));
   onEvents(events);publish();
  },[onEvents,publish,stopAndSave,store,roadForegroundNow]);
  useEffect(()=>{mounted.current=true;const audio=createExpeditionAudio();audioRef.current=audio;void store.init();return()=>{mounted.current=false;contextGeneration.current++;retireFrame();if(bannerTimer.current)clearTimeout(bannerTimer.current);pause(runRef.current);if(!runRef.current.finished&&runRef.current.mode!=='ready')void store.checkpoint(runRef.current);audio.dispose();audioRef.current=null;sceneRef.current?.dispose();sceneRef.current=null;store.dispose();};},[store,retireFrame]);

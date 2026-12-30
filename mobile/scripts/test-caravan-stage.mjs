@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanGroundDetail,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -299,7 +299,7 @@ test('every stage retains the same three accessible vessel props and matched foo
   root.updateMatrixWorld(true);
   for(let i=0;i<3;i++){
    const p=v[i],mesh=group.children[i];
-   assert.equal(mesh.name,'water-vessel-'+(i+1));assert.equal(mesh.children.length,4);
+   assert.equal(mesh.name,'water-vessel-'+(i+1));assert.equal(mesh.children.length,5);
    assert.equal(mesh.position.x,p.x);assert.equal(mesh.position.y,p.y);assert.equal(mesh.position.z,p.z);
    assert.equal(p.y,plan.height(p.x,p.z));assert(!plan.canStand(p.x,p.z));
    assert(!plan.canStand(p.x-p.r-.37,p.z));assert(plan.canStand(plan.trail(p.z),p.z));
@@ -307,7 +307,16 @@ test('every stage retains the same three accessible vessel props and matched foo
    const box=new T.Box3().setFromObject(mesh);
    assert(box.min.x>=p.x-p.r-1e-6&&box.max.x<=p.x+p.r+1e-6);
    assert(box.min.z>=p.z-p.r-1e-6&&box.max.z<=p.z+p.r+1e-6);
-   assert(Math.abs(box.min.y-p.y)<1e-6);assert(box.max.y-p.y>.8);
+   const support=mesh.getObjectByName('vessel-stone-footing'),body=mesh.getObjectByName('vessel-body');
+   assert(support&&body);const range=caravanPropGroundRange(plan,p.x,p.z,.32);
+   const supportBox=new T.Box3().setFromObject(support),bodyBox=new T.Box3().setFromObject(body);
+   assert(Math.abs(supportBox.min.y-(range.low-.025))<1e-6);
+   assert(Math.abs(supportBox.max.y-(range.high+.035))<1e-6);
+   assert(Math.abs(bodyBox.min.y-supportBox.max.y)<1e-6);assert(box.max.y-p.y>.8);
+   for(let a=0;a<=12;a++)for(let b=0;b<=12;b++){
+    const y=plan.height(p.x-.32+.64*a/12,p.z-.32+.64*b/12);
+    assert(y>=range.low-1e-7&&y<=range.high+1e-7);
+   }
    const ray=new T.Raycaster(new T.Vector3(p.x-2,p.y+.4,p.z),new T.Vector3(1,0,0),0,4);
    const hit=ray.intersectObject(mesh,true)[0];assert(hit);assert(Math.abs(hit.point.x-p.x)<=p.r+1e-6);
   }
@@ -591,4 +600,57 @@ test('both water stops have recessed water, terrain-seated masonry and a bounded
   scene.dispose();scene.dispose();assert([...counts.values()].every(x=>x===1));assert.equal(root.children.length,0);
   assert.equal(JSON.stringify(p),saved);
  }
+});
+
+test('vessel supports bound real clipped terrain cells without changing movement',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),before=JSON.stringify(plan);
+  for(const vessel of plan.solids.filter(s=>s.type==='vessel')){
+   const range=caravanPropGroundRange(plan,vessel.x,vessel.z,.32);
+   assert(range&&Object.isFrozen(range));
+   for(let a=0;a<=16;a++)for(let b=0;b<=16;b++){
+    const y=plan.height(vessel.x-.32+.64*a/16,vessel.z-.32+.64*b/16);
+    assert(y>=range.low-1e-7&&y<=range.high+1e-7);
+   }
+   assert(!plan.canStand(vessel.x,vessel.z));
+  }
+  assert.equal(JSON.stringify(plan),before);
+ }
+ const p=createCaravanStagePlan(42,0);
+ for(const args of [[16,0,.32],[0,24,.32],[0,0,0],[NaN,0,.32]])assert.equal(caravanPropGroundRange(p,...args),null);
+});
+
+test('harness and ledger timber rests on terrain-seated stone within existing footprints',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:16},(_,i)=>Math.imul(i,2654435761)>>>0)])for(const stage of [2,8]){
+  const plan=createCaravanStagePlan(seed,stage),saved=JSON.stringify(plan);
+  const prop=plan.solids.find(s=>s.type===(stage===2?'harness':'ledger'));
+  const root=new T.Scene(),scene=new CaravanStageScene(root,plan);
+  try{
+   root.updateMatrixWorld(true);
+   const stand=scene.root.getObjectByName(stage===2?'caravan-harness-stand':'caravan-arrival-ledger');
+   const supports=stand.children.filter(o=>o.name===(stage===2?'stand-stone-sill':'ledger-stone-pad'));
+   assert.equal(supports.length,stage===2?2:4);
+   const timber=stand.children.filter(o=>o.name===(stage===2?'stand-foot':'ledger-leg'));
+   assert.equal(timber.length,supports.length);
+   const envelope=new T.Box3().setFromObject(stand);
+   for(const x of [envelope.min.x,envelope.max.x])for(const z of [envelope.min.z,envelope.max.z])
+    assert(Math.hypot(x-prop.x,z-prop.z)<=prop.r+1e-6);
+   for(const [i,pad] of supports.entries()){
+    const box=new T.Box3().setFromObject(pad),wood=new T.Box3().setFromObject(timber[i]);
+    assert(Math.abs(wood.min.y-box.max.y)<1e-6);
+    for(let a=0;a<=12;a++)for(let b=0;b<=12;b++){
+     const x=box.min.x+(box.max.x-box.min.x)*a/12,z=box.min.z+(box.max.z-box.min.z)*b/12;
+     const y=plan.height(x,z);
+     assert(y>=box.min.y-1e-6&&y<=box.max.y+1e-6);
+     assert(!plan.canStand(x,z));
+    }
+   }
+   assert.equal(JSON.stringify(plan),saved);
+  }finally{scene.dispose();}
+  assert.equal(root.children.length,0);
+ }
+ const plan=createCaravanStagePlan(42,2);
+ assert.equal(caravanPropGroundRange(plan,0,23.9,.1,.2),null);
+ assert.equal(caravanPropGroundRange(plan,0,0,.1,0),null);
+ assert.equal(caravanPropGroundRange(plan,0,0,.1,Infinity),null);
 });

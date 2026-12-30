@@ -83,3 +83,46 @@ test('only already-rendered Deep barricade and gap warnings within visible range
  assert.equal(records.length,2);
  assert(records.every(record=>JSON.parse(record[1]).rendered.at===17));
 });
+
+test('native jump command diagnostics distinguish ownership vetoes, actual takeoff and physics refusal without changing input',()=>{
+ const screen=ast.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='ExpeditionScreen');
+ const declaration=screen.body.statements.find(n=>ts.isVariableStatement(n)&&n.declarationList.declarations.some(d=>d.name.getText(ast)==='command'));
+ assert(declaration,'Expected actual road command callback');
+ const coreText=fs.readFileSync(path.join(root,'src/game/expedition/core.ts'),'utf8');
+ const coreAst=ts.createSourceFile('core.ts',coreText,ts.ScriptTarget.Latest,true);
+ const jumpDeclaration=coreAst.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='jump');
+ assert(jumpDeclaration,'Expected actual jump physics');
+ const js=ts.transpileModule(jumpDeclaration.getText(coreAst).replace(/^export /,'')+'\n'+declaration.getText(ast)+'\nexports.command=command;',{
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
+ }).outputText;
+ const cases=[
+  ['save-not-ready',e=>e.save.ready=false],['save-error',e=>e.save.error='error'],
+  ['caravan-write',e=>e.save.caravanWritePending=true],['caravan-owner',e=>e.save.profile.caravanJourney={}],
+  ['unfocused',e=>e.focused.current=false],['no-scene',e=>e.sceneRef.current=null],
+  ['no-frame',e=>e.raf.current=null],['background',e=>e.foreground=false],
+  ['decision',e=>e.decisionReceipt.current={}],[null,()=>{}]
+ ];
+ const states=[{}, {mode:'countdown'}, {vy:-1,y:1}, {vy:1,y:1}, {slide:.5}];
+ for(const [veto,configure] of cases)for(const initial of states)for(const native of [false,true])for(const brokenSink of [false,true]){
+  const s={id:'run-test',mode:'running',time:1,distance:189,lane:0,y:0,vy:0,slide:0,lastJumpAt:-100,jumpBuffer:0,...initial};
+  const logs=[],calls=[],env={exports:{},useCallback:f=>f,runRef:{current:s},save:{ready:true,profile:{}},focused:{current:true},sceneRef:{current:{}},raf:{current:1},decisionReceipt:{current:null},foreground:true,
+   Date:{now:()=>123},nativeGameHost:()=>native,console:{info:(...args)=>{if(brokenSink)throw Error('diagnostic unavailable');logs.push(args);}},
+   roadForegroundNow:()=>{calls.push('foreground');return env.foreground;},store:{getSnapshot:()=>env.save},
+   event:(_state,events,kind)=>events.push({kind}),onEvents:events=>calls.push(events.map(e=>e.kind).join(',')),publish:()=>calls.push('publish'),
+   stopAndSave:()=>{throw Error('jump must not save');}
+  };
+  configure(env);vm.runInNewContext(js,env);env.exports.command('jump');
+  const takeoff=!veto&&initial.mode!=='countdown'&&!initial.vy&&!initial.slide;
+  assert.equal(s.lastJumpAt,takeoff?1:-100);
+  assert.equal(s.jumpBuffer,!veto&&initial.vy<0?.12:0);
+  assert.equal(calls.includes('publish'),!veto);
+  assert.equal(calls.includes('foreground'),!veto||veto==='background'||veto==='decision');
+  assert.equal(logs.length,native&&!brokenSink?1:0);
+  if(logs.length){
+   assert.equal(logs[0][0],'MADGER_OFFLINE_JUMP_COMMAND');const p=JSON.parse(logs[0][1]);
+   assert.equal(p.runId,'run-test');assert.equal(p.receivedAt,123);assert.equal(p.veto,veto);
+   assert.equal(p.takeoff,takeoff);assert.equal(p.before.jumpAt,-100);assert.equal(p.after.jumpAt,s.lastJumpAt);
+   assert.equal(p.after.jumpBuffer,s.jumpBuffer);assert.equal(p.before.distance,p.after.distance);
+  }
+ }
+});

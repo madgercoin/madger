@@ -182,6 +182,24 @@ export function inspectCaravanStage(plan,pose,supplies){
  return best?Object.freeze(best):null;
 }
 
+// The terrain is piecewise linear on a unit grid. Extrema on a clipped
+// rectangle occur at its corners and its intersections with cell diagonals.
+export function caravanPropGroundRange(plan,x,z,radius,halfDepth=radius){
+ if(!plan||![x,z,radius,halfDepth].every(Number.isFinite)||radius<=0||halfDepth<=0||
+  Math.abs(x)+radius>X||Math.abs(z)+halfDepth>Z)return null;
+ const left=x-radius,right=x+radius,front=z-halfDepth,back=z+halfDepth;
+ let low=Infinity,high=-Infinity;
+ const sample=(a,b)=>{const y=plan.height(a,b);low=Math.min(low,y);high=Math.max(high,y);};
+ for(let ix=Math.floor(left);ix<Math.ceil(right);ix++)for(let iz=Math.floor(front);iz<Math.ceil(back);iz++){
+  const a=Math.max(left,ix),b=Math.min(right,ix+1),c=Math.max(front,iz),d=Math.min(back,iz+1);
+  sample(a,c);sample(a,d);sample(b,c);sample(b,d);
+  const diagonal=ix+iz+1;
+  for(const u of [a,b]){const v=diagonal-u;if(v>=c&&v<=d)sample(u,v);}
+  for(const v of [c,d]){const u=diagonal-v;if(u>=a&&u<=b)sample(u,v);}
+ }
+ return Object.freeze({low,high});
+}
+
 // Original periodic detail modulates the authored vertex palette in linear
 // light. World-space UVs leave surveyed height and collision unchanged.
 export function caravanGroundDetail(seed,stage){
@@ -271,16 +289,23 @@ export class CaravanStageScene{
    const lowerBand=own(new T.TorusGeometry(.405,.022,6,20));
    const upperBand=own(new T.TorusGeometry(.388,.022,6,20));
    const cap=own(new T.CylinderGeometry(.185,.185,.065,20));
+   const vesselFooting=own(new T.CylinderGeometry(.32,.32,1,20));
    const vesselWood=mat('#98663D',{roughness:.78}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
    for(const [i,p] of plan.solids.filter(s=>s.type==='vessel').entries()){
     const group=new T.Group();group.name='water-vessel-'+(i+1);group.position.set(p.x,p.y,p.z);vessels.add(group);
     const part=(name,g,m,y,ring=false)=>{
      const o=new T.Mesh(g,m);o.name=name;o.position.y=y;if(ring)o.rotation.x=Math.PI/2;group.add(o);
     };
-    part('vessel-body',body,vesselWood,0);
-    part('vessel-lower-band',lowerBand,vesselBand,.25,true);
-    part('vessel-upper-band',upperBand,vesselBand,.57,true);
-    part('vessel-cap',cap,timber,.875);
+    // Support the upright container across its complete footprint, even
+    // on a slope. The buried stone remains inside the existing collision.
+    const range=caravanPropGroundRange(plan,p.x,p.z,.32);
+    const bottom=range.low-p.y-.025,top=range.high-p.y+.035;
+    const footing=new T.Mesh(vesselFooting,stone);
+    footing.name='vessel-stone-footing';footing.position.y=(top+bottom)/2;footing.scale.y=top-bottom;group.add(footing);
+    part('vessel-body',body,vesselWood,top);
+    part('vessel-lower-band',lowerBand,vesselBand,top+.25,true);
+    part('vessel-upper-band',upperBand,vesselBand,top+.57,true);
+    part('vessel-cap',cap,timber,top+.875);
    }
    const harness=plan.solids.find(s=>s.type==='harness');
    if(harness){
@@ -290,11 +315,17 @@ export class CaravanStageScene{
     const part=(name,g,m,x,y,z,sx=1,sy=1,sz=1)=>{
      const o=new T.Mesh(g,m);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);stand.add(o);return o;
     };
-    const feet=[-.42,.42].map(z=>({z,y:plan.height(harness.x,harness.z+z)-harness.y}));
-    const top=Math.max(...feet.map(f=>f.y))+1.14;
+    // Each cross-foot rests on a level stone sill seated across its
+    // actual rectangular terrain footprint, rather than at one point.
+    const feet=[-.42,.42].map(z=>{
+     const range=caravanPropGroundRange(plan,harness.x,harness.z+z,.275,.08);
+     return {z,bottom:range.low-harness.y-.025,seat:range.high-harness.y+.025};
+    });
+    const top=Math.max(...feet.map(f=>f.seat))+1.14;
     for(const f of feet){
-     part('stand-upright',unit,timber,0,(f.y+top)/2,f.z,.13,top-f.y,.13);
-     part('stand-foot',unit,timber,0,f.y+.065,f.z,.55,.13,.16);
+     part('stand-stone-sill',unit,stone,0,(f.bottom+f.seat)/2,f.z,.55,f.seat-f.bottom,.16);
+     part('stand-foot',unit,timber,0,f.seat+.065,f.z,.55,.13,.16);
+     part('stand-upright',unit,timber,0,(f.seat+.13+top)/2,f.z,.13,top-f.seat-.13,.13);
     }
     part('stand-crossbar',unit,timber,0,top,0,.18,.14,1.04);
     for(const z of [-.25,.25]){
@@ -310,9 +341,17 @@ export class CaravanStageScene{
     const part=(name,m,x,y,z,sx,sy,sz)=>{
      const o=new T.Mesh(unit,m);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);stand.add(o);return o;
     };
-    const feet=[-.34,.34].flatMap(x=>[-.26,.26].map(z=>({x,z,y:plan.height(ledger.x+x,ledger.z+z)-ledger.y})));
-    const top=Math.max(...feet.map(f=>f.y))+1.04;
-    for(const f of feet)part('ledger-leg',timber,f.x,(f.y+top)/2,f.z,.1,top-f.y,.1);
+    // Separate stone pads protect the timber legs and meet the actual
+    // terrain under all four corners, while retaining a level desk.
+    const feet=[-.34,.34].flatMap(x=>[-.26,.26].map(z=>{
+     const range=caravanPropGroundRange(plan,ledger.x+x,ledger.z+z,.07);
+     return {x,z,bottom:range.low-ledger.y-.025,seat:range.high-ledger.y+.025};
+    }));
+    const top=Math.max(...feet.map(f=>f.seat))+1.04;
+    for(const f of feet){
+     part('ledger-stone-pad',stone,f.x,(f.bottom+f.seat)/2,f.z,.14,f.seat-f.bottom,.14);
+     part('ledger-leg',timber,f.x,(f.seat+top)/2,f.z,.1,top-f.seat,.1);
+    }
     part('ledger-desk',timber,0,top,0,.88,.12,.68);
     part('ledger-binding',binding,0,top+.092,0,.62,.064,.48);
     for(const x of [-.145,.145]){
