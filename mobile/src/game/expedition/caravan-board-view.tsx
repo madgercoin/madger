@@ -168,7 +168,7 @@ export function CaravanRecoveryHost({store,saved,canInteract,onExit}:{store:Cara
 
 const styles=StyleSheet.create({
  encounterScreen:{flex:1,backgroundColor:'#10251F'},encounterHeader:{padding:10,gap:8},encounterViewport:{flex:1,minHeight:180},
- encounterStatus:{...StyleSheet.absoluteFillObject,alignItems:'center',justifyContent:'center',padding:16,gap:8,backgroundColor:'#10251FCC'},
+ encounterStatus:{position:'absolute',top:0,right:0,bottom:0,left:0,alignItems:'center',justifyContent:'center',padding:16,gap:8,backgroundColor:'#10251FCC'},
  encounterFooter:{padding:10,color:'#B8CEC1',fontSize:13,lineHeight:18},
  screen:{flex:1,backgroundColor:'#10251F'},content:{padding:16,paddingBottom:32,gap:12,maxWidth:680,width:'100%',alignSelf:'center'},
  eyebrow:{fontSize:12,fontWeight:'700',letterSpacing:1.5,color:'#D7B375'},title:{fontSize:26,fontWeight:'800',color:'#F9EED6'},subtitle:{color:'#B8CEC1',fontSize:14},
