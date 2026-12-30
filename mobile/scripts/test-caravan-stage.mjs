@@ -227,7 +227,7 @@ class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}gui
 function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
 const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
 let callbacks=new Map(),id=0,clock=0;win.performance={now:()=>clock};win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
-const frame=t=>{clock=t;const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
+const frame=(t,actual=t)=>{clock=actual;const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
 const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
 const signal=Object.assign(target(),{aborted:false});
 let errors=[],allowed=true,readyEvents=0,intents=[];
@@ -280,6 +280,11 @@ clock=5511;oldInspect.emit('click',{isTrusted:true});assert(oldInspect.hidden);a
 frame(5520);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
 clock=5519;oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);assert(oldDecision.hidden);
 frame(5536);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+// A RAF timestamp can still be within 250ms even though the actual
+// callback starts late. The review must retire before the next draw.
+frame(5776,5787);assert(freshOwner.ready);assert(oldDecision.hidden);assert(oldReadout.hidden);
+oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);
+oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
 oldDecision.emit('click',{isTrusted:true});assert.deepEqual(intents,[['well','measure-full'],['well','measure-full']]);
 freshOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
 
