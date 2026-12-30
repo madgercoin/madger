@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanGroundGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanShelterWeave,caravanGroundGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -747,4 +747,49 @@ test('caravan collision broad phase is identical to the original circular oracle
    assert.deepEqual(a,b);
   }
  }
+});
+
+test('storm shelter posts sit on terrain-seated stone and woven canvas owns its filtered detail',()=>{
+ const weave=caravanShelterWeave(),again=caravanShelterWeave();
+ assert.equal(weave.size,64);assert.deepEqual(weave.rgba,again.rgba);
+ assert.equal(weave.rgba.length,64*64*4);
+ const shades=new Set();
+ for(let i=0;i<weave.rgba.length;i+=4){
+  const v=weave.rgba[i];shades.add(v);
+  assert(v>=185&&v<=245);assert.equal(weave.rgba[i+1],v);assert.equal(weave.rgba[i+2],v);assert.equal(weave.rgba[i+3],255);
+ }
+ assert(shades.size>20);
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:32},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  const p=createCaravanStagePlan(seed,5),before=JSON.stringify(p),root=new T.Scene(),scene=new CaravanStageScene(root,p);
+  const feet=scene.root.children.filter(o=>o.name==='shelter-post-footing');
+  const posts=scene.root.children.filter(o=>o.name==='shelter-post');
+  assert.equal(feet.length,4);assert.equal(posts.length,4);
+  for(const f of feet){
+   const s=p.solids.find(s=>s.type==='post'&&s.x===f.position.x&&s.z===f.position.z);
+   const post=posts.find(o=>o.position.x===f.position.x&&o.position.z===f.position.z);
+   assert(s&&post);assert(f.scale.y>0&&post.scale.y>0);
+   const range=caravanPropGroundRange(p,s.x,s.z,s.r);
+   const bottom=f.position.y-f.scale.y/2,seat=f.position.y+f.scale.y/2;
+   assert(Math.abs(bottom-(range.low-.025))<1e-8);
+   assert(Math.abs(seat-(range.high+.025))<1e-8);
+   assert(Math.abs(seat-(post.position.y-post.scale.y/2))<1e-8);
+   for(let i=0;i<=12;i++)for(let j=0;j<=12;j++){
+    const x=s.x-s.r+2*s.r*i/12,z=s.z-s.r+2*s.r*j/12,y=p.height(x,z);
+    assert(bottom<y&&seat>y);
+   }
+   const pos=f.geometry.attributes.position;
+   for(let i=0;i<pos.count;i++)assert(Math.hypot(pos.getX(i),pos.getZ(i))<=s.r+1e-7);
+  }
+  const cloth=scene.root.getObjectByName('shelter-tensioned-cloth'),map=cloth.material.map;
+  assert(map&&scene.textures.has(map));assert.equal(map.name,'caravan-shelter-weave');
+  assert.equal(map.wrapS,T.RepeatWrapping);assert.equal(map.wrapT,T.RepeatWrapping);
+  assert.equal(map.repeat.x,4);assert.equal(map.repeat.y,4);
+  assert.equal(map.minFilter,T.LinearMipmapLinearFilter);assert.equal(map.generateMipmaps,true);
+  assert.equal(map.colorSpace,T.NoColorSpace);assert.deepEqual(map.image.data,weave.rgba);
+  assert.equal(JSON.stringify(p),before);
+  let disposed=0;map.addEventListener('dispose',()=>disposed++);
+  scene.dispose();scene.dispose();assert.equal(disposed,1);
+ }
+ const other=new CaravanStageScene(new T.Scene(),createCaravanStagePlan(42,4));
+ assert(![...other.textures].some(t=>t.name==='caravan-shelter-weave'));other.dispose();
 });
