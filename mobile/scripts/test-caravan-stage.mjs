@@ -223,15 +223,15 @@ const T={
  Scene:class{},Color:class{},FogExp2:class{},PerspectiveCamera:class{updateProjectionMatrix(){}},
  Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
 };
-class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}inspection(s){return nearby&&s?.water?.[0]===2?{id:'vessel-1',label:'Inspect vessel 1',detail:'Saved water: 2/3 units.'}:null}dispose(){viewDisposes++}}
+class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}inspection(s){return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}dispose(){viewDisposes++}}
 function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
 const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
 let callbacks=new Map(),id=0;win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
 const frame=t=>{const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
 const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
 const signal=Object.assign(target(),{aborted:false});
-let errors=[],allowed=true,readyEvents=0;
-const args={plan:{},supplies:{water:[2,0,1]},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++};
+let errors=[],allowed=true,readyEvents=0,intents=[];
+const args={plan:{},supplies:{water:[2,0,1]},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++,action:{prop:'well',id:'measure-full',label:'Measure and refill'},onAction:(...args)=>intents.push(args)};
 const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity);
 const owner=mount(host,args,signal);
 assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);assert.equal(readyEvents,0);
@@ -241,13 +241,21 @@ frame(116);assert.equal(steps.length,1);assert.equal(steps[0],.016);
 nearby=true;const button=host.children[0].children[3],readout=host.children[0].children[4];assert(button.hidden);
 allowed=false;frame(132);assert.equal(steps.length,1);assert.equal(renders,3);assert(button.hidden);allowed=true;
 frame(700);assert.equal(steps.length,1);assert.equal(owner.ready,true);assert(actives.includes(false));
-assert(!button.hidden);button.emit('click',{isTrusted:false});assert(readout.hidden);button.emit('click',{isTrusted:true});assert(!readout.hidden);assert.equal(readout.textContent,'Saved water: 2/3 units.');
-nearby=false;frame(716);assert.equal(steps.length,2);assert(button.hidden);assert(readout.hidden);button.emit('click',{isTrusted:true});assert(readout.hidden);
+const decision=host.children[0].children[5];
+assert(!button.hidden);assert(decision.hidden);decision.emit('click',{isTrusted:true});assert.deepEqual(intents,[]);
+button.emit('click',{isTrusted:false});assert(readout.hidden);assert(decision.hidden);button.emit('click',{isTrusted:true});assert(!readout.hidden);assert.equal(readout.textContent,'Confirmed water stop.');
+assert(!decision.hidden);decision.emit('click',{isTrusted:false});assert.deepEqual(intents,[]);
+nearby=false;decision.emit('click',{isTrusted:true});assert.deepEqual(intents,[]);assert(decision.hidden);
+nearby=true;frame(708);button.emit('click',{isTrusted:true});assert(!decision.hidden);
+allowed=false;decision.emit('click',{isTrusted:true});assert.deepEqual(intents,[]);allowed=true;
+decision.emit('click',{isTrusted:true});assert.deepEqual(intents,[['well','measure-full']]);assert(decision.hidden);
+decision.emit('click',{isTrusted:true});assert.equal(intents.length,1);
+nearby=false;frame(716);assert.equal(steps.length,3);assert(button.hidden);assert(readout.hidden);button.emit('click',{isTrusted:true});assert(readout.hidden);
 const stale=[...callbacks.values()][0];win.emit('madger-native-lifecycle',{detail:{active:false}});assert.equal(callbacks.size,0);assert.equal(owner.ready,false);
-stale(800);assert.equal(renders,5);
+stale(800);assert.equal(renders,6);
 doc.hidden=true;win.emit('madger-native-lifecycle',{detail:{active:true}});assert.equal(callbacks.size,0);
-doc.hidden=false;doc.emit('visibilitychange');assert.equal(callbacks.size,1);frame(2000);assert.equal(steps.length,2);assert.equal(owner.ready,true);
-win.emit('blur');assert.equal(callbacks.size,0);win.emit('focus');assert.equal(callbacks.size,1);frame(3000);assert.equal(steps.length,2);assert.equal(readyEvents,1);
+doc.hidden=false;doc.emit('visibilitychange');assert.equal(callbacks.size,1);frame(2000);assert.equal(steps.length,3);assert.equal(owner.ready,true);
+win.emit('blur');assert.equal(callbacks.size,0);win.emit('focus');assert.equal(callbacks.size,1);frame(3000);assert.equal(steps.length,3);assert.equal(readyEvents,1);
 const canvas=host.children[0].children[0];let prevented=false;canvas.emit('webglcontextlost',{preventDefault(){prevented=true}});
 assert(prevented);assert.equal(errors.length,1);assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(disposes,1);assert.equal(losses,1);assert.equal(viewDisposes,1);assert.equal(inputDisposes,1);
 assert.equal(win.count(),0);assert.equal(doc.count(),0);assert.equal(signal.count(),0);assert.equal(canvas.count(),0);
