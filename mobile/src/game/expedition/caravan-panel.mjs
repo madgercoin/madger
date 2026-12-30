@@ -145,6 +145,16 @@ export function caravanEncounterLease(store,panel,token){
  const board=inspectCaravan(record.checkpoint);
  if(!board||board.status!=='active'||board.step!==token.board.step)return null;
  const supplies=Object.freeze({water:Object.freeze([...board.water]),feed:board.feed,cargo:board.cargo,load:board.load,capacity:board.capacity});
- return Object.freeze({runId:record.runId,seed:record.checkpoint.seed,stage:board.step,supplies,
-  isCurrent:()=>ownedPanels.get(store)===panel&&!exitingPanels.has(panel)&&panel.getSnapshot()===token&&store.getSnapshot()===saved});
+ const isCurrent=()=>ownedPanels.get(store)===panel&&!exitingPanels.has(panel)&&panel.getSnapshot()===token&&store.getSnapshot()===saved;
+ // Expose only the matching physical well or shelter decision, using the
+ // original journal transaction. Rendering and inspection remain read-only.
+ const prop=board.step===3||board.step===6?'well':board.step===5?'shelter':null;
+ const id=prop==='well'?'measure-full':prop==='shelter'?'shelter':null;
+ const choice=board.stage.choices.find(c=>c.id===id);
+ const localAction=choice?Object.freeze({prop,id:choice.id,label:choice.label}):null;
+ const chooseLocalAction=(propId,actionId)=>{
+  if(!isCurrent()||!localAction||propId!==localAction.prop||actionId!==localAction.id)return Promise.resolve(false);
+  return panel.choose(token,localAction.id);
+ };
+ return Object.freeze({runId:record.runId,seed:record.checkpoint.seed,stage:board.step,supplies,localAction,isCurrent,chooseLocalAction});
 }
