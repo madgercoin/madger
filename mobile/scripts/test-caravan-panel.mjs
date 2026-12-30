@@ -289,3 +289,34 @@ test('encounter supply display is immutable, exact and never changes the acknowl
  assert.equal(caravanEncounterLease(s,p,p.getSnapshot()),null);assert.equal(f.writes(),10);
  assert.equal(f.durable().world.at,'millmere');assert.equal(f.durable().world.gameDays,5);p.dispose();
 });
+
+test('physical well and shelter actions use the exact acknowledged journal once',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('physical-choices',1),true);
+ const p=openOwnedCaravanPanel(s);let previous=null;
+ for(const [i,id] of safe.entries()){
+  const token=p.getSnapshot(),lease=caravanEncounterLease(s,p,token),before=f.writes();
+  assert.ok(lease);if(previous)assert.equal(await previous.chooseLocalAction('well','measure-full'),false);
+  const prop=i===3||i===6?'well':i===5?'shelter':null;
+  if(!prop){assert.equal(lease.localAction,null);assert.equal(await lease.chooseLocalAction('well','measure-full'),false);assert.equal(f.writes(),before);assert.equal(await p.choose(token,id),true);}
+  else{
+   assert(Object.isFrozen(lease.localAction));assert.equal(lease.localAction.prop,prop);assert.equal(lease.localAction.id,id);
+   assert.equal(lease.localAction.label,token.board.stage.choices.find(c=>c.id===id).label);
+   assert.equal(await lease.chooseLocalAction('vessel-1',id),false);assert.equal(await lease.chooseLocalAction(prop,'cancel'),false);
+   assert.equal(f.writes(),before);let release;f.hold(new Promise(r=>release=r));
+   const pending=lease.chooseLocalAction(prop,id);assert.equal(lease.isCurrent(),false);
+   assert.equal(await lease.chooseLocalAction(prop,id),false);release();assert.equal(await pending,true);f.hold(null);
+  }
+  assert.equal(f.writes(),before+1);assert.equal(f.durable().world.at,'millmere');assert.equal(f.durable().world.gameDays,5);previous=lease;
+ }
+ assert.equal(p.getSnapshot().board.status,'complete');assert.equal(f.writes(),10);p.dispose();
+});
+test('physical choice uncertain save returns to normal journal retry without replay',async()=>{
+ const f=storedOwner(),s=f.store;assert.equal(await s.caravan.reserve('physical-retry',1),true);
+ const p=openOwnedCaravanPanel(s);for(const id of safe.slice(0,3))assert.equal(await p.choose(p.getSnapshot(),id),true);
+ const lease=caravanEncounterLease(s,p,p.getSnapshot());f.fail(true);
+ assert.equal(await lease.chooseLocalAction('well','measure-full'),false);
+ assert.equal(lease.isCurrent(),false);assert.equal(p.getSnapshot().phase,'retry');
+ assert.equal(await lease.chooseLocalAction('well','measure-full'),false);f.fail(false);
+ assert.equal(await p.retry(p.getSnapshot()),true);assert.equal(p.getSnapshot().board.step,4);
+ assert.equal(p.getSnapshot().board.stops.length,1);assert.equal(f.durable().world.gameDays,5);p.dispose();
+});
