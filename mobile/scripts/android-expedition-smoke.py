@@ -81,6 +81,43 @@ def jump_command_diagnostics(lines, pids):
     return records
 
 
+def deep_gap_input_budget(responses, observation, input_s, speed):
+    """Use recent same-run rendered jump confirmation as a bounded latency estimate."""
+    at = observation['proof']['rendered']['at']
+    state = observation['hud']
+    samples = []
+    for response in reversed(responses):
+        if (response.get('outcome') != 'confirmed' or response.get('control') != 'JUMP'
+                or response.get('run_id') != observation['run_id']
+                or response.get('route') != state['route'] or response.get('lane') != state['lane']):
+            continue
+        before, after = response['before'], response['after']
+        if (before.get('run_id') != observation['run_id'] or after.get('run_id') != observation['run_id']
+                or before.get('phase') != 'running' or after.get('phase') != 'running'
+                or before['hud']['route'] != state['route'] or after['hud']['route'] != state['route']
+                or before['hud']['lane'] != state['lane'] or after['hud']['lane'] != state['lane']
+                or after['hud']['action'] != 'jumping'
+                or after['proof']['current']['jumpAt'] <= before['proof']['current']['jumpAt']):
+            continue
+        start, end = before['proof']['rendered']['at'], after['proof']['rendered']['at']
+        if not (start < end < at and at - end <= 30000):
+            continue
+        delay = (end - start) / 1000 - response['frame_age_s']
+        if math.isfinite(delay) and delay >= 0:
+            samples.append(delay)
+        if len(samples) == 3:
+            break
+    if len(samples) < 2 or not math.isfinite(speed) or speed <= 0:
+        return input_s, samples
+    # Post-draw confirmation includes rendering delay, not just transport.
+    # Bound the earlier dispatch by the remaining physical clear window if
+    # actual transport matches the original click estimate. Preserve the
+    # original .22s target, no collision or acceptance change.
+    clearance_margin = max(0, 75 / 120 - 3.1 / speed - .22)
+    estimated = sorted(samples)[len(samples) // 2]
+    return min(max(input_s, estimated), input_s + clearance_margin), samples
+
+
 class Smoke:
     def __init__(self):
         self.serial = os.environ.get("MADGER_ANDROID_SERIAL") or os.environ.get("ANDROID_SERIAL")
@@ -1124,6 +1161,8 @@ class Smoke:
         clicks = [call["duration_ms"] / 1000 for call in self.report["automation_calls"]
                   if call["name"].startswith("click:")][-3:]
         input_s = sorted(clicks)[len(clicks) // 2] if clicks else .1
+        click_input_s = input_s
+        gap_delivery_samples = []
         lead_s = (.3 if cue["control"] == "BURROW" else .4) + input_s
         remaining_m = cue["remaining_m"] - .5 - speed * frame_age_s
         # Build49 observed a genuine jump before a fatal barricade. The
@@ -1143,6 +1182,8 @@ class Smoke:
             # the missing frame. This is a controller hypothesis, not a
             # collision change or evidence of successful native traversal.
             remaining_m -= 1.55
+            input_s, gap_delivery_samples = deep_gap_input_budget(
+                self.road_responses, observation, input_s, speed)
             lead_s = .22 + input_s
         if remaining_m > speed * lead_s or state["action"] != "running":
             return False
@@ -1155,6 +1196,8 @@ class Smoke:
                     "pace_source": "visible warning countdown" if closing_speed else "rendered distance",
                     "estimated_remaining_m": round(remaining_m, 3),
                     "frame_age_s": round(frame_age_s, 3), "input_budget_s": round(input_s, 3),
+                    "click_input_budget_s": round(click_input_s, 3),
+                    "gap_delivery_samples_s": [round(sample, 3) for sample in gap_delivery_samples],
                     "before": observation}
         self.road_responses.append(response)
         self.report.setdefault("visible_road_attempts", []).append(response)
@@ -1769,6 +1812,50 @@ def self_test_frame_observer():
         assert not smoke.respond_to_visible_road_cue(nearer)
         tap.assert_called_once_with("JUMP"); wait.assert_called_once()
         checks += 3
+    # Build67 exact archived successful jumps before the 375m gap failure.
+    # The reported click median (.117s) understated delivery-to-draw delay.
+    # The hypothetical 373m decision below is not a recorded runner poll.
+    earlier_jumps = []
+    for distance, arrived, start, end, jump_at, age in (
+            (162, 166, 1798653163467, 1798653163838, 16.39999999999971, .142),
+            (188, 191, 1798653165934, 1798653166300, 18.84999999999957, .196),
+            (294, 300, 1798653175978, 1798653176517, 29.066666666665657, .234),
+            (320, 323, 1798653178328, 1798653178755, 31.266666666665532, .172)):
+        before = road_observation("BROKEN TRAIL · JUMP · 8m", distance)
+        before["proof"]["rendered"]["at"] = start
+        after = copy.deepcopy(before)
+        after["hud"].update(distance_m=arrived, action="jumping")
+        after["proof"]["rendered"].update(at=end, jumpAt=jump_at)
+        after["proof"]["current"]["jumpAt"] = jump_at
+        earlier_jumps.append({"control": "JUMP", "outcome": "confirmed",
+            "run_id": before["run_id"], "route": "deep", "lane": 0,
+            "before": before, "after": after, "frame_age_s": age})
+    failed = road_observation("BROKEN TRAIL · JUMP · 6m", 375)
+    failed["proof"]["rendered"]["at"] = 1798653183388
+    budget, samples = deep_gap_input_budget(earlier_jumps, failed, .117, 11.25)
+    assert len(samples) == 3 and all(math.isclose(a, b) for a, b in zip(samples, (.255, .305, .17)))
+    assert math.isclose(budget, .24644444444444447)
+    hypothetical = 8 - .5 - 1.55 - 11.25 * .121
+    assert 11.25 * (.22 + .117) < hypothetical <= 11.25 * (.22 + budget)
+    checks += 3
+    for bad in ("foreign", "lane", "phase", "notconfirmed", "old", "jump", "future", "burrow"):
+        rejected = copy.deepcopy(earlier_jumps)
+        for record in rejected:
+            if bad == "foreign": record["run_id"] = "other"
+            if bad == "lane": record["after"]["hud"]["lane"] = 1
+            if bad == "phase": record["after"]["phase"] = "paused"
+            if bad == "notconfirmed": record["outcome"] = "failed"
+            if bad == "old":
+                record["before"]["proof"]["rendered"]["at"] -= 100000
+                record["after"]["proof"]["rendered"]["at"] -= 100000
+            if bad == "jump": record["after"]["proof"]["current"]["jumpAt"] = -100
+            if bad == "future": record["after"]["proof"]["rendered"]["at"] = 1798653183389
+            if bad == "burrow": record["control"] = "BURROW"
+        assert deep_gap_input_budget(rejected, failed, .117, 11.25) == (.117, [])
+        checks += 1
+    assert deep_gap_input_budget([], failed, .117, 11.25) == (.117, [])
+    assert deep_gap_input_budget(earlier_jumps, failed, .117, 0)[0] == .117
+    checks += 2
     # CI #228's delayed input reached the junction before burrowing. Test
     # dispatch timing separately from the unchanged real gameplay proof.
     tunnel = road_observation("BROKEN STONE RISES AHEAD", 129)
