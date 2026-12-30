@@ -184,10 +184,10 @@ export function inspectCaravanStage(plan,pose,supplies){
 
 // The terrain is piecewise linear on a unit grid. Extrema on a clipped
 // rectangle occur at its corners and its intersections with cell diagonals.
-export function caravanPropGroundRange(plan,x,z,radius){
- if(!plan||![x,z,radius].every(Number.isFinite)||radius<=0||
-  Math.abs(x)+radius>X||Math.abs(z)+radius>Z)return null;
- const left=x-radius,right=x+radius,front=z-radius,back=z+radius;
+export function caravanPropGroundRange(plan,x,z,radius,halfDepth=radius){
+ if(!plan||![x,z,radius,halfDepth].every(Number.isFinite)||radius<=0||halfDepth<=0||
+  Math.abs(x)+radius>X||Math.abs(z)+halfDepth>Z)return null;
+ const left=x-radius,right=x+radius,front=z-halfDepth,back=z+halfDepth;
  let low=Infinity,high=-Infinity;
  const sample=(a,b)=>{const y=plan.height(a,b);low=Math.min(low,y);high=Math.max(high,y);};
  for(let ix=Math.floor(left);ix<Math.ceil(right);ix++)for(let iz=Math.floor(front);iz<Math.ceil(back);iz++){
@@ -315,11 +315,17 @@ export class CaravanStageScene{
     const part=(name,g,m,x,y,z,sx=1,sy=1,sz=1)=>{
      const o=new T.Mesh(g,m);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);stand.add(o);return o;
     };
-    const feet=[-.42,.42].map(z=>({z,y:plan.height(harness.x,harness.z+z)-harness.y}));
-    const top=Math.max(...feet.map(f=>f.y))+1.14;
+    // Each cross-foot rests on a level stone sill seated across its
+    // actual rectangular terrain footprint, rather than at one point.
+    const feet=[-.42,.42].map(z=>{
+     const range=caravanPropGroundRange(plan,harness.x,harness.z+z,.275,.08);
+     return {z,bottom:range.low-harness.y-.025,seat:range.high-harness.y+.025};
+    });
+    const top=Math.max(...feet.map(f=>f.seat))+1.14;
     for(const f of feet){
-     part('stand-upright',unit,timber,0,(f.y+top)/2,f.z,.13,top-f.y,.13);
-     part('stand-foot',unit,timber,0,f.y+.065,f.z,.55,.13,.16);
+     part('stand-stone-sill',unit,stone,0,(f.bottom+f.seat)/2,f.z,.55,f.seat-f.bottom,.16);
+     part('stand-foot',unit,timber,0,f.seat+.065,f.z,.55,.13,.16);
+     part('stand-upright',unit,timber,0,(f.seat+.13+top)/2,f.z,.13,top-f.seat-.13,.13);
     }
     part('stand-crossbar',unit,timber,0,top,0,.18,.14,1.04);
     for(const z of [-.25,.25]){
@@ -335,9 +341,17 @@ export class CaravanStageScene{
     const part=(name,m,x,y,z,sx,sy,sz)=>{
      const o=new T.Mesh(unit,m);o.name=name;o.position.set(x,y,z);o.scale.set(sx,sy,sz);stand.add(o);return o;
     };
-    const feet=[-.34,.34].flatMap(x=>[-.26,.26].map(z=>({x,z,y:plan.height(ledger.x+x,ledger.z+z)-ledger.y})));
-    const top=Math.max(...feet.map(f=>f.y))+1.04;
-    for(const f of feet)part('ledger-leg',timber,f.x,(f.y+top)/2,f.z,.1,top-f.y,.1);
+    // Separate stone pads protect the timber legs and meet the actual
+    // terrain under all four corners, while retaining a level desk.
+    const feet=[-.34,.34].flatMap(x=>[-.26,.26].map(z=>{
+     const range=caravanPropGroundRange(plan,ledger.x+x,ledger.z+z,.07);
+     return {x,z,bottom:range.low-ledger.y-.025,seat:range.high-ledger.y+.025};
+    }));
+    const top=Math.max(...feet.map(f=>f.seat))+1.04;
+    for(const f of feet){
+     part('ledger-stone-pad',stone,f.x,(f.bottom+f.seat)/2,f.z,.14,f.seat-f.bottom,.14);
+     part('ledger-leg',timber,f.x,(f.seat+top)/2,f.z,.1,top-f.seat,.1);
+    }
     part('ledger-desk',timber,0,top,0,.88,.12,.68);
     part('ledger-binding',binding,0,top+.092,0,.62,.064,.48);
     for(const x of [-.145,.145]){
