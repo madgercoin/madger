@@ -142,7 +142,9 @@ export function CaravanRecoveryHost({store,saved,canInteract,onExit}:{store:Cara
   if(!canInteract()||token!==store.getSnapshot()||!caravanExitDisposition(token,runId))return false;
   return onExit(token,runId);
  };
- useEffect(()=>{if(encounter&&!encounter.isCurrent())setEncounter(null);},[encounter,saved]);
+ // Discard an invalid lease before committing a view. This guarded render reset
+ // terminates on null and prevents an old encounter from reopening after rollback.
+ if(encounter&&!encounter.isCurrent())setEncounter(null);
  if(panel&&encounter&&encounter.isCurrent())return <CaravanEncounterView lease={encounter} canInteract={canInteract} onBack={()=>setEncounter(null)} onAction={(propId,actionId)=>{if(!canInteract()||owner.current!==panel||!encounter.isCurrent()||encounter.localAction?.prop!==propId||encounter.localAction.id!==actionId)return;void encounter.chooseLocalAction(propId,actionId);setEncounter(null);}}/>;
  if(panel)return <CaravanBoardView controller={panel} canInteract={canInteract} onRecover={close}
  onExplore={Platform.OS==='web'?token=>{
