@@ -411,3 +411,36 @@ test('harness stand is a stage-two physical prop with a reachable inspection, ex
   }
  }
 });
+
+
+test('arrival ledger is reachable only in the final encounter and reads a coherent acknowledged inventory',()=>{
+ const supplies={water:[0,2,3],feed:2,cargo:4,load:11,capacity:18};
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  for(let step=0;step<9;step++){
+   const p=createCaravanStagePlan(seed,step),props=p.solids.filter(s=>s.type==='ledger');
+   assert.equal(props.length,step===8?1:0);
+   if(step!==8)continue;
+   const h=props[0],target=caravanStageTarget(p),before=JSON.stringify(p);
+   assert(!p.canStand(h.x,h.z));assert(p.canStand(target.x,target.z));
+   assert.equal(target.label,'Arrival ledger approach');
+   const inspection=inspectCaravanStage(p,target,supplies);
+   assert.equal(inspection?.id,'ledger');assert(inspection.detail.includes('Saved load 11/18'));
+   assert(inspection.detail.includes('Water 5 · Feed 2 · Cargo 4'));
+   assert.equal(inspectCaravanStage(p,p.spawn,supplies),null);
+   assert.equal(inspectCaravanStage(p,h,supplies),null);
+   for(const invalid of [{...supplies,load:12},{...supplies,cargo:-1},{...supplies,capacity:19},{water:[0,2,3]}])
+    assert.equal(inspectCaravanStage(p,target,invalid),null);
+   const blocked={...p,solids:[...p.solids,{type:'rock',x:target.x+.4,z:target.z,r:.12}]};
+   assert.equal(inspectCaravanStage(blocked,target,supplies),null);
+   const root=new T.Scene(),scene=new CaravanStageScene(root,p),stand=scene.root.getObjectByName('caravan-arrival-ledger');
+   assert(stand);root.updateMatrixWorld(true);
+   const box=new T.Box3().setFromObject(stand);
+   for(const x of [box.min.x,box.max.x])for(const z of [box.min.z,box.max.z])assert(Math.hypot(x-h.x,z-h.z)<=h.r);
+   assert.equal(stand.children.filter(o=>o.name==='ledger-page').length,2);
+   const ray=new T.Raycaster(new T.Vector3(h.x-2,stand.position.y+stand.children.find(o=>o.name==='ledger-desk').position.y,h.z),new T.Vector3(1,0,0),0,4);
+   assert(ray.intersectObject(stand,true).length>0);
+   assert.equal(JSON.stringify(p),before);
+   scene.dispose();assert.equal(root.children.length,0);
+  }
+ }
+});
