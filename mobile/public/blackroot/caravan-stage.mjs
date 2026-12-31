@@ -82,7 +82,22 @@ export function createCaravanStagePlan(seed,stage){
   for(const solid of bins[row(z)*columns+col(x)])if(Math.hypot(x-solid.x,z-solid.z)<solid.r+R)return false;
   return true;
  };
- return Object.freeze({seed,stage,kind:kinds[stage],trail,height,canStand,spawn,focus,landmark,solids:Object.freeze(solids),grass:Object.freeze(grass)});
+ // Endpoints alone miss a shallow chord through a circular solid.
+ // Sweep the same player-radius footprint along the segment, using all
+ // touched bins and the exact original strict interior test.
+ const canTraverse=(x,z,a,b)=>{
+  if(!canStand(x,z)||!canStand(a,b))return false;
+  const dx=a-x,dz=b-z,sq=dx*dx+dz*dz;
+  if(sq===0)return true;
+  for(let iz=row(Math.min(z,b));iz<=row(Math.max(z,b));iz++)
+   for(let ix=col(Math.min(x,a));ix<=col(Math.max(x,a));ix++)
+    for(const solid of bins[iz*columns+ix]){
+     const t=((solid.x-x)*dx+(solid.z-z)*dz)/sq;
+     if(t>0&&t<1&&Math.hypot(x+dx*t-solid.x,z+dz*t-solid.z)<solid.r+R)return false;
+    }
+  return true;
+ };
+ return Object.freeze({seed,stage,kind:kinds[stage],trail,height,canStand,canTraverse,spawn,focus,landmark,solids:Object.freeze(solids),grass:Object.freeze(grass)});
 }
 
 // Swept walking primitive for the future real input host. Analog magnitude
@@ -93,7 +108,7 @@ export function stepCaravanStage(plan,pos,axisX,axisZ,seconds){
  let {x,z}=pos;const len=Math.hypot(axisX,axisZ);if(!Number.isFinite(len))return null;
  const scale=4*Math.min(seconds,.1)/Math.max(1,len),dx=axisX*scale,dz=axisZ*scale;
  const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.1)),sx=dx/n,sz=dz/n;
- const legal=(a,b)=>plan.canStand(a,b)&&Math.abs(plan.height(a,b)-plan.height(x,z))<=.7*Math.hypot(a-x,b-z)+1e-6;
+ const legal=(a,b)=>plan.canTraverse(x,z,a,b)&&Math.abs(plan.height(a,b)-plan.height(x,z))<=.7*Math.hypot(a-x,b-z)+1e-6;
  for(let i=0;i<n;i++){
   if(legal(x+sx,z+sz)){x+=sx;z+=sz;}
   else if(Math.abs(sx)>=Math.abs(sz)){if(legal(x+sx,z))x+=sx;if(legal(x,z+sz))z+=sz;}
