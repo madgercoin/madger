@@ -186,11 +186,22 @@ export function inspectCaravanStage(plan,pose,supplies){
    return Math.hypot(s.x-pose.x-ex*t,s.z-pose.z-ez*t)<s.r+.05;
   }))continue;
   const endY=plan.height(item.x,item.z)+item.h;
-  const steps=Math.max(1,Math.ceil(gap/.15));
-  let clear=true;
-  for(let i=1;i<=steps;i++){
-   const t=i/steps,ground=plan.height(pose.x+ex*t,pose.z+ez*t);
-   if(ground===null||ground>y+(endY-y)*t-.05){clear=false;break;}
+  // The rendered terrain is affine inside each unit-grid triangle.
+  // Clearance along a straight sightline is therefore affine between
+  // crossings of x, z or x+z integer boundaries. Check every extremum,
+  // not equally spaced samples that can miss a narrow intervening crest.
+  const clearAt=t=>{
+   const ground=plan.height(pose.x+ex*t,pose.z+ez*t);
+   return Number.isFinite(ground)&&ground<=y+(endY-y)*t-.05;
+  };
+  let clear=clearAt(0)&&clearAt(1);
+  for(const [origin,delta] of [[pose.x,ex],[pose.z,ez],[pose.x+pose.z,ex+ez]]){
+   if(!clear||delta===0)continue;
+   const end=origin+delta;
+   for(let k=Math.ceil(Math.min(origin,end));k<=Math.floor(Math.max(origin,end));k++){
+    const t=(k-origin)/delta;
+    if(t>0&&t<1&&!clearAt(t)){clear=false;break;}
+   }
   }
   if(clear)best={id:item.id,label:item.label,detail:item.detail,gap};
  }
