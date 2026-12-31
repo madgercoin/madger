@@ -1241,3 +1241,24 @@ test('caravan ambient motion keeps grass rooted, bounded and calm-safe with unch
   scene.dispose();assert.equal(scene.animate(17),false);assert.equal(parent.children.length,0);
  }
 });
+
+test('caravan grass placement reuses conservative solid bins without changing any seeded encounter',()=>{
+ const source=readFileSync(new URL('../public/blackroot/caravan-stage.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('const X=16,Z=24'),end=source.indexOf('// Swept walking primitive',start);
+ assert(start>=0&&end>start);
+ const planSource=source.slice(start,end).replace('export function createCaravanStagePlan','function createCaravanStagePlan');
+ const indexed='bins[row(z)*columns+col(x)].some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.3)';
+ const full='solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.3)';
+ assert.equal(planSource.split(indexed).length,2);
+ let oldVisits=0,newVisits=0;
+ const build=(predicate,visit)=>new Function('visit',planSource.replace(indexed,predicate.replace('s=>Math.hypot','s=>(visit(),Math.hypot').replace('<s.r+.3)','<s.r+.3))'))+';return createCaravanStagePlan;')(visit);
+ const baseline=build(full,()=>oldVisits++),observed=build(indexed,()=>newVisits++);
+ const seeds=[0,1,42,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i+1,2654435761)>>>0)];
+ for(const seed of seeds)for(let stage=0;stage<9;stage++){
+  const a=baseline(seed,stage),b=observed(seed,stage),c=createCaravanStagePlan(seed,stage);
+  assert.deepEqual(b.grass,a.grass);assert.deepEqual(c.grass,a.grass);
+  assert.deepEqual(c.solids,a.solids);assert.deepEqual(c.landmark,a.landmark);
+  assert.deepEqual(c.spawn,a.spawn);assert.deepEqual(c.focus,a.focus);
+ }
+ assert(oldVisits>0&&newVisits<oldVisits*.25);
+});
