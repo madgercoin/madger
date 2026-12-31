@@ -460,6 +460,47 @@ export function saltGrassGeometry(){
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setIndex(i);g.computeVertexNormals();return g;
 }
 
+// A shared, bounded local leaf bend gives the salt grass motion without
+// per-instance geometry, new draw calls or shader compilation. The root
+// pair and all heights stay fixed. Only the owned 25 vertices are updated
+// at 20 Hz; instance transforms and terrain collision remain immutable.
+// The existing well normal map drifts without uploading new texture bytes.
+function createCaravanAmbient(grass,waterNormal){
+ const geometry=grass.geometry,position=geometry.attributes.position,normal=geometry.attributes.normal;
+ const base=position.array.slice(),baseNormals=normal.array.slice();
+ position.setUsage(T.DynamicDrawUsage);normal.setUsage(T.DynamicDrawUsage);
+ geometry.computeBoundingSphere();geometry.boundingSphere.radius+=.04;
+ geometry.computeBoundingBox();geometry.boundingBox.expandByVector(new T.Vector3(.04,0,.04));
+ // InstancedMesh caches its own aggregate bounds. Include the complete
+ // deformation envelope before the first render; do not disable culling.
+ grass.computeBoundingSphere();grass.computeBoundingBox();
+ let last=0;
+ return seconds=>{
+  if(!Number.isFinite(seconds)||seconds<0)return false;
+  const frame=Math.floor(seconds*20);
+  if(!Number.isSafeInteger(frame)||frame===last)return false;
+  last=frame;
+  if(frame===0){
+   position.array.set(base);normal.array.set(baseNormals);normal.needsUpdate=true;
+  }else{
+   const time=frame/20;
+   for(let blade=0;blade<5;blade++){
+    const tip=(blade*5+4)*3,dx=base[tip],dz=base[tip+2],length=Math.hypot(dx,dz);
+    const wave=.035*(.65*Math.sin(time*2.1+blade*.87)+.35*Math.sin(time*3.7-blade*.49));
+    const bend=clamp(length+wave,0,.24)-length;
+    for(let j=2;j<5;j++){
+     const i=(blade*5+j)*3,f=(j===4?1:.45)*bend/length;
+     position.array[i]=base[i]+dx*f;position.array[i+2]=base[i+2]+dz*f;
+    }
+   }
+   geometry.computeVertexNormals();
+  }
+  position.needsUpdate=true;
+  if(waterNormal)waterNormal.offset.set((frame/20*.014)%1,(frame/20*.009)%1);
+  return true;
+ };
+}
+
 // Real Three scene resources, no actor substitute and no WebGL context
 // created here. An eventual host owns the camera, renderer and actual input.
 export class CaravanStageScene{
@@ -496,7 +537,7 @@ export class CaravanStageScene{
     dummy.position.set(s.x,s.y+s.r*.32,s.z);dummy.rotation.set(0,i*2.4,0);dummy.scale.set(s.r,s.r*.77,s.r);
     color.setScalar(.78+.17*Math.sin(i*2.7)**2);
    });
-   batch('salt-grass',own(saltGrassGeometry()),grass,plan.grass,s=>{
+   const grassBatch=batch('salt-grass',own(saltGrassGeometry()),grass,plan.grass,s=>{
     dummy.position.set(s.x,s.y,s.z);dummy.rotation.set(0,s.yaw,0);dummy.scale.setScalar(s.scale);color.setScalar(s.shade);
    });
    // Physical containers are opaque; the acknowledged journal supplies the
@@ -586,6 +627,7 @@ export class CaravanStageScene{
    }
    this.target=caravanStageTarget(plan);
    this.marker=mesh('advisory-encounter-marker',own(new T.OctahedronGeometry(.27)),mat('#F1CC79',{emissive:'#CF8B2E',emissiveIntensity:.35}),this.target.x,this.target.y+1.6,this.target.z);
+   let waterNormal=null;
    const well=plan.solids.find(s=>s.type==='well');
    if(well){
     // Continuous annular masonry: the opening is real, not a painted disk
@@ -627,7 +669,7 @@ export class CaravanStageScene{
     normal.name='caravan-well-normal';this.textures.add(normal);
     normal.wrapS=normal.wrapT=T.RepeatWrapping;normal.colorSpace=T.NoColorSpace;
     normal.magFilter=T.LinearFilter;normal.minFilter=T.LinearMipmapLinearFilter;
-    normal.generateMipmaps=true;normal.needsUpdate=true;
+    normal.generateMipmaps=true;normal.needsUpdate=true;waterNormal=normal;
     const disk=own(new T.CircleGeometry(.735,48)),p=disk.attributes.position,colors=[];
     // A darker central pool and slightly lighter shallow masonry edge,
     // in linear vertex colors. Exact disk geometry and refill logic remain.
@@ -707,8 +749,10 @@ export class CaravanStageScene{
      }
     }
    }
+   this.ambient=createCaravanAmbient(grassBatch,waterNormal);
   }catch(e){this.dispose();throw e;}
  }
+ animate(seconds,calm=false){return !this.dead&&this.ambient(calm?0:seconds);}
  dispose(){
   if(this.dead)return;this.dead=true;this.root.removeFromParent();
   for(const b of this.instances)b.dispose();for(const g of this.geometries)g.dispose();for(const m of this.materials)m.dispose();
@@ -885,6 +929,7 @@ export class CaravanStageView {
  }
  #present(pose,dt){
   this.#clock+=dt;this.#distance+=pose.speed*dt;
+  this.#stage.animate(this.#clock,this.#calm);
   this.#hero.update({id:'way08-stage',board:'overgrown',route:'main',mode:pose.speed>.03?'running':'ready',
    distance:this.#distance,x:0,vx:0,y:0,speed:pose.speed,slide:0,slideAge:0,time:this.#clock,
    hubGaitDelta:dt,hubGaitSpeed:pose.speed},this.#clock,this.#calm,true);

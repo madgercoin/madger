@@ -1106,3 +1106,45 @@ test('ground microrelief follows the original periodic detail without changing t
   assert.equal(JSON.stringify(plan),saved);
  }
 });
+
+test('caravan ambient motion keeps grass rooted, bounded and calm-safe with unchanged ownership',()=>{
+ for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(42,stage),parent=new T.Scene(),scene=new CaravanStageScene(parent,plan);
+  const grass=scene.root.getObjectByName('salt-grass'),g=grass.geometry,p=g.attributes.position,n=g.attributes.normal;
+  const base=p.array.slice(),normals=n.array.slice(),matrices=grass.instanceMatrix.array.slice(),colors=grass.instanceColor.array.slice();
+  const resources=[scene.geometries.size,scene.materials.size,scene.instances.size,scene.textures.size],snapshot=JSON.stringify(plan);
+  const water=scene.root.getObjectByName('well-water')?.material.normalMap,bytes=water?.image.data.slice(),texVersion=water?.version;
+  const v=new T.Vector3(),matrix=new T.Matrix4();
+  assert.equal(scene.animate(0),false);assert.equal(scene.animate(.01),false);
+  let movement=0;
+  for(const time of [.05,.3,1,1.6,3,6,13]){
+   assert.equal(scene.animate(time),true);const version=p.version;
+   assert.equal(scene.animate(time+.001),false);assert.equal(p.version,version);
+   for(let i=0;i<p.count;i++){
+    assert.equal(p.getY(i),base[i*3+1]);
+    if(i%5<2){assert.equal(p.getX(i),base[i*3]);assert.equal(p.getZ(i),base[i*3+2]);}
+    const delta=Math.hypot(p.getX(i)-base[i*3],p.getZ(i)-base[i*3+2]);movement=Math.max(movement,delta);
+    assert(delta<=.035001);assert(Math.hypot(p.getX(i),p.getZ(i))<=.240001);
+    assert(Math.abs(Math.hypot(n.getX(i),n.getY(i),n.getZ(i))-1)<1e-5);
+    v.fromBufferAttribute(p,i);assert(g.boundingSphere.containsPoint(v));assert(g.boundingBox.containsPoint(v));
+   }
+   for(let i=0;i<grass.count;i++){
+    grass.getMatrixAt(i,matrix);
+    for(let j=0;j<p.count;j++){
+     v.fromBufferAttribute(p,j).applyMatrix4(matrix);
+     assert(grass.boundingSphere.containsPoint(v));assert(grass.boundingBox.containsPoint(v));
+     if(j%5<2)assert(v.y<=plan.height(v.x,v.z)+1e-6);
+    }
+   }
+  }
+  assert(movement>.015);assert.equal(g.index.count,45);assert.equal(p.count,25);
+  assert.deepEqual(grass.instanceMatrix.array,matrices);assert.deepEqual(grass.instanceColor.array,colors);
+  assert.deepEqual([scene.geometries.size,scene.materials.size,scene.instances.size,scene.textures.size],resources);
+  if(water){assert(water.offset.x>0&&water.offset.y>0);assert.equal(water.version,texVersion);assert.deepEqual(water.image.data,bytes);}
+  assert.equal(scene.animate(15,true),true);assert.deepEqual(p.array,base);assert.deepEqual(n.array,normals);
+  if(water){assert.equal(water.offset.x,0);assert.equal(water.offset.y,0);}
+  assert.equal(scene.animate(16,true),false);assert.equal(scene.animate(NaN),false);
+  assert.equal(JSON.stringify(plan),snapshot);
+  scene.dispose();assert.equal(scene.animate(17),false);assert.equal(parent.children.length,0);
+ }
+});
