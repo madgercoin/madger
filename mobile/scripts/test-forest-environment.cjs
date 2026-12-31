@@ -127,16 +127,72 @@ test('PBR primitive clipping preserves every visible transform and colour',async
  // Identity-world batches avoid redundant matrix multiplications. A changed
  // ancestor must invalidate the shortcut immediately, even on a reused mesh.
  const parent=new T.Group();r.scene.add(parent);parent.add(mesh);mesh.position.x=0;
- const scratch=new T.Matrix4();let multiplied=0;
+ const scratch=new T.Matrix4();let multiplied=0,copied=0;
+ scratch.fromArray=function(...args){copied++;return T.Matrix4.prototype.fromArray.apply(this,args);};
  scratch.premultiply=function(m){multiplied++;return T.Matrix4.prototype.premultiply.call(this,m);};
  r.primitiveCullMatrix=scratch;
  for(const [shift,expected,calls] of [[0,4,0],[-30,2,6],[0,4,0]]){
-  parent.position.x=shift;refill();multiplied=0;
+  parent.position.x=shift;refill();multiplied=0;copied=0;
   // Compare to the independent eight-corner clip-volume oracle already
   // used above, rather than accepting a change to the survivor stream.
   const kept=audit(r,'box:plain',batch);
   assert.equal(kept,expected);
   assert.equal(multiplied,calls);
+  assert.equal(copied,calls,'identity-world finite records need no matrix copy');
  }
  mesh.dispose();mesh.material.dispose();g.dispose();
+});
+
+
+// Real shipped Three sphere transforms are the independent reference. Keep
+// mirrored/sheared/projective placement, update ranges and survivor bits.
+test('PBR scanned scenery culling reads original records without matrix copies',async()=>{
+ const {pathToFileURL}=require('node:url');
+ const T=await import(pathToFileURL(path.join(root,'vendor/build/three.module.js')).href);
+ const oldWindow=globalThis.window;globalThis.window={};
+ let ForestRenderer;
+ try{({ForestRenderer}=await import(pathToFileURL(path.join(root,'renderer.mjs')).href));}
+ finally{if(oldWindow===undefined)delete globalThis.window;else globalThis.window=oldWindow;}
+
+ const geometry=new T.BoxGeometry(2,3,4);geometry.translate(.3,-.4,.8);geometry.computeBoundingSphere();
+ const mesh=new T.InstancedMesh(geometry,new T.MeshBasicMaterial(),512);
+ const camera=new T.PerspectiveCamera(66,1,.1,176),m=new T.Matrix4(),oracle=new T.Sphere();
+ const renderer=Object.assign(Object.create(ForestRenderer.prototype),{camera,scanViewProjection:new T.Matrix4(),scanFrustum:new T.Frustum(),scanInstanceMatrix:new T.Matrix4(),scanWorldSphere:new T.Sphere(),scanBatches:[{mesh,fullGeometry:geometry}],sun:{castShadow:false},stats:{}});
+ for(let i=0;i<512;i++){
+  m.makeScale(Math.sin(i)*2,1+i%3,.8).setPosition(Math.sin(i*1.01)*70,Math.cos(i)*5,-1-i%140);
+  m.elements[4]=Math.sin(i*.01);if(i%47===0)m.elements[3]=.0002;
+  mesh.setMatrixAt(i,m);
+ }
+ const original=mesh.instanceMatrix.array.slice(),bits=a=>new Uint32Array(a.buffer,a.byteOffset,a.length);
+ const refills=()=>{mesh.count=512;mesh.instanceMatrix.array.set(original);mesh.instanceMatrix.clearUpdateRanges();};
+ let copies=0,removed=0;
+ const scratch=renderer.scanInstanceMatrix,read=scratch.fromArray;
+ scratch.fromArray=function(...args){copies++;return read.apply(this,args);};
+ for(let frame=0;frame<45;frame++){
+  camera.position.set(Math.sin(frame)*20,2+frame%4,5);camera.lookAt(new T.Vector3(0,0,-30));camera.updateMatrixWorld();
+  const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+  const survivors=[];
+  for(let i=0;i<512;i++){
+   m.fromArray(original,i*16);oracle.copy(geometry.boundingSphere).applyMatrix4(m);oracle.radius+=.35;
+   if(frustum.intersectsSphere(oracle))survivors.push(...original.subarray(i*16,(i+1)*16));
+  }
+  const count=survivors.length/16;removed+=512-count;
+  for(const fallback of [false,true]){
+   refills();copies=0;
+   if(fallback)mesh.getMatrixAt=function(...args){return T.InstancedMesh.prototype.getMatrixAt.apply(this,args);};
+   else delete mesh.getMatrixAt;
+   renderer.cullOffscreenScans();
+   assert.equal(mesh.count,count);
+   assert.deepEqual(bits(mesh.instanceMatrix.array.subarray(0,count*16)),bits(Float32Array.from(survivors)));
+   assert.equal(renderer.stats.culledScanInstances,512-count);
+   assert.equal(renderer.stats.culledScanTriangles,(512-count)*geometry.index.count/3);
+   assert.deepEqual(mesh.instanceMatrix.updateRanges,count&&count<512?[{start:0,count:count*16}]:[]);
+   assert.equal(copies,fallback?512:0,'ordinary scans must not copy matrix records');
+  }
+ }
+ assert(removed>0);
+ refills();mesh.castShadow=true;renderer.sun.castShadow=true;copies=0;
+ renderer.cullOffscreenScans();assert.equal(mesh.count,512);assert.equal(copies,0);assert.equal(renderer.stats.culledScanInstances,0);
+ mesh.dispose();mesh.material.dispose();geometry.dispose();
+
 });

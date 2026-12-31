@@ -915,27 +915,40 @@ export class ForestRenderer {
     const identityWorld=mesh.matrixWorld.elements.every((value,i)=>value===(i%5===0?1:0));
     let kept=0;
     for(let i=0;i<count;i++){
-      model.fromArray(matrices,i*16);
-      if(!identityWorld)model.premultiply(mesh.matrixWorld);
-      const e=model.elements;
+      // For the usual identity-world batch, inspect the existing Float32
+      // record in place. Copy only when a parent actually transforms it.
+      const offset=identityWorld?i*16:0;
+      if(!identityWorld)model.fromArray(matrices,i*16).premultiply(mesh.matrixWorld);
+      const e=identityWorld?matrices:model.elements;
       // Fail open on projective or malformed transforms. The world AABB
       // encloses all eight transformed corners, including mirrored/sheared models.
-      if(e[3]===0&&e[7]===0&&e[11]===0&&e[15]===1&&e.every(Number.isFinite)){
+      const xx=e[offset],yx=e[offset+1],zx=e[offset+2],
+        xy=e[offset+4],yy=e[offset+5],zy=e[offset+6],
+        xz=e[offset+8],yz=e[offset+9],zz=e[offset+10],
+        tx=e[offset+12],ty=e[offset+13],tz=e[offset+14];
+      if(e[offset+3]===0&&e[offset+7]===0&&e[offset+11]===0&&e[offset+15]===1&&
+        Number.isFinite(xx)&&Number.isFinite(yx)&&Number.isFinite(zx)&&
+        Number.isFinite(xy)&&Number.isFinite(yy)&&Number.isFinite(zy)&&
+        Number.isFinite(xz)&&Number.isFinite(yz)&&Number.isFinite(zz)&&
+        Number.isFinite(tx)&&Number.isFinite(ty)&&Number.isFinite(tz)){
         // For an affine transform, each world-axis extremum selects one
         // corner independently. Preserve Vector3.applyMatrix4's addition
         // order and the existing margin; avoid transforming all eight corners.
         const lo=local.min,hi=local.max;
         box.min.set(
-          e[0]*(e[0]>=0?lo.x:hi.x)+e[4]*(e[4]>=0?lo.y:hi.y)+e[8]*(e[8]>=0?lo.z:hi.z)+e[12],
-          e[1]*(e[1]>=0?lo.x:hi.x)+e[5]*(e[5]>=0?lo.y:hi.y)+e[9]*(e[9]>=0?lo.z:hi.z)+e[13],
-          e[2]*(e[2]>=0?lo.x:hi.x)+e[6]*(e[6]>=0?lo.y:hi.y)+e[10]*(e[10]>=0?lo.z:hi.z)+e[14]);
+          xx*(xx>=0?lo.x:hi.x)+xy*(xy>=0?lo.y:hi.y)+xz*(xz>=0?lo.z:hi.z)+tx,
+          yx*(yx>=0?lo.x:hi.x)+yy*(yy>=0?lo.y:hi.y)+yz*(yz>=0?lo.z:hi.z)+ty,
+          zx*(zx>=0?lo.x:hi.x)+zy*(zy>=0?lo.y:hi.y)+zz*(zz>=0?lo.z:hi.z)+tz);
         box.max.set(
-          e[0]*(e[0]>=0?hi.x:lo.x)+e[4]*(e[4]>=0?hi.y:lo.y)+e[8]*(e[8]>=0?hi.z:lo.z)+e[12],
-          e[1]*(e[1]>=0?hi.x:lo.x)+e[5]*(e[5]>=0?hi.y:lo.y)+e[9]*(e[9]>=0?hi.z:lo.z)+e[13],
-          e[2]*(e[2]>=0?hi.x:lo.x)+e[6]*(e[6]>=0?hi.y:lo.y)+e[10]*(e[10]>=0?hi.z:lo.z)+e[14]);
+          xx*(xx>=0?hi.x:lo.x)+xy*(xy>=0?hi.y:lo.y)+xz*(xz>=0?hi.z:lo.z)+tx,
+          yx*(yx>=0?hi.x:lo.x)+yy*(yy>=0?hi.y:lo.y)+yz*(yz>=0?hi.z:lo.z)+ty,
+          zx*(zx>=0?hi.x:lo.x)+zy*(zy>=0?hi.y:lo.y)+zz*(zz>=0?hi.z:lo.z)+tz);
         // Unusual overflow retains Three's original corner path.
         if(!Number.isFinite(box.min.x)||!Number.isFinite(box.min.y)||!Number.isFinite(box.min.z)||
-          !Number.isFinite(box.max.x)||!Number.isFinite(box.max.y)||!Number.isFinite(box.max.z))box.copy(local).applyMatrix4(model);
+          !Number.isFinite(box.max.x)||!Number.isFinite(box.max.y)||!Number.isFinite(box.max.z)){
+          if(identityWorld)model.fromArray(matrices,i*16);
+          box.copy(local).applyMatrix4(model);
+        }
         box.expandByScalar(.35);
         if(!this.scanFrustum.intersectsBox(box))continue;
       }
@@ -956,12 +969,32 @@ export class ForestRenderer {
     for(const {mesh,fullGeometry} of this.scanBatches){
       if((this.sun.castShadow&&mesh.castShadow)||!mesh.count||!fullGeometry.boundingSphere)continue;
       const previous=mesh.count;let kept=0;
+      const source=fullGeometry.boundingSphere,sphere=this.scanWorldSphere,records=mesh.instanceMatrix.array;
+      // Authored scans store Float32 world-space instance transforms. Read the
+      // existing record directly, retaining Three's sphere transform arithmetic.
+      // Custom accessors and other storage keep the original Matrix4 path.
+      const direct=records instanceof Float32Array&&mesh.getMatrixAt===T.InstancedMesh.prototype.getMatrixAt&&
+        mesh.setMatrixAt===T.InstancedMesh.prototype.setMatrixAt&&previous*16<=records.length;
+      const {x,y,z}=source.center,radius=source.radius;
       for(let i=0;i<previous;i++){
-        mesh.getMatrixAt(i,this.scanInstanceMatrix);
-        this.scanWorldSphere.copy(fullGeometry.boundingSphere).applyMatrix4(this.scanInstanceMatrix);
-        this.scanWorldSphere.radius+=.35;
-        if(!this.scanFrustum.intersectsSphere(this.scanWorldSphere))continue;
-        if(kept!==i)mesh.setMatrixAt(kept,this.scanInstanceMatrix);
+        if(direct){
+          const o=i*16,xx=records[o],yx=records[o+1],zx=records[o+2],
+            xy=records[o+4],yy=records[o+5],zy=records[o+6],
+            xz=records[o+8],yz=records[o+9],zz=records[o+10];
+          const w=1/(records[o+3]*x+records[o+7]*y+records[o+11]*z+records[o+15]);
+          sphere.center.set((xx*x+xy*y+xz*z+records[o+12])*w,
+            (yx*x+yy*y+yz*z+records[o+13])*w,(zx*x+zy*y+zz*z+records[o+14])*w);
+          sphere.radius=radius*Math.sqrt(Math.max(xx*xx+yx*yx+zx*zx,xy*xy+yy*yy+zy*zy,xz*xz+yz*yz+zz*zz));
+        }else{
+          mesh.getMatrixAt(i,this.scanInstanceMatrix);
+          sphere.copy(source).applyMatrix4(this.scanInstanceMatrix);
+        }
+        sphere.radius+=.35;
+        if(!this.scanFrustum.intersectsSphere(sphere))continue;
+        if(kept!==i){
+          if(direct)records.copyWithin(kept*16,i*16,(i+1)*16);
+          else mesh.setMatrixAt(kept,this.scanInstanceMatrix);
+        }
         kept++;
       }
       if(kept===previous)continue;

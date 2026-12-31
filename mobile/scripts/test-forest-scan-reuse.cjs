@@ -454,32 +454,39 @@ test('minimum scenery budget retains scanned roots while culling only offscreen 
  const T=await import(pathToFileURL(path.join(__dirname,'../public/blackroot/vendor/build/three.module.js')).href);
  const method=source.slice(source.indexOf('  cullOffscreenScans(){'),source.indexOf('  dispose(){if(this.dead)return;'));
  assert(method.startsWith('  cullOffscreenScans(){'));
- const cull=new Function('return ({'+method+'}).cullOffscreenScans')();
+ const cull=new Function('T','return ({'+method+'}).cullOffscreenScans')(T);
  const camera=new T.PerspectiveCamera(60,1,.1,100);camera.lookAt(0,0,-1);
  const geometry=new T.BoxGeometry(1,1,1);geometry.computeBoundingSphere();
- const mesh=new T.InstancedMesh(geometry,new T.MeshBasicMaterial(),4);
- function restore(){mesh.count=4;for(const [i,x,z] of [[0,0,-5],[1,20,-5],[2,0,-8],[3,0,5]])mesh.setMatrixAt(i,new T.Matrix4().makeTranslation(x,0,z));}
- const renderer={budget:{scenery:0},camera,scanViewProjection:new T.Matrix4(),scanFrustum:new T.Frustum(),scanWorldSphere:new T.Sphere(),scanInstanceMatrix:new T.Matrix4(),sun:{castShadow:false},scanBatches:[{mesh,fullGeometry:geometry}],stats:{}};
- for(const scenery of [0,1,2]){
-  renderer.budget.scenery=scenery;renderer.sun.castShadow=false;mesh.castShadow=false;camera.lookAt(0,0,-1);
-  restore();cull.call(renderer);assert.equal(mesh.count,2,'Visible instances must survive at scenery '+scenery);
-  assert.equal(renderer.stats.culledScanInstances,2);assert.equal(renderer.stats.culledScanTriangles,24);
-  assert.equal(mesh.instanceMatrix.array[30],-8);assert.equal(geometry.attributes.position.count,24);
-  assert.deepEqual(mesh.instanceMatrix.updateRanges,[{start:0,count:32}]);
-  restore();renderer.sun.castShadow=true;mesh.castShadow=true;cull.call(renderer);
-  assert.equal(mesh.count,4,'Offscreen shadow casters must survive at scenery '+scenery);
-  assert.equal(renderer.stats.culledScanTriangles,0);
-  restore();renderer.sun.castShadow=false;camera.lookAt(20,0,-5);cull.call(renderer);
-  assert.equal(mesh.count,1);assert.equal(mesh.instanceMatrix.array[12],20);
+ // Run identical visibility and shadow assertions on the direct Float32 path
+ // and on a custom accessor that requires the original Matrix4 path.
+ for(const fallback of [false,true]){
+  const mesh=new T.InstancedMesh(geometry,new T.MeshBasicMaterial(),4);
+  let fallbackReads=0;
+  if(fallback)mesh.getMatrixAt=function(i,m){fallbackReads++;return T.InstancedMesh.prototype.getMatrixAt.call(this,i,m);};
+  function restore(){mesh.count=4;for(const [i,x,z] of [[0,0,-5],[1,20,-5],[2,0,-8],[3,0,5]])mesh.setMatrixAt(i,new T.Matrix4().makeTranslation(x,0,z));}
+  const renderer={budget:{scenery:0},camera,scanViewProjection:new T.Matrix4(),scanFrustum:new T.Frustum(),scanWorldSphere:new T.Sphere(),scanInstanceMatrix:new T.Matrix4(),sun:{castShadow:false},scanBatches:[{mesh,fullGeometry:geometry}],stats:{}};
+  for(const scenery of [0,1,2]){
+   renderer.budget.scenery=scenery;renderer.sun.castShadow=false;mesh.castShadow=false;camera.lookAt(0,0,-1);
+   restore();cull.call(renderer);assert.equal(mesh.count,2,'Visible instances must survive at scenery '+scenery);
+   assert.equal(renderer.stats.culledScanInstances,2);assert.equal(renderer.stats.culledScanTriangles,24);
+   assert.equal(mesh.instanceMatrix.array[30],-8);assert.equal(geometry.attributes.position.count,24);
+   assert.deepEqual(mesh.instanceMatrix.updateRanges,[{start:0,count:32}]);
+   restore();renderer.sun.castShadow=true;mesh.castShadow=true;cull.call(renderer);
+   assert.equal(mesh.count,4,'Offscreen shadow casters must survive at scenery '+scenery);
+   assert.equal(renderer.stats.culledScanTriangles,0);
+   restore();renderer.sun.castShadow=false;camera.lookAt(20,0,-5);cull.call(renderer);
+   assert.equal(mesh.count,1);assert.equal(mesh.instanceMatrix.array[12],20);
+  }
+  // A nearly offscreen silhouette inside the conservative margin must stay.
+  camera.lookAt(0,0,-1);mesh.count=1;
+  mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(4.1,0,-5));
+  cull.call(renderer);assert.equal(mesh.count,1);
+  // Empty draws neither expose stale counts nor request a zero-length upload.
+  mesh.count=1;mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(0,0,5));
+  cull.call(renderer);assert.equal(mesh.count,0);assert.deepEqual(mesh.instanceMatrix.updateRanges,[]);
+  cull.call(renderer);assert.equal(renderer.stats.culledScanInstances,0);
+  if(fallback)assert(fallbackReads>0,'Custom accessors must use the Matrix4 fallback');
  }
- // A nearly offscreen silhouette inside the conservative margin must stay.
- camera.lookAt(0,0,-1);mesh.count=1;
- mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(4.1,0,-5));
- cull.call(renderer);assert.equal(mesh.count,1);
- // Empty draws neither expose stale counts nor request a zero-length upload.
- mesh.count=1;mesh.setMatrixAt(0,new T.Matrix4().makeTranslation(0,0,5));
- cull.call(renderer);assert.equal(mesh.count,0);assert.deepEqual(mesh.instanceMatrix.updateRanges,[]);
- cull.call(renderer);assert.equal(renderer.stats.culledScanInstances,0);
 });
 test('minimum scenery budget retains scanned roots with effective shipped opaque LODs',async()=>{
  const {execute,models}=await scanFixture(),batches=execute(models);

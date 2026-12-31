@@ -401,14 +401,42 @@ export function caravanRockGeometry(){
  g.computeBoundingBox();g.computeBoundingSphere();return g;
 }
 
-function saltGrassGeometry(){
+// Static tangent-space ripples from three periodic wave trains. Derive
+// normals from one height field (no unrelated random RGB channels). This
+// small linear-data texture is owned only by the two local water stops.
+export function caravanWellNormal(){
+ const size=64,rgba=new Uint8Array(size*size*4),tau=Math.PI*2;
+ const waves=[[3,2,.046,.4],[-2,4,.031,1.7],[5,-1,.016,2.8]];
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const u=(x+.5)/size,v=(y+.5)/size;let dx=0,dy=0;
+  for(const [kx,ky,a,phase] of waves){
+   const c=a*Math.cos(tau*(kx*u+ky*v)+phase);
+   dx+=kx*c;dy+=ky*c;
+  }
+  const length=Math.hypot(dx,dy,1),i=(y*size+x)*4;
+  rgba[i]=Math.round(127.5*(1-dx/length));
+  rgba[i+1]=Math.round(127.5*(1-dy/length));
+  rgba[i+2]=Math.round(127.5*(1+1/length));rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
+
+export function saltGrassGeometry(){
  const p=[],i=[],colors=[];
  for(let blade=0;blade<5;blade++){
-  const a=blade*Math.PI*2/5,dx=Math.cos(a),dz=Math.sin(a),sx=-dz,sz=dx,h=.36+blade*.045,o=p.length/3;
-  p.push(-sx*.03,0,-sz*.03,sx*.03,0,sz*.03,dx*.12-sx*.018,h*.6,dz*.12-sz*.018,
-   dx*.12+sx*.018,h*.6,dz*.12+sz*.018,dx*.24,h,dz*.24);
+  // Five individually shaped leaves, narrow rooted bases, asymmetric
+  // blades and a curved tip. Retain 25 vertices and 15 triangles per tuft.
+  // The maximum horizontal footprint stays within the old 0.24m envelope.
+  const a=blade*Math.PI*2/5+[.1,-.19,.13,-.08,.17][blade],dx=Math.cos(a),dz=Math.sin(a),sx=-dz,sz=dx;
+  const h=[.49,.33,.56,.41,.37][blade],lean=[.19,.24,.14,.21,.23][blade],width=[.028,.019,.032,.024,.021][blade],o=p.length/3;
+  const twist=[.025,-.014,.02,-.018,.012][blade],bend=lean*.34;
+  p.push(-sx*width*.65,-.035,-sz*width*.65,sx*width*.65,-.035,sz*width*.65,
+   dx*bend+sx*(twist-width),h*.57,dz*bend+sz*(twist-width),
+   dx*bend+sx*(twist+width),h*.57,dz*bend+sz*(twist+width),
+   dx*lean,h,dz*lean);
   i.push(o,o+1,o+2,o+1,o+3,o+2,o+2,o+3,o+4);
-  colors.push(.48,.44,.34,.48,.44,.34,.78,.79,.65,.78,.79,.65,1,.97,.81);
+  const warmth=[.04,-.015,.02,.055,-.01][blade];
+  colors.push(.44+warmth,.42,.31,.48+warmth,.44,.33,.76+warmth,.78,.62,.79+warmth,.80,.66,.94+warmth,.97,.82);
  }
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setIndex(i);g.computeVertexNormals();return g;
 }
@@ -569,8 +597,22 @@ export class CaravanStageScene{
      masonry,well.x,well.y,well.z);
     // The slightly overlapping water disk seals the inner polygon; its
     // height is visual only and never changes the acknowledged refill.
-    const water=mesh('well-water',own(new T.CircleGeometry(.735,48)),
-     mat('#345B5F',{roughness:.24}),well.x,well.y+top-.29,well.z);
+    const detail=caravanWellNormal();
+    const normal=new T.DataTexture(detail.rgba,detail.size,detail.size,T.RGBAFormat,T.UnsignedByteType);
+    normal.name='caravan-well-normal';this.textures.add(normal);
+    normal.wrapS=normal.wrapT=T.RepeatWrapping;normal.colorSpace=T.NoColorSpace;
+    normal.magFilter=T.LinearFilter;normal.minFilter=T.LinearMipmapLinearFilter;
+    normal.generateMipmaps=true;normal.needsUpdate=true;
+    const disk=own(new T.CircleGeometry(.735,48)),p=disk.attributes.position,colors=[];
+    // A darker central pool and slightly lighter shallow masonry edge,
+    // in linear vertex colors. Exact disk geometry and refill logic remain.
+    for(let i=0;i<p.count;i++){
+     const f=clamp(Math.hypot(p.getX(i),p.getY(i))/.735,0,1);
+     colors.push(.69+.28*f,.78+.22*f,.87+.13*f);
+    }
+    disk.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+    const water=mesh('well-water',disk,
+     mat('#345B5F',{roughness:.22,vertexColors:true,normalMap:normal,normalScale:new T.Vector2(.75,.75)}),well.x,well.y+top-.29,well.z);
     water.rotation.x=-Math.PI/2;
    }
    if(plan.landmark?.type==='temporary-shelter'){
@@ -724,11 +766,11 @@ export class CaravanStageCamera {
   this.#staticCollision=staticCollision===true;
   this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','shelter-post-footing','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
-  // Only the immutable encounter owner may cache world-space prop bounds.
-  // Keep terrain and instanced rocks on the original raycast path; for
-  // nested props a missed conservative AABB avoids visiting every child.
+  // Only the immutable encounter owner may cache world-space solid bounds.
+  // Include the actual terrain and instanced rocks: upward eye probes often
+  // miss their entire height range. Box3 includes all instance transforms.
+  // A hit still uses the original exact recursive geometry raycast.
   if(this.#staticCollision)this.#propBounds=this.#solids.map(o=>{
-   if(o.name==='walkable-terrain'||o.name==='solid-rocks')return null;
    const box=new T.Box3().setFromObject(o);
    if(box.isEmpty()||![box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z].every(Number.isFinite))return null;
    return box.expandByScalar(1e-5);
