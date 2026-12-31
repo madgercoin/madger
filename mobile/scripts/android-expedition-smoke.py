@@ -1175,6 +1175,15 @@ class Smoke:
         if cue["name"] == "BARRICADE":
             remaining_m -= .62
             lead_s = .22 + input_s
+        elif cue["name"] == "ROLLING BOULDER" and state["route"] == "deep":
+            # Build69 took off at 348.7368m and lost at 354m, despite a
+            # confirmed jump. Boulder clearance requires y > 1.08 throughout
+            # the moving .62m half-length contact interval (ticks 19..67
+            # of a grounded 120Hz jump). Use the measured countdown pace
+            # against the near edge rather than the generic centre lead.
+            # .28s is a timing hypothesis, not a successful native replay.
+            remaining_m -= .62
+            lead_s = .28 + input_s
         elif cue["name"] == "BROKEN TRAIL" and state["route"] == "deep":
             # Build50's 288m/14m warning was answered, then a real jump was
             # observed at 297m and the run lost at 302m. The core checks
@@ -1795,6 +1804,40 @@ def self_test_frame_observer():
         assert not smoke.respond_to_visible_road_cue(nearer)
         tap.assert_called_once_with("JUMP"); wait.assert_called_once()
         checks += 3
+    # Build69 Lavapipe artifact 18330322524: exact 346m/10m warning,
+    # click median, calibration and age; confirmed real takeoff followed
+    # by loss at 354m. A later observation is hypothetical, not a replay
+    # of the jump-affected 350m draw. No outcome or proof is substituted.
+    smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 25.072137999984534}
+    smoke.report["automation_calls"] = [
+        {"name": "click:BURROW", "duration_ms": 143.69},
+        {"name": "click:JUMP", "duration_ms": 152.98},
+        {"name": "click:JUMP", "duration_ms": 136.96}]
+    early = road_observation("ROLLING BOULDER · JUMP OR BURST · 10m", 346)
+    early["proof"]["rendered"]["at"] = 1798721250107
+    early["age_upper_ms"] = 213.411
+    nearer = road_observation("ROLLING BOULDER · JUMP OR BURST · 7m", 349)
+    nearer["proof"]["rendered"]["at"] = 1798721250407
+    nearer["age_upper_ms"] = 140
+    with patch.object(smoke, "observed_road_speed", return_value=10.96), patch.object(smoke, "observed_cue_closing_speed", return_value=13.055), patch.object(smoke, "tap") as tap, patch.object(smoke, "wait_hud") as wait:
+        assert not smoke.respond_to_visible_road_cue(early)
+        tap.assert_not_called()
+        assert smoke.respond_to_visible_road_cue(nearer)
+        assert not smoke.respond_to_visible_road_cue(nearer)
+        tap.assert_called_once_with("JUMP"); wait.assert_called_once()
+        checks += 3
+    smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 25.072137999984534}
+    late = road_observation("ROLLING BOULDER · JUMP OR BURST · 1m", 354)
+    late["age_upper_ms"] = 140
+    with patch.object(smoke, "observed_road_speed", return_value=10.96), patch.object(smoke, "observed_cue_closing_speed", return_value=13.055), patch.object(smoke, "tap") as tap:
+        try:
+            smoke.respond_to_visible_road_cue(late)
+        except AssertionError as error:
+            assert "too late" in str(error)
+            tap.assert_not_called()
+            checks += 1
+        else:
+            raise AssertionError("Late boulder input accepted")
     # Replay the exact Build50 Deep gap warning and its measured latency
     # inputs; the old centre estimate sent JUMP on this frame. The candidate
     # waits for a nearer observation (the second sample below is synthetic).
