@@ -252,6 +252,22 @@ export function caravanGroundDetail(seed,stage){
 }
 // Original periodic woven cloth detail in linear light. The repeat and
 // mipmaps retain the broad canvas shading when threads are subpixel.
+// Original periodic stave and vertical grain detail for the three shared
+// opaque supply vessels. No added geometry or inventory representation.
+export function caravanVesselGrain(){
+ const size=128,rgba=new Uint8Array(size*size*4),tau=Math.PI*2;
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const u=(x+.5)/size,v=(y+.5)/size;
+  const stave=.5+.5*Math.cos(tau*8*u);
+  const seam=Math.pow(stave,32);
+  const coarse=.5+.5*Math.sin(tau*(37*u+.16*Math.sin(tau*v)+.08*Math.cos(tau*2*v)));
+  const fine=.5+.5*Math.sin(tau*(59*u+.11*Math.sin(tau*3*v)));
+  const grain=.82+.08*coarse+.055*fine-.15*seam;
+  const shade=Math.round(255*grain),i=(y*size+x)*4;
+  rgba[i]=rgba[i+1]=rgba[i+2]=shade;rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
 export function caravanShelterWeave(){
  const size=64,rgba=new Uint8Array(size*size*4);
  for(let z=0;z<size;z++)for(let x=0;x<size;x++){
@@ -385,7 +401,13 @@ export class CaravanStageScene{
    const upperBand=own(new T.TorusGeometry(.388,.022,6,20));
    const cap=own(new T.CylinderGeometry(.185,.185,.065,20));
    const vesselFooting=own(new T.CylinderGeometry(.32,.32,1,20));
-   const vesselWood=mat('#98663D',{roughness:.78}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
+   const grain=caravanVesselGrain();
+   const vesselMap=new T.DataTexture(grain.rgba,grain.size,grain.size,T.RGBAFormat,T.UnsignedByteType);
+   vesselMap.name='caravan-vessel-grain';this.textures.add(vesselMap);
+   vesselMap.wrapS=vesselMap.wrapT=T.RepeatWrapping;vesselMap.colorSpace=T.NoColorSpace;
+   vesselMap.magFilter=T.LinearFilter;vesselMap.minFilter=T.LinearMipmapLinearFilter;
+   vesselMap.generateMipmaps=true;vesselMap.needsUpdate=true;
+   const vesselWood=mat('#98663D',{roughness:.78,map:vesselMap}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
    for(const [i,p] of plan.solids.filter(s=>s.type==='vessel').entries()){
     const group=new T.Group();group.name='water-vessel-'+(i+1);group.position.set(p.x,p.y,p.z);vessels.add(group);
     const part=(name,g,m,y,ring=false)=>{
