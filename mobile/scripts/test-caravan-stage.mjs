@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanVesselGrain,caravanShelterWeave,caravanGroundGeometry,caravanRockGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanVesselGrain,caravanShelterWeave,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -495,7 +495,7 @@ test('caravan ground detail is deterministic, world-anchored and owned once per 
   assert(channels);assert(lo>=201&&hi<=255&&hi-lo>=12);assert(seam<=35);
   const parent=new T.Scene(),scene=new CaravanStageScene(parent,p),ground=scene.ground;
   const tex=ground.material.map,uv=ground.geometry.attributes.uv,pos=ground.geometry.attributes.position;
-  const expected=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[])];
+  const expected=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
   assert.deepEqual([...scene.textures].map(t=>t.name).sort(),expected.sort());
   assert(scene.textures.has(tex));assert(tex.isDataTexture);
   assert.equal(tex.wrapS,T.RepeatWrapping);assert.equal(tex.wrapT,T.RepeatWrapping);
@@ -876,7 +876,7 @@ test('all three opaque vessels share a deterministic filtered original stave mat
   assert.deepEqual(map.image.data,detail.rgba);
   assert.equal(bodies.length,3);assert(bodies.every(b=>b.material.map===map&&b.geometry===bodies[0].geometry));
   assert(bodies.every(b=>b.geometry.attributes.uv.count===b.geometry.attributes.position.count));
-  const names=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[])];
+  const names=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
   assert.deepEqual([...scene.textures].map(t=>t.name).sort(),names.sort());
   const released=new Map([...scene.textures].map(t=>[t,0]));
   for(const t of released.keys())t.addEventListener('dispose',()=>released.set(t,released.get(t)+1));
@@ -994,4 +994,67 @@ test('immutable caravan camera skips terrain and rock bounds without changing ex
  assert(count.baselineTerrain>0&&count.baselineRock>0);
  assert(count.candidateTerrain<count.baselineTerrain*.2,'terrain broad phase: '+JSON.stringify(count));
  assert(count.candidateRock<count.baselineRock*.9,'rock broad phase: '+JSON.stringify(count));
+});
+
+test('salt grass has individually curved rooted leaves within the old triangle and footprint budget',()=>{
+ const g=saltGrassGeometry(),p=g.attributes.position,c=g.attributes.color,n=g.attributes.normal;
+ assert.equal(p.count,25);assert.equal(g.index.count,45);assert.equal(c.count,p.count);assert.equal(n.count,p.count);
+ const heights=new Set();
+ for(let i=0;i<p.count;i++){
+  assert(Math.hypot(p.getX(i),p.getZ(i))<=.240001);
+  assert(Math.abs(Math.hypot(n.getX(i),n.getY(i),n.getZ(i))-1)<1e-5);
+  if(i%5<2)assert(p.getY(i)<0);
+  if(i%5===4)heights.add(p.getY(i));
+  assert(c.getX(i)>=0&&c.getX(i)<=1);
+ }
+ assert.equal(heights.size,5);
+ for(let i=0;i<g.index.count;i+=3){
+  const a=new T.Vector3().fromBufferAttribute(p,g.index.getX(i));
+  const b=new T.Vector3().fromBufferAttribute(p,g.index.getX(i+1));
+  const c=new T.Vector3().fromBufferAttribute(p,g.index.getX(i+2));
+  assert(b.sub(a).cross(c.sub(a)).lengthSq()>1e-7);
+ }
+ // Check the actual instance transform and surveyed terrain, not only
+ // negative local height. Each blade root must remain seated.
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),parent=new T.Scene(),scene=new CaravanStageScene(parent,plan);
+  const grass=scene.root.getObjectByName('salt-grass'),matrix=new T.Matrix4(),v=new T.Vector3();
+  assert.equal(grass.count,plan.grass.length);
+  for(let i=0;i<grass.count;i++){
+   grass.getMatrixAt(i,matrix);
+   for(let blade=0;blade<5;blade++)for(let j=0;j<2;j++){
+    v.fromBufferAttribute(p,blade*5+j).applyMatrix4(matrix);
+    assert(v.y<=plan.height(v.x,v.z)+1e-6);
+   }
+  }
+  scene.dispose();
+ }
+ g.dispose();
+});
+
+test('well ripple normals are periodic, unit length and owned only by the water stop',()=>{
+ const detail=caravanWellNormal(),again=caravanWellNormal(),{size,rgba}=detail;
+ assert.equal(size,64);assert.equal(rgba.length,16384);assert.deepEqual(rgba,again.rgba);assert.notEqual(rgba,again.rgba);
+ let maxTilt=0,minTilt=1,edge=0;
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const i=(y*size+x)*4,nx=rgba[i]/127.5-1,ny=rgba[i+1]/127.5-1,nz=rgba[i+2]/127.5-1;
+  assert(Math.abs(Math.hypot(nx,ny,nz)-1)<.012);assert(nz>.94);assert.equal(rgba[i+3],255);
+  const tilt=Math.hypot(nx,ny);maxTilt=Math.max(maxTilt,tilt);minTilt=Math.min(minTilt,tilt);
+  for(const j of [((y*size+(x+1)%size)*4),((((y+1)%size)*size+x)*4)])
+   for(let k=0;k<3;k++)edge=Math.max(edge,Math.abs(rgba[i+k]-rgba[j+k]));
+ }
+ assert(maxTilt>.15&&minTilt<.04);assert(edge<32);
+ for(const stage of [0,3,6]){
+  const plan=createCaravanStagePlan(42,stage),before=JSON.stringify(plan),parent=new T.Scene(),scene=new CaravanStageScene(parent,plan);
+  const water=scene.root.getObjectByName('well-water');
+  if(stage===0){assert.equal(water,undefined);assert(![...scene.textures].some(t=>t.name==='caravan-well-normal'));scene.dispose();continue;}
+  const normal=water.material.normalMap,p=water.geometry.attributes.position,c=water.geometry.attributes.color;
+  assert(normal&&scene.textures.has(normal));assert.equal(normal.name,'caravan-well-normal');
+  assert.equal(normal.wrapS,T.RepeatWrapping);assert.equal(normal.wrapT,T.RepeatWrapping);assert.equal(normal.colorSpace,T.NoColorSpace);
+  assert.equal(normal.minFilter,T.LinearMipmapLinearFilter);assert.equal(normal.magFilter,T.LinearFilter);assert.equal(normal.generateMipmaps,true);
+  assert.deepEqual(normal.image.data,rgba);assert.equal(water.material.vertexColors,true);assert.equal(water.geometry.index.count,144);
+  assert.equal(c.count,p.count);assert(c.getX(0)<c.getX(1));assert(Math.abs(water.geometry.parameters.radius-.735)<1e-8);
+  let released=0;normal.addEventListener('dispose',()=>released++);scene.dispose();scene.dispose();assert.equal(released,1);
+  assert.equal(parent.children.length,0);assert.equal(JSON.stringify(plan),before);
+ }
 });
