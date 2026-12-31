@@ -59,12 +59,6 @@ export function createCaravanStagePlan(seed,stage){
    solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+r+.35))continue;
   add('rock',x,z,r);
  }
- for(let i=0;i<420;i++){
-  const x=-15+rnd()*30,z=-23+rnd()*46;
-  if(Math.abs(x-trail(z))<2.65||solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.3)||
-   (landmark?.type==='temporary-shelter'&&Math.abs(x-landmark.x)<2&&Math.abs(z-landmark.z)<2))continue;
-  grass.push(Object.freeze({x,z,y:height(x,z),yaw:rnd()*Math.PI*2,scale:.45+rnd()*.65,shade:.68+rnd()*.32}));
- }
  // Conservative static broad phase: a cell owns every solid whose
  // expanded footprint AABB touches it. The original strict circular test
  // remains authoritative, including exact tangency. The tiny AABB padding
@@ -76,6 +70,15 @@ export function createCaravanStagePlan(seed,stage){
   const reach=solid.r+R+1e-9;
   for(let iz=row(solid.z-reach);iz<=row(solid.z+reach);iz++)
    for(let ix=col(solid.x-reach);ix<=col(solid.x+reach);ix++)bins[iz*columns+ix].push(solid);
+ }
+ // The player-expanded bins conservatively contain the smaller grass
+ // exclusion radius (.30 < R). Reuse them after all solids are placed;
+ // retain exact distance comparisons and seeded random consumption.
+ for(let i=0;i<420;i++){
+  const x=-15+rnd()*30,z=-23+rnd()*46;
+  if(Math.abs(x-trail(z))<2.65||bins[row(z)*columns+col(x)].some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.3)||
+   (landmark?.type==='temporary-shelter'&&Math.abs(x-landmark.x)<2&&Math.abs(z-landmark.z)<2))continue;
+  grass.push(Object.freeze({x,z,y:height(x,z),yaw:rnd()*Math.PI*2,scale:.45+rnd()*.65,shade:.68+rnd()*.32}));
  }
  const canStand=(x,z)=>{
   if(!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X-R||Math.abs(z)>Z-R)return false;
