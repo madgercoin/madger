@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanVesselGrain,caravanShelterWeave,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanGroundNormal,caravanVesselGrain,caravanShelterWeave,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -212,6 +212,7 @@ test('caravan input adapter owns real event contracts without owning a frame or 
 // Exact production mount with actual lifecycle helpers and controlled
 // DOM/renderer/input adapters: not real WebGL or trusted input acceptance.
 test('caravan surface owns one frame loop and renderer across save, suspend, failure and disposal',()=>{
+ for(const observerMode of [false,true]){
  const file=readFileSync(new URL('../public/blackroot/caravan-stage.mjs',import.meta.url),'utf8');
  const start=file.indexOf('const caravanSurfaceOwners=new WeakMap();');
  assert(start>=0);
@@ -230,6 +231,13 @@ const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,crea
 let callbacks=new Map(),id=0,clock=0;win.performance={now:()=>clock};win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
 const frame=(t,actual=t)=>{clock=actual;const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
 const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
+let resizeCallback=null;
+if(observerMode)win.ResizeObserver=class{
+ constructor(callback){this.callback=callback;}
+ observe(element){assert.equal(element,host);resizeCallback=this.callback;}
+ disconnect(){resizeCallback=null;}
+};
+const notifyResize=()=>{if(observerMode){assert(resizeCallback);resizeCallback([]);}else win.emit('resize');};
 const signal=Object.assign(target(),{aborted:false});
 let errors=[],allowed=true,readyEvents=0,intents=[];
 const args={plan:{},supplies:{water:[2,0,1]},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++,action:{prop:'well',id:'measure-full',label:'Measure and refill'},onAction:(...args)=>intents.push(args)};
@@ -287,8 +295,22 @@ frame(5776,5787);assert(freshOwner.ready);assert(oldDecision.hidden);assert(oldR
 oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);
 oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
 oldDecision.emit('click',{isTrusted:true});assert.deepEqual(intents,[['well','measure-full'],['well','measure-full']]);
-freshOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
-
+// A same-size notification preserves the drawn receipt; a real resize
+// invalidates it immediately, even though the old frame is still recent.
+frame(5790);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+const activeBeforeResize=actives.length;
+notifyResize();assert(freshOwner.ready);assert(!oldDecision.hidden);
+assert.equal(actives.length,activeBeforeResize);
+host.clientWidth=360;notifyResize();
+assert.equal(freshOwner.ready,false);assert(oldDecision.hidden);assert(oldReadout.hidden);assert(oldInspect.hidden);
+assert.equal(actives.at(-1),false);
+oldDecision.emit('click',{isTrusted:true});oldInspect.emit('click',{isTrusted:true});assert.equal(intents.length,2);
+frame(5806);assert(freshOwner.ready);assert(!oldInspect.hidden);assert(oldDecision.hidden);
+oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,2);
+oldInspect.emit('click',{isTrusted:true});oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,3);
+host.clientWidth=400;
+freshOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(resizeCallback,null);
+ }
 });
 
 test('every stage retains the same three accessible vessel props and matched footprints',()=>{
@@ -505,7 +527,7 @@ test('caravan ground detail is deterministic, world-anchored and owned once per 
   assert(channels);assert(lo>=201&&hi<=255&&hi-lo>=12);assert(seam<=35);
   const parent=new T.Scene(),scene=new CaravanStageScene(parent,p),ground=scene.ground;
   const tex=ground.material.map,uv=ground.geometry.attributes.uv,pos=ground.geometry.attributes.position;
-  const expected=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
+  const expected=['caravan-ground-detail','caravan-ground-normal','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
   assert.deepEqual([...scene.textures].map(t=>t.name).sort(),expected.sort());
   assert(scene.textures.has(tex));assert(tex.isDataTexture);
   assert.equal(tex.wrapS,T.RepeatWrapping);assert.equal(tex.wrapT,T.RepeatWrapping);
@@ -886,7 +908,7 @@ test('all three opaque vessels share a deterministic filtered original stave mat
   assert.deepEqual(map.image.data,detail.rgba);
   assert.equal(bodies.length,3);assert(bodies.every(b=>b.material.map===map&&b.geometry===bodies[0].geometry));
   assert(bodies.every(b=>b.geometry.attributes.uv.count===b.geometry.attributes.position.count));
-  const names=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
+  const names=['caravan-ground-detail','caravan-ground-normal','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
   assert.deepEqual([...scene.textures].map(t=>t.name).sort(),names.sort());
   const released=new Map([...scene.textures].map(t=>[t,0]));
   for(const t of released.keys())t.addEventListener('dispose',()=>released.set(t,released.get(t)+1));
@@ -1066,5 +1088,85 @@ test('well ripple normals are periodic, unit length and owned only by the water 
   assert.equal(c.count,p.count);assert(c.getX(0)<c.getX(1));assert(Math.abs(water.geometry.parameters.radius-.735)<1e-8);
   let released=0;normal.addEventListener('dispose',()=>released++);scene.dispose();scene.dispose();assert.equal(released,1);
   assert.equal(parent.children.length,0);assert.equal(JSON.stringify(plan),before);
+ }
+});
+
+test('ground microrelief follows the original periodic detail without changing terrain or collision',()=>{
+ const flat={size:128,rgba:new Uint8Array(128*128*4).fill(190)};
+ const neutral=caravanGroundNormal(flat);
+ assert(neutral);assert.equal(neutral.rgba.length,65536);
+ for(let i=0;i<neutral.rgba.length;i+=4)assert(neutral.rgba[i]===128&&neutral.rgba[i+1]===128&&neutral.rgba[i+2]===255&&neutral.rgba[i+3]===255);
+ for(const invalid of [null,{size:64,rgba:flat.rgba},{size:128,rgba:new Uint8Array(4)}])assert.equal(caravanGroundNormal(invalid),null);
+ for(const stage of [0,3,4,5,6,8]){
+  const plan=createCaravanStagePlan(42,stage),saved=JSON.stringify(plan),detail=caravanGroundDetail(42,stage),original=detail.rgba.slice();
+  const normal=caravanGroundNormal(detail),again=caravanGroundNormal(detail),n=normal.size;
+  assert.equal(n,128);assert.deepEqual(normal.rgba,again.rgba);assert.notEqual(normal.rgba,again.rgba);
+  assert.deepEqual(detail.rgba,original);
+  let maxTilt=0;
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+   const i=(y*n+x)*4,read=(a,b)=>original[(((b+n)%n)*n+(a+n)%n)*4];
+   const dx=(read(x+1,y)-read(x-1,y))/255*.12/(8/n);
+   const dy=(read(x,y+1)-read(x,y-1))/255*.12/(8/n);
+   const len=Math.hypot(dx,dy,1),a=normal.rgba[i]/127.5-1,b=normal.rgba[i+1]/127.5-1,c=normal.rgba[i+2]/127.5-1;
+   assert(Math.abs(a+dx/len)<=1/255+1e-10&&Math.abs(b+dy/len)<=1/255+1e-10&&Math.abs(c-1/len)<=1/255+1e-10);
+   assert(Math.abs(Math.hypot(a,b,c)-1)<.008&&normal.rgba[i+3]===255);
+   maxTilt=Math.max(maxTilt,Math.hypot(a,b));
+  }
+  assert(maxTilt>.08&&maxTilt<.6);
+  const parent=new T.Scene(),scene=new CaravanStageScene(parent,plan),mesh=scene.ground,tex=mesh.material.normalMap;
+  const baseline=caravanGroundGeometry(plan);
+  assert(tex&&scene.textures.has(tex));assert.equal(tex.name,'caravan-ground-normal');
+  assert.equal(tex.wrapS,T.RepeatWrapping);assert.equal(tex.wrapT,T.RepeatWrapping);
+  assert.equal(tex.colorSpace,T.NoColorSpace);assert.equal(tex.minFilter,T.LinearMipmapLinearFilter);
+  assert.equal(tex.magFilter,T.LinearFilter);assert.equal(tex.generateMipmaps,true);
+  assert.deepEqual(tex.image.data,normal.rgba);assert.deepEqual(mesh.material.map.image.data,original);
+  for(const k of ['position','normal','uv','color'])assert.deepEqual(mesh.geometry.attributes[k].array,baseline.attributes[k].array);
+  assert.deepEqual(mesh.geometry.index.array,baseline.index.array);
+  baseline.dispose();
+  let released=0;tex.addEventListener('dispose',()=>released++);
+  scene.dispose();scene.dispose();assert.equal(released,1);assert.equal(parent.children.length,0);
+  assert.equal(JSON.stringify(plan),saved);
+ }
+});
+
+test('caravan ambient motion keeps grass rooted, bounded and calm-safe with unchanged ownership',()=>{
+ for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(42,stage),parent=new T.Scene(),scene=new CaravanStageScene(parent,plan);
+  const grass=scene.root.getObjectByName('salt-grass'),g=grass.geometry,p=g.attributes.position,n=g.attributes.normal;
+  const base=p.array.slice(),normals=n.array.slice(),matrices=grass.instanceMatrix.array.slice(),colors=grass.instanceColor.array.slice();
+  const resources=[scene.geometries.size,scene.materials.size,scene.instances.size,scene.textures.size],snapshot=JSON.stringify(plan);
+  const water=scene.root.getObjectByName('well-water')?.material.normalMap,bytes=water?.image.data.slice(),texVersion=water?.version;
+  const v=new T.Vector3(),matrix=new T.Matrix4();
+  assert.equal(scene.animate(0),false);assert.equal(scene.animate(.01),false);
+  let movement=0;
+  for(const time of [.05,.3,1,1.6,3,6,13]){
+   assert.equal(scene.animate(time),true);const version=p.version;
+   assert.equal(scene.animate(time+.001),false);assert.equal(p.version,version);
+   for(let i=0;i<p.count;i++){
+    assert.equal(p.getY(i),base[i*3+1]);
+    if(i%5<2){assert.equal(p.getX(i),base[i*3]);assert.equal(p.getZ(i),base[i*3+2]);}
+    const delta=Math.hypot(p.getX(i)-base[i*3],p.getZ(i)-base[i*3+2]);movement=Math.max(movement,delta);
+    assert(delta<=.035001);assert(Math.hypot(p.getX(i),p.getZ(i))<=.240001);
+    assert(Math.abs(Math.hypot(n.getX(i),n.getY(i),n.getZ(i))-1)<1e-5);
+    v.fromBufferAttribute(p,i);assert(g.boundingSphere.containsPoint(v));assert(g.boundingBox.containsPoint(v));
+   }
+   for(let i=0;i<grass.count;i++){
+    grass.getMatrixAt(i,matrix);
+    for(let j=0;j<p.count;j++){
+     v.fromBufferAttribute(p,j).applyMatrix4(matrix);
+     assert(grass.boundingSphere.containsPoint(v));assert(grass.boundingBox.containsPoint(v));
+     if(j%5<2)assert(v.y<=plan.height(v.x,v.z)+1e-6);
+    }
+   }
+  }
+  assert(movement>.015);assert.equal(g.index.count,45);assert.equal(p.count,25);
+  assert.deepEqual(grass.instanceMatrix.array,matrices);assert.deepEqual(grass.instanceColor.array,colors);
+  assert.deepEqual([scene.geometries.size,scene.materials.size,scene.instances.size,scene.textures.size],resources);
+  if(water){assert(water.offset.x>0&&water.offset.y>0);assert.equal(water.version,texVersion);assert.deepEqual(water.image.data,bytes);}
+  assert.equal(scene.animate(15,true),true);assert.deepEqual(p.array,base);assert.deepEqual(n.array,normals);
+  if(water){assert.equal(water.offset.x,0);assert.equal(water.offset.y,0);}
+  assert.equal(scene.animate(16,true),false);assert.equal(scene.animate(NaN),false);
+  assert.equal(JSON.stringify(plan),snapshot);
+  scene.dispose();assert.equal(scene.animate(17),false);assert.equal(parent.children.length,0);
  }
 });
