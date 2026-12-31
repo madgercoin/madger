@@ -741,7 +741,23 @@ test('caravan collision broad phase is identical to the original circular oracle
   }
   for(const x of [NaN,Infinity,-Infinity,16-.38,-16+.38,16-.38+1e-10])check(x,0);
   for(const z of [NaN,Infinity,-Infinity,24-.38,-24+.38,24-.38+1e-10])check(0,z);
-  const reference={...p,canStand:oracle};
+  // Independent full-solid oracle for a swept player circle. The bin
+  // optimization must retain exact circular and swept collision behavior.
+  const sweep=(x,z,a,b)=>{
+   if(!oracle(x,z)||!oracle(a,b))return false;
+   const dx=a-x,dz=b-z,n=dx*dx+dz*dz;
+   if(!n)return true;
+   return !p.solids.some(s=>{
+    const u=((s.x-x)*dx+(s.z-z)*dz)/n;
+    return u>0&&u<1&&Math.hypot(x+dx*u-s.x,z+dz*u-s.z)<s.r+.38;
+   });
+  };
+  for(let i=0;i<150;i++){
+   const x=-15.5+31*((i*31%151)/151),z=-23.5+47*((i*79%151)/151);
+   const a=-15.5+31*((i*73%151)/151),b=-23.5+47*((i*13%151)/151);
+   assert.equal(p.canTraverse(x,z,a,b),sweep(x,z,a,b));
+  }
+  const reference={...p,canStand:oracle,canTraverse:sweep};
   let a=p.spawn,b=p.spawn;
   for(let i=0;i<900;i++){
    const heading=i*.011,ax=Math.sin(heading),az=-Math.cos(heading);
@@ -885,4 +901,21 @@ test('inspection checks triangle boundary crests between uniform terrain samples
  assert.equal(inspectCaravanStage({...plan(ridge(1.10)),solids:[other]},reverse,supplies)?.id,'vessel-1');
  // Invalid terrain may not provide an interaction proof.
  assert.equal(inspectCaravanStage(plan(x=>x===0?NaN:0),pose,supplies),null);
+});
+
+test('continuous caravan footprint rejects a shallow vessel chord between clear endpoints',()=>{
+ const p=createCaravanStagePlan(42,0),v=p.solids.find(s=>s.type==='vessel');
+ const r=v.r+.38,start={x:v.x-.04,z:v.z-r+.0004},end={x:v.x+.04,z:start.z};
+ assert(p.canStand(start.x,start.z));assert(p.canStand(end.x,end.z));
+ assert(!p.canStand(v.x,start.z));
+ const result=stepCaravanStage(p,start,1,0,.02);
+ assert.equal(result.x,start.x);assert.equal(result.z,start.z);
+ assert(!p.canTraverse(start.x,start.z,end.x,end.z));
+ assert(!p.canTraverse(end.x,end.z,start.x,start.z));
+ const clearZ=v.z-r-.0004;
+ assert(p.canTraverse(start.x,clearZ,end.x,clearZ));
+ assert(p.canTraverse(end.x,clearZ,start.x,clearZ));
+ assert(p.canTraverse(start.x,start.z,start.x,start.z));
+ assert(!p.canTraverse(start.x,start.z,NaN,clearZ));
+ assert(!p.canTraverse(start.x,start.z,16,clearZ));
 });
