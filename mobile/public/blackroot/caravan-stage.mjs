@@ -502,15 +502,24 @@ export class CaravanStageScene{
     // Tensioned cloth has a shallow sag, actual support heights and sewn
     // panel shading. Ground collision and the canonical stop are unchanged.
     const clothY=x=>{const u=Math.abs(x)/1.9;return .62*(1-u)-.44*u*(1-u);};
-    for(const s of plan.solids.filter(s=>s.type==='post')){
+    const supports=plan.solids.filter(s=>s.type==='post');
+    // Batch all four seated footings under the existing static shelter
+    // owner. The recursive camera probe still sees their exact geometry,
+    // and the root object budget is unchanged by the new masonry.
+    const canopy=new T.Group();canopy.name='temporary-canvas';canopy.position.set(l.x,roofY,l.z);
+    const footings=new T.InstancedMesh(foot,stone,supports.length);
+    footings.name='shelter-post-footings';this.instances.add(footings);canopy.add(footings);
+    const matrix=new T.Matrix4();
+    for(const [i,s] of supports.entries()){
      const range=caravanPropGroundRange(plan,s.x,s.z,s.r);
      const bottom=range.low-.025,seat=range.high+.025,top=roofY+clothY(s.x-l.x);
-     const footing=mesh('shelter-post-footing',foot,stone,s.x,(bottom+seat)/2,s.z);
-     footing.scale.y=seat-bottom;
+     matrix.makeScale(1,seat-bottom,1).setPosition(s.x-l.x,(bottom+seat)/2-roofY,s.z-l.z);
+     footings.setMatrixAt(i,matrix);
      const post=mesh('shelter-post',pole,timber,s.x,(seat+top)/2,s.z);post.scale.y=top-seat;
     }
-    // The existing recursive camera probe includes both fabric and timber.
-    const canopy=new T.Group();canopy.name='temporary-canvas';canopy.position.set(l.x,roofY,l.z);this.root.add(canopy);
+    footings.instanceMatrix.needsUpdate=true;footings.computeBoundingSphere();
+    // Preserve the original direct-child order for the remaining props.
+    this.root.add(canopy);
     const xs=[-1.9,-1.55,-1.35,-1.05,-.75,-.45,-.15,0,.15,.45,.75,1.05,1.35,1.55,1.9];
     const pos=[],colors=[],uv=[],indices=[];
     for(let j=0;j<=12;j++){
