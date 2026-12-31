@@ -849,7 +849,10 @@ export class CaravanStageWalker {
   if(elapsed===0)return this.snapshot();
   const norm=Math.max(1,length),c=Math.cos(cameraYaw),s=Math.sin(cameraYaw);
   const tx=4*(axisX/norm*c+axisZ/norm*s),tz=4*(axisZ/norm*c-axisX/norm*s);
-  const n=Math.ceil(elapsed*120),dt=elapsed/n;
+  // At exact rest, one zero-distance swept step preserves the ground check
+  // and pose without repeating identical collision/height work at 120 Hz.
+  // Any residual velocity or nonzero input retains the full integration.
+  const n=length===0&&this.#vx===0&&this.#vz===0?1:Math.ceil(elapsed*120),dt=elapsed/n;
   let travelled=0;
   for(let i=0;i<n;i++){
    const dx=tx-this.#vx,dz=tz-this.#vz,delta=Math.hypot(dx,dz);
