@@ -1110,8 +1110,11 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight);
    const ratio=Math.min(win.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
    renderer.getSize(measured);
-   if(measured.x!==w||measured.y!==h||renderer.getPixelRatio()!==ratio)renderer.setDrawingBufferSize(w,h,ratio);
-   if(camera.aspect!==w/h){camera.aspect=w/h;camera.updateProjectionMatrix();}
+   const bufferChanged=measured.x!==w||measured.y!==h||renderer.getPixelRatio()!==ratio;
+   const projectionChanged=camera.aspect!==w/h;
+   if(bufferChanged)renderer.setDrawingBufferSize(w,h,ratio);
+   if(projectionChanged){camera.aspect=w/h;camera.updateProjectionMatrix();}
+   return bufferChanged||projectionChanged;
   };
   const clearReview=()=>{
    reviewed=null;decision.hidden=true;decision.disabled=true;readout.hidden=true;readout.textContent='';readout.style.bottom='76px';
@@ -1126,9 +1129,19 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    candidate=next;inspect.hidden=false;inspect.disabled=false;
    if(inspect.textContent!==next.label)inspect.textContent=next.label;
   };
+  const invalidateDraw=()=>{
+   ready=false;lastDrawAt=null;input.setActive(false);clearInspection();
+  };
   const retireStaleDraw=()=>{
    if(freshDraw())return false;
-   ready=false;lastDrawAt=null;input.setActive(false);clearInspection();return true;
+   invalidateDraw();return true;
+  };
+  // A resize outside the render callback can clear the drawing buffer
+  // or change projection while an inspection from the old frame is open.
+  // Require a new completed draw and a fresh explicit review. The normal
+  // adaptive size adjustment inside tick is immediately followed by render.
+  const resizeSurface=()=>{
+   if(size()){invalidateDraw();last=null;timing=[];}
   };
   listen(inspect,'click',e=>{
    if(e.isTrusted!==true||retireStaleDraw()||!permitted()||!candidate)return;
@@ -1184,8 +1197,8 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   listen(doc,'visibilitychange',sync);
   listen(win,'madger-native-lifecycle',e=>{nativeActive=e.detail?.active===true;sync();});
   listen(canvas,'webglcontextlost',e=>{e.preventDefault();guard.fail('Caravan WebGL context lost.');});
-  if(typeof win.ResizeObserver==='function'){resize=new win.ResizeObserver(guard.wrap(size));resize.observe(host);}
-  else listen(win,'resize',size);
+  if(typeof win.ResizeObserver==='function'){resize=new win.ResizeObserver(guard.wrap(resizeSurface));resize.observe(host);}
+  else listen(win,'resize',resizeSurface);
   size();sync();
   return Object.freeze({dispose, get ready(){return ready&&active&&!life.closed&&freshDraw();}});
  }catch(error){try{dispose();}catch{}throw error;}

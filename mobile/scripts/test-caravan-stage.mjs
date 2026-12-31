@@ -212,6 +212,7 @@ test('caravan input adapter owns real event contracts without owning a frame or 
 // Exact production mount with actual lifecycle helpers and controlled
 // DOM/renderer/input adapters: not real WebGL or trusted input acceptance.
 test('caravan surface owns one frame loop and renderer across save, suspend, failure and disposal',()=>{
+ for(const observerMode of [false,true]){
  const file=readFileSync(new URL('../public/blackroot/caravan-stage.mjs',import.meta.url),'utf8');
  const start=file.indexOf('const caravanSurfaceOwners=new WeakMap();');
  assert(start>=0);
@@ -230,6 +231,13 @@ const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,crea
 let callbacks=new Map(),id=0,clock=0;win.performance={now:()=>clock};win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
 const frame=(t,actual=t)=>{clock=actual;const all=[...callbacks];callbacks.clear();assert.equal(all.length,1);all[0][1](t)};
 const host=Object.assign(node(),{ownerDocument:doc,clientWidth:400,clientHeight:800});
+let resizeCallback=null;
+if(observerMode)win.ResizeObserver=class{
+ constructor(callback){this.callback=callback;}
+ observe(element){assert.equal(element,host);resizeCallback=this.callback;}
+ disconnect(){resizeCallback=null;}
+};
+const notifyResize=()=>{if(observerMode){assert(resizeCallback);resizeCallback([]);}else win.emit('resize');};
 const signal=Object.assign(target(),{aborted:false});
 let errors=[],allowed=true,readyEvents=0,intents=[];
 const args={plan:{},supplies:{water:[2,0,1]},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++,action:{prop:'well',id:'measure-full',label:'Measure and refill'},onAction:(...args)=>intents.push(args)};
@@ -287,8 +295,22 @@ frame(5776,5787);assert(freshOwner.ready);assert(oldDecision.hidden);assert(oldR
 oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,1);
 oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
 oldDecision.emit('click',{isTrusted:true});assert.deepEqual(intents,[['well','measure-full'],['well','measure-full']]);
-freshOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
-
+// A same-size notification preserves the drawn receipt; a real resize
+// invalidates it immediately, even though the old frame is still recent.
+frame(5790);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+const activeBeforeResize=actives.length;
+notifyResize();assert(freshOwner.ready);assert(!oldDecision.hidden);
+assert.equal(actives.length,activeBeforeResize);
+host.clientWidth=360;notifyResize();
+assert.equal(freshOwner.ready,false);assert(oldDecision.hidden);assert(oldReadout.hidden);assert(oldInspect.hidden);
+assert.equal(actives.at(-1),false);
+oldDecision.emit('click',{isTrusted:true});oldInspect.emit('click',{isTrusted:true});assert.equal(intents.length,2);
+frame(5806);assert(freshOwner.ready);assert(!oldInspect.hidden);assert(oldDecision.hidden);
+oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,2);
+oldInspect.emit('click',{isTrusted:true});oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,3);
+host.clientWidth=400;
+freshOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(resizeCallback,null);
+ }
 });
 
 test('every stage retains the same three accessible vessel props and matched footprints',()=>{
