@@ -348,6 +348,31 @@ export function caravanShelterWeave(){
  }
  return {size,rgba};
 }
+// A woven canvas height field follows the existing over/under thread
+// pattern without treating the broad colour mottling as physical relief.
+// Wrapped central differences give continuous seams. At four repeats over
+// the supported roof, the represented cloth relief is bounded to 2.5mm;
+// lighting only, no changes to its geometry, camera or walking collision.
+export function caravanShelterNormal(){
+ const size=64,heights=new Float64Array(size*size),rgba=new Uint8Array(size*size*4);
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const warp=.5+.5*Math.cos((x+.5)*Math.PI/2),weft=.5+.5*Math.cos((z+.5)*Math.PI/2);
+  const over=(Math.floor(x/4)+Math.floor(z/4))%2===0;
+  const thread=over?warp:weft,under=over?weft:warp;
+  heights[z*size+x]=.0025*(.76*thread+.24*under);
+ }
+ const sample=(x,z)=>heights[((z+size)%size)*size+(x+size)%size];
+ // UV tile is 3.8/4 by 4.1/4 metres on the projected cloth.
+ const sx=size/(2*(3.8/4)),sz=size/(2*(4.1/4));
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const dx=(sample(x+1,z)-sample(x-1,z))*sx,dz=(sample(x,z+1)-sample(x,z-1))*sz;
+  const inv=1/Math.hypot(dx,dz,1),i=(z*size+x)*4;
+  rgba[i]=Math.round(127.5*(1-dx*inv));
+  rgba[i+1]=Math.round(127.5*(1-dz*inv));
+  rgba[i+2]=Math.round(127.5*(1+inv));rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
 export function caravanGroundGeometry(plan){
  const p=[],colors=[],uv=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
  for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++){
@@ -760,7 +785,13 @@ export class CaravanStageScene{
     canvasMap.wrapS=canvasMap.wrapT=T.RepeatWrapping;canvasMap.repeat.set(4,4);
     canvasMap.colorSpace=T.NoColorSpace;canvasMap.magFilter=T.LinearFilter;
     canvasMap.minFilter=T.LinearMipmapLinearFilter;canvasMap.generateMipmaps=true;canvasMap.needsUpdate=true;
-    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96,map:canvasMap}));
+    const wovenRelief=caravanShelterNormal();
+    const canvasNormal=new T.DataTexture(wovenRelief.rgba,wovenRelief.size,wovenRelief.size,T.RGBAFormat,T.UnsignedByteType);
+    canvasNormal.name='caravan-shelter-normal';this.textures.add(canvasNormal);
+    canvasNormal.wrapS=canvasNormal.wrapT=T.RepeatWrapping;canvasNormal.repeat.copy(canvasMap.repeat);
+    canvasNormal.colorSpace=T.NoColorSpace;canvasNormal.magFilter=T.LinearFilter;
+    canvasNormal.minFilter=T.LinearMipmapLinearFilter;canvasNormal.generateMipmaps=true;canvasNormal.needsUpdate=true;
+    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96,map:canvasMap,normalMap:canvasNormal}));
     cloth.name='shelter-tensioned-cloth';canopy.add(cloth);
     const unit=own(new T.BoxGeometry(1,1,1));
     for(const x of [-1.55,0,1.55]){
