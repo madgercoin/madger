@@ -1061,7 +1061,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div'),inspect=doc.createElement('button'),readout=doc.createElement('div'),decision=doc.createElement('button');
  const owner={};caravanSurfaceOwners.set(host,owner);
  let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
- let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,lastDrawAt=null,density=1.5,timing=[],candidate=null,reviewed=null;
+ let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,lastDrawAt=null,density=1.5,timing=[],candidate=null,reviewed=null,lastViewport=null;
  const evidence=Array.isArray(supplies?.water)?Object.freeze({water:Object.freeze([...supplies.water]),feed:supplies.feed,cargo:supplies.cargo,load:supplies.load,capacity:supplies.capacity}):null;
  const life=createSettlementSurfaceLifetime({
   retire:()=>{active=false;ready=false;},checkpoint:()=>{},
@@ -1075,9 +1075,20 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  // An input event can be delivered after a stalled frame but before the next
  // animation callback. Only a completed draw, not a scheduled callback or
  // stale visible control, supplies the monotonic freshness receipt.
+ // ResizeObserver can arrive after a trusted event or a queued frame.
+ // Bind every draw receipt to the actual viewport and its drawn density.
+ // A collapsed host never earns a completed-draw receipt.
+ const viewport=quality=>{
+  const w=host.clientWidth,h=host.clientHeight;
+  if(!Number.isFinite(w)||!Number.isFinite(h)||w<2||h<2)return null;
+  const ratio=Math.min(win.devicePixelRatio||1,quality,Math.sqrt(1450000/(w*h)));
+  return Number.isFinite(ratio)&&ratio>0?{w,h,ratio,density:quality}:null;
+ };
+ const sameViewport=(a,b)=>b!==null&&a.w===b.w&&a.h===b.h&&a.ratio===b.ratio;
  const freshDraw=()=>{
   const now=win.performance?.now?.();
-  return Number.isFinite(lastDrawAt)&&Number.isFinite(now)&&now>=lastDrawAt&&now-lastDrawAt<=250;
+  return Number.isFinite(lastDrawAt)&&Number.isFinite(now)&&now>=lastDrawAt&&now-lastDrawAt<=250&&
+   lastViewport!==null&&sameViewport(lastViewport,viewport(lastViewport.density));
  };
  const permitted=()=>active&&ready&&!life.closed&&!signal.aborted&&freshDraw()&&canInteract();
  try{
@@ -1106,9 +1117,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   view=new CaravanStageView(scene,camera,plan,{calm});
   input=bindCaravanStageInput({view,root,stick,cameraSurface:canvas,windowTarget:win,documentTarget:doc,canInteract:permitted});
   const measured=new T.Vector2();
-  const size=()=>{
-   const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight);
-   const ratio=Math.min(win.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
+  const size=({w,h,ratio})=>{
    renderer.getSize(measured);
    const bufferChanged=measured.x!==w||measured.y!==h||renderer.getPixelRatio()!==ratio;
    const projectionChanged=camera.aspect!==w/h;
@@ -1130,7 +1139,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(inspect.textContent!==next.label)inspect.textContent=next.label;
   };
   const invalidateDraw=()=>{
-   ready=false;lastDrawAt=null;input.setActive(false);clearInspection();
+   ready=false;lastDrawAt=null;lastViewport=null;input.setActive(false);clearInspection();
   };
   const retireStaleDraw=()=>{
    if(freshDraw())return false;
@@ -1141,7 +1150,8 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   // Require a new completed draw and a fresh explicit review. The normal
   // adaptive size adjustment inside tick is immediately followed by render.
   const resizeSurface=()=>{
-   if(size()){invalidateDraw();last=null;timing=[];}
+   const next=viewport(density);
+   if(!next||size(next)){invalidateDraw();last=null;timing=[];}
   };
   listen(inspect,'click',e=>{
    if(e.isTrusted!==true||retireStaleDraw()||!permitted()||!candidate)return;
@@ -1164,18 +1174,20 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   const sync=()=>{
    const next=!signal.aborted&&nativeActive&&focused&&pageVisible&&!doc.hidden;
    if(next===active)return;
-   active=next;ready=false;last=null;lastDrawAt=null;timing=[];clearInspection();
+   active=next;ready=false;last=null;lastDrawAt=null;lastViewport=null;timing=[];clearInspection();
    input.setActive(false);
    loop.setActive(active);
   };
   const tick=guard.wrap(now=>{
    if(!active||signal.aborted)return;
+   const dimensions=viewport(density);
+   if(!dimensions){invalidateDraw();last=null;timing=[];return;}
    const raw=last===null?0:now-last;last=now;
    // Clear held input rather than carrying elapsed motion across a stall.
-   if(!Number.isFinite(raw)||raw<0||raw>250||(ready&&!freshDraw())){input.setActive(false);ready=false;lastDrawAt=null;timing=[];clearInspection();}
+   if(!Number.isFinite(raw)||raw<0||raw>250||(ready&&!freshDraw())){invalidateDraw();timing=[];}
    else if(ready)input.step(Math.min(.1,raw/1000));
-   size();renderer.render(scene,camera);
-   lastDrawAt=win.performance?.now?.();
+   size(dimensions);renderer.render(scene,camera);
+   lastViewport=dimensions;lastDrawAt=win.performance?.now?.();
    const g=view.guidance();
    const message=g?(g.nearby?g.label+' · Nearby (return to journal for decisions)':g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
    if(guide.textContent!==message)guide.textContent=message;
@@ -1199,7 +1211,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   listen(canvas,'webglcontextlost',e=>{e.preventDefault();guard.fail('Caravan WebGL context lost.');});
   if(typeof win.ResizeObserver==='function'){resize=new win.ResizeObserver(guard.wrap(resizeSurface));resize.observe(host);}
   else listen(win,'resize',resizeSurface);
-  size();sync();
+  const initial=viewport(density);if(initial)size(initial);sync();
   return Object.freeze({dispose, get ready(){return ready&&active&&!life.closed&&freshDraw();}});
  }catch(error){try{dispose();}catch{}throw error;}
 }
