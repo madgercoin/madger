@@ -868,3 +868,21 @@ test('all three opaque vessels share a deterministic filtered original stave mat
   assert.equal(scene.textures.size,0);assert.equal(parent.children.length,0);assert.equal(JSON.stringify(plan),saved);
  }
 });
+
+test('inspection checks triangle boundary crests between uniform terrain samples',()=>{
+ // This is a deliberately constructed unit-grid ridge, not a new map or
+ // an earned traversal. The crest falls between the old .15m samples.
+ const vessel={type:'vessel',x:.6,z:.04,r:.45};
+ const pose={x:-.9,z:.04},supplies={water:[0,0,0]};
+ const plan=height=>({height,solids:[vessel],canStand:()=>true});
+ const ridge=h=>(x,z)=>Math.max(0,1-Math.abs(x))*h;
+ assert.equal(inspectCaravanStage(plan(ridge(1.112)),pose,supplies),null);
+ assert.equal(inspectCaravanStage(plan(ridge(1.10)),pose,supplies)?.id,'vessel-1');
+ assert.equal(inspectCaravanStage(plan(()=>0),pose,supplies)?.id,'vessel-1');
+ // Test the reverse direction as well, with the same exact grid crest.
+ const reverse={x:.9,z:.04},other={...vessel,x:-.6};
+ assert.equal(inspectCaravanStage({...plan(ridge(1.112)),solids:[other]},reverse,supplies),null);
+ assert.equal(inspectCaravanStage({...plan(ridge(1.10)),solids:[other]},reverse,supplies)?.id,'vessel-1');
+ // Invalid terrain may not provide an interaction proof.
+ assert.equal(inspectCaravanStage(plan(x=>x===0?NaN:0),pose,supplies),null);
+});
