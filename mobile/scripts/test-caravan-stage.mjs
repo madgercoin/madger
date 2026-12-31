@@ -965,3 +965,33 @@ test('caravan rock strata sculpt the existing footprint with coherent normals an
   scene.dispose();scene.dispose();assert.equal(disposed,1);assert.equal(world.children.length,0);
  }
 });
+
+test('immutable caravan camera skips terrain and rock bounds without changing exact five-probe results',()=>{
+ const count={baselineTerrain:0,candidateTerrain:0,baselineRock:0,candidateRock:0};
+ for(const seed of [0,19,42,4294967295])for(let index=0;index<9;index++){
+  const p=createCaravanStagePlan(seed,index),stage=new CaravanStageScene(new T.Scene(),p);
+  const a=new T.PerspectiveCamera(55,1,.05,100),b=new T.PerspectiveCamera(55,1,.05,100);
+  const live=new CaravanStageCamera(a,stage),cached=new CaravanStageCamera(b,stage,{staticCollision:true});
+  let who='baseline';
+  for(const [name,type] of [['walkable-terrain','Terrain'],['solid-rocks','Rock']]){
+   const o=stage.root.getObjectByName(name),original=o.raycast;
+   o.raycast=function(...args){count[who+type]++;return original.apply(this,args);};
+  }
+  try{
+   const points=[p.spawn,p.focus,...p.solids.filter(s=>s.type!=='rock'),{x:-14,z:10},{x:14,z:10}];
+   for(const point of points)for(let j=0;j<8;j++){
+    const x=point.x+.61*Math.cos(j*Math.PI/4),z=point.z+.61*Math.sin(j*Math.PI/4),pose={x,z,y:p.height(x,z)};
+    const yaw=j*Math.PI/4,pitch=.26+.08*j,radius=4+j;
+    live.orbit(yaw,pitch,radius);cached.orbit(yaw,pitch,radius);
+    who='baseline';const expected=live.update(pose,.083);
+    who='candidate';const actual=cached.update(pose,.083);
+    assert.deepEqual(actual,expected);
+    assert.deepEqual(b.position.toArray(),a.position.toArray());
+    assert.deepEqual(b.quaternion.toArray(),a.quaternion.toArray());
+   }
+  }finally{stage.dispose();}
+ }
+ assert(count.baselineTerrain>0&&count.baselineRock>0);
+ assert(count.candidateTerrain<count.baselineTerrain*.2,'terrain broad phase: '+JSON.stringify(count));
+ assert(count.candidateRock<count.baselineRock*.9,'rock broad phase: '+JSON.stringify(count));
+});

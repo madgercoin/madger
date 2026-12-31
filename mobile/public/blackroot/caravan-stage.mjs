@@ -724,11 +724,11 @@ export class CaravanStageCamera {
   this.#staticCollision=staticCollision===true;
   this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','shelter-post-footing','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
-  // Only the immutable encounter owner may cache world-space prop bounds.
-  // Keep terrain and instanced rocks on the original raycast path; for
-  // nested props a missed conservative AABB avoids visiting every child.
+  // Only the immutable encounter owner may cache world-space solid bounds.
+  // Include the actual terrain and instanced rocks: upward eye probes often
+  // miss their entire height range. Box3 includes all instance transforms.
+  // A hit still uses the original exact recursive geometry raycast.
   if(this.#staticCollision)this.#propBounds=this.#solids.map(o=>{
-   if(o.name==='walkable-terrain'||o.name==='solid-rocks')return null;
    const box=new T.Box3().setFromObject(o);
    if(box.isEmpty()||![box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z].every(Number.isFinite))return null;
    return box.expandByScalar(1e-5);
