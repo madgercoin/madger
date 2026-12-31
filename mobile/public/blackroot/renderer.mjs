@@ -969,12 +969,32 @@ export class ForestRenderer {
     for(const {mesh,fullGeometry} of this.scanBatches){
       if((this.sun.castShadow&&mesh.castShadow)||!mesh.count||!fullGeometry.boundingSphere)continue;
       const previous=mesh.count;let kept=0;
+      const source=fullGeometry.boundingSphere,sphere=this.scanWorldSphere,records=mesh.instanceMatrix.array;
+      // Authored scans store Float32 world-space instance transforms. Read the
+      // existing record directly, retaining Three's sphere transform arithmetic.
+      // Custom accessors and other storage keep the original Matrix4 path.
+      const direct=records instanceof Float32Array&&mesh.getMatrixAt===T.InstancedMesh.prototype.getMatrixAt&&
+        mesh.setMatrixAt===T.InstancedMesh.prototype.setMatrixAt&&previous*16<=records.length;
+      const {x,y,z}=source.center,radius=source.radius;
       for(let i=0;i<previous;i++){
-        mesh.getMatrixAt(i,this.scanInstanceMatrix);
-        this.scanWorldSphere.copy(fullGeometry.boundingSphere).applyMatrix4(this.scanInstanceMatrix);
-        this.scanWorldSphere.radius+=.35;
-        if(!this.scanFrustum.intersectsSphere(this.scanWorldSphere))continue;
-        if(kept!==i)mesh.setMatrixAt(kept,this.scanInstanceMatrix);
+        if(direct){
+          const o=i*16,xx=records[o],yx=records[o+1],zx=records[o+2],
+            xy=records[o+4],yy=records[o+5],zy=records[o+6],
+            xz=records[o+8],yz=records[o+9],zz=records[o+10];
+          const w=1/(records[o+3]*x+records[o+7]*y+records[o+11]*z+records[o+15]);
+          sphere.center.set((xx*x+xy*y+xz*z+records[o+12])*w,
+            (yx*x+yy*y+yz*z+records[o+13])*w,(zx*x+zy*y+zz*z+records[o+14])*w);
+          sphere.radius=radius*Math.sqrt(Math.max(xx*xx+yx*yx+zx*zx,xy*xy+yy*yy+zy*zy,xz*xz+yz*yz+zz*zz));
+        }else{
+          mesh.getMatrixAt(i,this.scanInstanceMatrix);
+          sphere.copy(source).applyMatrix4(this.scanInstanceMatrix);
+        }
+        sphere.radius+=.35;
+        if(!this.scanFrustum.intersectsSphere(sphere))continue;
+        if(kept!==i){
+          if(direct)records.copyWithin(kept*16,i*16,(i+1)*16);
+          else mesh.setMatrixAt(kept,this.scanInstanceMatrix);
+        }
         kept++;
       }
       if(kept===previous)continue;
