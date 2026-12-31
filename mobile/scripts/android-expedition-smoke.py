@@ -81,7 +81,7 @@ def jump_command_diagnostics(lines, pids):
     return records
 
 
-def deep_gap_input_budget(responses, observation, input_s, speed):
+def deep_static_jump_input_budget(responses, observation, input_s, speed, *, contact_length_m=3.1):
     """Use recent same-run rendered jump confirmation as a bounded latency estimate."""
     at = observation['proof']['rendered']['at']
     state = observation['hud']
@@ -115,9 +115,13 @@ def deep_gap_input_budget(responses, observation, input_s, speed):
     # Bound the earlier dispatch by the remaining physical clear window if
     # actual transport matches the original click estimate. Preserve the
     # original .22s target, no collision or acceptance change.
-    clearance_margin = max(0, 75 / 120 - 3.1 / speed - .22)
+    clearance_margin = max(0, 75 / 120 - contact_length_m / speed - .22)
     estimated = sorted(samples)[len(samples) // 2]
     return min(max(input_s, estimated), input_s + clearance_margin), samples
+
+
+def deep_gap_input_budget(responses, observation, input_s, speed):
+    return deep_static_jump_input_budget(responses, observation, input_s, speed)
 
 
 class Smoke:
@@ -1165,6 +1169,7 @@ class Smoke:
         input_s = sorted(clicks)[len(clicks) // 2] if clicks else .1
         click_input_s = input_s
         gap_delivery_samples = []
+        barricade_delivery_samples = []
         lead_s = (.3 if cue["control"] == "BURROW" else .4) + input_s
         remaining_m = cue["remaining_m"] - .5 - speed * frame_age_s
         # Build49 observed a genuine jump before a fatal barricade. The
@@ -1174,6 +1179,15 @@ class Smoke:
         # The denser post-draw warning heartbeat permits rechecking.
         if cue["name"] == "BARRICADE":
             remaining_m -= .62
+            if state["route"] == "deep":
+                # Build70 artifact 18341838070: a real takeoff at 326.627m
+                # followed a 323m/5m cue; the 328m post-draw frame already
+                # reset jumpAt. Earlier confirmed jumps measured .201/.283s
+                # delivery-to-draw delay versus the .094s click estimate.
+                # Use that bounded same-run estimate for the 1.24m contact
+                # interval. This is a controller timing hypothesis only.
+                input_s, barricade_delivery_samples = deep_static_jump_input_budget(
+                    self.road_responses, observation, input_s, speed, contact_length_m=1.24)
             lead_s = .22 + input_s
         elif cue["name"] == "ROLLING BOULDER" and state["route"] == "deep":
             # Build69 took off at 348.7368m and lost at 354m, despite a
@@ -1209,6 +1223,7 @@ class Smoke:
                     "frame_age_s": round(frame_age_s, 3), "input_budget_s": round(input_s, 3),
                     "click_input_budget_s": round(click_input_s, 3),
                     "gap_delivery_samples_s": [round(sample, 3) for sample in gap_delivery_samples],
+                    "barricade_delivery_samples_s": [round(sample, 3) for sample in barricade_delivery_samples],
                     "before": observation}
         self.road_responses.append(response)
         self.report.setdefault("visible_road_attempts", []).append(response)
@@ -1902,6 +1917,43 @@ def self_test_frame_observer():
     assert deep_gap_input_budget([], failed, .117, 11.25) == (.117, [])
     assert deep_gap_input_budget(earlier_jumps, failed, .117, 0)[0] == .117
     checks += 2
+    # Build70: two genuine earlier rendered jump responses and a later
+    # failed barricade. Raw frame 321m/7m exists in the exact archive.
+    # Its prospective poll age/rate below are hypothetical (323m values);
+    # this tests earlier dispatch policy, never real input or clearance.
+    smoke = Smoke(); smoke.clock_calibration = {"rtt_ms": 24.01726199997256}
+    smoke.report["automation_calls"] = [
+        {"name": "click:BURROW", "duration_ms": 94.14},
+        {"name": "click:BURROW", "duration_ms": 53.0},
+        {"name": "click:JUMP", "duration_ms": 95.41}]
+    for name, distance, arrived, start, end, jump_at, age in (
+            ("BROKEN TRAIL", 188, 193, 1798732987721, 1798732988206, 19.07499999999956, .284),
+            ("ROLLING BOULDER", 268, 273, 1798732995326, 1798732995830, 26.59999999999913, .221)):
+        prior = road_observation(name + (" · JUMP · 8m" if name == "BROKEN TRAIL" else " · JUMP OR BURST · 8m"), distance)
+        prior["proof"]["rendered"]["at"] = start
+        after = copy.deepcopy(prior)
+        after["hud"].update(distance_m=arrived, action="jumping")
+        after["proof"]["rendered"].update(at=end, jumpAt=jump_at)
+        after["proof"]["current"]["jumpAt"] = jump_at
+        smoke.road_responses.append({"name": name, "row_estimate_m": distance + 8,
+            "control": "JUMP", "outcome": "confirmed", "run_id": prior["run_id"],
+            "route": "deep", "lane": 0, "before": prior, "after": after, "frame_age_s": age})
+    earlier = road_observation("BARRICADE · JUMP OR BURST · 7m", 321)
+    earlier["proof"]["rendered"]["at"] = 1798733000246
+    earlier["age_upper_ms"] = 148.368
+    speed = 11.13
+    budget, samples = deep_static_jump_input_budget(smoke.road_responses, earlier, .09414, speed, contact_length_m=1.24)
+    assert len(samples) == 2 and all(math.isclose(a, b) for a, b in zip(samples, (.283, .201)))
+    assert math.isclose(budget, .283)
+    assert .22 + budget - .09414 + 1.24 / speed <= 75 / 120
+    remaining = 7 - .5 - .62 - speed * (148.368 - 24.01726199997256 / 2) / 1000
+    assert speed * (.22 + .09414) < remaining <= speed * (.22 + budget)
+    with patch.object(smoke, "observed_road_speed", return_value=speed), patch.object(smoke, "observed_cue_closing_speed", return_value=speed), patch.object(smoke, "tap") as tap, patch.object(smoke, "wait_hud") as wait:
+        assert smoke.respond_to_visible_road_cue(earlier)
+        assert not smoke.respond_to_visible_road_cue(earlier)
+        tap.assert_called_once_with("JUMP"); wait.assert_called_once()
+        assert smoke.report["visible_road_attempts"][0]["barricade_delivery_samples_s"] == [.283, .201]
+    checks += 9
     # CI #228's delayed input reached the junction before burrowing. Test
     # dispatch timing separately from the unchanged real gameplay proof.
     tunnel = road_observation("BROKEN STONE RISES AHEAD", 129)
