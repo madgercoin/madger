@@ -276,6 +276,25 @@ export function caravanGroundDetail(seed,stage){
  }
  return {size,rgba};
 }
+// Match microrelief to the existing world-anchored grayscale detail.
+// A 4m UV tile and a bounded 12cm normalized height range keep the actual
+// millimetre/centimetre-scale variations shallow. Wrapped central
+// differences preserve the periodic seam; this is shading, not collision.
+export function caravanGroundNormal(detail){
+ const size=detail?.size,src=detail?.rgba;
+ if(size!==128||!(src instanceof Uint8Array)||src.length!==size*size*4)return null;
+ const rgba=new Uint8Array(src.length),scale=.12*size/(8*255);
+ const sample=(x,y)=>src[((y+size)%size*size+(x+size)%size)*4];
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const dx=(sample(x+1,y)-sample(x-1,y))*scale;
+  const dy=(sample(x,y+1)-sample(x,y-1))*scale;
+  const inv=1/Math.hypot(dx,dy,1),i=(y*size+x)*4;
+  rgba[i]=Math.round(127.5*(1-dx*inv));
+  rgba[i+1]=Math.round(127.5*(1-dy*inv));
+  rgba[i+2]=Math.round(127.5*(1+inv));rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
 // Original periodic woven cloth detail in linear light. The repeat and
 // mipmaps retain the broad canvas shading when threads are subpixel.
 // Original periodic stave and vertical grain detail for the three shared
@@ -459,7 +478,13 @@ export class CaravanStageScene{
    groundMap.wrapS=groundMap.wrapT=T.RepeatWrapping;groundMap.colorSpace=T.NoColorSpace;
    groundMap.magFilter=T.LinearFilter;groundMap.minFilter=T.LinearMipmapLinearFilter;
    groundMap.generateMipmaps=true;groundMap.needsUpdate=true;
-   this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true,map:groundMap}),0,0,0);
+   const relief=caravanGroundNormal(detail);
+   const groundNormal=new T.DataTexture(relief.rgba,relief.size,relief.size,T.RGBAFormat,T.UnsignedByteType);
+   groundNormal.name='caravan-ground-normal';this.textures.add(groundNormal);
+   groundNormal.wrapS=groundNormal.wrapT=T.RepeatWrapping;groundNormal.colorSpace=T.NoColorSpace;
+   groundNormal.magFilter=T.LinearFilter;groundNormal.minFilter=T.LinearMipmapLinearFilter;
+   groundNormal.generateMipmaps=true;groundNormal.needsUpdate=true;
+   this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true,map:groundMap,normalMap:groundNormal}),0,0,0);
    const stone=mat('#847A68'),timber=mat('#62472F'),grass=mat('#9C9F62',{side:T.DoubleSide,vertexColors:true});
    const dummy=new T.Object3D(),color=new T.Color();
    const batch=(name,g,m,items,pose)=>{
