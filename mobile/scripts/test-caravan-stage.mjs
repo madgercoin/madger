@@ -808,3 +808,30 @@ test('storm shelter posts sit on terrain-seated stone and woven canvas owns its 
  const other=new CaravanStageScene(new T.Scene(),createCaravanStagePlan(42,4));
  assert(![...other.textures].some(t=>t.name==='caravan-shelter-weave'));other.dispose();
 });
+
+
+test('immutable caravan camera rejects missed prop bounds without changing real collision probes',()=>{
+ let baselineCalls=0,candidateCalls=0;
+ for(const seed of [0,42,4294967295])for(const index of [0,2,3,5,8]){
+  const plan=createCaravanStagePlan(seed,index),stage=new CaravanStageScene(new T.Scene(),plan);
+  const a=new T.PerspectiveCamera(55,1,.05,100),b=new T.PerspectiveCamera(55,1,.05,100);
+  const live=new CaravanStageCamera(a,stage),cached=new CaravanStageCamera(b,stage,{staticCollision:true});
+  let candidate=false;
+  for(const root of stage.root.children.filter(o=>['caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger','well-base','well-stone-rim','temporary-canvas','shelter-post'].includes(o.name)))root.traverse(o=>{
+   if(!o.isMesh)return;const original=o.raycast;
+   o.raycast=function(...args){if(candidate)candidateCalls++;else baselineCalls++;return original.apply(this,args);};
+  });
+  try{
+   const targets=[plan.spawn,plan.focus,...plan.solids.filter(s=>['vessel','well','harness','ledger','post'].includes(s.type))];
+   for(const point of targets)for(let i=0;i<8;i++){
+    const x=point.x+.61*Math.cos(i*Math.PI/4),z=point.z+.61*Math.sin(i*Math.PI/4),pose={x,z,y:plan.height(x,z)};
+    const yaw=i*Math.PI/4,pitch=.26+.08*i,radius=4+i;
+    live.orbit(yaw,pitch,radius);cached.orbit(yaw,pitch,radius);
+    candidate=false;const expected=live.update(pose,.083);
+    candidate=true;const actual=cached.update(pose,.083);
+    assert.deepEqual(actual,expected);assert.deepEqual(b.position.toArray(),a.position.toArray());assert.deepEqual(b.quaternion.toArray(),a.quaternion.toArray());
+   }
+  }finally{stage.dispose();}
+ }
+ assert(baselineCalls>0);assert(candidateCalls<baselineCalls*.65,'static props should avoid most missed raycasts: '+candidateCalls+'/'+baselineCalls);
+});
