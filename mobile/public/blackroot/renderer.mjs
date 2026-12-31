@@ -922,21 +922,27 @@ export class ForestRenderer {
       const e=identityWorld?matrices:model.elements;
       // Fail open on projective or malformed transforms. The world AABB
       // encloses all eight transformed corners, including mirrored/sheared models.
-      let affine=e[offset+3]===0&&e[offset+7]===0&&e[offset+11]===0&&e[offset+15]===1;
-      if(affine)for(let j=0;j<16;j++)if(!Number.isFinite(e[offset+j])){affine=false;break;}
-      if(affine){
+      const xx=e[offset],yx=e[offset+1],zx=e[offset+2],
+        xy=e[offset+4],yy=e[offset+5],zy=e[offset+6],
+        xz=e[offset+8],yz=e[offset+9],zz=e[offset+10],
+        tx=e[offset+12],ty=e[offset+13],tz=e[offset+14];
+      if(e[offset+3]===0&&e[offset+7]===0&&e[offset+11]===0&&e[offset+15]===1&&
+        Number.isFinite(xx)&&Number.isFinite(yx)&&Number.isFinite(zx)&&
+        Number.isFinite(xy)&&Number.isFinite(yy)&&Number.isFinite(zy)&&
+        Number.isFinite(xz)&&Number.isFinite(yz)&&Number.isFinite(zz)&&
+        Number.isFinite(tx)&&Number.isFinite(ty)&&Number.isFinite(tz)){
         // For an affine transform, each world-axis extremum selects one
         // corner independently. Preserve Vector3.applyMatrix4's addition
         // order and the existing margin; avoid transforming all eight corners.
         const lo=local.min,hi=local.max;
         box.min.set(
-          e[offset+0]*(e[offset+0]>=0?lo.x:hi.x)+e[offset+4]*(e[offset+4]>=0?lo.y:hi.y)+e[offset+8]*(e[offset+8]>=0?lo.z:hi.z)+e[offset+12],
-          e[offset+1]*(e[offset+1]>=0?lo.x:hi.x)+e[offset+5]*(e[offset+5]>=0?lo.y:hi.y)+e[offset+9]*(e[offset+9]>=0?lo.z:hi.z)+e[offset+13],
-          e[offset+2]*(e[offset+2]>=0?lo.x:hi.x)+e[offset+6]*(e[offset+6]>=0?lo.y:hi.y)+e[offset+10]*(e[offset+10]>=0?lo.z:hi.z)+e[offset+14]);
+          xx*(xx>=0?lo.x:hi.x)+xy*(xy>=0?lo.y:hi.y)+xz*(xz>=0?lo.z:hi.z)+tx,
+          yx*(yx>=0?lo.x:hi.x)+yy*(yy>=0?lo.y:hi.y)+yz*(yz>=0?lo.z:hi.z)+ty,
+          zx*(zx>=0?lo.x:hi.x)+zy*(zy>=0?lo.y:hi.y)+zz*(zz>=0?lo.z:hi.z)+tz);
         box.max.set(
-          e[offset+0]*(e[offset+0]>=0?hi.x:lo.x)+e[offset+4]*(e[offset+4]>=0?hi.y:lo.y)+e[offset+8]*(e[offset+8]>=0?hi.z:lo.z)+e[offset+12],
-          e[offset+1]*(e[offset+1]>=0?hi.x:lo.x)+e[offset+5]*(e[offset+5]>=0?hi.y:lo.y)+e[offset+9]*(e[offset+9]>=0?hi.z:lo.z)+e[offset+13],
-          e[offset+2]*(e[offset+2]>=0?hi.x:lo.x)+e[offset+6]*(e[offset+6]>=0?hi.y:lo.y)+e[offset+10]*(e[offset+10]>=0?hi.z:lo.z)+e[offset+14]);
+          xx*(xx>=0?hi.x:lo.x)+xy*(xy>=0?hi.y:lo.y)+xz*(xz>=0?hi.z:lo.z)+tx,
+          yx*(yx>=0?hi.x:lo.x)+yy*(yy>=0?hi.y:lo.y)+yz*(yz>=0?hi.z:lo.z)+ty,
+          zx*(zx>=0?hi.x:lo.x)+zy*(zy>=0?hi.y:lo.y)+zz*(zz>=0?hi.z:lo.z)+tz);
         // Unusual overflow retains Three's original corner path.
         if(!Number.isFinite(box.min.x)||!Number.isFinite(box.min.y)||!Number.isFinite(box.min.z)||
           !Number.isFinite(box.max.x)||!Number.isFinite(box.max.y)||!Number.isFinite(box.max.z)){
