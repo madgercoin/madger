@@ -1304,3 +1304,27 @@ test('woven shelter relief is periodic, physically bounded and owned only by the
   assert.equal(scene.textures.size,0);assert.equal(parent.children.length,0);assert.equal(JSON.stringify(plan),saved);
  }
 });
+
+test('stationary caravan walker performs one checked sweep without skipping moving integration',()=>{
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage);let sweeps=0,allow=true;
+  const wrapped={...p,canStand:(x,z)=>allow&&p.canStand(x,z),canTraverse:(...args)=>{sweeps++;return p.canTraverse(...args);}};
+  const w=new CaravanStageWalker(wrapped),start=w.snapshot();
+  for(const dt of [1/120,1/60,.05,.1,10]){
+   sweeps=0;assert.deepEqual(w.advance(0,0,Math.PI,dt),start);assert.equal(sweeps,1);
+  }
+  sweeps=0;const moving=w.advance(0,-1,0,.1);
+  assert(moving.speed>0);assert.equal(sweeps,12);
+  let accelerating=moving;
+  for(let i=0;i<4;i++){
+   sweeps=0;accelerating=w.advance(0,-1,0,.1);assert.equal(sweeps,12);
+  }
+  assert(accelerating.speed>3.9);
+  sweeps=0;const coasting=w.advance(0,0,0,.05);
+  assert(coasting.speed>0);assert(coasting.speed<accelerating.speed);assert.equal(sweeps,6);
+  const stopped=w.stop();sweeps=0;
+  assert.deepEqual(w.advance(0,0,0,.1),stopped);assert.equal(sweeps,1);
+  allow=false;sweeps=0;assert.equal(w.advance(0,0,0,.1),null);assert.equal(sweeps,0);
+  assert.deepEqual(w.snapshot(),stopped);w.dispose();
+ }
+});
