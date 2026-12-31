@@ -55,7 +55,7 @@ test('scene construction and disposal own exact resources, not gameplay progress
  for(let stage=0;stage<9;stage++){
   const p=createCaravanStagePlan(19,stage),before=JSON.stringify(p),parent=new T.Scene(),view=new CaravanStageScene(parent,p);
   assert.equal(parent.children.length,1);assert.equal(JSON.stringify(p),before);
-  assert.equal(view.instances.size,2);assert(view.root.children.length<=10);
+  assert.equal(view.instances.size,stage===5?3:2);assert(view.root.children.length<=10);
   const resources=[...view.geometries,...view.materials,...view.instances],count=new Map(resources.map(x=>[x,0]));
   for(const x of resources)x.addEventListener('dispose',()=>count.set(x,count.get(x)+1));
   assert.equal(view.root.children.some(x=>x.name==='well-water'),stage===3||stage===6);
@@ -761,23 +761,37 @@ test('storm shelter posts sit on terrain-seated stone and woven canvas owns its 
  assert(shades.size>20);
  for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:32},(_,i)=>Math.imul(i,2654435761)>>>0)]){
   const p=createCaravanStagePlan(seed,5),before=JSON.stringify(p),root=new T.Scene(),scene=new CaravanStageScene(root,p);
-  const feet=scene.root.children.filter(o=>o.name==='shelter-post-footing');
+  const feet=scene.root.getObjectByName('shelter-post-footings');
   const posts=scene.root.children.filter(o=>o.name==='shelter-post');
-  assert.equal(feet.length,4);assert.equal(posts.length,4);
-  for(const f of feet){
-   const s=p.solids.find(s=>s.type==='post'&&s.x===f.position.x&&s.z===f.position.z);
-   const post=posts.find(o=>o.position.x===f.position.x&&o.position.z===f.position.z);
-   assert(s&&post);assert(f.scale.y>0&&post.scale.y>0);
+  const supports=p.solids.filter(o=>o.type==='post');
+  assert(feet?.isInstancedMesh&&scene.instances.has(feet));
+  assert.equal(feet.count,4);assert.equal(posts.length,4);assert(scene.root.children.length<=10);
+  assert.equal(feet.parent.name,'temporary-canvas');
+  scene.root.updateWorldMatrix(true,true);
+  const matrix=new T.Matrix4(),local=new T.Matrix4(),position=new T.Vector3(),scale=new T.Vector3(),rotation=new T.Quaternion();
+  const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0);
+  for(const [i,s] of supports.entries()){
+   feet.getMatrixAt(i,local);matrix.multiplyMatrices(feet.matrixWorld,local);
+   matrix.decompose(position,rotation,scale);
+   assert(Math.abs(position.x-s.x)<1e-6&&Math.abs(position.z-s.z)<1e-6);
+   const post=posts.find(o=>o.position.x===s.x&&o.position.z===s.z);
+   assert(post);assert(scale.y>0&&post.scale.y>0);
    const range=caravanPropGroundRange(p,s.x,s.z,s.r);
-   const bottom=f.position.y-f.scale.y/2,seat=f.position.y+f.scale.y/2;
-   assert(Math.abs(bottom-(range.low-.025))<1e-8);
-   assert(Math.abs(seat-(range.high+.025))<1e-8);
-   assert(Math.abs(seat-(post.position.y-post.scale.y/2))<1e-8);
+   const bottom=position.y-scale.y/2,seat=position.y+scale.y/2;
+   // Instanced matrix attributes are Float32, unlike Object3D positions.
+   assert(Math.abs(bottom-(range.low-.025))<1e-6);
+   assert(Math.abs(seat-(range.high+.025))<1e-6);
+   assert(Math.abs(seat-(post.position.y-post.scale.y/2))<1e-6);
+   // Real recursive raycast must still hit the correct footing, not just
+   // the bounding sphere. The top centre is clear of triangle edges.
+   ray.set(new T.Vector3(s.x+.02,seat+.15,s.z+.02),down);ray.far=.3;
+   const hit=ray.intersectObject(feet,false)[0];
+   assert(hit&&hit.instanceId===i);assert(Math.abs(hit.point.y-seat)<1e-6);
    for(let i=0;i<=12;i++)for(let j=0;j<=12;j++){
     const x=s.x-s.r+2*s.r*i/12,z=s.z-s.r+2*s.r*j/12,y=p.height(x,z);
     assert(bottom<y&&seat>y);
    }
-   const pos=f.geometry.attributes.position;
+   const pos=feet.geometry.attributes.position;
    for(let i=0;i<pos.count;i++)assert(Math.hypot(pos.getX(i),pos.getZ(i))<=s.r+1e-7);
   }
   const cloth=scene.root.getObjectByName('shelter-tensioned-cloth'),map=cloth.material.map;
@@ -787,8 +801,9 @@ test('storm shelter posts sit on terrain-seated stone and woven canvas owns its 
   assert.equal(map.minFilter,T.LinearMipmapLinearFilter);assert.equal(map.generateMipmaps,true);
   assert.equal(map.colorSpace,T.NoColorSpace);assert.deepEqual(map.image.data,weave.rgba);
   assert.equal(JSON.stringify(p),before);
-  let disposed=0;map.addEventListener('dispose',()=>disposed++);
-  scene.dispose();scene.dispose();assert.equal(disposed,1);
+  let disposed=0,footDisposed=0;map.addEventListener('dispose',()=>disposed++);
+  feet.addEventListener('dispose',()=>footDisposed++);
+  scene.dispose();scene.dispose();assert.equal(disposed,1);assert.equal(footDisposed,1);
  }
  const other=new CaravanStageScene(new T.Scene(),createCaravanStagePlan(42,4));
  assert(![...other.textures].some(t=>t.name==='caravan-shelter-weave'));other.dispose();
