@@ -225,7 +225,24 @@ export function createBurrowTerrainField(canon,courts,waterAt){
    }
   }
  }
- const footprints=[...canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),...courts];
+ // Landmark footprints are construction-time snapshots, just like the
+ // route rectangles above. Their influence on relief is capped at 46m.
+ // Index only those immutable snapshots; caller-supplied court objects
+ // retain their live dimensions and original position in the search.
+ const landmarks=canon.landmarks.map(l=>({x:l.at[0],n:l.at[1],w:l.size[0],d:l.size[1]})),liveCourts=[...courts];
+ const landmarkBounds=landmarks.map(b=>({b,minX:b.x-b.w/2-46-1e-7,maxX:b.x+b.w/2+46+1e-7,minN:b.n-b.d/2-46-1e-7,maxN:b.n+b.d/2+46+1e-7}));
+ const indexedLandmarks=landmarkBounds.every(r=>r.b.w>=0&&r.b.d>=0&&
+  [r.b.x,r.b.n,r.b.w,r.b.d,r.minX,r.maxX,r.minN,r.maxN].every(v=>Number.isFinite(v)&&Math.abs(v)<=1000));
+ const landmarkColumns=new Map();
+ if(indexedLandmarks)for(const r of landmarkBounds){
+  for(let ix=cell(r.minX);ix<=cell(r.maxX);ix++){
+   let col=landmarkColumns.get(ix);if(!col){col=new Map();landmarkColumns.set(ix,col);}
+   for(let iz=cell(r.minN);iz<=cell(r.maxN);iz++){
+    let entries=col.get(iz);if(!entries){entries=[];col.set(iz,entries);}
+    entries.push(r.b);
+   }
+  }
+ }
  const clamp=v=>Math.max(0,Math.min(1,v)),smooth=v=>{v=clamp(v);return v*v*(3-2*v);};
  return (x,n)=>{
   const river=waterAt(x,n),bank=smooth((river.d-2.1)/3),base=(river.h-.65)*(1-bank)+(-.26+.16*Math.sin(x*.05)*Math.cos(n*.055))*bank;
@@ -240,8 +257,10 @@ export function createBurrowTerrainField(canon,courts,waterAt){
    const t=clamp(((x-r.a[0])*r.dx+(n-r.a[1])*r.dn)/(r.len2||1));
    clearance=Math.min(clearance,Math.hypot(x-r.a[0]-r.dx*t,n-r.a[1]-r.dn*t)-r.width/2);
   }
-  for(const b of footprints){
+  const localLandmarks=indexedLandmarks&&Number.isFinite(x)&&Number.isFinite(n)?landmarkColumns.get(cell(x))?.get(cell(n))??empty:landmarks;
+  for(let i=0;i<localLandmarks.length+liveCourts.length;i++){
    if(clearance<=22)break;
+   const b=i<localLandmarks.length?localLandmarks[i]:liveCourts[i-localLandmarks.length];
    const dx=Math.max(0,Math.abs(x-b.x)-b.w/2),dn=Math.max(0,Math.abs(n-b.n)-b.d/2);
    if(dx>46||dn>46)continue;
    clearance=Math.min(clearance,Math.hypot(dx,dn));
