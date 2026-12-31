@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanVesselGrain,caravanShelterWeave,caravanGroundGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanVesselGrain,caravanShelterWeave,caravanGroundGeometry,caravanRockGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -918,4 +918,50 @@ test('continuous caravan footprint rejects a shallow vessel chord between clear 
  assert(p.canTraverse(start.x,start.z,start.x,start.z));
  assert(!p.canTraverse(start.x,start.z,NaN,clearZ));
  assert(!p.canTraverse(start.x,start.z,16,clearZ));
+});
+
+test('caravan rock strata sculpt the existing footprint with coherent normals and exact instance ownership',()=>{
+ const original=new T.IcosahedronGeometry(1,1),g=caravanRockGeometry(),again=caravanRockGeometry();
+ const a=original.attributes.position,b=g.attributes.position,n=g.attributes.normal,c=g.attributes.color;
+ assert.equal(a.count,240);assert.equal(b.count,a.count);assert.equal(g.index,null);
+ assert.equal(c.count,b.count);assert.deepEqual(Array.from(b.array),Array.from(again.attributes.position.array));
+ assert.deepEqual(Array.from(c.array),Array.from(again.attributes.color.array));
+ let changed=0;const colors=new Set(),shared=new Map();
+ for(let i=0;i<a.count;i++){
+  const x=a.getX(i),y=a.getY(i),z=a.getZ(i);
+  assert.equal(b.getX(i),x);assert.equal(b.getZ(i),z);assert(Math.abs(b.getY(i))<=1);
+  if(Math.abs(b.getY(i)-y)>1e-5)changed++;
+  const normal=[n.getX(i),n.getY(i),n.getZ(i)],rgb=[c.getX(i),c.getY(i),c.getZ(i)];
+  assert(Math.abs(Math.hypot(...normal)-1)<1e-6);
+  assert(rgb.every(v=>Number.isFinite(v)&&v>.5&&v<1.2));colors.add(rgb.join(','));
+  const key=[x,y,z].map(v=>Math.round(v*1e6)).join(',');
+  const previous=shared.get(key);
+  if(previous)for(let j=0;j<7;j++)assert(Math.abs(previous[j]-[b.getY(i),...normal,...rgb][j])<2e-5);
+  else shared.set(key,[b.getY(i),...normal,...rgb]);
+ }
+ assert(changed>100);assert(colors.size>30);assert.equal(g.boundingBox.min.y,-1);assert.equal(g.boundingBox.max.y,1);
+ original.dispose();g.dispose();again.dispose();
+ const ray=new T.Raycaster(),matrix=new T.Matrix4(),point=new T.Vector3();
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),before=JSON.stringify(plan),world=new T.Scene(),scene=new CaravanStageScene(world,plan);
+  world.updateMatrixWorld(true);
+  const rocks=scene.root.getObjectByName('solid-rocks'),solids=plan.solids.filter(s=>s.type==='rock');
+  assert(rocks.isInstancedMesh);assert.equal(rocks.count,solids.length);assert.equal(rocks.geometry.attributes.position.count,240);
+  assert.equal(rocks.material.vertexColors,true);assert.equal(rocks.material.map,null);
+  assert.equal(JSON.stringify(plan),before);let disposed=0;
+  rocks.geometry.addEventListener('dispose',()=>disposed++);
+  for(const [i,s] of solids.entries()){
+   rocks.getMatrixAt(i,matrix);
+   for(let j=0;j<b.count;j++){
+    point.fromBufferAttribute(rocks.geometry.attributes.position,j).applyMatrix4(matrix);
+    assert(Math.hypot(point.x-s.x,point.z-s.z)<=s.r+1e-6);
+   }
+   ray.set(new T.Vector3(s.x,s.y+3,s.z),new T.Vector3(0,-1,0));
+   const top=ray.intersectObject(rocks,false).find(h=>h.instanceId===i);
+   ray.set(new T.Vector3(s.x,s.y-3,s.z),new T.Vector3(0,1,0));
+   const bottom=ray.intersectObject(rocks,false).find(h=>h.instanceId===i);
+   assert(top&&top.point.y>s.y);assert(bottom&&bottom.point.y<s.y);
+  }
+  scene.dispose();scene.dispose();assert.equal(disposed,1);assert.equal(world.children.length,0);
+ }
 });
