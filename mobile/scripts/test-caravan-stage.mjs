@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanShelterWeave,caravanGroundGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanVesselGrain,caravanShelterWeave,caravanGroundGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -495,7 +495,9 @@ test('caravan ground detail is deterministic, world-anchored and owned once per 
   assert(channels);assert(lo>=201&&hi<=255&&hi-lo>=12);assert(seam<=35);
   const parent=new T.Scene(),scene=new CaravanStageScene(parent,p),ground=scene.ground;
   const tex=ground.material.map,uv=ground.geometry.attributes.uv,pos=ground.geometry.attributes.position;
-  assert.equal(scene.textures.size,1);assert(scene.textures.has(tex));assert(tex.isDataTexture);
+  const expected=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[])];
+  assert.deepEqual([...scene.textures].map(t=>t.name).sort(),expected.sort());
+  assert(scene.textures.has(tex));assert(tex.isDataTexture);
   assert.equal(tex.wrapS,T.RepeatWrapping);assert.equal(tex.wrapT,T.RepeatWrapping);
   assert.equal(tex.minFilter,T.LinearMipmapLinearFilter);assert.equal(tex.magFilter,T.LinearFilter);
   assert.equal(tex.colorSpace,T.NoColorSpace);assert.equal(tex.generateMipmaps,true);
@@ -834,4 +836,35 @@ test('immutable caravan camera rejects missed prop bounds without changing real 
   }finally{stage.dispose();}
  }
  assert(baselineCalls>0);assert(candidateCalls<baselineCalls*.65,'static props should avoid most missed raycasts: '+candidateCalls+'/'+baselineCalls);
+});
+
+test('all three opaque vessels share a deterministic filtered original stave material with exact texture ownership',()=>{
+ const detail=caravanVesselGrain(),again=caravanVesselGrain();
+ assert.equal(detail.size,128);assert.equal(detail.rgba.length,128*128*4);
+ assert.deepEqual(detail.rgba,again.rgba);assert.notEqual(detail.rgba,again.rgba);
+ let low=255,high=0;
+ for(let i=0;i<detail.rgba.length;i+=4){
+  const v=detail.rgba[i];low=Math.min(low,v);high=Math.max(high,v);
+  assert(v===detail.rgba[i+1]&&v===detail.rgba[i+2]&&detail.rgba[i+3]===255);
+ }
+ assert(low>=165&&high<=245&&high-low>=30);
+ for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(42,stage),saved=JSON.stringify(plan),parent=new T.Scene(),scene=new CaravanStageScene(parent,plan);
+  const vessels=scene.root.getObjectByName('caravan-supply-vessels');
+  const bodies=vessels.children.map(v=>v.getObjectByName('vessel-body'));
+  const map=bodies[0].material.map;
+  assert(map&&scene.textures.has(map));assert.equal(map.name,'caravan-vessel-grain');
+  assert.equal(map.wrapS,T.RepeatWrapping);assert.equal(map.wrapT,T.RepeatWrapping);
+  assert.equal(map.colorSpace,T.NoColorSpace);assert.equal(map.minFilter,T.LinearMipmapLinearFilter);
+  assert.equal(map.magFilter,T.LinearFilter);assert.equal(map.generateMipmaps,true);
+  assert.deepEqual(map.image.data,detail.rgba);
+  assert.equal(bodies.length,3);assert(bodies.every(b=>b.material.map===map&&b.geometry===bodies[0].geometry));
+  assert(bodies.every(b=>b.geometry.attributes.uv.count===b.geometry.attributes.position.count));
+  const names=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[])];
+  assert.deepEqual([...scene.textures].map(t=>t.name).sort(),names.sort());
+  const released=new Map([...scene.textures].map(t=>[t,0]));
+  for(const t of released.keys())t.addEventListener('dispose',()=>released.set(t,released.get(t)+1));
+  scene.dispose();scene.dispose();assert([...released.values()].every(n=>n===1));
+  assert.equal(scene.textures.size,0);assert.equal(parent.children.length,0);assert.equal(JSON.stringify(plan),saved);
+ }
 });
