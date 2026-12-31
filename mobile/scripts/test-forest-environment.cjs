@@ -127,16 +127,18 @@ test('PBR primitive clipping preserves every visible transform and colour',async
  // Identity-world batches avoid redundant matrix multiplications. A changed
  // ancestor must invalidate the shortcut immediately, even on a reused mesh.
  const parent=new T.Group();r.scene.add(parent);parent.add(mesh);mesh.position.x=0;
- const scratch=new T.Matrix4();let multiplied=0;
+ const scratch=new T.Matrix4();let multiplied=0,copied=0;
+ scratch.fromArray=function(...args){copied++;return T.Matrix4.prototype.fromArray.apply(this,args);};
  scratch.premultiply=function(m){multiplied++;return T.Matrix4.prototype.premultiply.call(this,m);};
  r.primitiveCullMatrix=scratch;
  for(const [shift,expected,calls] of [[0,4,0],[-30,2,6],[0,4,0]]){
-  parent.position.x=shift;refill();multiplied=0;
+  parent.position.x=shift;refill();multiplied=0;copied=0;
   // Compare to the independent eight-corner clip-volume oracle already
   // used above, rather than accepting a change to the survivor stream.
   const kept=audit(r,'box:plain',batch);
   assert.equal(kept,expected);
   assert.equal(multiplied,calls);
+  assert.equal(copied,calls,'identity-world finite records need no matrix copy');
  }
  mesh.dispose();mesh.material.dispose();g.dispose();
 });
