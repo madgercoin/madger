@@ -65,9 +65,39 @@ export function createCaravanStagePlan(seed,stage){
    (landmark?.type==='temporary-shelter'&&Math.abs(x-landmark.x)<2&&Math.abs(z-landmark.z)<2))continue;
   grass.push(Object.freeze({x,z,y:height(x,z),yaw:rnd()*Math.PI*2,scale:.45+rnd()*.65,shade:.68+rnd()*.32}));
  }
- const canStand=(x,z)=>Number.isFinite(x)&&Number.isFinite(z)&&Math.abs(x)<=X-R&&Math.abs(z)<=Z-R&&
-  !solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+R);
- return Object.freeze({seed,stage,kind:kinds[stage],trail,height,canStand,spawn,focus,landmark,solids:Object.freeze(solids),grass:Object.freeze(grass)});
+ // Conservative static broad phase: a cell owns every solid whose
+ // expanded footprint AABB touches it. The original strict circular test
+ // remains authoritative, including exact tangency. The tiny AABB padding
+ // covers floating-point cell-boundary rounding; it does not expand collision.
+ const cell=4,columns=2*X/cell,rows=2*Z/cell,bins=Array.from({length:columns*rows},()=>[]);
+ const col=x=>clamp(Math.floor((x+X)/cell),0,columns-1);
+ const row=z=>clamp(Math.floor((z+Z)/cell),0,rows-1);
+ for(const solid of solids){
+  const reach=solid.r+R+1e-9;
+  for(let iz=row(solid.z-reach);iz<=row(solid.z+reach);iz++)
+   for(let ix=col(solid.x-reach);ix<=col(solid.x+reach);ix++)bins[iz*columns+ix].push(solid);
+ }
+ const canStand=(x,z)=>{
+  if(!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X-R||Math.abs(z)>Z-R)return false;
+  for(const solid of bins[row(z)*columns+col(x)])if(Math.hypot(x-solid.x,z-solid.z)<solid.r+R)return false;
+  return true;
+ };
+ // Endpoints alone miss a shallow chord through a circular solid.
+ // Sweep the same player-radius footprint along the segment, using all
+ // touched bins and the exact original strict interior test.
+ const canTraverse=(x,z,a,b)=>{
+  if(!canStand(x,z)||!canStand(a,b))return false;
+  const dx=a-x,dz=b-z,sq=dx*dx+dz*dz;
+  if(sq===0)return true;
+  for(let iz=row(Math.min(z,b));iz<=row(Math.max(z,b));iz++)
+   for(let ix=col(Math.min(x,a));ix<=col(Math.max(x,a));ix++)
+    for(const solid of bins[iz*columns+ix]){
+     const t=((solid.x-x)*dx+(solid.z-z)*dz)/sq;
+     if(t>0&&t<1&&Math.hypot(x+dx*t-solid.x,z+dz*t-solid.z)<solid.r+R)return false;
+    }
+  return true;
+ };
+ return Object.freeze({seed,stage,kind:kinds[stage],trail,height,canStand,canTraverse,spawn,focus,landmark,solids:Object.freeze(solids),grass:Object.freeze(grass)});
 }
 
 // Swept walking primitive for the future real input host. Analog magnitude
@@ -78,7 +108,7 @@ export function stepCaravanStage(plan,pos,axisX,axisZ,seconds){
  let {x,z}=pos;const len=Math.hypot(axisX,axisZ);if(!Number.isFinite(len))return null;
  const scale=4*Math.min(seconds,.1)/Math.max(1,len),dx=axisX*scale,dz=axisZ*scale;
  const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.1)),sx=dx/n,sz=dz/n;
- const legal=(a,b)=>plan.canStand(a,b)&&Math.abs(plan.height(a,b)-plan.height(x,z))<=.7*Math.hypot(a-x,b-z)+1e-6;
+ const legal=(a,b)=>plan.canTraverse(x,z,a,b)&&Math.abs(plan.height(a,b)-plan.height(x,z))<=.7*Math.hypot(a-x,b-z)+1e-6;
  for(let i=0;i<n;i++){
   if(legal(x+sx,z+sz)){x+=sx;z+=sz;}
   else if(Math.abs(sx)>=Math.abs(sz)){if(legal(x+sx,z))x+=sx;if(legal(x,z+sz))z+=sz;}
@@ -171,11 +201,22 @@ export function inspectCaravanStage(plan,pose,supplies){
    return Math.hypot(s.x-pose.x-ex*t,s.z-pose.z-ez*t)<s.r+.05;
   }))continue;
   const endY=plan.height(item.x,item.z)+item.h;
-  const steps=Math.max(1,Math.ceil(gap/.15));
-  let clear=true;
-  for(let i=1;i<=steps;i++){
-   const t=i/steps,ground=plan.height(pose.x+ex*t,pose.z+ez*t);
-   if(ground===null||ground>y+(endY-y)*t-.05){clear=false;break;}
+  // The rendered terrain is affine inside each unit-grid triangle.
+  // Clearance along a straight sightline is therefore affine between
+  // crossings of x, z or x+z integer boundaries. Check every extremum,
+  // not equally spaced samples that can miss a narrow intervening crest.
+  const clearAt=t=>{
+   const ground=plan.height(pose.x+ex*t,pose.z+ez*t);
+   return Number.isFinite(ground)&&ground<=y+(endY-y)*t-.05;
+  };
+  let clear=clearAt(0)&&clearAt(1);
+  for(const [origin,delta] of [[pose.x,ex],[pose.z,ez],[pose.x+pose.z,ex+ez]]){
+   if(!clear||delta===0)continue;
+   const end=origin+delta;
+   for(let k=Math.ceil(Math.min(origin,end));k<=Math.floor(Math.max(origin,end));k++){
+    const t=(k-origin)/delta;
+    if(t>0&&t<1&&!clearAt(t)){clear=false;break;}
+   }
   }
   if(clear)best={id:item.id,label:item.label,detail:item.detail,gap};
  }
@@ -206,18 +247,62 @@ export function caravanGroundDetail(seed,stage){
  if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff||
   !Number.isSafeInteger(stage)||stage<0||stage>=kinds.length)return null;
  const size=128,rnd=random(seed^Math.imul(stage+1,0x85ebca6b)),rgba=new Uint8Array(size*size*4);
- const layers=[8,16,32,64].map(n=>({n,values:Float32Array.from({length:n*n},()=>rnd())}));
- const noise=(layer,x,z)=>{
-  const {n,values}=layer,u=x*n/size,v=z*n/size,ix=Math.floor(u),iz=Math.floor(v);
-  let a=u-ix,b=v-iz;a=a*a*(3-2*a);b=b*b*(3-2*b);
-  const at=(i,j)=>values[(j%n)*n+i%n],p=at(ix,iz),q=at(ix+1,iz),r=at(ix,iz+1),s=at(ix+1,iz+1);
+ // The two axes have identical sampling coordinates. Precompute wrapped
+ // cell indices and smoothstep weights once per layer, not per texel.
+ // Preserve the original RNG order and interpolation arithmetic exactly.
+ const layers=[8,16,32,64].map(n=>{
+  const values=Float32Array.from({length:n*n},()=>rnd());
+  const lo=new Uint8Array(size),hi=new Uint8Array(size),weight=new Float64Array(size);
+  for(let i=0;i<size;i++){
+   const u=(i+.5)*n/size,k=Math.floor(u);let a=u-k;a=a*a*(3-2*a);
+   lo[i]=k;hi[i]=(k+1)%n;weight[i]=a;
+  }
+  return {n,values,lo,hi,weight,row0:0,row1:0,b:0};
+ });
+ const noise=(layer,x)=>{
+  const {values,lo,hi,weight,row0,row1,b}=layer,i=lo[x],j=hi[x],a=weight[x];
+  const p=values[row0+i],q=values[row0+j],r=values[row1+i],s=values[row1+j];
   const t=p+(q-p)*a;return t+(r+(s-r)*a-t)*b;
  };
+ for(let z=0;z<size;z++){
+  for(const layer of layers){
+   layer.row0=layer.lo[z]*layer.n;layer.row1=layer.hi[z]*layer.n;layer.b=layer.weight[z];
+  }
+  for(let x=0;x<size;x++){
+   const a=noise(layers[0],x),b=noise(layers[1],x),c=noise(layers[2],x),d=noise(layers[3],x);
+   const value=Math.round(clamp(.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6),0,1)*255);
+   const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
+  }
+ }
+ return {size,rgba};
+}
+// Original periodic woven cloth detail in linear light. The repeat and
+// mipmaps retain the broad canvas shading when threads are subpixel.
+// Original periodic stave and vertical grain detail for the three shared
+// opaque supply vessels. No added geometry or inventory representation.
+export function caravanVesselGrain(){
+ const size=128,rgba=new Uint8Array(size*size*4),tau=Math.PI*2;
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const u=(x+.5)/size,v=(y+.5)/size;
+  const stave=.5+.5*Math.cos(tau*8*u);
+  const seam=Math.pow(stave,32);
+  const coarse=.5+.5*Math.sin(tau*(37*u+.16*Math.sin(tau*v)+.08*Math.cos(tau*2*v)));
+  const fine=.5+.5*Math.sin(tau*(59*u+.11*Math.sin(tau*3*v)));
+  const grain=.82+.08*coarse+.055*fine-.15*seam;
+  const shade=Math.round(255*grain),i=(y*size+x)*4;
+  rgba[i]=rgba[i+1]=rgba[i+2]=shade;rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
+export function caravanShelterWeave(){
+ const size=64,rgba=new Uint8Array(size*size*4);
  for(let z=0;z<size;z++)for(let x=0;x<size;x++){
-  const a=noise(layers[0],x+.5,z+.5),b=noise(layers[1],x+.5,z+.5),
-   c=noise(layers[2],x+.5,z+.5),d=noise(layers[3],x+.5,z+.5);
-  const value=Math.round(clamp(.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6),0,1)*255);
-  const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
+  const warp=.5+.5*Math.cos((x+.5)*Math.PI/2),weft=.5+.5*Math.cos((z+.5)*Math.PI/2);
+  const over=(Math.floor(x/4)+Math.floor(z/4))%2===0;
+  const thread=over?warp:weft,under=over?weft:warp;
+  const mottling=.5+.5*Math.sin((x+.5)*Math.PI/16)*Math.cos((z+.5)*Math.PI/8);
+  const v=Math.round(255*(.73+.13*thread+.045*under+.045*mottling));
+  const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=v;rgba[i+3]=255;
  }
  return {size,rgba};
 }
@@ -235,6 +320,87 @@ export function caravanGroundGeometry(plan){
  g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);
  g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();return g;
 }
+// Owned hero contact decal: reuse the actual terrain's grid and diagonal.
+// Four cells per axis contain the soft one-metre radius at every cell
+// crossing. This affects presentation only, never walkability or physics.
+export function writeCaravanContactPatch(plan,x,z,positions,uvs,previousCell=-1){
+ if(!plan||!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X||Math.abs(z)>Z||
+  positions?.length!==75||uvs?.length!==50)return null;
+ const left=clamp(Math.floor(x)-1,-X,X-4),back=clamp(Math.floor(z)-1,-Z,Z-4);
+ const cell=(back+Z)*ROW+left+X;
+ for(let j=0;j<5;j++)for(let i=0;i<5;i++){
+  const n=j*5+i,gx=left+i,gz=back+j;
+  if(cell!==previousCell){
+   positions[n*3]=gx;positions[n*3+1]=plan.height(gx,gz)+.012;positions[n*3+2]=gz;
+  }
+  uvs[n*2]=.5+(gx-x)/2;uvs[n*2+1]=.5+(gz-z)/2;
+ }
+ return cell;
+}
+export function createCaravanContactShadow(stage,plan){
+ const positions=new Float32Array(75),uvs=new Float32Array(50),indices=[];
+ for(let j=0;j<4;j++)for(let i=0;i<4;i++){
+  const a=j*5+i,b=a+1,c=a+5,d=c+1;indices.push(a,c,b,b,c,d);
+ }
+ const g=new T.BufferGeometry();stage.geometries.add(g);
+ const p=new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage);
+ const uv=new T.BufferAttribute(uvs,2).setUsage(T.DynamicDrawUsage);
+ g.setAttribute('position',p);g.setAttribute('uv',uv);g.setIndex(indices);
+ // Zero-alpha border is preserved by clamp-to-edge sampling.
+ const size=32,rgba=new Uint8Array(size*size*4);
+ for(let j=0;j<size;j++)for(let i=0;i<size;i++){
+  const r=Math.hypot(2*i/(size-1)-1,2*j/(size-1)-1),f=clamp((1-r)/.75,0,1);
+  rgba[(j*size+i)*4+3]=Math.round(255*f*f*(3-2*f));
+ }
+ const map=new T.DataTexture(rgba,size,size,T.RGBAFormat,T.UnsignedByteType);stage.textures.add(map);
+ map.name='caravan-contact-opacity';map.wrapS=map.wrapT=T.ClampToEdgeWrapping;
+ map.colorSpace=T.NoColorSpace;map.magFilter=map.minFilter=T.LinearFilter;map.generateMipmaps=false;map.needsUpdate=true;
+ const material=new T.MeshBasicMaterial({color:0x000000,map,transparent:true,opacity:.36,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
+ stage.materials.add(material);
+ const mesh=new T.Mesh(g,material);mesh.name='caravan-hero-contact';mesh.visible=false;
+ // Not a solid camera obstacle; no stale frustum bound during cell changes.
+ mesh.frustumCulled=false;stage.root.add(mesh);
+ let lastX=NaN,lastZ=NaN,cell=-1;
+ return {mesh,update(pose){
+  if(!pose||!plan.canStand(pose.x,pose.z)){mesh.visible=false;return false;}
+  mesh.visible=true;
+  if(pose.x===lastX&&pose.z===lastZ)return true;
+  const next=writeCaravanContactPatch(plan,pose.x,pose.z,positions,uvs,cell);
+  if(next===null){mesh.visible=false;return false;}
+  if(next!==cell)p.needsUpdate=true;
+  uv.needsUpdate=true;cell=next;lastX=pose.x;lastZ=pose.z;return true;
+ }};
+}
+
+// Sculpt the existing 80-triangle rock silhouette vertically, preserving
+// every horizontal vertex and the original collision footprint. A smooth
+// bounded warp gives a layered mineral surface without another draw pass,
+// texture, or per-frame calculation. Transform the original sphere normals
+// by the inverse transpose of the warp, rather than breaking UV seams.
+export function caravanRockGeometry(){
+ const g=new T.IcosahedronGeometry(1,1),p=g.attributes.position,n=g.attributes.normal,colors=[];
+ for(let i=0;i<p.count;i++){
+  const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+  const a=5*x+3*z,b=4*z-2*x,delta=.09*Math.sin(a)+.055*Math.cos(b),envelope=1-y*y;
+  const height=y+envelope*delta;
+  const fx=envelope*(.45*Math.cos(a)+.11*Math.sin(b));
+  const fz=envelope*(.27*Math.cos(a)-.22*Math.sin(b));
+  const fy=1-2*y*delta;
+  const nx=n.getX(i)-fx*n.getY(i)/fy,ny=n.getY(i)/fy,nz=n.getZ(i)-fz*n.getY(i)/fy;
+  const length=Math.hypot(nx,ny,nz);
+  p.setY(i,height);n.setXYZ(i,nx/length,ny/length,nz/length);
+  // Irregular horizontal mineral seams with warm oxide and cool slate.
+  const layer=height+.14*x-.08*z+.055*Math.sin(7*x+4*z);
+  const stripe=Math.pow(.5+.5*Math.sin(25*layer+1.2*Math.sin(4*z)),5);
+  const grain=.5+.5*Math.sin(19*x+13*z+11*y);
+  const shade=.79+.16*grain-.16*stripe;
+  const warmth=.5+.5*Math.sin(8*layer+2*x);
+  colors.push(shade*(.96+.12*warmth),shade*(.98+.025*warmth),shade*(1.045-.11*warmth));
+ }
+ g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+ g.computeBoundingBox();g.computeBoundingSphere();return g;
+}
+
 function saltGrassGeometry(){
  const p=[],i=[],colors=[];
  for(let blade=0;blade<5;blade++){
@@ -273,7 +439,7 @@ export class CaravanStageScene{
     items.forEach((s,i)=>{pose(s,i);dummy.updateMatrix();b.setMatrixAt(i,dummy.matrix);b.setColorAt(i,color);});
     b.instanceMatrix.needsUpdate=true;if(b.instanceColor)b.instanceColor.needsUpdate=true;b.computeBoundingSphere();return b;
    };
-   batch('solid-rocks',own(new T.IcosahedronGeometry(1,1)),stone,plan.solids.filter(s=>s.type==='rock'),(s,i)=>{
+   batch('solid-rocks',own(caravanRockGeometry()),mat('#A29B8D',{vertexColors:true,roughness:.94}),plan.solids.filter(s=>s.type==='rock'),(s,i)=>{
     dummy.position.set(s.x,s.y+s.r*.32,s.z);dummy.rotation.set(0,i*2.4,0);dummy.scale.set(s.r,s.r*.77,s.r);
     color.setScalar(.78+.17*Math.sin(i*2.7)**2);
    });
@@ -290,7 +456,13 @@ export class CaravanStageScene{
    const upperBand=own(new T.TorusGeometry(.388,.022,6,20));
    const cap=own(new T.CylinderGeometry(.185,.185,.065,20));
    const vesselFooting=own(new T.CylinderGeometry(.32,.32,1,20));
-   const vesselWood=mat('#98663D',{roughness:.78}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
+   const grain=caravanVesselGrain();
+   const vesselMap=new T.DataTexture(grain.rgba,grain.size,grain.size,T.RGBAFormat,T.UnsignedByteType);
+   vesselMap.name='caravan-vessel-grain';this.textures.add(vesselMap);
+   vesselMap.wrapS=vesselMap.wrapT=T.RepeatWrapping;vesselMap.colorSpace=T.NoColorSpace;
+   vesselMap.magFilter=T.LinearFilter;vesselMap.minFilter=T.LinearMipmapLinearFilter;
+   vesselMap.generateMipmaps=true;vesselMap.needsUpdate=true;
+   const vesselWood=mat('#98663D',{roughness:.78,map:vesselMap}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
    for(const [i,p] of plan.solids.filter(s=>s.type==='vessel').entries()){
     const group=new T.Group();group.name='water-vessel-'+(i+1);group.position.set(p.x,p.y,p.z);vessels.add(group);
     const part=(name,g,m,y,ring=false)=>{
@@ -403,14 +575,28 @@ export class CaravanStageScene{
    }
    if(plan.landmark?.type==='temporary-shelter'){
     const l=plan.landmark,roofY=plan.height(l.x,l.z)+2.55,pole=own(new T.CylinderGeometry(.12,.16,1,8));
+    const foot=own(new T.CylinderGeometry(.16,.16,1,12));
     // Tensioned cloth has a shallow sag, actual support heights and sewn
     // panel shading. Ground collision and the canonical stop are unchanged.
     const clothY=x=>{const u=Math.abs(x)/1.9;return .62*(1-u)-.44*u*(1-u);};
-    for(const s of plan.solids.filter(s=>s.type==='post')){
-     const h=roofY+clothY(s.x-l.x)-s.y,post=mesh('shelter-post',pole,timber,s.x,s.y+h/2,s.z);post.scale.y=h;
+    const supports=plan.solids.filter(s=>s.type==='post');
+    // Batch all four seated footings under the existing static shelter
+    // owner. The recursive camera probe still sees their exact geometry,
+    // and the root object budget is unchanged by the new masonry.
+    const canopy=new T.Group();canopy.name='temporary-canvas';canopy.position.set(l.x,roofY,l.z);
+    const footings=new T.InstancedMesh(foot,stone,supports.length);
+    footings.name='shelter-post-footings';this.instances.add(footings);canopy.add(footings);
+    const matrix=new T.Matrix4();
+    for(const [i,s] of supports.entries()){
+     const range=caravanPropGroundRange(plan,s.x,s.z,s.r);
+     const bottom=range.low-.025,seat=range.high+.025,top=roofY+clothY(s.x-l.x);
+     matrix.makeScale(1,seat-bottom,1).setPosition(s.x-l.x,(bottom+seat)/2-roofY,s.z-l.z);
+     footings.setMatrixAt(i,matrix);
+     const post=mesh('shelter-post',pole,timber,s.x,(seat+top)/2,s.z);post.scale.y=top-seat;
     }
-    // The existing recursive camera probe includes both fabric and timber.
-    const canopy=new T.Group();canopy.name='temporary-canvas';canopy.position.set(l.x,roofY,l.z);this.root.add(canopy);
+    footings.instanceMatrix.needsUpdate=true;footings.computeBoundingSphere();
+    // Preserve the original direct-child order for the remaining props.
+    this.root.add(canopy);
     const xs=[-1.9,-1.55,-1.35,-1.05,-.75,-.45,-.15,0,.15,.45,.75,1.05,1.35,1.55,1.9];
     const pos=[],colors=[],uv=[],indices=[];
     for(let j=0;j<=12;j++){
@@ -430,7 +616,13 @@ export class CaravanStageScene{
     g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
     g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);g.computeVertexNormals();
-    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96}));
+    const weave=caravanShelterWeave();
+    const canvasMap=new T.DataTexture(weave.rgba,weave.size,weave.size,T.RGBAFormat,T.UnsignedByteType);
+    canvasMap.name='caravan-shelter-weave';this.textures.add(canvasMap);
+    canvasMap.wrapS=canvasMap.wrapT=T.RepeatWrapping;canvasMap.repeat.set(4,4);
+    canvasMap.colorSpace=T.NoColorSpace;canvasMap.magFilter=T.LinearFilter;
+    canvasMap.minFilter=T.LinearMipmapLinearFilter;canvasMap.generateMipmaps=true;canvasMap.needsUpdate=true;
+    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96,map:canvasMap}));
     cloth.name='shelter-tensioned-cloth';canopy.add(cloth);
     const unit=own(new T.BoxGeometry(1,1,1));
     for(const x of [-1.55,0,1.55]){
@@ -522,6 +714,7 @@ export class CaravanStageCamera {
  #origin=new T.Vector3(); #desiredYaw=0; #yaw=0; #desiredPitch=.48; #pitch=.48;
  #desiredRadius=8; #radius=8; #visibleRadius=8; #ready=false;
  #staticCollision=false; #probeKey=null; #probeLimit=0; #probeHits=[];
+ #propBounds=null; #probeObjects=[];
  constructor(camera,scene,{staticCollision=false}={}){
   if(!camera?.isPerspectiveCamera||!scene?.root?.isObject3D)throw Error('Invalid caravan camera');
   this.#camera=camera;
@@ -529,8 +722,17 @@ export class CaravanStageCamera {
   // their world transforms remain fixed for the lifetime of its camera.
   // Other callers keep the live geometry probes by default.
   this.#staticCollision=staticCollision===true;
-  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
+  this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','shelter-post-footing','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
+  // Only the immutable encounter owner may cache world-space prop bounds.
+  // Keep terrain and instanced rocks on the original raycast path; for
+  // nested props a missed conservative AABB avoids visiting every child.
+  if(this.#staticCollision)this.#propBounds=this.#solids.map(o=>{
+   if(o.name==='walkable-terrain'||o.name==='solid-rocks')return null;
+   const box=new T.Box3().setFromObject(o);
+   if(box.isEmpty()||![box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z].every(Number.isFinite))return null;
+   return box.expandByScalar(1e-5);
+  });
  }
  orbit(yaw,pitch,radius){
   if(![yaw,pitch,radius].every(Number.isFinite))return false;
@@ -563,7 +765,16 @@ export class CaravanStageCamera {
     this.#origin.copy(this.#look).addScaledVector(this.#right,x).addScaledVector(this.#up,y);
     this.#ray.set(this.#origin,this.#direction);this.#ray.near=0;this.#ray.far=this.#radius;
     this.#probeHits.length=0;
-    this.#ray.intersectObjects(this.#solids,true,this.#probeHits);
+    let objects=this.#solids;
+    if(this.#propBounds){
+     objects=this.#probeObjects;objects.length=0;
+     for(let i=0;i<this.#solids.length;i++){
+      const box=this.#propBounds[i];
+      if(!box||this.#ray.ray.intersectsBox(box))objects.push(this.#solids[i]);
+     }
+    }
+    this.#ray.intersectObjects(objects,true,this.#probeHits);
+    this.#probeObjects.length=0;
     const hit=this.#probeHits[0];
     if(hit)limit=Math.min(limit,Math.max(.03,hit.distance-padding));
    }
@@ -588,13 +799,14 @@ export class CaravanStageCamera {
  * profile, reward, travel day or navigation operation is available here.
  */
 export class CaravanStageView {
- #root; #stage; #walker; #hero; #plan; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
+ #root; #stage; #walker; #hero; #contact; #plan; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
  constructor(parent,camera,plan,{calm=false}={}){
   if(!parent?.isScene||!camera?.isPerspectiveCamera||!plan)throw Error('Invalid caravan view');
   this.#plan=plan;this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
   try{
    parent.add(this.#root);
    this.#stage=new CaravanStageScene(this.#root,plan);
+   this.#contact=createCaravanContactShadow(this.#stage,plan);
    this.#walker=new CaravanStageWalker(plan);
    this.#hero=new MadgerHero(this.#root,()=>0,null,()=>0);
    this.#hero.shadow.visible=false;
@@ -612,6 +824,7 @@ export class CaravanStageView {
   this.#hero.root.position.set(pose.x,pose.y-.125,pose.z);
   this.#hero.root.rotation.y=pose.heading+Math.PI;
   this.#hero.shadow.visible=false;
+  this.#contact.update(pose);
   this.#drawn=this.#camera.update(pose,dt);
   const previous=this.#guidance;
   this.#guidance=caravanStageGuidance(this.#stage.target,pose,this.#drawn.yaw);

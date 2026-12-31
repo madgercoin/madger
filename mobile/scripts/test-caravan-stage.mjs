@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanGroundGeometry,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanVesselGrain,caravanShelterWeave,caravanGroundGeometry,caravanRockGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -55,7 +55,7 @@ test('scene construction and disposal own exact resources, not gameplay progress
  for(let stage=0;stage<9;stage++){
   const p=createCaravanStagePlan(19,stage),before=JSON.stringify(p),parent=new T.Scene(),view=new CaravanStageScene(parent,p);
   assert.equal(parent.children.length,1);assert.equal(JSON.stringify(p),before);
-  assert.equal(view.instances.size,2);assert(view.root.children.length<=10);
+  assert.equal(view.instances.size,stage===5?3:2);assert(view.root.children.length<=10);
   const resources=[...view.geometries,...view.materials,...view.instances],count=new Map(resources.map(x=>[x,0]));
   for(const x of resources)x.addEventListener('dispose',()=>count.set(x,count.get(x)+1));
   assert.equal(view.root.children.some(x=>x.name==='well-water'),stage===3||stage===6);
@@ -143,6 +143,7 @@ test('actual hero view maps screen direction against the drawn camera and releas
  const marker=root.getObjectByName('advisory-encounter-marker');assert(marker);assert.equal(marker.position.x,caravanStageTarget(p).x);assert.equal(view.guidance().nearby,false);
  let q=view.advance(1,0,.1);assert(q.pose.x>start.x);assert(Math.abs(q.pose.z-start.z)<1e-8);
  q=view.advance(0,1,.1);assert(q.pose.z<start.z);
+ const contact=root.getObjectByName('caravan-hero-contact');assert(contact?.visible);assert.equal(contact.geometry.index.count,96);
  assert(Math.abs(hero.position.x-q.pose.x)<1e-10);assert(Math.abs(hero.position.y-(q.pose.y-.125))<1e-10);
  view.stop();view.orbit(Math.PI/2,.48,8);
  for(let i=0;i<40;i++)view.advance(0,0,.1);
@@ -494,7 +495,9 @@ test('caravan ground detail is deterministic, world-anchored and owned once per 
   assert(channels);assert(lo>=201&&hi<=255&&hi-lo>=12);assert(seam<=35);
   const parent=new T.Scene(),scene=new CaravanStageScene(parent,p),ground=scene.ground;
   const tex=ground.material.map,uv=ground.geometry.attributes.uv,pos=ground.geometry.attributes.position;
-  assert.equal(scene.textures.size,1);assert(scene.textures.has(tex));assert(tex.isDataTexture);
+  const expected=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[])];
+  assert.deepEqual([...scene.textures].map(t=>t.name).sort(),expected.sort());
+  assert(scene.textures.has(tex));assert(tex.isDataTexture);
   assert.equal(tex.wrapS,T.RepeatWrapping);assert.equal(tex.wrapT,T.RepeatWrapping);
   assert.equal(tex.minFilter,T.LinearMipmapLinearFilter);assert.equal(tex.magFilter,T.LinearFilter);
   assert.equal(tex.colorSpace,T.NoColorSpace);assert.equal(tex.generateMipmaps,true);
@@ -653,4 +656,312 @@ test('harness and ledger timber rests on terrain-seated stone within existing fo
  assert.equal(caravanPropGroundRange(plan,0,23.9,.1,.2),null);
  assert.equal(caravanPropGroundRange(plan,0,0,.1,0),null);
  assert.equal(caravanPropGroundRange(plan,0,0,.1,Infinity),null);
+});
+
+// Independent pre-cache implementation: do not share the optimized axis
+// tables, row offsets or RNG helper with production.
+function referenceCaravanGroundDetail(seed,stage){
+ if(!Number.isSafeInteger(seed)||seed<0||seed>0xffffffff||
+  !Number.isSafeInteger(stage)||stage<0||stage>=9)return null;
+ const size=128,rnd=(()=>{let s=(seed^Math.imul(stage+1,0x85ebca6b))>>>0;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};})(),rgba=new Uint8Array(size*size*4);
+ const layers=[8,16,32,64].map(n=>({n,values:Float32Array.from({length:n*n},()=>rnd())}));
+ const noise=(layer,x,z)=>{
+  const {n,values}=layer,u=x*n/size,v=z*n/size,ix=Math.floor(u),iz=Math.floor(v);
+  let a=u-ix,b=v-iz;a=a*a*(3-2*a);b=b*b*(3-2*b);
+  const at=(i,j)=>values[(j%n)*n+i%n],p=at(ix,iz),q=at(ix+1,iz),r=at(ix,iz+1),s=at(ix+1,iz+1);
+  const t=p+(q-p)*a;return t+(r+(s-r)*a-t)*b;
+ };
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const a=noise(layers[0],x+.5,z+.5),b=noise(layers[1],x+.5,z+.5),
+   c=noise(layers[2],x+.5,z+.5),d=noise(layers[3],x+.5,z+.5);
+  const value=Math.round(Math.max(0,Math.min(1,.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6)))*255);
+  const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
+
+test('cached caravan terrain noise preserves the original RGBA bytes',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:12},(_,i)=>Math.imul(i+1,2654435761)>>>0)])for(let stage=0;stage<9;stage++){
+  const expected=referenceCaravanGroundDetail(seed,stage),actual=caravanGroundDetail(seed,stage);
+  assert.equal(actual.size,expected.size);assert.deepEqual(actual.rgba,expected.rgba);
+ }
+});
+
+test('caravan hero contact decal follows exact terrain triangles and reuses owned buffers',()=>{
+ const positions=new Float32Array(75),uvs=new Float32Array(50);
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage);let cell=-1;
+  for(let i=0;i<80;i++){
+   const x=-16+32*((i*31%81)/80),z=-24+48*((i*17%83)/82);
+   cell=writeCaravanContactPatch(plan,x,z,positions,uvs,cell);
+   assert(Number.isSafeInteger(cell));
+   for(let n=0;n<25;n++){
+    const gx=positions[n*3],gz=positions[n*3+2];
+    assert(Math.abs(positions[n*3+1]-plan.height(gx,gz)-.012)<1e-6);
+    assert(Math.abs(uvs[n*2]-(.5+(gx-x)/2))<1e-6);
+    assert(Math.abs(uvs[n*2+1]-(.5+(gz-z)/2))<1e-6);
+   }
+   for(let j=0;j<4;j++)for(let k=0;k<4;k++){
+    const gx=positions[(j*5+k)*3],gz=positions[(j*5+k)*3+2];
+    for(const [u,v] of [[.2,.3],[.7,.8]]){
+     const a=(j*5+k)*3+1,b=a+3,c=a+15,d=c+3;
+     const y=u+v<=1?positions[a]+(positions[b]-positions[a])*u+(positions[c]-positions[a])*v:positions[d]+(positions[c]-positions[d])*(1-u)+(positions[b]-positions[d])*(1-v);
+     assert(Math.abs(y-plan.height(gx+u,gz+v)-.012)<1e-6);
+    }
+   }
+  }
+ }
+ const plan=createCaravanStagePlan(42,4),parent=new T.Scene(),stage=new CaravanStageScene(parent,plan);
+ const {mesh,update}=createCaravanContactShadow(stage,plan),g=mesh.geometry,p=g.attributes.position,uv=g.attributes.uv,map=mesh.material.map;
+ assert(!mesh.visible);assert(update(plan.spawn));assert(mesh.visible);
+ assert.equal(g.index.count,96);assert.equal(p.count,25);assert.equal(uv.count,25);
+ assert.equal(mesh.material.depthWrite,false);assert.equal(map.image.data.length,4096);
+ for(let j=0;j<32;j++)for(let i=0;i<32;i++)if(i===0||i===31||j===0||j===31)assert.equal(map.image.data[(j*32+i)*4+3],0);
+ assert(map.image.data[(16*32+16)*4+3]>240);
+ const pv=p.version,uvv=uv.version;assert(update(plan.spawn));assert.equal(p.version,pv);assert.equal(uv.version,uvv);
+ const next={x:plan.spawn.x+.001,z:plan.spawn.z};assert(update(next));assert.equal(p.version,pv);assert.equal(uv.version,uvv+1);
+ assert.equal(update({x:NaN,z:0}),false);assert(!mesh.visible);assert(update(next));assert(mesh.visible);
+ let disposals=0;for(const res of [g,mesh.material,map])res.addEventListener('dispose',()=>disposals++);
+ stage.dispose();stage.dispose();assert.equal(disposals,3);assert.equal(parent.children.length,0);
+});
+
+test('caravan collision broad phase is identical to the original circular oracle at cell edges, tangencies and during walking',()=>{
+ const seeds=[0,1,2,17,42,73,99,123,65535,0x80000000,0xffffffff];
+ for(const seed of seeds)for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage);
+  const oracle=(x,z)=>Number.isFinite(x)&&Number.isFinite(z)&&Math.abs(x)<=16-.38&&Math.abs(z)<=24-.38&&
+   !p.solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.38);
+  const check=(x,z)=>assert.equal(p.canStand(x,z),oracle(x,z));
+  for(let z=-24;z<=24;z+=1)for(let x=-16;x<=16;x+=1)check(x,z);
+  for(let z=-24;z<=24;z+=4)for(let x=-16;x<=16;x+=4)
+   for(const d of [-1e-10,0,1e-10]){check(x+d,z);check(x,z+d);}
+  for(const s of p.solids)for(let i=0;i<24;i++){
+   const a=i*Math.PI/12;
+   for(const d of [-1e-10,0,1e-10])check(s.x+(s.r+.38+d)*Math.cos(a),s.z+(s.r+.38+d)*Math.sin(a));
+  }
+  for(const x of [NaN,Infinity,-Infinity,16-.38,-16+.38,16-.38+1e-10])check(x,0);
+  for(const z of [NaN,Infinity,-Infinity,24-.38,-24+.38,24-.38+1e-10])check(0,z);
+  // Independent full-solid oracle for a swept player circle. The bin
+  // optimization must retain exact circular and swept collision behavior.
+  const sweep=(x,z,a,b)=>{
+   if(!oracle(x,z)||!oracle(a,b))return false;
+   const dx=a-x,dz=b-z,n=dx*dx+dz*dz;
+   if(!n)return true;
+   return !p.solids.some(s=>{
+    const u=((s.x-x)*dx+(s.z-z)*dz)/n;
+    return u>0&&u<1&&Math.hypot(x+dx*u-s.x,z+dz*u-s.z)<s.r+.38;
+   });
+  };
+  for(let i=0;i<150;i++){
+   const x=-15.5+31*((i*31%151)/151),z=-23.5+47*((i*79%151)/151);
+   const a=-15.5+31*((i*73%151)/151),b=-23.5+47*((i*13%151)/151);
+   assert.equal(p.canTraverse(x,z,a,b),sweep(x,z,a,b));
+  }
+  const reference={...p,canStand:oracle,canTraverse:sweep};
+  let a=p.spawn,b=p.spawn;
+  for(let i=0;i<900;i++){
+   const heading=i*.011,ax=Math.sin(heading),az=-Math.cos(heading);
+   a=stepCaravanStage(p,a,ax,az,.025);b=stepCaravanStage(reference,b,ax,az,.025);
+   assert.deepEqual(a,b);
+  }
+ }
+});
+
+test('storm shelter posts sit on terrain-seated stone and woven canvas owns its filtered detail',()=>{
+ const weave=caravanShelterWeave(),again=caravanShelterWeave();
+ assert.equal(weave.size,64);assert.deepEqual(weave.rgba,again.rgba);
+ assert.equal(weave.rgba.length,64*64*4);
+ const shades=new Set();
+ for(let i=0;i<weave.rgba.length;i+=4){
+  const v=weave.rgba[i];shades.add(v);
+  assert(v>=185&&v<=245);assert.equal(weave.rgba[i+1],v);assert.equal(weave.rgba[i+2],v);assert.equal(weave.rgba[i+3],255);
+ }
+ assert(shades.size>20);
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:32},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  const p=createCaravanStagePlan(seed,5),before=JSON.stringify(p),root=new T.Scene(),scene=new CaravanStageScene(root,p);
+  const feet=scene.root.getObjectByName('shelter-post-footings');
+  const posts=scene.root.children.filter(o=>o.name==='shelter-post');
+  const supports=p.solids.filter(o=>o.type==='post');
+  assert(feet?.isInstancedMesh&&scene.instances.has(feet));
+  assert.equal(feet.count,4);assert.equal(posts.length,4);assert(scene.root.children.length<=10);
+  assert.equal(feet.parent.name,'temporary-canvas');
+  scene.root.updateWorldMatrix(true,true);
+  const matrix=new T.Matrix4(),local=new T.Matrix4(),position=new T.Vector3(),scale=new T.Vector3(),rotation=new T.Quaternion();
+  const ray=new T.Raycaster(),down=new T.Vector3(0,-1,0);
+  for(const [i,s] of supports.entries()){
+   feet.getMatrixAt(i,local);matrix.multiplyMatrices(feet.matrixWorld,local);
+   matrix.decompose(position,rotation,scale);
+   assert(Math.abs(position.x-s.x)<1e-6&&Math.abs(position.z-s.z)<1e-6);
+   const post=posts.find(o=>o.position.x===s.x&&o.position.z===s.z);
+   assert(post);assert(scale.y>0&&post.scale.y>0);
+   const range=caravanPropGroundRange(p,s.x,s.z,s.r);
+   const bottom=position.y-scale.y/2,seat=position.y+scale.y/2;
+   // Instanced matrix attributes are Float32, unlike Object3D positions.
+   assert(Math.abs(bottom-(range.low-.025))<1e-6);
+   assert(Math.abs(seat-(range.high+.025))<1e-6);
+   assert(Math.abs(seat-(post.position.y-post.scale.y/2))<1e-6);
+   // Real recursive raycast must still hit the correct footing, not just
+   // the bounding sphere. The top centre is clear of triangle edges.
+   ray.set(new T.Vector3(s.x+.02,seat+.15,s.z+.02),down);ray.far=.3;
+   const hit=ray.intersectObject(feet,false)[0];
+   assert(hit&&hit.instanceId===i);assert(Math.abs(hit.point.y-seat)<1e-6);
+   for(let i=0;i<=12;i++)for(let j=0;j<=12;j++){
+    const x=s.x-s.r+2*s.r*i/12,z=s.z-s.r+2*s.r*j/12,y=p.height(x,z);
+    assert(bottom<y&&seat>y);
+   }
+   const pos=feet.geometry.attributes.position;
+   for(let i=0;i<pos.count;i++)assert(Math.hypot(pos.getX(i),pos.getZ(i))<=s.r+1e-7);
+  }
+  const cloth=scene.root.getObjectByName('shelter-tensioned-cloth'),map=cloth.material.map;
+  assert(map&&scene.textures.has(map));assert.equal(map.name,'caravan-shelter-weave');
+  assert.equal(map.wrapS,T.RepeatWrapping);assert.equal(map.wrapT,T.RepeatWrapping);
+  assert.equal(map.repeat.x,4);assert.equal(map.repeat.y,4);
+  assert.equal(map.minFilter,T.LinearMipmapLinearFilter);assert.equal(map.generateMipmaps,true);
+  assert.equal(map.colorSpace,T.NoColorSpace);assert.deepEqual(map.image.data,weave.rgba);
+  assert.equal(JSON.stringify(p),before);
+  let disposed=0,footDisposed=0;map.addEventListener('dispose',()=>disposed++);
+  feet.addEventListener('dispose',()=>footDisposed++);
+  scene.dispose();scene.dispose();assert.equal(disposed,1);assert.equal(footDisposed,1);
+ }
+ const other=new CaravanStageScene(new T.Scene(),createCaravanStagePlan(42,4));
+ assert(![...other.textures].some(t=>t.name==='caravan-shelter-weave'));other.dispose();
+});
+
+
+test('immutable caravan camera rejects missed prop bounds without changing real collision probes',()=>{
+ let baselineCalls=0,candidateCalls=0;
+ for(const seed of [0,42,4294967295])for(const index of [0,2,3,5,8]){
+  const plan=createCaravanStagePlan(seed,index),stage=new CaravanStageScene(new T.Scene(),plan);
+  const a=new T.PerspectiveCamera(55,1,.05,100),b=new T.PerspectiveCamera(55,1,.05,100);
+  const live=new CaravanStageCamera(a,stage),cached=new CaravanStageCamera(b,stage,{staticCollision:true});
+  let candidate=false;
+  for(const root of stage.root.children.filter(o=>['caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger','well-base','well-stone-rim','temporary-canvas','shelter-post'].includes(o.name)))root.traverse(o=>{
+   if(!o.isMesh)return;const original=o.raycast;
+   o.raycast=function(...args){if(candidate)candidateCalls++;else baselineCalls++;return original.apply(this,args);};
+  });
+  try{
+   const targets=[plan.spawn,plan.focus,...plan.solids.filter(s=>['vessel','well','harness','ledger','post'].includes(s.type))];
+   for(const point of targets)for(let i=0;i<8;i++){
+    const x=point.x+.61*Math.cos(i*Math.PI/4),z=point.z+.61*Math.sin(i*Math.PI/4),pose={x,z,y:plan.height(x,z)};
+    const yaw=i*Math.PI/4,pitch=.26+.08*i,radius=4+i;
+    live.orbit(yaw,pitch,radius);cached.orbit(yaw,pitch,radius);
+    candidate=false;const expected=live.update(pose,.083);
+    candidate=true;const actual=cached.update(pose,.083);
+    assert.deepEqual(actual,expected);assert.deepEqual(b.position.toArray(),a.position.toArray());assert.deepEqual(b.quaternion.toArray(),a.quaternion.toArray());
+   }
+  }finally{stage.dispose();}
+ }
+ assert(baselineCalls>0);assert(candidateCalls<baselineCalls*.65,'static props should avoid most missed raycasts: '+candidateCalls+'/'+baselineCalls);
+});
+
+test('all three opaque vessels share a deterministic filtered original stave material with exact texture ownership',()=>{
+ const detail=caravanVesselGrain(),again=caravanVesselGrain();
+ assert.equal(detail.size,128);assert.equal(detail.rgba.length,128*128*4);
+ assert.deepEqual(detail.rgba,again.rgba);assert.notEqual(detail.rgba,again.rgba);
+ let low=255,high=0;
+ for(let i=0;i<detail.rgba.length;i+=4){
+  const v=detail.rgba[i];low=Math.min(low,v);high=Math.max(high,v);
+  assert(v===detail.rgba[i+1]&&v===detail.rgba[i+2]&&detail.rgba[i+3]===255);
+ }
+ assert(low>=165&&high<=245&&high-low>=30);
+ for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(42,stage),saved=JSON.stringify(plan),parent=new T.Scene(),scene=new CaravanStageScene(parent,plan);
+  const vessels=scene.root.getObjectByName('caravan-supply-vessels');
+  const bodies=vessels.children.map(v=>v.getObjectByName('vessel-body'));
+  const map=bodies[0].material.map;
+  assert(map&&scene.textures.has(map));assert.equal(map.name,'caravan-vessel-grain');
+  assert.equal(map.wrapS,T.RepeatWrapping);assert.equal(map.wrapT,T.RepeatWrapping);
+  assert.equal(map.colorSpace,T.NoColorSpace);assert.equal(map.minFilter,T.LinearMipmapLinearFilter);
+  assert.equal(map.magFilter,T.LinearFilter);assert.equal(map.generateMipmaps,true);
+  assert.deepEqual(map.image.data,detail.rgba);
+  assert.equal(bodies.length,3);assert(bodies.every(b=>b.material.map===map&&b.geometry===bodies[0].geometry));
+  assert(bodies.every(b=>b.geometry.attributes.uv.count===b.geometry.attributes.position.count));
+  const names=['caravan-ground-detail','caravan-vessel-grain',...(stage===5?['caravan-shelter-weave']:[])];
+  assert.deepEqual([...scene.textures].map(t=>t.name).sort(),names.sort());
+  const released=new Map([...scene.textures].map(t=>[t,0]));
+  for(const t of released.keys())t.addEventListener('dispose',()=>released.set(t,released.get(t)+1));
+  scene.dispose();scene.dispose();assert([...released.values()].every(n=>n===1));
+  assert.equal(scene.textures.size,0);assert.equal(parent.children.length,0);assert.equal(JSON.stringify(plan),saved);
+ }
+});
+
+test('inspection checks triangle boundary crests between uniform terrain samples',()=>{
+ // This is a deliberately constructed unit-grid ridge, not a new map or
+ // an earned traversal. The crest falls between the old .15m samples.
+ const vessel={type:'vessel',x:.6,z:.04,r:.45};
+ const pose={x:-.9,z:.04},supplies={water:[0,0,0]};
+ const plan=height=>({height,solids:[vessel],canStand:()=>true});
+ const ridge=h=>(x,z)=>Math.max(0,1-Math.abs(x))*h;
+ assert.equal(inspectCaravanStage(plan(ridge(1.112)),pose,supplies),null);
+ assert.equal(inspectCaravanStage(plan(ridge(1.10)),pose,supplies)?.id,'vessel-1');
+ assert.equal(inspectCaravanStage(plan(()=>0),pose,supplies)?.id,'vessel-1');
+ // Test the reverse direction as well, with the same exact grid crest.
+ const reverse={x:.9,z:.04},other={...vessel,x:-.6};
+ assert.equal(inspectCaravanStage({...plan(ridge(1.112)),solids:[other]},reverse,supplies),null);
+ assert.equal(inspectCaravanStage({...plan(ridge(1.10)),solids:[other]},reverse,supplies)?.id,'vessel-1');
+ // Invalid terrain may not provide an interaction proof.
+ assert.equal(inspectCaravanStage(plan(x=>x===0?NaN:0),pose,supplies),null);
+});
+
+test('continuous caravan footprint rejects a shallow vessel chord between clear endpoints',()=>{
+ const p=createCaravanStagePlan(42,0),v=p.solids.find(s=>s.type==='vessel');
+ const r=v.r+.38,start={x:v.x-.04,z:v.z-r+.0004},end={x:v.x+.04,z:start.z};
+ assert(p.canStand(start.x,start.z));assert(p.canStand(end.x,end.z));
+ assert(!p.canStand(v.x,start.z));
+ const result=stepCaravanStage(p,start,1,0,.02);
+ assert.equal(result.x,start.x);assert.equal(result.z,start.z);
+ assert(!p.canTraverse(start.x,start.z,end.x,end.z));
+ assert(!p.canTraverse(end.x,end.z,start.x,start.z));
+ const clearZ=v.z-r-.0004;
+ assert(p.canTraverse(start.x,clearZ,end.x,clearZ));
+ assert(p.canTraverse(end.x,clearZ,start.x,clearZ));
+ assert(p.canTraverse(start.x,start.z,start.x,start.z));
+ assert(!p.canTraverse(start.x,start.z,NaN,clearZ));
+ assert(!p.canTraverse(start.x,start.z,16,clearZ));
+});
+
+test('caravan rock strata sculpt the existing footprint with coherent normals and exact instance ownership',()=>{
+ const original=new T.IcosahedronGeometry(1,1),g=caravanRockGeometry(),again=caravanRockGeometry();
+ const a=original.attributes.position,b=g.attributes.position,n=g.attributes.normal,c=g.attributes.color;
+ assert.equal(a.count,240);assert.equal(b.count,a.count);assert.equal(g.index,null);
+ assert.equal(c.count,b.count);assert.deepEqual(Array.from(b.array),Array.from(again.attributes.position.array));
+ assert.deepEqual(Array.from(c.array),Array.from(again.attributes.color.array));
+ let changed=0;const colors=new Set(),shared=new Map();
+ for(let i=0;i<a.count;i++){
+  const x=a.getX(i),y=a.getY(i),z=a.getZ(i);
+  assert.equal(b.getX(i),x);assert.equal(b.getZ(i),z);assert(Math.abs(b.getY(i))<=1);
+  if(Math.abs(b.getY(i)-y)>1e-5)changed++;
+  const normal=[n.getX(i),n.getY(i),n.getZ(i)],rgb=[c.getX(i),c.getY(i),c.getZ(i)];
+  assert(Math.abs(Math.hypot(...normal)-1)<1e-6);
+  assert(rgb.every(v=>Number.isFinite(v)&&v>.5&&v<1.2));colors.add(rgb.join(','));
+  const key=[x,y,z].map(v=>Math.round(v*1e6)).join(',');
+  const previous=shared.get(key);
+  if(previous)for(let j=0;j<7;j++)assert(Math.abs(previous[j]-[b.getY(i),...normal,...rgb][j])<2e-5);
+  else shared.set(key,[b.getY(i),...normal,...rgb]);
+ }
+ assert(changed>100);assert(colors.size>30);assert.equal(g.boundingBox.min.y,-1);assert.equal(g.boundingBox.max.y,1);
+ original.dispose();g.dispose();again.dispose();
+ const ray=new T.Raycaster(),matrix=new T.Matrix4(),point=new T.Vector3();
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),before=JSON.stringify(plan),world=new T.Scene(),scene=new CaravanStageScene(world,plan);
+  world.updateMatrixWorld(true);
+  const rocks=scene.root.getObjectByName('solid-rocks'),solids=plan.solids.filter(s=>s.type==='rock');
+  assert(rocks.isInstancedMesh);assert.equal(rocks.count,solids.length);assert.equal(rocks.geometry.attributes.position.count,240);
+  assert.equal(rocks.material.vertexColors,true);assert.equal(rocks.material.map,null);
+  assert.equal(JSON.stringify(plan),before);let disposed=0;
+  rocks.geometry.addEventListener('dispose',()=>disposed++);
+  for(const [i,s] of solids.entries()){
+   rocks.getMatrixAt(i,matrix);
+   for(let j=0;j<b.count;j++){
+    point.fromBufferAttribute(rocks.geometry.attributes.position,j).applyMatrix4(matrix);
+    assert(Math.hypot(point.x-s.x,point.z-s.z)<=s.r+1e-6);
+   }
+   ray.set(new T.Vector3(s.x,s.y+3,s.z),new T.Vector3(0,-1,0));
+   const top=ray.intersectObject(rocks,false).find(h=>h.instanceId===i);
+   ray.set(new T.Vector3(s.x,s.y-3,s.z),new T.Vector3(0,1,0));
+   const bottom=ray.intersectObject(rocks,false).find(h=>h.instanceId===i);
+   assert(top&&top.point.y>s.y);assert(bottom&&bottom.point.y<s.y);
+  }
+  scene.dispose();scene.dispose();assert.equal(disposed,1);assert.equal(world.children.length,0);
+ }
 });
