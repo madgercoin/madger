@@ -301,15 +301,35 @@ export function caravanGroundNormal(detail){
 // opaque supply vessels. No added geometry or inventory representation.
 export function caravanVesselGrain(){
  const size=128,rgba=new Uint8Array(size*size*4),tau=Math.PI*2;
+ // Separable terms: retain the original exact grain arithmetic.
+ const seams=new Float64Array(size),coarseU=new Float64Array(size),fineU=new Float64Array(size);
+ for(let x=0;x<size;x++){
+  const u=(x+.5)/size;
+  seams[x]=Math.pow(.5+.5*Math.cos(tau*8*u),32);coarseU[x]=37*u;fineU[x]=59*u;
+ }
+ for(let y=0;y<size;y++){
+  const v=(y+.5)/size,a=.16*Math.sin(tau*v),b=.08*Math.cos(tau*2*v),c=.11*Math.sin(tau*3*v);
+  for(let x=0;x<size;x++){
+   const coarse=.5+.5*Math.sin(tau*(coarseU[x]+a+b)),fine=.5+.5*Math.sin(tau*(fineU[x]+c));
+   const grain=.82+.08*coarse+.055*fine-.15*seams[x];
+   const shade=Math.round(255*grain),i=(y*size+x)*4;
+   rgba[i]=rgba[i+1]=rgba[i+2]=shade;rgba[i+3]=255;
+  }
+ }
+ return {size,rgba};
+}
+// Original shallow stave relief follows the same periodic grain field.
+// Tangent-space material only: no collision or inventory changes.
+export function caravanVesselNormal(detail){
+ const size=detail?.size,src=detail?.rgba;
+ if(size!==128||!(src instanceof Uint8Array)||src.length!==size*size*4)return null;
+ const rgba=new Uint8Array(src.length),sx=.018*size/(2*255),sy=.012*size/(2*255);
+ const sample=(x,y)=>src[(((y+size)%size)*size+(x+size)%size)*4];
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const u=(x+.5)/size,v=(y+.5)/size;
-  const stave=.5+.5*Math.cos(tau*8*u);
-  const seam=Math.pow(stave,32);
-  const coarse=.5+.5*Math.sin(tau*(37*u+.16*Math.sin(tau*v)+.08*Math.cos(tau*2*v)));
-  const fine=.5+.5*Math.sin(tau*(59*u+.11*Math.sin(tau*3*v)));
-  const grain=.82+.08*coarse+.055*fine-.15*seam;
-  const shade=Math.round(255*grain),i=(y*size+x)*4;
-  rgba[i]=rgba[i+1]=rgba[i+2]=shade;rgba[i+3]=255;
+  const dx=(sample(x+1,y)-sample(x-1,y))*sx,dy=(sample(x,y+1)-sample(x,y-1))*sy;
+  const inv=1/Math.hypot(dx,dy,1),i=(y*size+x)*4;
+  rgba[i]=Math.round(127.5*(1-dx*inv));rgba[i+1]=Math.round(127.5*(1-dy*inv));
+  rgba[i+2]=Math.round(127.5*(1+inv));rgba[i+3]=255;
  }
  return {size,rgba};
 }
@@ -556,7 +576,13 @@ export class CaravanStageScene{
    vesselMap.wrapS=vesselMap.wrapT=T.RepeatWrapping;vesselMap.colorSpace=T.NoColorSpace;
    vesselMap.magFilter=T.LinearFilter;vesselMap.minFilter=T.LinearMipmapLinearFilter;
    vesselMap.generateMipmaps=true;vesselMap.needsUpdate=true;
-   const vesselWood=mat('#98663D',{roughness:.78,map:vesselMap}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
+   const staveRelief=caravanVesselNormal(grain);
+   const vesselNormal=new T.DataTexture(staveRelief.rgba,staveRelief.size,staveRelief.size,T.RGBAFormat,T.UnsignedByteType);
+   vesselNormal.name='caravan-vessel-normal';this.textures.add(vesselNormal);
+   vesselNormal.wrapS=vesselNormal.wrapT=T.RepeatWrapping;vesselNormal.colorSpace=T.NoColorSpace;
+   vesselNormal.magFilter=T.LinearFilter;vesselNormal.minFilter=T.LinearMipmapLinearFilter;
+   vesselNormal.generateMipmaps=true;vesselNormal.needsUpdate=true;
+   const vesselWood=mat('#98663D',{roughness:.78,map:vesselMap,normalMap:vesselNormal}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
    for(const [i,p] of plan.solids.filter(s=>s.type==='vessel').entries()){
     const group=new T.Group();group.name='water-vessel-'+(i+1);group.position.set(p.x,p.y,p.z);vessels.add(group);
     const part=(name,g,m,y,ring=false)=>{
