@@ -308,8 +308,40 @@ oldDecision.emit('click',{isTrusted:true});oldInspect.emit('click',{isTrusted:tr
 frame(5806);assert(freshOwner.ready);assert(!oldInspect.hidden);assert(oldDecision.hidden);
 oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,2);
 oldInspect.emit('click',{isTrusted:true});oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,3);
+// Layout can change before either resize observer or window event arrives.
+frame(5822);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+host.clientWidth=320;assert.equal(freshOwner.ready,false);
+oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,3);assert(oldDecision.hidden);assert(oldReadout.hidden);
+const beforeUnannouncedFrame=steps.length;
+frame(5838);assert(freshOwner.ready);assert.equal(steps.length,beforeUnannouncedFrame);
+oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+// A changed layout on a frame, without an intervening input or observer,
+// also retires old movement and the review before the draw.
+host.clientHeight=700;frame(5854);assert(freshOwner.ready);assert(oldDecision.hidden);
+assert.equal(steps.length,beforeUnannouncedFrame);
+oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+// A zero-sized host must not draw or activate, including without a resize event.
+host.clientHeight=0;const beforeCollapsed=renders;
+frame(5870);assert.equal(renders,beforeCollapsed);assert(!freshOwner.ready);assert(oldDecision.hidden);
+oldInspect.emit('click',{isTrusted:true});assert(oldInspect.hidden);assert.equal(intents.length,3);
+host.clientHeight=800;frame(5886);assert(freshOwner.ready);assert(oldDecision.hidden);
+oldInspect.emit('click',{isTrusted:true});oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,4);
+// A DPR change below the rendered cap changes the draw contract; one
+// above that cap does not, since no pixels or projection change.
+frame(5902);oldInspect.emit('click',{isTrusted:true});assert(!oldDecision.hidden);
+win.devicePixelRatio=4;assert(freshOwner.ready);assert(!oldDecision.hidden);
+win.devicePixelRatio=1;assert(!freshOwner.ready);
+oldDecision.emit('click',{isTrusted:true});assert.equal(intents.length,4);assert(oldDecision.hidden);
+frame(5918);assert(freshOwner.ready);assert(oldDecision.hidden);
+win.devicePixelRatio=3;
 host.clientWidth=400;
 freshOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);assert.equal(resizeCallback,null);
+// An initially collapsed host cannot issue onReady until a real viewport draws.
+host.clientWidth=0;const beforeInitialReady=readyEvents,beforeInitialDraw=renders;
+const collapsed=mount(host,args,Object.assign(target(),{aborted:false}));
+frame(6000);assert(!collapsed.ready);assert.equal(readyEvents,beforeInitialReady);assert.equal(renders,beforeInitialDraw);
+host.clientWidth=400;notifyResize();frame(6016);assert(collapsed.ready);assert.equal(readyEvents,beforeInitialReady+1);
+collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
  }
 });
 
