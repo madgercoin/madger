@@ -637,6 +637,7 @@ export class CaravanStageCamera {
  #origin=new T.Vector3(); #desiredYaw=0; #yaw=0; #desiredPitch=.48; #pitch=.48;
  #desiredRadius=8; #radius=8; #visibleRadius=8; #ready=false;
  #staticCollision=false; #probeKey=null; #probeLimit=0; #probeHits=[];
+ #propBounds=null; #probeObjects=[];
  constructor(camera,scene,{staticCollision=false}={}){
   if(!camera?.isPerspectiveCamera||!scene?.root?.isObject3D)throw Error('Invalid caravan camera');
   this.#camera=camera;
@@ -646,6 +647,15 @@ export class CaravanStageCamera {
   this.#staticCollision=staticCollision===true;
   this.#solids=scene.root.children.filter(o=>['walkable-terrain','solid-rocks','well-stone-rim','well-base','shelter-post','shelter-post-footing','temporary-canvas','caravan-supply-vessels','caravan-harness-stand','caravan-arrival-ledger'].includes(o.name));
   scene.root.updateWorldMatrix(true,true);
+  // Only the immutable encounter owner may cache world-space prop bounds.
+  // Keep terrain and instanced rocks on the original raycast path; for
+  // nested props a missed conservative AABB avoids visiting every child.
+  if(this.#staticCollision)this.#propBounds=this.#solids.map(o=>{
+   if(o.name==='walkable-terrain'||o.name==='solid-rocks')return null;
+   const box=new T.Box3().setFromObject(o);
+   if(box.isEmpty()||![box.min.x,box.min.y,box.min.z,box.max.x,box.max.y,box.max.z].every(Number.isFinite))return null;
+   return box.expandByScalar(1e-5);
+  });
  }
  orbit(yaw,pitch,radius){
   if(![yaw,pitch,radius].every(Number.isFinite))return false;
@@ -678,7 +688,16 @@ export class CaravanStageCamera {
     this.#origin.copy(this.#look).addScaledVector(this.#right,x).addScaledVector(this.#up,y);
     this.#ray.set(this.#origin,this.#direction);this.#ray.near=0;this.#ray.far=this.#radius;
     this.#probeHits.length=0;
-    this.#ray.intersectObjects(this.#solids,true,this.#probeHits);
+    let objects=this.#solids;
+    if(this.#propBounds){
+     objects=this.#probeObjects;objects.length=0;
+     for(let i=0;i<this.#solids.length;i++){
+      const box=this.#propBounds[i];
+      if(!box||this.#ray.ray.intersectsBox(box))objects.push(this.#solids[i]);
+     }
+    }
+    this.#ray.intersectObjects(objects,true,this.#probeHits);
+    this.#probeObjects.length=0;
     const hit=this.#probeHits[0];
     if(hit)limit=Math.min(limit,Math.max(.03,hit.distance-padding));
    }
