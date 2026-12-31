@@ -372,6 +372,35 @@ export function createCaravanContactShadow(stage,plan){
  }};
 }
 
+// Sculpt the existing 80-triangle rock silhouette vertically, preserving
+// every horizontal vertex and the original collision footprint. A smooth
+// bounded warp gives a layered mineral surface without another draw pass,
+// texture, or per-frame calculation. Transform the original sphere normals
+// by the inverse transpose of the warp, rather than breaking UV seams.
+export function caravanRockGeometry(){
+ const g=new T.IcosahedronGeometry(1,1),p=g.attributes.position,n=g.attributes.normal,colors=[];
+ for(let i=0;i<p.count;i++){
+  const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
+  const a=5*x+3*z,b=4*z-2*x,delta=.09*Math.sin(a)+.055*Math.cos(b),envelope=1-y*y;
+  const height=y+envelope*delta;
+  const fx=envelope*(.45*Math.cos(a)+.11*Math.sin(b));
+  const fz=envelope*(.27*Math.cos(a)-.22*Math.sin(b));
+  const fy=1-2*y*delta;
+  const nx=n.getX(i)-fx*n.getY(i)/fy,ny=n.getY(i)/fy,nz=n.getZ(i)-fz*n.getY(i)/fy;
+  const length=Math.hypot(nx,ny,nz);
+  p.setY(i,height);n.setXYZ(i,nx/length,ny/length,nz/length);
+  // Irregular horizontal mineral seams with warm oxide and cool slate.
+  const layer=height+.14*x-.08*z+.055*Math.sin(7*x+4*z);
+  const stripe=Math.pow(.5+.5*Math.sin(25*layer+1.2*Math.sin(4*z)),5);
+  const grain=.5+.5*Math.sin(19*x+13*z+11*y);
+  const shade=.79+.16*grain-.16*stripe;
+  const warmth=.5+.5*Math.sin(8*layer+2*x);
+  colors.push(shade*(.96+.12*warmth),shade*(.98+.025*warmth),shade*(1.045-.11*warmth));
+ }
+ g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+ g.computeBoundingBox();g.computeBoundingSphere();return g;
+}
+
 function saltGrassGeometry(){
  const p=[],i=[],colors=[];
  for(let blade=0;blade<5;blade++){
@@ -410,7 +439,7 @@ export class CaravanStageScene{
     items.forEach((s,i)=>{pose(s,i);dummy.updateMatrix();b.setMatrixAt(i,dummy.matrix);b.setColorAt(i,color);});
     b.instanceMatrix.needsUpdate=true;if(b.instanceColor)b.instanceColor.needsUpdate=true;b.computeBoundingSphere();return b;
    };
-   batch('solid-rocks',own(new T.IcosahedronGeometry(1,1)),stone,plan.solids.filter(s=>s.type==='rock'),(s,i)=>{
+   batch('solid-rocks',own(caravanRockGeometry()),mat('#A29B8D',{vertexColors:true,roughness:.94}),plan.solids.filter(s=>s.type==='rock'),(s,i)=>{
     dummy.position.set(s.x,s.y+s.r*.32,s.z);dummy.rotation.set(0,i*2.4,0);dummy.scale.set(s.r,s.r*.77,s.r);
     color.setScalar(.78+.17*Math.sin(i*2.7)**2);
    });
