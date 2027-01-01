@@ -1,6 +1,6 @@
 import * as T from './vendor/build/three.module.js';
 import { MadgerHero } from './madger-hero.mjs';
-import {bindSettlementPointer,bindSettlementWheel,createSettlementKeyboardState,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} from './hub-layout.mjs';
+import {bindSettlementPointer,bindSettlementWheel,createSettlementKeyboardState,createSettlementFrameLoop,createSettlementFrameGuard,createSettlementStationCache,hubRenderDensity} from './hub-layout.mjs';
 import {createSettlementSurfaceLifetime} from './settlement-texture-lifetime.mjs';
 
 // Local staging only, not a surveyed regional route, additional settlements
@@ -224,6 +224,18 @@ export function inspectCaravanStage(plan,pose,supplies){
   if(clear)best={id:item.id,label:item.label,detail:item.detail,gap};
  }
  return best?Object.freeze(best):null;
+}
+
+// The encounter's fixed plan and frozen acknowledged supplies permit exact
+// presentation reuse while standing still. Never use a cached preview to
+// authorize a click: inspection() below always performs the original check.
+export function createCaravanInspectionPreview(plan){
+ const sample=createSettlementStationCache(({x,n,supplies})=>inspectCaravanStage(plan,{x,z:n},supplies));
+ return (pose,supplies)=>{
+  if(!pose||!plan||!Object.isFrozen(plan)||!Object.isFrozen(plan.solids)||!supplies||!Object.isFrozen(supplies)||
+   !Array.isArray(supplies.water)||!Object.isFrozen(supplies.water))return inspectCaravanStage(plan,pose,supplies);
+  return sample({x:pose.x,n:pose.z,h:0,supplies},supplies);
+ };
 }
 
 // The terrain is piecewise linear on a unit grid. Extrema on a clipped
@@ -1043,10 +1055,10 @@ export class CaravanStageCamera {
  * profile, reward, travel day or navigation operation is available here.
  */
 export class CaravanStageView {
- #root; #stage; #walker; #hero; #contact; #plan; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null;
+ #root; #stage; #walker; #hero; #contact; #plan; #camera; #drawn; #clock=0; #distance=0; #dead=false; #calm; #guidance=null; #inspectionPreview;
  constructor(parent,camera,plan,{calm=false}={}){
   if(!parent?.isScene||!camera?.isPerspectiveCamera||!plan)throw Error('Invalid caravan view');
-  this.#plan=plan;this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
+  this.#plan=plan;this.#inspectionPreview=createCaravanInspectionPreview(plan);this.#root=new T.Group();this.#root.name='WAY08_ENCOUNTER_VIEW';this.#calm=Boolean(calm);
   try{
    parent.add(this.#root);
    this.#stage=new CaravanStageScene(this.#root,plan);
@@ -1079,6 +1091,7 @@ export class CaravanStageView {
  guidance(){return this.#dead?null:this.#guidance;
  }
  inspection(supplies){return this.#dead?null:inspectCaravanStage(this.#plan,this.#walker.snapshot(),supplies);}
+ previewInspection(supplies){return this.#dead?null:this.#inspectionPreview(this.#walker.snapshot(),supplies);}
  orbit(yaw,pitch,radius){return !this.#dead&&this.#camera.orbit(yaw,pitch,radius);}
  advance(screenX,forward,seconds){
   if(this.#dead||![screenX,forward,seconds].every(Number.isFinite)||seconds<0)return null;
@@ -1259,16 +1272,26 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    return bufferChanged||projectionChanged;
   };
   const clearReview=()=>{
-   reviewed=null;decision.hidden=true;decision.disabled=true;readout.hidden=true;readout.textContent='';readout.style.bottom='76px';
+   reviewed=null;
+   if(!decision.hidden)decision.hidden=true;
+   if(!decision.disabled)decision.disabled=true;
+   if(!readout.hidden)readout.hidden=true;
+   if(readout.textContent!=='')readout.textContent='';
+   if(readout.style.bottom!=='76px')readout.style.bottom='76px';
   };
   const clearInspection=()=>{
-   candidate=null;inspect.hidden=true;inspect.disabled=true;clearReview();
+   candidate=null;
+   if(!inspect.hidden)inspect.hidden=true;
+   if(!inspect.disabled)inspect.disabled=true;
+   clearReview();
   };
   const refreshInspection=()=>{
-   const next=permitted()?view.inspection(evidence):null;
+   const next=permitted()?view.previewInspection(evidence):null;
    if(!next){clearInspection();return;}
    if(candidate?.id!==next.id)clearReview();
-   candidate=next;inspect.hidden=false;inspect.disabled=false;
+   candidate=next;
+   if(inspect.hidden)inspect.hidden=false;
+   if(inspect.disabled)inspect.disabled=false;
    if(inspect.textContent!==next.label)inspect.textContent=next.label;
   };
   const invalidateDraw=()=>{
