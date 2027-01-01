@@ -563,6 +563,9 @@ function exhaustiveWaterAt(x,n){
 test('water nearest point and elevation exactly match exhaustive projection throughout the measured world',()=>{
  const check=(x,n)=>assert.deepEqual(waterAt(x,n),exhaustiveWaterAt(x,n),String([x,n]));
  for(let x=-330;x<=330;x+=3)for(let n=-240;n<=240;n+=3)check(x,n);
+ // Check either side of every indexed cell edge and the outer fallback.
+ for(let x=-336;x<=336;x+=24)for(let n=-264;n<=264;n+=24)
+  for(const dx of [-1e-8,0,1e-8])for(const dn of [-1e-8,0,1e-8])check(x+dx,n+dn);
  for(let i=1;i<CANON.water.length;i++){
   const a=CANON.water[i-1],b=CANON.water[i],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
   for(let j=0;j<=128;j++)for(const offset of [-9,-8,-7.999999,-3.37,-3,-.0000001,0,.0000001,3,3.37,7.999999,8,9]){
@@ -570,6 +573,16 @@ test('water nearest point and elevation exactly match exhaustive projection thro
   }
  }
  for(const x of [NaN,Infinity,-Infinity,1e200,-1e200,1001,-1001,null,'17'])for(const n of [0,NaN,Infinity,-1e200,1001,null,'31'])check(x,n);
+});
+test('nearest water projection returns independent results without contaminating future terrain samples',()=>{
+ for(const [x,n] of [[20,10],[-330,240],[NaN,0]]){
+  const first=waterAt(x,n),expected=exhaustiveWaterAt(x,n);
+  assert.deepEqual(first,expected);
+  first.d=-1;first.h=100;first.t=42;
+  const second=waterAt(x,n);
+  assert.notEqual(first,second);
+  assert.deepEqual(second,expected);
+ }
 });
 test('water collision index preserves reach boundaries and exhaustive fallbacks',()=>{
  const original=fs.readFileSync(new URL('../public/blackroot/hub-layout.mjs',import.meta.url),'utf8');
@@ -637,6 +650,13 @@ test('Burrow broad phase preserves exhaustive measured surface decisions',()=>{
  for(let x=-312;x<=312;x+=24)for(let n=-240;n<=240;n+=24)
   for(const dx of [-1e-8,0,1e-8])for(const dn of [-1e-8,0,1e-8])
    for(const h of [0,6,12,18])for(const m of [0,.37,.8,-.75])check(x+dx,n+dn,h,m);
+ // Courts can supply surfaces even in cells without a road. Probe their
+ // exact margins, corners and degenerate widths before the route edge cases.
+ for(const c of PUBLIC_COURTS)for(const m of [0,.37,.8,8,26,32,42])
+  for(const delta of [-1e-8,0,1e-8])for(const sx of [-1,1])for(const sn of [-1,1]){
+   const x=c.x+sx*(c.w/2-m+delta),n=c.n+sn*(c.d/2-m+delta);
+   check(x,n,c.h,m);check(x,c.n,c.h,m);check(c.x,n,c.h,m);
+  }
  // Probe the true collision edge, route endpoints and elevation transitions.
  for(const e of CANON.routes){
   const a=CANON.nodes[e.a],b=CANON.nodes[e.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn)||1;

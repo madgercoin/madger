@@ -856,17 +856,35 @@ function waterWithin(x,n,reach){
  }
  return false;
 }
+// Exact nearest-water candidates for the rendered 600 x 440 m terrain.
+// For a cell centre C and any point P in the cell, distance to a segment
+// changes by at most |P-C|. A segment farther than the centre's best
+// distance plus twice the cell radius cannot be nearest anywhere in the
+// cell. Preserve original ordering and strict ties; the epsilon only admits
+// extra candidates. Outside the indexed area keep the exhaustive scan.
+const NEAREST_WATER_CELL=24,NEAREST_WATER_X=13,NEAREST_WATER_N=10;
+const nearestWaterColumns=Array.from({length:NEAREST_WATER_X*2},(_,ix)=>
+ Array.from({length:NEAREST_WATER_N*2},(_,iz)=>{
+  const x=(ix-NEAREST_WATER_X+.5)*NEAREST_WATER_CELL,n=(iz-NEAREST_WATER_N+.5)*NEAREST_WATER_CELL;
+  const distances=waterSegments.map(({a,b})=>project(x,n,a,b).d);
+  const limit=Math.min(...distances)+Math.SQRT2*NEAREST_WATER_CELL+EPS;
+  return waterSegments.filter((_,i)=>distances[i]<=limit);
+ }));
 export function waterAt(x,n){
- let nearest={d:Infinity,h:-3};
+ let distance=Infinity,segment=null,parameter;
  const bounded=Number.isFinite(x)&&Number.isFinite(n)&&Math.abs(x)<=1000&&Math.abs(n)<=1000;
- for(const {a,b,minX,maxX,minN,maxN} of waterSegments){
-  // A rectangle outside the current best distance cannot contain a closer
-  // segment point. Keep original order and strict ties; EPS admits extras.
-  const reach=nearest.d+EPS;
+ const candidates=bounded?nearestWaterColumns[Math.floor(x/NEAREST_WATER_CELL)+NEAREST_WATER_X]?.[Math.floor(n/NEAREST_WATER_CELL)+NEAREST_WATER_N]??waterSegments:waterSegments;
+ for(const candidate of candidates){
+  const {a,dx,dn,denom,minX,maxX,minN,maxN}=candidate;
+  // Keep the exact projection and strict source-order tie behavior.
+  // Only materialize the returned point after the winning segment is known.
+  const reach=distance+EPS;
   if(bounded&&(x<minX-reach||x>maxX+reach||n<minN-reach||n>maxN+reach))continue;
-  const p=project(x,n,a,b);if(p.d<nearest.d)nearest=p;
+  const t=clamp(((x-a[0])*dx+(n-a[1])*dn)/denom,0,1);
+  const d=Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t);
+  if(d<distance){distance=d;segment=candidate;parameter=t;}
  }
- return nearest;
+ return segment?{d:distance,h:segment.a[2]+(segment.b[2]-segment.a[2])*parameter,t:parameter}:{d:Infinity,h:-3};
 }
 export function bridgeAt(x,n,margin=0){
  return CANON.crossings.some(c=>{
@@ -904,10 +922,21 @@ function routesNear(x,n,margin){
  * external threshold. Elevation comes from the closest reachable road surface. */
 export function groundAt(x,n,previousHeight=0,margin=.37){
  if(!Number.isFinite(x)||!Number.isFinite(n)||!Number.isFinite(previousHeight)||x>292.7||x*x/90000+n*n/48400>1)return null;
+ // Most rendered terrain is outside the measured public circulation. A
+ // finite, nonnegative actor margin cannot expand a route cell or court.
+ // Reject only when neither can supply a surface; reachable candidates
+ // still pass the original water, fountain, stall and elevation rules.
+ const numericMargin=typeof margin==='number'&&Number.isFinite(margin);
+ const routeCandidates=numericMargin&&margin>=0?routeCells.get(routeCell(x))?.get(routeCell(n))??noRoutes:null;
+ if(routeCandidates===noRoutes){
+  let court=false;
+  for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin){court=true;break;}
+  if(!court)return null;
+ }
  // Dry ground cannot need a bridge exemption. The indexed water query
  // rejects most navigation and physics samples without scanning crossings.
  // Preserve the original evaluation order for unusual/coercible margins.
- if(typeof margin==='number'&&Number.isFinite(margin)){
+ if(numericMargin){
   if(waterWithin(x,n,3+margin)&&!bridgeAt(x,n,margin))return null;
  }else if(!bridgeAt(x,n,margin)&&waterWithin(x,n,3+margin))return null;
  const fountain=4+margin;
@@ -918,7 +947,7 @@ export function groundAt(x,n,previousHeight=0,margin=.37){
   const candidate=Math.abs(c.h-previousHeight)*4;
   if(candidate<cost){best=c.h;cost=candidate;}
  }
- for(const segment of routesNear(x,n,margin)){
+ for(const segment of routeCandidates??routesNear(x,n,margin)){
   const {a,b,width,dx,dn,denom}=segment,reach=width/2-margin;
   if(!segmentMayReach(x,n,segment,reach))continue;
   // Keep project() arithmetic and strict source-order ties.

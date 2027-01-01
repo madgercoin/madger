@@ -101,32 +101,51 @@ export function marketPavingTexture(){
   let t=0;const edges=[0,...widths.map(w=>t+=w/sum)];edges[count]=1;
   return {count,edges,shift:hash(57,r),tones:widths.map((_,c)=>hash(c+41,r))};
  });
+ // Coarse interval lookup seeds the exact edge search. A final correction
+ // uses the original edge comparisons; no texel is classified by rounding.
+ const bins=256;
+ const edgeLookup=edges=>{const out=new Uint8Array(bins);let i=0;
+  for(let b=0;b<bins;b++){while(i<edges.length-2&&b/bins>=edges[i+1])i++;out[b]=i;}return out;};
+ const rowLookup=edgeLookup(courses),stoneLookup=stones.map(stone=>edgeLookup(stone.edges));
  // Periodic smooth lattice noise, precomputed separately along both axes.
  // Reusing coordinates and samples avoids repeated hashing for each pixel.
  function noiseField(k,salt){
   const lattice=new Float32Array(k*k),indices=new Uint16Array(size),mix=new Float32Array(size);
   for(let y=0;y<k;y++)for(let x=0;x<k;x++)lattice[y*k+x]=hash(x+salt,y+salt*3);
   for(let i=0;i<size;i++){const v=(i+.5)/size*k;indices[i]=Math.floor(v);mix[i]=smooth(v-indices[i]);}
-  return (x,y)=>{const a=indices[x],b=indices[y],c=(a+1)%k,d=(b+1)%k,fx=mix[x],fy=mix[y];
-   const p=lattice[b*k+a]*(1-fx)+lattice[b*k+c]*fx,q=lattice[d*k+a]*(1-fx)+lattice[d*k+c]*fx;return p*(1-fy)+q*fy;};
+  // Two active horizontally interpolated lattice rows per field. Keep
+  // Float32 samples/weights and Float64 intermediate arithmetic exactly as
+  // before; do not retain an expanded texture-sized noise field.
+  const upper=Uint16Array.from(indices,i=>(i+1)%k);
+  let lo=-1,hi=-1,fy=0,p=new Float64Array(size),q=new Float64Array(size);
+  const fill=(row,dest)=>{const base=row*k;for(let x=0;x<size;x++){
+   const fx=mix[x];dest[x]=lattice[base+indices[x]]*(1-fx)+lattice[base+upper[x]]*fx;
+  }};
+  return {prepare(y){
+   const a=indices[y],b=upper[y];fy=mix[y];
+   if(a!==lo){if(a===hi){const swap=p;p=q;q=swap;hi=-1;}else fill(a,p);lo=a;}
+   if(b!==hi){fill(b,q);hi=b;}
+  },at:x=>p[x]*(1-fy)+q[x]*fy};
  }
  const mineral=noiseField(16,37),grain=noiseField(96,19),chips=noiseField(128,73),weather=noiseField(4,29);
  // Reuse the exact periodic texel-centre phase lattice for joint warping.
  // Retain independent output buffers and the original arithmetic order.
  const phase=(a,b)=>Float64Array.from({length:size},(_,k)=>Math.sin(tau*((k+(a+b)/2)/size)));
  const rowWarp=phase(7,2),colWarp=phase(3,11),xWarp=phase(19,0),yWarp=phase(0,23);
- for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+ for(let y=0;y<size;y++){
+  mineral.prepare(y);grain.prepare(y);chips.prepare(y);weather.prepare(y);
+  for(let x=0;x<size;x++){
   const u=(x+.5)/size,v=(y+.5)/size;
   const py=wrap(v+.0025*rowWarp[(7*x+2*y)&(size-1)]+.001*xWarp[(19*x)&(size-1)],1);
-  let row=0;while(row<rows-1&&py>=courses[row+1])row++;
+  let row=rowLookup[Math.min(bins-1,Math.floor(py*bins))];while(row<rows-1&&py>=courses[row+1])row++;
   const {count,edges,shift,tones}=stones[row];
   const px=wrap(u+shift+.002*colWarp[(3*x+11*y)&(size-1)]+.001*yWarp[(23*y)&(size-1)],1);
-  let col=0;while(col<count-1&&px>=edges[col+1])col++;
+  let col=stoneLookup[row][Math.min(bins-1,Math.floor(px*bins))];while(col<count-1&&px>=edges[col+1])col++;
   const dx=Math.min(px-edges[col],edges[col+1]-px)*count,dy=Math.min(py-courses[row],courses[row+1]-py)*rows;
   // Rounded chipped corners; small joint width is always preserved.
   const corner=dx<.07&&dy<.07?.07-Math.hypot(.07-dx,.07-dy):Math.min(dx,dy);
-  const d=Math.min(dx,dy,corner),chip=chips(x,y),face=smooth((d-.025-.018*chip)/.054),rim=smooth(d/.12);
-  const tone=tones[col],strata=mineral(x,y)-.5,detail=grain(x,y)-.5,noise=hash(x,y)-.5,wet=weather(x,y),damp=smooth((wet-.35)*1.5);
+  const d=Math.min(dx,dy,corner),chip=chips.at(x),face=smooth((d-.025-.018*chip)/.054),rim=smooth(d/.12);
+  const tone=tones[col],strata=mineral.at(x)-.5,detail=grain.at(x)-.5,noise=hash(x,y)-.5,wet=weather.at(x),damp=smooth((wet-.35)*1.5);
   const patina=smooth((wet-.61)*3)*(.24+.76*(1-rim));
   const light=131+tone*47+strata*30+detail*24+noise*7-damp*18-8*(1-rim);
   const mortar=72+detail*10+noise*4-damp*10,base=mortar+(light-mortar)*face;
@@ -134,6 +153,7 @@ export function marketPavingTexture(){
   albedo[i]=Math.round(clamp(base*(1.10-.23*patina),0,255));albedo[i+1]=Math.round(clamp(base*(1.02+.08*patina),0,255));albedo[i+2]=Math.round(clamp(base*(.88-.08*patina),0,255));albedo[i+3]=255;
   const h=Math.round(clamp(28+face*(172+tone*19+strata*20+detail*18+noise*8)-patina*5,0,255));
   relief[i]=relief[i+1]=relief[i+2]=h;relief[i+3]=255;
+  }
  }
  return {size,albedo,relief};
 }
