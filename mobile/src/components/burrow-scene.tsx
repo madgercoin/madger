@@ -121,34 +121,19 @@ export const BurrowScene = memo(function BurrowScene({
     animation.start();
     return () => animation.stop();
   }, [bob, playing, reducedMotion]);
-  const rail = (topX: number, bottomX: number) => {
-    const dx = (bottomX - topX) * size.width;
-    const length = Math.hypot(dx, size.height);
-    return {
-      left: topX * size.width + dx / 2,
-      top: (size.height - length) / 2,
-      height: length,
-      transform: [{ rotate: `${-Math.atan2(dx, size.height)}rad` }],
+  const staticScenery = useMemo(() => {
+    const rail = (topX: number, bottomX: number) => {
+      const dx = (bottomX - topX) * size.width;
+      const length = Math.hypot(dx, size.height);
+      return {
+        left: topX * size.width + dx / 2,
+        top: (size.height - length) / 2,
+        height: length,
+        transform: [{ rotate: `${-Math.atan2(dx, size.height)}rad` }],
+      };
     };
-  };
-  return (
-    <View
-      style={styles.scene}
-      onLayout={(event) => {
-        const { width, height } = event.nativeEvent.layout;
-        setSize((previous) =>
-          previous.width === width && previous.height === height
-            ? previous
-            : { width, height },
-        );
-      }}
-    >
-      <View
-        pointerEvents="none"
-        style={StyleSheet.absoluteFill}
-        accessible={false}
-        importantForAccessibility="no-hide-descendants"
-      >
+    return (
+      <>
         <LinearGradient
           colors={
             phase.id === "bedrock"
@@ -196,6 +181,11 @@ export const BurrowScene = memo(function BurrowScene({
         />
         <View style={[styles.rail, rail(0.455, 0.33)]} />
         <View style={[styles.rail, rail(0.545, 0.67)]} />
+      </>
+    );
+  }, [phase.id, phase.accent, size.width, size.height]);
+  const movingScenery = useMemo(() => (
+    <>
         {Array.from({ length: 9 }, (_, index) => {
           const depth = (index / 9 + sceneryTime * phase.speed * 0.45) % 1;
           const width = size.width * (0.25 + depth * 1.45);
@@ -236,6 +226,10 @@ export const BurrowScene = memo(function BurrowScene({
             />
           );
         })}
+    </>
+  ), [sceneryTime, phase.speed, phase.accent, size.width, size.height]);
+  const sceneryShades = useMemo(() => (
+    <>
         <LinearGradient
           colors={["#0B0F08", "transparent"]}
           style={styles.ceilingShade}
@@ -244,6 +238,29 @@ export const BurrowScene = memo(function BurrowScene({
           colors={["transparent", "#070B07"]}
           style={styles.floorShade}
         />
+    </>
+  ), []);
+  return (
+    <View
+      style={styles.scene}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize((previous) =>
+          previous.width === width && previous.height === height
+            ? previous
+            : { width, height },
+        );
+      }}
+    >
+      <View
+        pointerEvents="none"
+        style={StyleSheet.absoluteFill}
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+      >
+        {staticScenery}
+        {movingScenery}
+        {sceneryShades}
         {entities
           .filter((entity) => entity.y > 0.02 && entity.y < 1.1)
           .map((entity) => {
