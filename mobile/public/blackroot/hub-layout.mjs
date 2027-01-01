@@ -904,7 +904,12 @@ function routesNear(x,n,margin){
  * external threshold. Elevation comes from the closest reachable road surface. */
 export function groundAt(x,n,previousHeight=0,margin=.37){
  if(!Number.isFinite(x)||!Number.isFinite(n)||!Number.isFinite(previousHeight)||x>292.7||x*x/90000+n*n/48400>1)return null;
- if(!bridgeAt(x,n,margin)&&waterWithin(x,n,3+margin))return null;
+ // Dry ground cannot need a bridge exemption. The indexed water query
+ // rejects most navigation and physics samples without scanning crossings.
+ // Preserve the original evaluation order for unusual/coercible margins.
+ if(typeof margin==='number'&&Number.isFinite(margin)){
+  if(waterWithin(x,n,3+margin)&&!bridgeAt(x,n,margin))return null;
+ }else if(!bridgeAt(x,n,margin)&&waterWithin(x,n,3+margin))return null;
  const fountain=4+margin;
  if((typeof fountain!=='number'||!Number.isFinite(fountain)||Math.abs(x)<=fountain+EPS&&Math.abs(n)<=fountain+EPS)&&Math.hypot(x,n)<fountain)return null;
  for(const [sx,sn,w,d] of STALLS)if(Math.abs(x-sx)<w/2+margin&&Math.abs(n-sn)<d/2+margin)return null;
