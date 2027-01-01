@@ -151,6 +151,37 @@ export function caravanStageTarget(plan){
  return Object.freeze({x:pos.x,z,y:plan.height(pos.x,z),label});
 }
 
+// A stage-local map uses the actual encounter coordinate grid, not the
+// regional itinerary. It is read-only, with no route or save authority.
+export function caravanStageMapPoint(pose){
+ if(!pose||![pose.x,pose.z].every(Number.isFinite)||Math.abs(pose.x)>X||Math.abs(pose.z)>Z)return null;
+ return {x:pose.x+X,y:pose.z+Z};
+}
+export function caravanStageMap(plan){
+ if(!plan||typeof plan.height!=='function'||typeof plan.trail!=='function'||!Array.isArray(plan.solids))return null;
+ const target=caravanStageMapPoint(caravanStageTarget(plan));
+ if(!target)return null;
+ const trail=Array.from({length:2*Z+1},(_,i)=>caravanStageMapPoint({x:plan.trail(i-Z),z:i-Z}));
+ const props=plan.solids.map(s=>({point:caravanStageMapPoint(s),r:s.r,type:s.type}));
+ if(trail.some(p=>!p)||props.some(s=>!s.point||!Number.isFinite(s.r)||s.r<=0))return null;
+ // Coarse relief tint is sampled from the real indexed terrain, not a
+ // separate collision grid. The thin trail trace is advisory only.
+ const cells=[];
+ for(let z=-Z;z<Z;z+=4)for(let x=-X;x<X;x+=4){
+  const h=plan.height(x+2,z+2);
+  if(!Number.isFinite(h))return null;
+  const t=clamp((h+.2)/2.3,0,1),v=Math.round(t*37);
+  cells.push({x:x+X,y:z+Z,h,fill:'rgb('+ (72+v)+','+(84+Math.round(v*.7))+','+(57+Math.round(v*.4))+')'});
+ }
+ const colors={rock:'#384538',vessel:'#DAB680',well:'#70C7CB',post:'#BDAF86',harness:'#DCB572',ledger:'#DCB572'};
+ const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 48" width="100%" aria-hidden="true" style="display:block">'+
+  cells.map(c=>'<rect x="'+c.x+'" y="'+c.y+'" width="4" height="4" fill="'+c.fill+'"/>').join('')+
+  '<polyline points="'+trail.map(p=>p.x+','+p.y).join(' ')+'" fill="none" stroke="#D9C49A" stroke-width=".48" stroke-linecap="round" stroke-linejoin="round"/>'+
+  props.map(s=>'<circle cx="'+s.point.x+'" cy="'+s.point.y+'" r="'+s.r+'" fill="'+(colors[s.type]||'#DAB680')+'" stroke="#17291F" stroke-width=".12"/>').join('')+
+  '<circle cx="'+target.x+'" cy="'+target.y+'" r=".75" fill="none" stroke="#FFD078" stroke-width=".3"/></svg>';
+ return {svg,target,trail,props,cells};
+}
+
 export function caravanStageGuidance(target,pose,yaw){
  if(!target||!pose||![target.x,target.z,pose.x,pose.z,yaw].every(Number.isFinite))return null;
  const dx=target.x-pose.x,dz=target.z-pose.z,distance=Math.hypot(dx,dz);
@@ -1090,6 +1121,7 @@ export class CaravanStageView {
  }
  guidance(){return this.#dead?null:this.#guidance;
  }
+ mapPosition(){return this.#dead?null:this.#walker.snapshot();}
  inspection(supplies){return this.#dead?null:inspectCaravanStage(this.#plan,this.#walker.snapshot(),supplies);}
  previewInspection(supplies){return this.#dead?null:this.#inspectionPreview(this.#walker.snapshot(),supplies);}
  orbit(yaw,pitch,radius){return !this.#dead&&this.#camera.orbit(yaw,pitch,radius);}
@@ -1205,6 +1237,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  const doc=host.ownerDocument,win=doc?.defaultView;
  if(!win)throw Error('Missing caravan document owner');
  const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div'),inspect=doc.createElement('button'),readout=doc.createElement('div'),decision=doc.createElement('button');
+ const mapToggle=doc.createElement('button'),mapPanel=doc.createElement('div'),mapArea=doc.createElement('div'),mapMarker=doc.createElement('div'),mapLegend=doc.createElement('div');
  const owner={};caravanSurfaceOwners.set(host,owner);
  let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
  let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,lastDrawAt=null,density=1.5,timing=[],candidate=null,reviewed=null,lastViewport=null;
@@ -1251,7 +1284,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   canvas.setAttribute('aria-label','3D caravan terrain; drag to orbit');
   stick.style.cssText='position:absolute;bottom:14px;left:14px;width:96px;height:96px;border:2px solid #e8d2a1;border-radius:50%;background:rgba(24,39,31,.68);color:#fff;display:grid;place-items:center;touch-action:none;user-select:none;';
   stick.setAttribute('aria-label','Walk in any direction');stick.textContent='↕ ↔';
-  guide.style.cssText='position:absolute;top:8px;left:8px;right:8px;width:max-content;max-width:calc(100% - 16px);box-sizing:border-box;padding:7px 10px;background:#17291FE6;color:#F9EED6;border-radius:6px;font:600 13px/1.4 system-ui;pointer-events:none;';
+  guide.style.cssText='position:absolute;top:8px;left:8px;right:76px;width:max-content;max-width:calc(100% - 84px);box-sizing:border-box;padding:7px 10px;background:#17291FE6;color:#F9EED6;border-radius:6px;font:600 13px/1.4 system-ui;pointer-events:none;';
   guide.setAttribute('aria-label','Local encounter guidance; straight-line distance');
   inspect.type='button';inspect.hidden=true;inspect.disabled=true;
   inspect.style.cssText='position:absolute;bottom:14px;right:14px;max-width:calc(100% - 136px);min-height:48px;padding:9px 12px;border:1px solid #E8D2A1;border-radius:8px;background:#253D30;color:#F9EED6;font:700 14px/1.3 system-ui;touch-action:manipulation;';
@@ -1259,7 +1292,18 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   readout.setAttribute('aria-live','polite');
   decision.type='button';decision.hidden=true;decision.disabled=true;
   decision.style.cssText='position:absolute;bottom:76px;right:14px;max-width:calc(100% - 28px);min-height:48px;padding:9px 12px;border:1px solid #E8D2A1;border-radius:8px;background:#FFD078;color:#17291F;font:700 14px/1.3 system-ui;touch-action:manipulation;';
-  root.append(canvas,stick,guide,inspect,readout,decision);host.append(root);
+  // Optional compact map. No input capture on the map itself, no movement,
+  // no journal mutation, and no extra rendering context or animation loop.
+  mapToggle.type='button';mapToggle.textContent='Map';mapToggle.disabled=true;
+  mapToggle.setAttribute('aria-label','Toggle local encounter map');mapToggle.setAttribute('aria-expanded','false');
+  mapToggle.style.cssText='position:absolute;top:8px;right:8px;width:60px;min-height:44px;border:1px solid #E8D2A1;border-radius:6px;background:#253D30;color:#F9EED6;font:700 13px system-ui;touch-action:manipulation;';
+  mapPanel.hidden=true;mapPanel.setAttribute('role','img');mapPanel.setAttribute('aria-label','Local encounter map: relief, trail, obstacles, objective and player. Advisory only.');
+  mapPanel.style.cssText='position:absolute;top:56px;right:8px;width:min(144px,40%);padding:4px;box-sizing:border-box;background:#17291FEF;border:1px solid #D9C49A;border-radius:6px;color:#F9EED6;font:600 10px/1.3 system-ui;pointer-events:none;';
+  mapArea.style.cssText='position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;';
+  mapMarker.hidden=true;mapMarker.setAttribute('aria-hidden','true');mapMarker.style.cssText='position:absolute;width:8px;height:8px;border:1px solid #17291F;border-radius:50%;background:#FFFFFF;box-shadow:0 0 0 1px #FFFFFF;transform:translate(-50%,-50%);box-sizing:border-box;';
+  mapLegend.textContent='White: you · Gold: objective';
+  mapPanel.append(mapArea,mapLegend);
+  root.append(canvas,stick,guide,inspect,readout,decision,mapToggle,mapPanel);host.append(root);
   view=new CaravanStageView(scene,camera,plan,{calm});
   input=bindCaravanStageInput({view,root,stick,cameraSurface:canvas,windowTarget:win,documentTarget:doc,canInteract:permitted});
   const measured=new T.Vector2();
@@ -1270,6 +1314,21 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(bufferChanged)renderer.setDrawingBufferSize(w,h,ratio);
    if(projectionChanged){camera.aspect=w/h;camera.updateProjectionMatrix();}
    return bufferChanged||projectionChanged;
+  };
+  let mapBuilt=false,mapX=null,mapY=null;
+  const closeMap=()=>{
+   if(!mapPanel.hidden){mapPanel.hidden=true;mapToggle.setAttribute('aria-expanded','false');}
+  };
+  const refreshMap=()=>{
+   const allowed=permitted();
+   if(mapToggle.disabled===allowed)mapToggle.disabled=!allowed;
+   if(!allowed){closeMap();return;}
+   if(mapPanel.hidden)return;
+   const point=caravanStageMapPoint(view.mapPosition());
+   if(!point){if(!mapMarker.hidden)mapMarker.hidden=true;return;}
+   if(mapMarker.hidden)mapMarker.hidden=false;
+   if(mapX!==point.x){mapX=point.x;mapMarker.style.left=(point.x/32*100)+'%';}
+   if(mapY!==point.y){mapY=point.y;mapMarker.style.top=(point.y/48*100)+'%';}
   };
   const clearReview=()=>{
    reviewed=null;
@@ -1295,7 +1354,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(inspect.textContent!==next.label)inspect.textContent=next.label;
   };
   const invalidateDraw=()=>{
-   ready=false;lastDrawAt=null;lastViewport=null;input.setActive(false);clearInspection();
+   ready=false;lastDrawAt=null;lastViewport=null;input.setActive(false);clearInspection();refreshMap();
   };
   const retireStaleDraw=()=>{
    if(freshDraw())return false;
@@ -1309,6 +1368,15 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    const next=viewport(density);
    if(!next||size(next)){invalidateDraw();last=null;timing=[];}
   };
+  listen(mapToggle,'click',e=>{
+   if(e.isTrusted!==true||retireStaleDraw()||!permitted())return;
+   if(!mapPanel.hidden){closeMap();return;}
+   if(!mapBuilt){
+    const map=caravanStageMap(plan);if(!map)return;
+    mapArea.innerHTML=map.svg;mapArea.append(mapMarker);mapBuilt=true;
+   }
+   mapPanel.hidden=false;mapToggle.setAttribute('aria-expanded','true');refreshMap();
+  });
   listen(inspect,'click',e=>{
    if(e.isTrusted!==true||retireStaleDraw()||!permitted()||!candidate)return;
    const actual=view.inspection(evidence);
@@ -1330,7 +1398,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   const sync=()=>{
    const next=!signal.aborted&&nativeActive&&focused&&pageVisible&&!doc.hidden;
    if(next===active)return;
-   active=next;ready=false;last=null;lastDrawAt=null;lastViewport=null;timing=[];clearInspection();
+   active=next;ready=false;last=null;lastDrawAt=null;lastViewport=null;timing=[];clearInspection();refreshMap();
    input.setActive(false);
    loop.setActive(active);
   };
@@ -1348,7 +1416,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    const message=g?(g.nearby?g.label+' · Nearby (return to journal for decisions)':g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
    if(guide.textContent!==message)guide.textContent=message;
    if(!ready){ready=true;input.setActive(true);}
-   refreshInspection();
+   refreshInspection();refreshMap();
    if(!firstDraw){firstDraw=true;onReady?.();}
    if(raw>0&&raw<=250){
     timing.push(raw);
