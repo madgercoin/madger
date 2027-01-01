@@ -101,6 +101,12 @@ export function marketPavingTexture(){
   let t=0;const edges=[0,...widths.map(w=>t+=w/sum)];edges[count]=1;
   return {count,edges,shift:hash(57,r),tones:widths.map((_,c)=>hash(c+41,r))};
  });
+ // Coarse interval lookup seeds the exact edge search. A final correction
+ // uses the original edge comparisons; no texel is classified by rounding.
+ const bins=256;
+ const edgeLookup=edges=>{const out=new Uint8Array(bins);let i=0;
+  for(let b=0;b<bins;b++){while(i<edges.length-2&&b/bins>=edges[i+1])i++;out[b]=i;}return out;};
+ const rowLookup=edgeLookup(courses),stoneLookup=stones.map(stone=>edgeLookup(stone.edges));
  // Periodic smooth lattice noise, precomputed separately along both axes.
  // Reusing coordinates and samples avoids repeated hashing for each pixel.
  function noiseField(k,salt){
@@ -131,10 +137,10 @@ export function marketPavingTexture(){
   for(let x=0;x<size;x++){
   const u=(x+.5)/size,v=(y+.5)/size;
   const py=wrap(v+.0025*rowWarp[(7*x+2*y)&(size-1)]+.001*xWarp[(19*x)&(size-1)],1);
-  let row=0;while(row<rows-1&&py>=courses[row+1])row++;
+  let row=rowLookup[Math.min(bins-1,Math.floor(py*bins))];while(row<rows-1&&py>=courses[row+1])row++;
   const {count,edges,shift,tones}=stones[row];
   const px=wrap(u+shift+.002*colWarp[(3*x+11*y)&(size-1)]+.001*yWarp[(23*y)&(size-1)],1);
-  let col=0;while(col<count-1&&px>=edges[col+1])col++;
+  let col=stoneLookup[row][Math.min(bins-1,Math.floor(px*bins))];while(col<count-1&&px>=edges[col+1])col++;
   const dx=Math.min(px-edges[col],edges[col+1]-px)*count,dy=Math.min(py-courses[row],courses[row+1]-py)*rows;
   // Rounded chipped corners; small joint width is always preserved.
   const corner=dx<.07&&dy<.07?.07-Math.hypot(.07-dx,.07-dy):Math.min(dx,dy);
