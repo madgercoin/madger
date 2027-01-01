@@ -675,3 +675,47 @@ test('landmark relief indexing removes at least 60 percent of footprint loop vis
  }
  assert.ok(visits<priorVisits*.4,`expected 60 percent fewer footprint visits: ${visits}/${priorVisits}`);
 });
+
+// Independent pre-row-cache oracle from 0b5f6674. Preserve both authored maps.
+function originalLimePlasterTexture(){
+ const size=128,albedo=new Uint8Array(size*size*4),relief=new Uint8Array(albedo.length);
+ const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
+ const hash=(x,y,seed)=>{
+  let h=Math.imul(x+19,374761393)^Math.imul(y+37,668265263)^Math.imul(seed,1274126177);
+  h=Math.imul(h^(h>>>13),1274126177);return ((h^(h>>>16))>>>0)/4294967295;
+ };
+ const field=(cols,rows,seed)=>{
+  const grid=Float64Array.from({length:cols*rows},(_,i)=>hash(i%cols,Math.floor(i/cols),seed));
+  const axis=(count,i)=>{
+   const p=(i+.5)*count/size,k=Math.floor(p),f=p-k;
+   return [k,(k+1)%count,f*f*(3-2*f)];
+  };
+  const xs=Array.from({length:size},(_,i)=>axis(cols,i)),ys=Array.from({length:size},(_,i)=>axis(rows,i));
+  return (x,y)=>{
+   const [a,b,u]=xs[x],[c,d,v]=ys[y];
+   const left=grid[c*cols+a]+(grid[c*cols+b]-grid[c*cols+a])*u;
+   const right=grid[d*cols+a]+(grid[d*cols+b]-grid[d*cols+a])*u;
+   return left+(right-left)*v;
+  };
+ };
+ const clouds=field(4,4,31),trowel=field(8,16,73),grit=field(32,32,91);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  const cloud=clouds(x,y),sweep=trowel(x,y),grain=grit(x,y),dust=hash(x,y,107);
+  const stain=Math.max(0,.42-cloud)*24,pores=Math.max(0,.20-grain)*45;
+  const value=220+(cloud-.5)*24+(sweep-.5)*9+(dust-.5)*5-stain-pores*.42;
+  const height=154+(sweep-.5)*24+(grain-.5)*17+(dust-.5)*4-pores;
+  const i=(y*size+x)*4;
+  albedo[i]=clamp(value);albedo[i+1]=clamp(value*.966-3);albedo[i+2]=clamp(value*.88-5);albedo[i+3]=255;
+  relief[i]=relief[i+1]=relief[i+2]=clamp(height);relief[i+3]=255;
+ }
+ return {size,albedo,relief};
+}
+
+test('lime plaster row reuse preserves every authored byte and independent ownership',()=>{
+ const expected=originalLimePlasterTexture(),actual=burrowLimePlasterTexture();
+ assert.equal(actual.size,expected.size);
+ assert.deepEqual(actual.albedo,expected.albedo);assert.deepEqual(actual.relief,expected.relief);
+ actual.albedo.fill(0);actual.relief.fill(0);
+ const next=burrowLimePlasterTexture();
+ assert.deepEqual(next.albedo,expected.albedo);assert.deepEqual(next.relief,expected.relief);
+});

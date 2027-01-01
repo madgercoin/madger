@@ -480,22 +480,42 @@ export function burrowLimePlasterTexture(){
    return [k,(k+1)%count,f*f*(3-2*f)];
   };
   const xs=Array.from({length:size},(_,i)=>axis(cols,i)),ys=Array.from({length:size},(_,i)=>axis(rows,i));
-  return (x,y)=>{
-   const [a,b,u]=xs[x],[c,d,v]=ys[y];
-   const left=grid[c*cols+a]+(grid[c*cols+b]-grid[c*cols+a])*u;
-   const right=grid[d*cols+a]+(grid[d*cols+b]-grid[d*cols+a])*u;
-   return left+(right-left)*v;
+  // Two active horizontal rows are sufficient for exact bilinear sampling.
+  // Reuse the previous upper row as the next lower row, retaining the
+  // original Float64 interpolation order, including the periodic seam.
+  let lower=-1,upper=-1,v=0,p=new Float64Array(size),q=new Float64Array(size);
+  const fill=(row,dest)=>{
+   const offset=row*cols;
+   for(let x=0;x<size;x++){
+    const [a,b,u]=xs[x];
+    dest[x]=grid[offset+a]+(grid[offset+b]-grid[offset+a])*u;
+   }
+  };
+  return {
+   prepare(y){
+    const [c,d,mix]=ys[y];v=mix;
+    if(c!==lower){
+     if(c===upper){const swap=p;p=q;q=swap;upper=-1;}
+     else fill(c,p);
+     lower=c;
+    }
+    if(d!==upper){fill(d,q);upper=d;}
+   },
+   at:x=>p[x]+(q[x]-p[x])*v,
   };
  };
  const clouds=field(4,4,31),trowel=field(8,16,73),grit=field(32,32,91);
- for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const cloud=clouds(x,y),sweep=trowel(x,y),grain=grit(x,y),dust=hash(x,y,107);
-  const stain=Math.max(0,.42-cloud)*24,pores=Math.max(0,.20-grain)*45;
-  const value=220+(cloud-.5)*24+(sweep-.5)*9+(dust-.5)*5-stain-pores*.42;
-  const height=154+(sweep-.5)*24+(grain-.5)*17+(dust-.5)*4-pores;
-  const i=(y*size+x)*4;
-  albedo[i]=clamp(value);albedo[i+1]=clamp(value*.966-3);albedo[i+2]=clamp(value*.88-5);albedo[i+3]=255;
-  relief[i]=relief[i+1]=relief[i+2]=clamp(height);relief[i+3]=255;
+ for(let y=0;y<size;y++){
+  clouds.prepare(y);trowel.prepare(y);grit.prepare(y);
+  for(let x=0;x<size;x++){
+   const cloud=clouds.at(x),sweep=trowel.at(x),grain=grit.at(x),dust=hash(x,y,107);
+   const stain=Math.max(0,.42-cloud)*24,pores=Math.max(0,.20-grain)*45;
+   const value=220+(cloud-.5)*24+(sweep-.5)*9+(dust-.5)*5-stain-pores*.42;
+   const height=154+(sweep-.5)*24+(grain-.5)*17+(dust-.5)*4-pores;
+   const i=(y*size+x)*4;
+   albedo[i]=clamp(value);albedo[i+1]=clamp(value*.966-3);albedo[i+2]=clamp(value*.88-5);albedo[i+3]=255;
+   relief[i]=relief[i+1]=relief[i+2]=clamp(height);relief[i+3]=255;
+  }
  }
  return {size,albedo,relief};
 }
