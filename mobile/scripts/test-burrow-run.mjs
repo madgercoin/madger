@@ -196,3 +196,84 @@ test("simulation ends exactly once, bounds objects, and handles phase changes", 
   }
   assert.equal(rules.phaseFor(state.elapsed).id, "bedrock");
 });
+
+const sceneSource = await readFile(new URL("../src/components/burrow-scene.tsx", import.meta.url), "utf8");
+
+test("Classic animated nodes retain identity on unrelated ticks and update on layout or motion preference changes", () => {
+  // This source-level hook contract executes the actual initializer bodies.
+  // It is not React Native rendering, native-driver performance or input proof.
+  function initializer(start, finish) {
+    const from = sceneSource.indexOf(start);
+    assert.ok(from >= 0, "Missing " + start);
+    const to = sceneSource.indexOf(finish, from);
+    assert.ok(to > from, "Missing initializer boundary");
+    return sceneSource.slice(from, to);
+  }
+  assert.match(sceneSource, /translateX:\s*runnerTranslateX,/);
+  assert.match(sceneSource, /opacity,\s*transform:\s*\[\{\s*translateY\s*\}\]/);
+  const runner = new Function("useMemo", "laneMotion", "lanePosition", "RUNNER_Y", "size",
+    initializer("  const runnerSize =", "  useEffect") + "return runnerTranslateX;");
+  const feedback = new Function("useMemo", "motion", "reducedMotion",
+    initializer("  const opacity = useMemo", "  useEffect") + "return {opacity, translateY};");
+  const layout = sceneSource.match(/onLayout=\{(\(event\) => \{[\s\S]*?\n      \})\}/);
+  assert.ok(layout);
+  const layoutHandler = new Function("setSize", "return " + layout[1]);
+  const cache = () => {
+    let cursor = 0;
+    const slots = [];
+    return {
+      begin() { cursor = 0; },
+      memo(fn, deps) {
+        const i = cursor++, old = slots[i];
+        if (old && old.deps.length === deps.length && old.deps.every((v, j) => Object.is(v, deps[j]))) return old.value;
+        const value = fn();
+        slots[i] = { deps, value };
+        return value;
+      },
+    };
+  };
+  const driver = { interpolate(config) { return { config }; } };
+  const anotherDriver = { interpolate: driver.interpolate };
+  const rc = cache();
+  let previous = null, previousWidth = null, previousDriver = null;
+  for (const motion of [driver, anotherDriver]) {
+    for (const width of [240, 320, 390, 390, 768, 1024, 320]) {
+      for (let frame = 0; frame < 30; frame++) {
+        rc.begin();
+        const current = runner(rc.memo.bind(rc), motion, rules.lanePosition, rules.RUNNER_Y, { width, height: 440 + frame % 2 });
+        assert.deepEqual(current.config, {
+          inputRange: [0, 1, 2],
+          outputRange: [0, 1, 2].map(lane => rules.lanePosition(lane, rules.RUNNER_Y) * width - Math.min(100, width * .27) / 2),
+        });
+        assert.equal(current === previous, motion === previousDriver && width === previousWidth);
+        previous = current; previousWidth = width; previousDriver = motion;
+      }
+    }
+  }
+  const fc = cache();
+  let last = null, lastCalm = null, lastMotion = null;
+  for (const motion of [driver, anotherDriver]) {
+    for (const calm of [false, false, true, true, false]) {
+      for (let frame = 0; frame < 30; frame++) {
+        fc.begin();
+        const current = feedback(fc.memo.bind(fc), motion, calm);
+        assert.deepEqual(current.opacity.config, { inputRange: [0, .6, 1], outputRange: [1, 1, 0] });
+        if (calm) assert.equal(current.translateY, 0);
+        else assert.deepEqual(current.translateY.config, { inputRange: [0, 1], outputRange: [0, -36] });
+        if (last) {
+          assert.equal(current.opacity === last.opacity, motion === lastMotion);
+          if (!calm && !lastCalm) assert.equal(current.translateY === last.translateY, motion === lastMotion);
+        }
+        last = current; lastCalm = calm; lastMotion = motion;
+      }
+    }
+  }
+  let size = { width: 320, height: 440 };
+  const onLayout = layoutHandler(update => { size = update(size); });
+  for (const [width, height] of [[320, 440], [320, 480], [320, 480], [390, 480], [390, 480]]) {
+    const prior = size;
+    onLayout({ nativeEvent: { layout: { width, height } } });
+    assert.deepEqual(size, { width, height });
+    assert.equal(size === prior, width === prior.width && height === prior.height);
+  }
+});
