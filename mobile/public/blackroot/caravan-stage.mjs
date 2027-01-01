@@ -112,13 +112,22 @@ export function stepCaravanStage(plan,pos,axisX,axisZ,seconds){
  let {x,z}=pos;const len=Math.hypot(axisX,axisZ);if(!Number.isFinite(len))return null;
  const scale=4*Math.min(seconds,.1)/Math.max(1,len),dx=axisX*scale,dz=axisZ*scale;
  const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.1)),sx=dx/n,sz=dz/n;
- const legal=(a,b)=>plan.canTraverse(x,z,a,b)&&Math.abs(plan.height(a,b)-plan.height(x,z))<=.7*Math.hypot(a-x,b-z)+1e-6;
+ // The plan height sampler is deterministic. Keep the current triangle
+ // height through accepted substeps; never reuse an obstructed candidate.
+ // The original swept footprint, slope limit and fallback order remain.
+ let ground=plan.height(x,z);
+ const tryStep=(a,b)=>{
+  if(!plan.canTraverse(x,z,a,b))return false;
+  const next=a===x&&b===z?ground:plan.height(a,b);
+  if(!(Math.abs(next-ground)<=.7*Math.hypot(a-x,b-z)+1e-6))return false;
+  x=a;z=b;ground=next;return true;
+ };
  for(let i=0;i<n;i++){
-  if(legal(x+sx,z+sz)){x+=sx;z+=sz;}
-  else if(Math.abs(sx)>=Math.abs(sz)){if(legal(x+sx,z))x+=sx;if(legal(x,z+sz))z+=sz;}
-  else{if(legal(x,z+sz))z+=sz;if(legal(x+sx,z))x+=sx;}
+  if(tryStep(x+sx,z+sz))continue;
+  if(Math.abs(sx)>=Math.abs(sz)){tryStep(x+sx,z);tryStep(x,z+sz);}
+  else{tryStep(x,z+sz);tryStep(x+sx,z);}
  }
- return Object.freeze({x,z,y:plan.height(x,z)});
+ return Object.freeze({x,z,y:ground});
 }
 // Advisory local waypoints only. Pick an approach on actual walkable
 // ground, never inside the vessel/well footprint. No route or journal writes.
