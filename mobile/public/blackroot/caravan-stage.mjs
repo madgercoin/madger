@@ -620,7 +620,10 @@ export class CaravanStageScene{
     items.forEach((s,i)=>{pose(s,i);dummy.updateMatrix();b.setMatrixAt(i,dummy.matrix);b.setColorAt(i,color);});
     b.instanceMatrix.needsUpdate=true;if(b.instanceColor)b.instanceColor.needsUpdate=true;b.computeBoundingSphere();return b;
    };
-   batch('solid-rocks',own(caravanRockGeometry()),mat('#A29B8D',{vertexColors:true,roughness:.94}),plan.solids.filter(s=>s.type==='rock'),(s,i)=>{
+   // The deformed rock mesh already carries periodic UVs and mineral
+   // strata vertex colours. Reuse the owned mineral maps at restrained
+   // normal strength rather than upload another texture or add geometry.
+   batch('solid-rocks',own(caravanRockGeometry()),mat('#A29B8D',{...stoneDetail,vertexColors:true,roughness:.94,normalScale:new T.Vector2(.6,.6)}),plan.solids.filter(s=>s.type==='rock'),(s,i)=>{
     dummy.position.set(s.x,s.y+s.r*.32,s.z);dummy.rotation.set(0,i*2.4,0);dummy.scale.set(s.r,s.r*.77,s.r);
     color.setScalar(.78+.17*Math.sin(i*2.7)**2);
    });
