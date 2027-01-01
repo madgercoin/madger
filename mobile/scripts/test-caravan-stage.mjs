@@ -1050,7 +1050,13 @@ test('caravan rock strata sculpt the existing footprint with coherent normals an
   world.updateMatrixWorld(true);
   const rocks=scene.root.getObjectByName('solid-rocks'),solids=plan.solids.filter(s=>s.type==='rock');
   assert(rocks.isInstancedMesh);assert.equal(rocks.count,solids.length);assert.equal(rocks.geometry.attributes.position.count,240);
-  assert.equal(rocks.material.vertexColors,true);assert.equal(rocks.material.map,null);
+  assert.equal(rocks.material.vertexColors,true);
+  const color=[...scene.textures].find(t=>t.name==='caravan-stone-grain'),normal=[...scene.textures].find(t=>t.name==='caravan-stone-normal');
+  assert(color&&normal);assert.equal(rocks.material.map,color);assert.equal(rocks.material.normalMap,normal);
+  assert.deepEqual(rocks.material.normalScale.toArray(),[.6,.6]);assert.equal(rocks.material.roughness,.94);
+  const uv=rocks.geometry.attributes.uv;assert.equal(uv.count,rocks.geometry.attributes.position.count);
+  assert.deepEqual(uv.array,original.attributes.uv.array);
+  for(let j=0;j<uv.count;j++)assert(Number.isFinite(uv.getX(j))&&Number.isFinite(uv.getY(j)));
   assert.equal(JSON.stringify(plan),before);let disposed=0;
   rocks.geometry.addEventListener('dispose',()=>disposed++);
   for(const [i,s] of solids.entries()){
@@ -1357,7 +1363,7 @@ test('caravan mineral grain and relief share one periodic owned stone pair',()=>
    assert.equal(t.wrapS,T.RepeatWrapping);assert.equal(t.wrapT,T.RepeatWrapping);assert.equal(t.colorSpace,T.NoColorSpace);
    assert.equal(t.minFilter,T.LinearMipmapLinearFilter);assert.equal(t.magFilter,T.LinearFilter);assert.equal(t.generateMipmaps,true);
   }
-  const supportNames=new Set(['vessel-stone-footing','stand-stone-sill','ledger-stone-pad','shelter-post-footings','well-base','well-stone-rim']);
+  const supportNames=new Set(['solid-rocks','vessel-stone-footing','stand-stone-sill','ledger-stone-pad','shelter-post-footings','well-base','well-stone-rim']);
   let supports=0;
   scene.root.traverse(o=>{
    if(supportNames.has(o.name)){supports++;assert.equal(o.material.map,map[0]);assert.equal(o.material.normalMap,normal[0]);}
