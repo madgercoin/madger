@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanGroundNormal,caravanVesselGrain,caravanVesselNormal,caravanShelterWeave,caravanShelterNormal,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageGuidance,inspectCaravanStage,caravanPropGroundRange,caravanGroundDetail,caravanGroundNormal,caravanVesselGrain,caravanVesselNormal,caravanShelterWeave,caravanShelterNormal,caravanStoneSurface,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -559,7 +559,7 @@ test('caravan ground detail is deterministic, world-anchored and owned once per 
   assert(channels);assert(lo>=201&&hi<=255&&hi-lo>=12);assert(seam<=35);
   const parent=new T.Scene(),scene=new CaravanStageScene(parent,p),ground=scene.ground;
   const tex=ground.material.map,uv=ground.geometry.attributes.uv,pos=ground.geometry.attributes.position;
-  const expected=['caravan-ground-detail','caravan-ground-normal','caravan-vessel-grain','caravan-vessel-normal',...(stage===5?['caravan-shelter-weave','caravan-shelter-normal']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
+  const expected=['caravan-ground-detail','caravan-ground-normal','caravan-vessel-grain','caravan-vessel-normal','caravan-stone-grain','caravan-stone-normal',...(stage===5?['caravan-shelter-weave','caravan-shelter-normal']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
   assert.deepEqual([...scene.textures].map(t=>t.name).sort(),expected.sort());
   assert(scene.textures.has(tex));assert(tex.isDataTexture);
   assert.equal(tex.wrapS,T.RepeatWrapping);assert.equal(tex.wrapT,T.RepeatWrapping);
@@ -979,7 +979,7 @@ test('all three opaque vessels share a deterministic filtered original stave mat
   assert(bodies.every(b=>b.material.normalMap===normal&&b.material===bodies[0].material));
   assert.equal(bodies.length,3);assert(bodies.every(b=>b.material.map===map&&b.geometry===bodies[0].geometry));
   assert(bodies.every(b=>b.geometry.attributes.uv.count===b.geometry.attributes.position.count));
-  const names=['caravan-ground-detail','caravan-ground-normal','caravan-vessel-grain','caravan-vessel-normal',...(stage===5?['caravan-shelter-weave','caravan-shelter-normal']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
+  const names=['caravan-ground-detail','caravan-ground-normal','caravan-vessel-grain','caravan-vessel-normal','caravan-stone-grain','caravan-stone-normal',...(stage===5?['caravan-shelter-weave','caravan-shelter-normal']:[]),...([3,6].includes(stage)?['caravan-well-normal']:[])];
   assert.deepEqual([...scene.textures].map(t=>t.name).sort(),names.sort());
   const released=new Map([...scene.textures].map(t=>[t,0]));
   for(const t of released.keys())t.addEventListener('dispose',()=>released.set(t,released.get(t)+1));
@@ -1326,5 +1326,45 @@ test('stationary caravan walker performs one checked sweep without skipping movi
   assert.deepEqual(w.advance(0,0,0,.1),stopped);assert.equal(sweeps,1);
   allow=false;sweeps=0;assert.equal(w.advance(0,0,0,.1),null);assert.equal(sweeps,0);
   assert.deepEqual(w.snapshot(),stopped);w.dispose();
+ }
+});
+
+
+test('caravan mineral grain and relief share one periodic owned stone pair',()=>{
+ const a=caravanStoneSurface(),b=caravanStoneSurface();
+ assert.equal(a.size,64);assert.deepEqual(a.color,b.color);assert.deepEqual(a.normal,b.normal);
+ assert.notEqual(a.color,b.color);assert.notEqual(a.normal,b.normal);
+ assert.equal(a.color.length,16384);assert.equal(a.normal.length,16384);
+ let lo=255,hi=0,slopes=0;
+ for(let z=0;z<64;z++)for(let x=0;x<64;x++){
+  const i=(z*64+x)*4,v=a.color[i],n=a.normal;
+  lo=Math.min(lo,v);hi=Math.max(hi,v);
+  assert.equal(a.color[i+1],v);assert.equal(a.color[i+2],v);assert.equal(a.color[i+3],255);
+  const nx=n[i]/127.5-1,nz=n[i+1]/127.5-1,up=n[i+2]/127.5-1;
+  assert.equal(n[i+3],255);assert(up>.97);assert(Math.abs(Math.hypot(nx,nz,up)-1)<.009);
+  if(n[i]!==127&&n[i]!==128||n[i+1]!==127&&n[i+1]!==128)slopes++;
+  const right=(z*64+(x+1)%64)*4,down=(((z+1)%64)*64+x)*4;
+  assert(Math.abs(v-a.color[right])<36);assert(Math.abs(v-a.color[down])<36);
+  for(let k=0;k<3;k++){assert(Math.abs(n[i+k]-n[right+k])<25);assert(Math.abs(n[i+k]-n[down+k])<25);}
+ }
+ assert(lo>=155&&hi<=255&&hi-lo>=20);assert(slopes>128);
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),saved=JSON.stringify(plan),root=new T.Scene(),scene=new CaravanStageScene(root,plan);
+  const map=[...scene.textures].filter(t=>t.name==='caravan-stone-grain'),normal=[...scene.textures].filter(t=>t.name==='caravan-stone-normal');
+  assert.equal(map.length,1);assert.equal(normal.length,1);
+  assert.deepEqual(map[0].image.data,a.color);assert.deepEqual(normal[0].image.data,a.normal);
+  for(const t of [...map,...normal]){
+   assert.equal(t.wrapS,T.RepeatWrapping);assert.equal(t.wrapT,T.RepeatWrapping);assert.equal(t.colorSpace,T.NoColorSpace);
+   assert.equal(t.minFilter,T.LinearMipmapLinearFilter);assert.equal(t.magFilter,T.LinearFilter);assert.equal(t.generateMipmaps,true);
+  }
+  const supportNames=new Set(['vessel-stone-footing','stand-stone-sill','ledger-stone-pad','shelter-post-footings','well-base','well-stone-rim']);
+  let supports=0;
+  scene.root.traverse(o=>{
+   if(supportNames.has(o.name)){supports++;assert.equal(o.material.map,map[0]);assert.equal(o.material.normalMap,normal[0]);}
+   else if(o.isMesh){assert.notEqual(o.material.map,map[0]);assert.notEqual(o.material.normalMap,normal[0]);}
+  });
+  assert(supports>=3);assert.equal(JSON.stringify(plan),saved);
+  let freed=0;for(const t of [...map,...normal])t.addEventListener('dispose',()=>freed++);
+  scene.dispose();scene.dispose();assert.equal(freed,2);assert.equal(scene.textures.size,0);assert.equal(root.children.length,0);
  }
 });
