@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Animated, Easing, Image, StyleSheet, Text, View } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { MaterialCommunityIcons } from "@expo/vector-icons";
@@ -72,6 +72,17 @@ export const BurrowScene = memo(function BurrowScene({
   const phase = phaseFor(elapsed);
   const sceneryTime = reducedMotion ? 0 : elapsed;
   const runnerSize = Math.min(100, size.width * 0.27);
+  // The simulation publishes at 30 Hz. Keep the native Animated node
+  // attached to its existing lane driver until the actual layout changes.
+  const runnerTranslateX = useMemo(
+    () => laneMotion.interpolate({
+      inputRange: [0, 1, 2],
+      outputRange: [0, 1, 2].map(
+        (value) => lanePosition(value, RUNNER_Y) * size.width - runnerSize / 2,
+      ),
+    }),
+    [laneMotion, size.width, runnerSize],
+  );
   useEffect(() => {
     if (reducedMotion) {
       laneMotion.setValue(lane);
@@ -123,12 +134,14 @@ export const BurrowScene = memo(function BurrowScene({
   return (
     <View
       style={styles.scene}
-      onLayout={(event) =>
-        setSize({
-          width: event.nativeEvent.layout.width,
-          height: event.nativeEvent.layout.height,
-        })
-      }
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize((previous) =>
+          previous.width === width && previous.height === height
+            ? previous
+            : { width, height },
+        );
+      }}
     >
       <View
         pointerEvents="none"
@@ -302,14 +315,7 @@ export const BurrowScene = memo(function BurrowScene({
               width: runnerSize,
               transform: [
                 {
-                  translateX: laneMotion.interpolate({
-                    inputRange: [0, 1, 2],
-                    outputRange: [0, 1, 2].map(
-                      (value) =>
-                        lanePosition(value, RUNNER_Y) * size.width -
-                        runnerSize / 2,
-                    ),
-                  }),
+                  translateX: runnerTranslateX,
                 },
                 { translateY: bob },
               ],
@@ -367,6 +373,14 @@ function PickupFeedback({
   reducedMotion: boolean;
 }) {
   const [motion] = useState(() => new Animated.Value(0));
+  const opacity = useMemo(() => motion.interpolate({
+    inputRange: [0, 0.6, 1],
+    outputRange: [1, 1, 0],
+  }), [motion]);
+  const translateY = useMemo(() => reducedMotion ? 0 : motion.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, -36],
+  }), [motion, reducedMotion]);
   useEffect(() => {
     const animation = Animated.timing(motion, {
       toValue: 1,
@@ -383,20 +397,8 @@ function PickupFeedback({
         {
           left: lanePosition(item.lane, RUNNER_Y) * width - 65,
           top: height * (RUNNER_Y - 0.14),
-          opacity: motion.interpolate({
-            inputRange: [0, 0.6, 1],
-            outputRange: [1, 1, 0],
-          }),
-          transform: [
-            {
-              translateY: reducedMotion
-                ? 0
-                : motion.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0, -36],
-                  }),
-            },
-          ],
+          opacity,
+          transform: [{ translateY }],
         },
       ]}
     >
