@@ -403,10 +403,31 @@ export function caravanStoneSurface(){
  }
  return {size,color,normal};
 }
+// Baked world-space ambient contact shading for fixed props. One red
+// channel at 8 texels/metre, no new geometry or per-frame shadow passes.
+// This affects indirect light, not directional cast shadows.
+export function caravanGroundOcclusion(plan){
+ const density=8,width=2*X*density,height=2*Z*density;
+ const pixels=new Uint8Array(width*height);pixels.fill(255);
+ for(const {x,z,r,type} of plan.solids){
+  const extent=r+(.32+.35*r),depth=type==='rock'?.36:type==='post'?.25:.42;
+  const ix0=Math.max(0,Math.ceil((x-extent+X)*density-.5)),ix1=Math.min(width-1,Math.floor((x+extent+X)*density-.5));
+  const iz0=Math.max(0,Math.ceil((z-extent+Z)*density-.5)),iz1=Math.min(height-1,Math.floor((z+extent+Z)*density-.5));
+  for(let iz=iz0;iz<=iz1;iz++)for(let ix=ix0;ix<=ix1;ix++){
+   const distance=Math.hypot((ix+.5)/density-X-x,(iz+.5)/density-Z-z);
+   const u=clamp((distance-r*.55)/(extent-r*.55),0,1);
+   const tone=Math.round(255*(1-depth*(1-u*u*(3-2*u))));
+   const i=iz*width+ix;
+   // Darkest union avoids compounded black overlaps.
+   if(tone<pixels[i])pixels[i]=tone;
+  }
+ }
+ return {width,height,pixels};
+}
 export function caravanGroundGeometry(plan){
- const p=[],colors=[],uv=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
+ const p=[],colors=[],uv=[],uv1=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
  for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++){
-  const y=plan.height(x,z);p.push(x,y,z);uv.push(x/4,z/4);
+  const y=plan.height(x,z);p.push(x,y,z);uv.push(x/4,z/4);uv1.push((x+X)/(2*X),(z+Z)/(2*Z));
   const c=road.clone().lerp(bank,clamp((Math.abs(x-plan.trail(z))-1.6)/2.7,0,1)).lerp(stone,clamp(y*.18,0,.5));
   c.multiplyScalar(.91+.06*Math.sin(x*2.21+z*1.79)+.035*Math.cos(x*4.13-z*2.32));colors.push(c.r,c.g,c.b);
  }
@@ -414,7 +435,7 @@ export function caravanGroundGeometry(plan){
   const a=z*ROW+x,b=a+1,c=a+ROW,d=c+1;indices.push(a,c,b,b,c,d);
  }
  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(p,3));
- g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setIndex(indices);
+ g.setAttribute('color',new T.Float32BufferAttribute(colors,3));g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));g.setAttribute('uv1',new T.Float32BufferAttribute(uv1,2));g.setIndex(indices);
  g.computeVertexNormals();g.computeBoundingBox();g.computeBoundingSphere();return g;
 }
 // Owned hero contact decal: reuse the actual terrain's grid and diagonal.
@@ -603,7 +624,14 @@ export class CaravanStageScene{
    groundNormal.wrapS=groundNormal.wrapT=T.RepeatWrapping;groundNormal.colorSpace=T.NoColorSpace;
    groundNormal.magFilter=T.LinearFilter;groundNormal.minFilter=T.LinearMipmapLinearFilter;
    groundNormal.generateMipmaps=true;groundNormal.needsUpdate=true;
-   this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true,map:groundMap,normalMap:groundNormal}),0,0,0);
+   const contact=caravanGroundOcclusion(plan);
+   const groundAO=new T.DataTexture(contact.pixels,contact.width,contact.height,T.RedFormat,T.UnsignedByteType);
+   groundAO.name='caravan-ground-contact-ao';this.textures.add(groundAO);
+   groundAO.channel=1;groundAO.colorSpace=T.NoColorSpace;
+   groundAO.wrapS=groundAO.wrapT=T.ClampToEdgeWrapping;
+   groundAO.magFilter=T.LinearFilter;groundAO.minFilter=T.LinearMipmapLinearFilter;
+   groundAO.generateMipmaps=true;groundAO.needsUpdate=true;
+   this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true,map:groundMap,normalMap:groundNormal,aoMap:groundAO,aoMapIntensity:.85}),0,0,0);
    const mineral=caravanStoneSurface();
    const stoneTexture=(name,bytes)=>{
     const texture=new T.DataTexture(bytes,mineral.size,mineral.size,T.RGBAFormat,T.UnsignedByteType);
