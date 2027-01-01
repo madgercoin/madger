@@ -373,6 +373,36 @@ export function caravanShelterNormal(){
  }
  return {size,rgba};
 }
+// Original periodic mineral grain for load-bearing stone. One shared
+// linear colour and shallow tangent-space relief pair, no displacement.
+export function caravanStoneSurface(){
+ const size=64,rnd=random(0x4d414447),heights=new Float64Array(size*size);
+ const color=new Uint8Array(size*size*4),normal=new Uint8Array(color.length);
+ const layers=[4,8,16,32].map(n=>({n,values:Float64Array.from({length:n*n},rnd)}));
+ const noise=({n,values},x,z)=>{
+  const u=(x+.5)*n/size,v=(z+.5)*n/size,i=Math.floor(u),j=Math.floor(v);
+  const a=u-i,b=v-j,s=a*a*(3-2*a),t=b*b*(3-2*b),i1=(i+1)%n,j1=(j+1)%n;
+  const low=values[j*n+i]+(values[j*n+i1]-values[j*n+i])*s;
+  const high=values[j1*n+i]+(values[j1*n+i1]-values[j1*n+i])*s;
+  return low+(high-low)*t;
+ };
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const broad=noise(layers[0],x,z),grain=noise(layers[1],x,z),fine=noise(layers[2],x,z),pit=noise(layers[3],x,z);
+  heights[z*size+x]=.38*broad+.27*grain+.23*fine+.12*pit;
+  const tone=Math.round(255*(.74+.14*broad+.07*grain+.04*fine-.06*(1-pit)**3));
+  const i=(z*size+x)*4;color[i]=color[i+1]=color[i+2]=tone;color[i+3]=255;
+ }
+ const sample=(x,z)=>heights[((z+size)%size)*size+(x+size)%size];
+ // Normalized amplitude; UV scale varies across the existing props.
+ const scale=.014*size/2;
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const dx=(sample(x+1,z)-sample(x-1,z))*scale,dz=(sample(x,z+1)-sample(x,z-1))*scale;
+  const inv=1/Math.hypot(dx,dz,1),i=(z*size+x)*4;
+  normal[i]=Math.round(127.5*(1-dx*inv));normal[i+1]=Math.round(127.5*(1-dz*inv));
+  normal[i+2]=Math.round(127.5*(1+inv));normal[i+3]=255;
+ }
+ return {size,color,normal};
+}
 export function caravanGroundGeometry(plan){
  const p=[],colors=[],uv=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
  for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++){
@@ -574,7 +604,16 @@ export class CaravanStageScene{
    groundNormal.magFilter=T.LinearFilter;groundNormal.minFilter=T.LinearMipmapLinearFilter;
    groundNormal.generateMipmaps=true;groundNormal.needsUpdate=true;
    this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true,map:groundMap,normalMap:groundNormal}),0,0,0);
-   const stone=mat('#847A68'),timber=mat('#62472F'),grass=mat('#9C9F62',{side:T.DoubleSide,vertexColors:true});
+   const mineral=caravanStoneSurface();
+   const stoneTexture=(name,bytes)=>{
+    const texture=new T.DataTexture(bytes,mineral.size,mineral.size,T.RGBAFormat,T.UnsignedByteType);
+    texture.name=name;this.textures.add(texture);
+    texture.wrapS=texture.wrapT=T.RepeatWrapping;texture.colorSpace=T.NoColorSpace;
+    texture.magFilter=T.LinearFilter;texture.minFilter=T.LinearMipmapLinearFilter;
+    texture.generateMipmaps=true;texture.needsUpdate=true;return texture;
+   };
+   const stoneDetail={map:stoneTexture('caravan-stone-grain',mineral.color),normalMap:stoneTexture('caravan-stone-normal',mineral.normal)};
+   const stone=mat('#847A68',stoneDetail),timber=mat('#62472F'),grass=mat('#9C9F62',{side:T.DoubleSide,vertexColors:true});
    const dummy=new T.Object3D(),color=new T.Color();
    const batch=(name,g,m,items,pose)=>{
     const b=new T.InstancedMesh(g,m,items.length);b.name=name;this.instances.add(b);this.root.add(b);
@@ -694,7 +733,7 @@ export class CaravanStageScene{
       const y=plan.height(x,z)-well.y;low=Math.min(low,y);high=Math.max(high,y);
      }
     const bottom=low-.12,top=high+.70,neck=top-.16;
-    const masonry=mat('#847A68',{vertexColors:true,roughness:.94});
+    const masonry=mat('#847A68',{...stoneDetail,vertexColors:true,roughness:.94});
     const ashlar=(profile)=>{
      const g=own(new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),48));
      const p=g.attributes.position,colors=[];
