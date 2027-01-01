@@ -610,6 +610,9 @@ test('storm shelter cloth and timber follow the real supported roof and preserve
   const canopy=scene.root.getObjectByName('temporary-canvas'),cloth=canopy.getObjectByName('shelter-tensioned-cloth');
   assert(cloth,'tensioned cloth is present');root.updateMatrixWorld(true);
   const pos=cloth.geometry.attributes.position,colors=cloth.geometry.attributes.color;
+  const mapRoof=caravanStageMap(p).shelter;cloth.geometry.computeBoundingBox();const box=cloth.geometry.boundingBox;
+  assert(Math.abs(box.min.x+l.x+16-mapRoof.x)<1e-6);assert(Math.abs(box.min.z+l.z+24-mapRoof.y)<1e-6);
+  assert(Math.abs(box.max.x-box.min.x-mapRoof.width)<1e-6);assert(Math.abs(box.max.z-box.min.z-mapRoof.depth)<1e-6);
   assert.equal(pos.count,195);assert.equal(colors.count,pos.count);assert.equal(cloth.geometry.index.count,1008);
   assert.equal(cloth.geometry.attributes.uv.count,pos.count);assert.equal(cloth.material.vertexColors,true);
   assert.equal(canopy.children.filter(o=>o.name==='shelter-longitudinal-rail').length,3);
@@ -1527,3 +1530,31 @@ test('caravan local map uses the actual terrain, trail, props and advisory targe
   const p=createCaravanStagePlan(42,0),broken={...p,height:(x,z)=>x===-16&&z===-24?NaN:p.height(x,z)};
   assert.equal(caravanStageMap(broken),null);
  });
+
+test('local map distinguishes a walkable shelter roof from the four solid posts',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:64},(_,i)=>Math.imul(i,2654435761)>>>0)]){
+  for(let stage=0;stage<9;stage++){
+   const p=createCaravanStagePlan(seed,stage),before=JSON.stringify(p),m=caravanStageMap(p);
+   assert(m);
+   if(stage!==5){
+    assert.equal(m.shelter,null);assert(!m.svg.includes('data-shelter='));
+   }else{
+    const l=p.landmark,c=caravanStageMapPoint(l),roof=m.shelter;
+    assert.deepEqual(roof,{x:c.x-1.9,y:c.y-2.05,width:3.8,depth:4.1});
+    assert(p.canStand(l.x,l.z));assert(p.canTraverse(l.x,l.z,l.x,l.z+.5));
+    assert.equal(p.solids.filter(s=>s.type==='post').length,4);
+    for(const post of m.props.filter(s=>s.type==='post')){
+     assert(post.point.x>roof.x&&post.point.x<roof.x+roof.width);
+     assert(post.point.y>roof.y&&post.point.y<roof.y+roof.depth);
+     assert(!p.canStand(post.point.x-16,post.point.y-24));
+    }
+    assert(m.svg.includes('data-shelter="walkable-underneath"'));
+    assert(m.svg.indexOf('data-shelter=')<m.svg.indexOf('<circle cx='));
+    assert.deepEqual(caravanStageMap(p).shelter,roof);
+   }
+   assert.equal(JSON.stringify(p),before);
+  }
+ }
+ const p=createCaravanStagePlan(42,5);
+ assert.equal(caravanStageMap({...p,landmark:{...p.landmark,x:15}}),null);
+});
