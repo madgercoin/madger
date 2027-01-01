@@ -27,9 +27,16 @@ function createGroundCulling(mesh){
  const stride=20*6; // 20 neighbouring grid cells, 40 triangles
  const original=index.array.slice(),length=Math.ceil(original.length/stride);
  const strips=[],slots=new Uint32Array(length),vertex=new T.Vector3();
+ // Indexed neighbouring triangles repeat the same vertices. A per-strip
+ // stamp visits each position only once, preserving the exact bounds and
+ // original ordered indices. No changes to the frustum or terrain surface.
+ const seen=new Uint32Array(positions.count);
  for(let i=0;i<length;i++){
-  const source=original.subarray(i*stride,(i+1)*stride),box=new T.Box3();
-  for(const id of source)box.expandByPoint(vertex.fromBufferAttribute(positions,id));
+  const source=original.subarray(i*stride,(i+1)*stride),box=new T.Box3(),stamp=i+1;
+  for(const id of source){
+   if(seen[id]===stamp)continue;
+   seen[id]=stamp;box.expandByPoint(vertex.fromBufferAttribute(positions,id));
+  }
   strips.push({source,box:box.expandByScalar(.5)});slots[i]=i;
  }
  // Spatial bins collect nearby strips across rows. Test their union once

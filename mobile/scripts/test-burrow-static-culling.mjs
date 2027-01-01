@@ -302,3 +302,37 @@ test('stationary Burrow scenery avoids repeated transforms without changing meas
   geometries.forEach(g=>g.dispose());textures.forEach(t=>t.dispose());materials.forEach(mat=>mat.dispose());
  }
 });
+
+test('terrain strip bounds visit each indexed vertex once and preserve exact ordered draws and restore',()=>{
+ for(const [width,height,cols,rows] of [[600,440,200,146],[96,82,37,33]]){
+  const scene=new T.Scene(),m={ground:new T.MeshStandardMaterial()};
+  const g=new T.PlaneGeometry(width,height,cols,rows).rotateX(-Math.PI/2),p=g.attributes.position;
+  for(let i=0;i<p.count;i++)p.setY(i,Math.sin(p.getX(i)*.027)*Math.cos(p.getZ(i)*.031));
+  const ground=new T.Mesh(g,m.ground);ground.rotation.y=.23;ground.position.set(2,0,5);scene.add(ground);
+  const original=g.index.array.slice(),strips=[],v=new T.Vector3();let expectedVisits=0;
+  for(let i=0;i<original.length;i+=120){
+   const source=original.subarray(i,i+120),box=new T.Box3();
+   for(const id of source)box.expandByPoint(v.fromBufferAttribute(p,id));
+   expectedVisits+=new Set(source).size;strips.push({source,box:box.expandByScalar(.5)});
+  }
+  let visits=0,cull;const read=T.Vector3.prototype.fromBufferAttribute;
+  T.Vector3.prototype.fromBufferAttribute=function(attribute,index){if(attribute===p)visits++;return read.call(this,attribute,index);};
+  try{cull=createBurrowCulling(scene,m);}finally{T.Vector3.prototype.fromBufferAttribute=read;}
+  try{
+   assert.equal(visits,expectedVisits,'Do not resample repeated vertices within the same strip');
+   assert(visits<original.length*.45);
+   for(let i=0;i<18;i++){
+    const camera=new T.PerspectiveCamera(58,[.35,.47,1.77][i%3],.1,360),x=Math.sin(i*.71)*width*.4,z=Math.cos(i*.41)*height*.4;
+    camera.position.set(x+Math.sin(i*.81)*10.4,4.7,z+Math.cos(i*.81)*10.4);
+    camera.lookAt(x,1.45,z);camera.updateMatrixWorld(true);ground.updateWorldMatrix(true,false);
+    const local=new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse).multiply(ground.matrixWorld);
+    const view=new T.Frustum().setFromProjectionMatrix(local,camera.coordinateSystem,camera.reversedDepth);
+    cull.update(camera);let offset=0;
+    for(const strip of strips)if(view.intersectsBox(strip.box))for(const id of strip.source)assert.equal(g.index.array[offset++],id);
+    assert.equal(Math.min(g.drawRange.count,original.length),offset);
+    const version=g.index.version;assert.equal(cull.update(camera),false);assert.equal(g.index.version,version);
+   }
+   cull.restore();assert.deepEqual(g.index.array,original);assert.equal(g.drawRange.count,Infinity);
+  }finally{cull.dispose();g.dispose();m.ground.dispose();}
+ }
+});
