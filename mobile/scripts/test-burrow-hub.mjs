@@ -587,6 +587,32 @@ test('water collision index preserves reach boundaries and exhaustive fallbacks'
  }
 });
 
+test('dry measured navigation samples never scan bridge exemptions, while wet and unusual margins retain exact decisions',()=>{
+ const source=fs.readFileSync(new URL('../public/blackroot/hub-layout.mjs',import.meta.url),'utf8');
+ const start=source.indexOf('export const CANON'),end=source.indexOf('export function spawnAt(');
+ assert(start>=0&&end>start);
+ const measured=source.slice(start,end).replace(/\bexport /g,'')
+  .replace('function bridgeAt(x,n,margin=0){','function bridgeAt(x,n,margin=0){counts.bridge++;')
+  .replace('function waterWithin(x,n,reach){','function waterWithin(x,n,reach){counts.water++;');
+ const counts={bridge:0,water:0},surface=new Function('counts',measured+';return groundAt;')(counts);
+ let dry=0,wet=0;
+ for(const [x,n,h] of HUB_NAV_POINTS){
+  const expected=groundAt(x,n,h,.37);
+  if(expected!==null&&exhaustiveWaterAt(x,n).d>=3.37){
+   assert.equal(surface(x,n,h,.37),expected);dry++;
+  }
+ }
+ assert(dry>100);
+ assert.equal(counts.bridge,0,'dry navigation should not scan bridge exemptions');
+ assert.equal(counts.water,dry);
+ for(const {at:[x,n,h]} of CANON.crossings){
+  for(const dx of [-5,-1,0,1,5])for(const dn of [-5,-1,0,1,5])for(const m of [0,.37,.8,-.75,8,NaN,Infinity]){
+   assert.equal(surface(x+dx,n+dn,h,m),groundAt(x+dx,n+dn,h,m));wet++;
+  }
+ }
+ assert(wet>100&&counts.bridge>0);
+});
+
 test('Burrow broad phase preserves exhaustive measured surface decisions',()=>{
  const reference=(x,n,h,margin=.37)=>{
   if(![x,n,h].every(Number.isFinite)||x>292.7||x*x/90000+n*n/48400>1)return null;
