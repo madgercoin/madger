@@ -563,6 +563,9 @@ function exhaustiveWaterAt(x,n){
 test('water nearest point and elevation exactly match exhaustive projection throughout the measured world',()=>{
  const check=(x,n)=>assert.deepEqual(waterAt(x,n),exhaustiveWaterAt(x,n),String([x,n]));
  for(let x=-330;x<=330;x+=3)for(let n=-240;n<=240;n+=3)check(x,n);
+ // Check either side of every indexed cell edge and the outer fallback.
+ for(let x=-336;x<=336;x+=24)for(let n=-264;n<=264;n+=24)
+  for(const dx of [-1e-8,0,1e-8])for(const dn of [-1e-8,0,1e-8])check(x+dx,n+dn);
  for(let i=1;i<CANON.water.length;i++){
   const a=CANON.water[i-1],b=CANON.water[i],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn);
   for(let j=0;j<=128;j++)for(const offset of [-9,-8,-7.999999,-3.37,-3,-.0000001,0,.0000001,3,3.37,7.999999,8,9]){
