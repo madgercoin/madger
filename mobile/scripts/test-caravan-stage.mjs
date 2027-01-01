@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageMapPoint,caravanStageMap,caravanStageGuidance,inspectCaravanStage,createCaravanInspectionPreview,caravanPropGroundRange,caravanGroundDetail,caravanGroundNormal,caravanVesselGrain,caravanVesselNormal,caravanShelterWeave,caravanShelterNormal,caravanStoneSurface,caravanGroundOcclusion,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageMapPoint,caravanStageMapWidth,caravanStageMapBearing,caravanStageMap,caravanStageGuidance,inspectCaravanStage,createCaravanInspectionPreview,caravanPropGroundRange,caravanGroundDetail,caravanGroundNormal,caravanVesselGrain,caravanVesselNormal,caravanShelterWeave,caravanShelterNormal,caravanStoneSurface,caravanGroundOcclusion,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -225,7 +225,7 @@ const T={
  Scene:class{},Color:class{},FogExp2:class{},PerspectiveCamera:class{updateProjectionMatrix(){}},
  Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
 };
-let mapPose={x:0,z:0};
+let mapPose={x:0,z:0,heading:0};
 class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}mapPosition(){return mapPose}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}previewInspection(s){previewChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}inspection(s){freshChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}dispose(){viewDisposes++}}
 function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
 const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
@@ -242,7 +242,7 @@ const notifyResize=()=>{if(observerMode){assert(resizeCallback);resizeCallback([
 const signal=Object.assign(target(),{aborted:false});
 let errors=[],allowed=true,readyEvents=0,intents=[];
 const args={plan:createCaravanStagePlan(42,3),supplies:{water:[2,0,1]},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++,action:{prop:'well',id:'measure-full',label:'Measure and refill'},onAction:(...args)=>intents.push(args)};
-const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity','caravanStageMap','caravanStageMapPoint',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity,caravanStageMap,caravanStageMapPoint);
+const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity','caravanStageMap','caravanStageMapPoint','caravanStageMapWidth','caravanStageMapBearing',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity,caravanStageMap,caravanStageMapPoint,caravanStageMapWidth,caravanStageMapBearing);
 const owner=mount(host,args,signal);
 assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);assert.equal(readyEvents,0);
 assert.throws(()=>mount(host,args,signal),/Invalid caravan surface owner/);assert.equal(contexts,1);
@@ -351,12 +351,19 @@ collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callback
  frame(6100);assert(!toggle.disabled);toggle.emit('click',{isTrusted:false});assert(panel.hidden);
  const beforeMapIntents=intents.length;toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,1);
  const marker=area.children[0],markup=area.innerHTML;assert.equal(marker.style.left,'50%');assert.equal(marker.style.top,'50%');
- mapPose={x:8,z:-12};frame(6116);assert.equal(marker.style.left,'75%');assert.equal(marker.style.top,'25%');assert.equal(area.innerHTML,markup);
+ assert.equal(marker.style.transform,'translate(-50%,-50%) rotate(180deg)');assert.equal(panel.style.width,'144px');
+ mapPose={x:8,z:-12,heading:Math.PI/2};frame(6116);assert.equal(marker.style.transform,'translate(-50%,-50%) rotate(90deg)');assert.equal(marker.style.left,'75%');assert.equal(marker.style.top,'25%');assert.equal(area.innerHTML,markup);
  const mapIdle=domWrites;frame(6132);assert.equal(domWrites,mapIdle);assert.equal(intents.length,beforeMapIntents);
  toggle.emit('click',{isTrusted:true});assert(panel.hidden);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,1);
  clock=6383;toggle.emit('click',{isTrusted:true});assert(panel.hidden);assert(toggle.disabled);assert.equal(intents.length,beforeMapIntents);
  frame(6400);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);win.emit('blur');assert(panel.hidden);assert(toggle.disabled);
- win.emit('focus');frame(6416);assert(panel.hidden);assert(!toggle.disabled);mapOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
+ win.emit('focus');frame(6416);assert(panel.hidden);assert(!toggle.disabled);
+ toggle.emit('click',{isTrusted:true});assert(!panel.hidden);
+ mapControls[3].emit('click',{isTrusted:true});assert(panel.hidden);assert(toggle.disabled);assert(!mapControls[4].hidden);
+ toggle.emit('click',{isTrusted:true});assert(panel.hidden);nearby=false;frame(6432);assert(!toggle.disabled);
+ host.clientHeight=340;notifyResize();frame(6448);assert(toggle.disabled);toggle.emit('click',{isTrusted:true});assert(panel.hidden);
+ host.clientHeight=360;notifyResize();frame(6464);assert(!toggle.disabled);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(panel.style.width,'107px');
+ mapOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
  }
 });
 
@@ -1486,3 +1493,10 @@ test('caravan local map uses the actual terrain, trail, props and advisory targe
   assert.equal(m.svg,caravanStageMap(p).svg);assert(!m.svg.includes('<script'));assert.equal(JSON.stringify(p),before);
  }
 });
+
+ test('caravan local map fits the usable viewport and follows actual walker heading',()=>{
+  for(const [heading,expected] of [[0,180],[Math.PI/2,90],[Math.PI,0],[-Math.PI/2,270],[-Math.PI,0],[2*Math.PI,180]])assert.equal(caravanStageMapBearing(heading),expected);
+  for(const heading of [undefined,null,NaN,Infinity])assert.equal(caravanStageMapBearing(heading),null);
+  for(let w=100;w<=800;w+=10)for(let h=100;h<=900;h+=10){const size=caravanStageMapWidth(w,h);assert(size===0||(size>=96&&size<=144&&size<=w*.4&&56+10+28+(size-10)*1.5+120<=h));}
+  assert.equal(caravanStageMapWidth(320,340),0);assert.equal(caravanStageMapWidth(320,360),107);assert.equal(caravanStageMapWidth(320,740),128);assert.equal(caravanStageMapWidth(NaN,740),0);
+ });
