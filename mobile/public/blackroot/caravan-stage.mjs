@@ -531,6 +531,26 @@ export function caravanGroundOcclusion(plan){
    if(tone<pixels[i])pixels[i]=tone;
   }
  }
+ // The canvas also blocks part of the ambient sky beneath its measured
+ // projection. Feather its edge in world metres; retain the darkest
+ // solid-contact contribution rather than multiplying shadows. This is
+ // baked indirect-light occlusion, not a directional cast shadow.
+ const canopy=plan.landmark?.type==='temporary-shelter'?plan.landmark:null;
+ if(canopy){
+  const feather=.45,inside=.6;
+  const ix0=Math.max(0,Math.ceil((canopy.x-SHELTER_HALF_WIDTH-feather+X)*density-.5));
+  const ix1=Math.min(width-1,Math.floor((canopy.x+SHELTER_HALF_WIDTH+feather+X)*density-.5));
+  const iz0=Math.max(0,Math.ceil((canopy.z-SHELTER_HALF_DEPTH-feather+Z)*density-.5));
+  const iz1=Math.min(height-1,Math.floor((canopy.z+SHELTER_HALF_DEPTH+feather+Z)*density-.5));
+  for(let iz=iz0;iz<=iz1;iz++)for(let ix=ix0;ix<=ix1;ix++){
+   const edge=Math.min(SHELTER_HALF_WIDTH-Math.abs((ix+.5)/density-X-canopy.x),
+    SHELTER_HALF_DEPTH-Math.abs((iz+.5)/density-Z-canopy.z));
+   const u=clamp((edge+feather)/(feather+inside),0,1);
+   const tone=Math.round(255*(1-.30*u*u*(3-2*u)));
+   const i=iz*width+ix;
+   if(tone<pixels[i])pixels[i]=tone;
+  }
+ }
  return {width,height,pixels};
 }
 export function caravanGroundGeometry(plan){
