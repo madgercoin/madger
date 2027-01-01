@@ -277,3 +277,76 @@ test("Classic animated nodes retain identity on unrelated ticks and update on la
     assert.equal(size === prior, width === prior.width && height === prior.height);
   }
 });
+
+test("Classic decorative layers preserve geometry and reuse unchanged render elements", () => {
+  // Execute the production TSX initializer bodies with a controlled JSX/memo
+  // adapter; this is an element contract, not React Native rendering or FPS.
+  const start = sceneSource.indexOf("  const staticScenery = useMemo");
+  assert.ok(start >= 0);
+  const end = sceneSource.indexOf("  return (\n    <View\n      style={styles.scene}", start);
+  assert.ok(end > start);
+  assert.match(sceneSource, /\{staticScenery\}\s*\{movingScenery\}\s*\{sceneryShades\}\s*\{entities/);
+  const compiled = ts.transpileModule(
+    "function render(useMemo, phase, size, sceneryTime, jsx, Fragment, View, Image, LinearGradient, styles, StyleSheet, require) {\n" +
+      sceneSource.slice(start, end) + "return [staticScenery, movingScenery, sceneryShades];\n}",
+    { fileName: "scenery.tsx", reportDiagnostics: true, compilerOptions: {
+      jsx: ts.JsxEmit.React, jsxFactory: "jsx", jsxFragmentFactory: "Fragment", target: ts.ScriptTarget.ES2022,
+    } },
+  );
+  assert.equal(compiled.diagnostics.length, 0);
+  const render = new Function(compiled.outputText + "\nreturn render;")();
+  const Fragment = Symbol("Fragment");
+  const jsx = (type, props, ...children) => ({ type, props, children });
+  const styles = new Proxy({}, { get: (_, key) => String(key) });
+  const slots = [];
+  let cursor = 0;
+  const memo = (factory, deps) => {
+    const i = cursor++, old = slots[i];
+    if (old && old.deps.length === deps.length && deps.every((v, j) => Object.is(v, old.deps[j]))) return old.value;
+    const value = factory(); slots[i] = { value, deps }; return value;
+  };
+  const colors = [["#272012", "#16160E", "#0A0D08"], ["#092724", "#0C1815", "#080C09"], ["#24140C", "#140F0A", "#090907"]];
+  let previous = null, last = null;
+  for (const reduced of [false, true, false]) {
+    for (const elapsed of [0, 20, 40]) {
+      const phase = rules.phaseFor(elapsed);
+      for (const size of [{ width: 320, height: 440 }, { width: 390, height: 440 }, { width: 390, height: 740 }]) {
+        for (let frame = 0; frame < 30; frame++) {
+          const time = reduced ? 0 : elapsed + frame / 30;
+          cursor = 0;
+          const layers = render(memo, { ...phase }, { ...size }, time, jsx, Fragment, "View", "Image", "LinearGradient", styles, { absoluteFill: "absoluteFill" }, path => path);
+          const [background, moving, shades] = layers;
+          assert.equal(background.type, Fragment);
+          assert.equal(background.children.length, 8);
+          assert.deepEqual(background.children[0].props.colors, colors[elapsed / 20]);
+          assert.equal(background.children[1].props.style[1].opacity, elapsed === 0 ? 0.6 : 0.32);
+          assert.equal(background.children[1].props.source, "../../assets/images/burrow-tunnel.png");
+          for (const [i, [top, bottom]] of [[0.32, -0.16], [0.68, 1.16], [0.455, 0.33], [0.545, 0.67]].entries()) {
+            const dx = (bottom - top) * size.width, length = Math.hypot(dx, size.height);
+            assert.deepEqual(background.children[4 + i].props.style[1], { left: top * size.width + dx / 2, top: (size.height - length) / 2, height: length, transform: [{ rotate: `${-Math.atan2(dx, size.height)}rad` }] });
+          }
+          const [beams, sparks] = moving.children;
+          assert.equal(beams.length, 9); assert.equal(sparks.length, 12);
+          for (let i = 0; i < beams.length; i++) {
+            const depth = (i / 9 + time * phase.speed * 0.45) % 1, width = size.width * (0.25 + depth * 1.45);
+            assert.equal(beams[i].props.key, `beam-${i}`);
+            assert.deepEqual(beams[i].props.style[1], { width, left: (size.width - width) / 2, top: depth * size.height, opacity: 0.12 + depth * 0.18, borderColor: phase.accent, height: 2 + depth * 3 });
+          }
+          for (let i = 0; i < sparks.length; i++) {
+            const depth = (i / 12 + time * 0.1) % 1, side = i % 2 === 0 ? -1 : 1;
+            assert.equal(sparks[i].props.key, `spark-${i}`);
+            assert.deepEqual(sparks[i].props.style[1], { left: (0.5 + side * (0.2 + depth * 0.38)) * size.width, top: depth * size.height, backgroundColor: phase.accent, opacity: 0.2 + depth * 0.5, transform: [{ scale: 0.4 + depth }] });
+          }
+          assert.deepEqual(shades.children.map(node => node.props.colors), [["#0B0F08", "transparent"], ["transparent", "#070B07"]]);
+          if (previous) {
+            const same = last.phase.id === phase.id && last.size.width === size.width && last.size.height === size.height;
+            assert.equal(background === previous[0], same);
+            assert.equal(moving === previous[1], same && last.time === time);
+            assert.equal(shades, previous[2]);
+          }
+          previous = layers; last = { phase, size, time };
+        }
+      }
+    }
+  }
+});
