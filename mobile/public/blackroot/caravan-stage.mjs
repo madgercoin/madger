@@ -168,6 +168,35 @@ export function caravanStageMapWidth(w,h){
 export function caravanStageMapBearing(heading){
  return Number.isFinite(heading)?((180-heading*180/Math.PI)%360+360)%360:null;
 }
+// Derive contours from the same one-metre indexed triangles as collision.
+// At an exact-level vertex use a half-open edge rule; discard point-only
+// intersections. One SVG path per level keeps the DOM cost bounded.
+function caravanTerrainContours(plan){
+ const levels=[.25,.5,.75,1.25], contours=levels.map(level=>({level,segments:[]}));
+ const grid=Array.from({length:(2*X+1)*(2*Z+1)},(_,i)=>{
+  const x=i%ROW,z=Math.floor(i/ROW);return {x,z,h:plan.height(x-X,z-Z)};
+ });
+ if(grid.some(p=>!Number.isFinite(p.h)))return null;
+ const triangle=(a,b,c)=>{
+  const low=Math.min(a.h,b.h,c.h),high=Math.max(a.h,b.h,c.h);
+  for(const {level,segments} of contours){
+   if(level<=low||level>high)continue;
+   const points=[];
+   for(const [p,q] of [[a,b],[b,c],[c,a]]){
+    if((p.h<level)===(q.h<level))continue;
+    const u=(level-p.h)/(q.h-p.h);
+    points.push({x:p.x+(q.x-p.x)*u,y:p.z+(q.z-p.z)*u});
+   }
+   if(points.length===2&&Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y)>1e-9)
+    segments.push(points);
+  }
+ };
+ for(let z=0;z<2*Z;z++)for(let x=0;x<2*X;x++){
+  const i=z*ROW+x,a=grid[i],b=grid[i+1],c=grid[i+ROW],d=grid[i+ROW+1];
+  triangle(a,b,c);triangle(b,d,c);
+ }
+ return contours;
+}
 export function caravanStageMap(plan){
  if(!plan||typeof plan.height!=='function'||typeof plan.trail!=='function'||!Array.isArray(plan.solids))return null;
  const target=caravanStageMapPoint(caravanStageTarget(plan));
@@ -184,13 +213,17 @@ export function caravanStageMap(plan){
   const t=clamp((h+.2)/2.3,0,1),v=Math.round(t*37);
   cells.push({x:x+X,y:z+Z,h,fill:'rgb('+ (72+v)+','+(84+Math.round(v*.7))+','+(57+Math.round(v*.4))+')'});
  }
+ const contours=caravanTerrainContours(plan);if(!contours)return null;
+ const coord=n=>Number(n.toFixed(4));
+ const contourPaths=contours.filter(c=>c.segments.length).map(({level,segments})=>'<path data-contour="'+level+'" d="'+segments.map(([a,b])=>'M'+coord(a.x)+' '+coord(a.y)+'L'+coord(b.x)+' '+coord(b.y)).join('')+'" fill="none" stroke="#E4D3AB" stroke-opacity=".34" stroke-width=".16"/>').join('');
  const colors={rock:'#384538',vessel:'#DAB680',well:'#70C7CB',post:'#BDAF86',harness:'#DCB572',ledger:'#DCB572'};
  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 48" width="100%" aria-hidden="true" style="display:block">'+
   cells.map(c=>'<rect x="'+c.x+'" y="'+c.y+'" width="4" height="4" fill="'+c.fill+'"/>').join('')+
+  contourPaths+
   '<polyline points="'+trail.map(p=>p.x+','+p.y).join(' ')+'" fill="none" stroke="#D9C49A" stroke-width=".48" stroke-linecap="round" stroke-linejoin="round"/>'+
   props.map(s=>'<circle cx="'+s.point.x+'" cy="'+s.point.y+'" r="'+s.r+'" fill="'+(colors[s.type]||'#DAB680')+'" stroke="#17291F" stroke-width=".12"/>').join('')+
   '<circle cx="'+target.x+'" cy="'+target.y+'" r=".75" fill="none" stroke="#FFD078" stroke-width=".3"/></svg>';
- return {svg,target,trail,props,cells};
+ return {svg,target,trail,props,cells,contours};
 }
 
 export function caravanStageGuidance(target,pose,yaw){
