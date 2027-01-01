@@ -138,30 +138,49 @@ export function retainingWallTexture(){
   const lattice=new Float64Array(k*k),lower=new Uint16Array(size),upper=new Uint16Array(size),mix=new Float64Array(size);
   for(let j=0;j<k;j++)for(let i=0;i<k;i++)lattice[j*k+i]=hash(i+salt,j+salt*3);
   for(let i=0;i<size;i++){const p=(i+.5)/size*k;lower[i]=Math.floor(p);upper[i]=(lower[i]+1)%k;mix[i]=smooth(p-lower[i]);}
-  return (x,y)=>{const ix=lower[x],jx=upper[x],iy=lower[y]*k,jy=upper[y]*k,a=mix[x],b=mix[y];
-   const p=lattice[iy+ix]*(1-a)+lattice[iy+jx]*a,q=lattice[jy+ix]*(1-a)+lattice[jy+jx]*a;
-   return p*(1-b)+q*b;};
+  // Cache horizontal interpolation of only the two active lattice rows.
+  // Float64 retains the exact multiply/add order and uses 8 KiB per field
+  // instead of allocating a full expanded noise map during hub startup.
+  let previousLower=-1,previousUpper=-1,blend=0,p=new Float64Array(size),q=new Float64Array(size);
+  const fill=(row,dest)=>{const offset=row*k;for(let x=0;x<size;x++){
+   const a=mix[x];dest[x]=lattice[offset+lower[x]]*(1-a)+lattice[offset+upper[x]]*a;
+  }};
+  return {
+   prepare(y){
+    const lo=lower[y],hi=upper[y];blend=mix[y];
+    if(lo!==previousLower){
+     if(lo===previousUpper){const swap=p;p=q;q=swap;previousUpper=-1;}
+     else fill(lo,p);
+     previousLower=lo;
+    }
+    if(hi!==previousUpper){fill(hi,q);previousUpper=hi;}
+   },
+   at:x=>p[x]*(1-blend)+q[x]*blend,
+  };
  }
  const chipField=noiseField(96,13),strataField=noiseField(14,31),grainField=noiseField(64,71),microField=noiseField(192,43);
- for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const u=(x+.5)/size,v=(y+.5)/size;
-  const py=wrap(v+.006*w32[(3*x+2*y)&(size-1)]+.003*w7n3[(7*x-3*y)&(size-1)]);
-  let r=0;while(r<7&&py>=course[r+1])r++;
-  const {edges,shift}=rows[r],px=wrap(u+shift+.006*w25[(2*x+5*y)&(size-1)]+.003*w11n7[(11*x-7*y)&(size-1)]);
-  let c=0;while(c<edges.length-2&&px>=edges[c+1])c++;
-  const d=Math.min(py-course[r],course[r+1]-py,px-edges[c],edges[c+1]-px);
-  const chips=chipField(x,y),face=smooth((d-.0025-.004*chips)/.007),rim=smooth(d/.014),seed=hash(c,r);
-  const strata=strataField(x,y)-.5,stoneGrain=grainField(x,y)-.5,micro=microField(x,y)-.5;
-  const grain=(hash(x,y)-.5)*7+strata*28+stoneGrain*22+micro*13,vein=w129[(12*x+9*y)&(size-1)]*3+w27n17[(27*x-17*y)&(size-1)]*2;
-  const cloud=.5+.24*w23[(2*x+3*y)&(size-1)]+.16*w5n4[(5*x-4*y)&(size-1)]+.10*w1311[(13*x+11*y)&(size-1)];
-  const damp=smooth((cloud-.40)*2.0),moss=smooth((cloud-.66)*4)*(.24+.76*(1-rim));
-  const stone=113+seed*47+grain+vein-17*damp-8*(1-rim);
-  const mortar=66+grain*.55-9*damp,base=mortar+(stone-mortar)*face;
-  const pit=smooth((.27-chips)*5)*24;
-  const height=Math.round(clamp(28+face*(153+seed*28+strata*18+stoneGrain*28+micro*14-pit+vein*.6)-moss*7,0,255));
-  const i=(y*size+x)*4;
-  albedo[i]=Math.round(clamp(base*(1.07-.26*moss),0,255));albedo[i+1]=Math.round(clamp(base*(1.01+.14*moss),0,255));albedo[i+2]=Math.round(clamp(base*(.92-.18*moss),0,255));albedo[i+3]=255;
-  relief[i]=relief[i+1]=relief[i+2]=height;relief[i+3]=255;
+ for(let y=0;y<size;y++){
+  chipField.prepare(y);strataField.prepare(y);grainField.prepare(y);microField.prepare(y);
+  for(let x=0;x<size;x++){
+   const u=(x+.5)/size,v=(y+.5)/size;
+   const py=wrap(v+.006*w32[(3*x+2*y)&(size-1)]+.003*w7n3[(7*x-3*y)&(size-1)]);
+   let r=0;while(r<7&&py>=course[r+1])r++;
+   const {edges,shift}=rows[r],px=wrap(u+shift+.006*w25[(2*x+5*y)&(size-1)]+.003*w11n7[(11*x-7*y)&(size-1)]);
+   let c=0;while(c<edges.length-2&&px>=edges[c+1])c++;
+   const d=Math.min(py-course[r],course[r+1]-py,px-edges[c],edges[c+1]-px);
+   const chips=chipField.at(x),face=smooth((d-.0025-.004*chips)/.007),rim=smooth(d/.014),seed=hash(c,r);
+   const strata=strataField.at(x)-.5,stoneGrain=grainField.at(x)-.5,micro=microField.at(x)-.5;
+   const grain=(hash(x,y)-.5)*7+strata*28+stoneGrain*22+micro*13,vein=w129[(12*x+9*y)&(size-1)]*3+w27n17[(27*x-17*y)&(size-1)]*2;
+   const cloud=.5+.24*w23[(2*x+3*y)&(size-1)]+.16*w5n4[(5*x-4*y)&(size-1)]+.10*w1311[(13*x+11*y)&(size-1)];
+   const damp=smooth((cloud-.40)*2.0),moss=smooth((cloud-.66)*4)*(.24+.76*(1-rim));
+   const stone=113+seed*47+grain+vein-17*damp-8*(1-rim);
+   const mortar=66+grain*.55-9*damp,base=mortar+(stone-mortar)*face;
+   const pit=smooth((.27-chips)*5)*24;
+   const height=Math.round(clamp(28+face*(153+seed*28+strata*18+stoneGrain*28+micro*14-pit+vein*.6)-moss*7,0,255));
+   const i=(y*size+x)*4;
+   albedo[i]=Math.round(clamp(base*(1.07-.26*moss),0,255));albedo[i+1]=Math.round(clamp(base*(1.01+.14*moss),0,255));albedo[i+2]=Math.round(clamp(base*(.92-.18*moss),0,255));albedo[i+3]=255;
+   relief[i]=relief[i+1]=relief[i+2]=height;relief[i+3]=255;
+  }
  }
  return {size,albedo,relief};
 }
