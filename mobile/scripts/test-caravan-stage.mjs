@@ -1558,3 +1558,49 @@ test('local map distinguishes a walkable shelter roof from the four solid posts'
  const p=createCaravanStagePlan(42,5);
  assert.equal(caravanStageMap({...p,landmark:{...p.landmark,x:15}}),null);
 });
+
+test('caravan height reuse preserves exact swept motion and cuts repeated ground samples',()=>{
+ // Retained pre-optimization oracle: same collision, slope and axis order.
+ function reference(plan,pos,axisX,axisZ,seconds){
+ if(!plan||!pos||!plan.canStand(pos.x,pos.z)||!Number.isFinite(axisX)||!Number.isFinite(axisZ)||
+  !Number.isFinite(seconds)||seconds<0)return null;
+ let {x,z}=pos;const len=Math.hypot(axisX,axisZ);if(!Number.isFinite(len))return null;
+ const scale=4*Math.min(seconds,.1)/Math.max(1,len),dx=axisX*scale,dz=axisZ*scale;
+ const n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/.1)),sx=dx/n,sz=dz/n;
+ const legal=(a,b)=>plan.canTraverse(x,z,a,b)&&Math.abs(plan.height(a,b)-plan.height(x,z))<=.7*Math.hypot(a-x,b-z)+1e-6;
+ for(let i=0;i<n;i++){
+  if(legal(x+sx,z+sz)){x+=sx;z+=sz;}
+  else if(Math.abs(sx)>=Math.abs(sz)){if(legal(x+sx,z))x+=sx;if(legal(x,z+sz))z+=sz;}
+  else{if(legal(x,z+sz))z+=sz;if(legal(x+sx,z))x+=sx;}
+ }
+ return Object.freeze({x,z,y:plan.height(x,z)});
+}
+ let oldHeight=0,newHeight=0,oldSweep=0,newSweep=0;
+ for(const seed of [0,1,42,119,0x7fffffff,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage);
+  const instrument=optimized=>({...plan,
+   height:(x,z)=>{if(optimized)newHeight++;else oldHeight++;return plan.height(x,z);},
+   canTraverse:(...args)=>{if(optimized)newSweep++;else oldSweep++;return plan.canTraverse(...args);}
+  });
+  const before=instrument(false),after=instrument(true);
+  const compare=(pos,args)=>{
+   const expected=reference(before,pos,...args),actual=stepCaravanStage(after,pos,...args);
+   assert.deepEqual(actual,expected);
+   if(actual){assert(Object.isFrozen(actual));assert(plan.canStand(actual.x,actual.z));assert.equal(actual.y,plan.height(actual.x,actual.z));}
+   return expected;
+  };
+  let pos={...plan.spawn};
+  for(let i=0;i<400;i++){
+   const args=i%9===0?[0,0,.1]:[Math.sin(i*.037),Math.cos(i*.053),[0,1/120,1/60,.025,.05,.1,1][i%7]];
+   pos=compare(pos,args);
+  }
+  for(const solid of plan.solids){
+   const x=solid.x-solid.r-.39,z=solid.z;if(!plan.canStand(x,z))continue;
+   let q={x,z};
+   for(let j=0;j<12;j++)q=compare(q,[1,j%2?.8:0,.1]);
+  }
+  for(const args of [[0,0,0],[NaN,0,.1],[0,1,-1],[Infinity,0,.1],[1e308,1e308,.1],[Number.MAX_VALUE,Number.MAX_VALUE,.1]])compare(pos,args);
+ }
+ assert.equal(newSweep,oldSweep,'retain all swept footprint checks');
+ assert(newHeight<oldHeight*.65,'avoid duplicate ground queries in both moving and stationary steps');
+});
