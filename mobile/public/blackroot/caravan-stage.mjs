@@ -157,6 +157,17 @@ export function caravanStageMapPoint(pose){
  if(!pose||![pose.x,pose.z].every(Number.isFinite)||Math.abs(pose.x)>X||Math.abs(pose.z)>Z)return null;
  return {x:pose.x+X,y:pose.z+Z};
 }
+// Reserve the bottom 120 CSS pixels for walking and interaction controls.
+ // A compact legend has two fixed lines; do not display a map too small to read.
+export function caravanStageMapWidth(w,h){
+ if(!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return 0;
+ const width=Math.floor(Math.min(144,w*.4,10+(h-56-120-38)*2/3));
+ return width>=96?width:0;
+}
+// Walker heading zero faces +Z (down on the local map); +PI/2 faces +X.
+export function caravanStageMapBearing(heading){
+ return Number.isFinite(heading)?((180-heading*180/Math.PI)%360+360)%360:null;
+}
 export function caravanStageMap(plan){
  if(!plan||typeof plan.height!=='function'||typeof plan.trail!=='function'||!Array.isArray(plan.solids))return null;
  const target=caravanStageMapPoint(caravanStageTarget(plan));
@@ -1298,10 +1309,10 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   mapToggle.setAttribute('aria-label','Toggle local encounter map');mapToggle.setAttribute('aria-expanded','false');
   mapToggle.style.cssText='position:absolute;top:8px;right:8px;width:60px;min-height:44px;border:1px solid #E8D2A1;border-radius:6px;background:#253D30;color:#F9EED6;font:700 13px system-ui;touch-action:manipulation;';
   mapPanel.hidden=true;mapPanel.setAttribute('role','img');mapPanel.setAttribute('aria-label','Local encounter map: relief, trail, obstacles, objective and player. Advisory only.');
-  mapPanel.style.cssText='position:absolute;top:56px;right:8px;width:min(144px,40%);padding:4px;box-sizing:border-box;background:#17291FEF;border:1px solid #D9C49A;border-radius:6px;color:#F9EED6;font:600 10px/1.3 system-ui;pointer-events:none;';
+  mapPanel.style.cssText='position:absolute;top:56px;right:8px;width:144px;padding:4px;box-sizing:border-box;background:#17291FEF;border:1px solid #D9C49A;border-radius:6px;color:#F9EED6;font:600 10px/1.3 system-ui;pointer-events:none;';
   mapArea.style.cssText='position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;';
-  mapMarker.hidden=true;mapMarker.setAttribute('aria-hidden','true');mapMarker.style.cssText='position:absolute;width:8px;height:8px;border:1px solid #17291F;border-radius:50%;background:#FFFFFF;box-shadow:0 0 0 1px #FFFFFF;transform:translate(-50%,-50%);box-sizing:border-box;';
-  mapLegend.textContent='White: you · Gold: objective';
+  mapMarker.hidden=true;mapMarker.setAttribute('aria-hidden','true');mapMarker.style.cssText='position:absolute;width:12px;height:12px;background:#FFFFFF;transform:translate(-50%,-50%);box-sizing:border-box;filter:drop-shadow(0 0 1px #17291F);';
+  mapLegend.textContent='White: you\nGold: objective';mapLegend.style.cssText='white-space:pre-line;line-height:14px;height:28px;';
   mapPanel.append(mapArea,mapLegend);
   root.append(canvas,stick,guide,inspect,readout,decision,mapToggle,mapPanel);host.append(root);
   view=new CaravanStageView(scene,camera,plan,{calm});
@@ -1315,20 +1326,24 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(projectionChanged){camera.aspect=w/h;camera.updateProjectionMatrix();}
    return bufferChanged||projectionChanged;
   };
-  let mapBuilt=false,mapX=null,mapY=null;
+  let mapBuilt=false,mapX=null,mapY=null,mapBearing=undefined,mapWidth=0;
   const closeMap=()=>{
    if(!mapPanel.hidden){mapPanel.hidden=true;mapToggle.setAttribute('aria-expanded','false');}
   };
   const refreshMap=()=>{
-   const allowed=permitted();
+   const width=caravanStageMapWidth(host.clientWidth,host.clientHeight);
+   const allowed=permitted()&&width>0&&readout.hidden&&decision.hidden;
    if(mapToggle.disabled===allowed)mapToggle.disabled=!allowed;
    if(!allowed){closeMap();return;}
    if(mapPanel.hidden)return;
-   const point=caravanStageMapPoint(view.mapPosition());
+   if(mapWidth!==width){mapWidth=width;mapPanel.style.width=width+'px';}
+   const pose=view.mapPosition(),point=caravanStageMapPoint(pose);
    if(!point){if(!mapMarker.hidden)mapMarker.hidden=true;return;}
    if(mapMarker.hidden)mapMarker.hidden=false;
    if(mapX!==point.x){mapX=point.x;mapMarker.style.left=(point.x/32*100)+'%';}
    if(mapY!==point.y){mapY=point.y;mapMarker.style.top=(point.y/48*100)+'%';}
+   const bearing=caravanStageMapBearing(pose.heading);
+   if(mapBearing!==bearing){mapBearing=bearing;mapMarker.style.clipPath=bearing===null?'circle(40%)':'polygon(50% 0,100% 100%,50% 75%,0 100%)';mapMarker.style.transform='translate(-50%,-50%)'+(bearing===null?'':' rotate('+bearing+'deg)');}
   };
   const clearReview=()=>{
    reviewed=null;
@@ -1369,7 +1384,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(!next||size(next)){invalidateDraw();last=null;timing=[];}
   };
   listen(mapToggle,'click',e=>{
-   if(e.isTrusted!==true||retireStaleDraw()||!permitted())return;
+   if(e.isTrusted!==true||retireStaleDraw()||!permitted()||!caravanStageMapWidth(host.clientWidth,host.clientHeight)||!readout.hidden||!decision.hidden)return;
    if(!mapPanel.hidden){closeMap();return;}
    if(!mapBuilt){
     const map=caravanStageMap(plan);if(!map)return;
@@ -1385,6 +1400,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(action?.prop===reviewed&&typeof action.id==='string'&&typeof action.label==='string'&&typeof onAction==='function'){
     decision.textContent=action.label;decision.hidden=false;decision.disabled=false;readout.style.bottom='156px';
    }
+   refreshMap();
   });
   listen(decision,'click',e=>{
    if(e.isTrusted!==true||retireStaleDraw()||!permitted()||decision.hidden||decision.disabled||!reviewed||!action||action.prop!==reviewed)return;
