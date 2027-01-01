@@ -1500,3 +1500,30 @@ test('caravan local map uses the actual terrain, trail, props and advisory targe
   for(let w=100;w<=800;w+=10)for(let h=100;h<=900;h+=10){const size=caravanStageMapWidth(w,h);assert(size===0||(size>=96&&size<=144&&size<=w*.4&&56+10+28+(size-10)*1.5+120<=h));}
   assert.equal(caravanStageMapWidth(320,340),0);assert.equal(caravanStageMapWidth(320,360),107);assert.equal(caravanStageMapWidth(320,740),128);assert.equal(caravanStageMapWidth(NaN,740),0);
  });
+
+ test('caravan contour overlay follows the indexed terrain rather than a schematic slope',()=>{
+  const levels=[.25,.5,.75,1.25];
+  let seen=0;
+  for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+   const p=createCaravanStagePlan(seed,stage),snapshot=JSON.stringify(p),m=caravanStageMap(p);
+   assert.deepEqual(m.contours.map(c=>c.level),levels);
+   assert.equal((m.svg.match(/data-contour=/g)||[]).length,m.contours.filter(c=>c.segments.length).length);
+   for(const {level,segments} of m.contours){
+    assert(segments.length<=32*48*2);
+    for(const [a,b] of segments){
+     assert(Math.hypot(a.x-b.x,a.y-b.y)>1e-9);
+     for(const u of [0,.25,.5,.75,1]){
+      const x=a.x+(b.x-a.x)*u,y=a.y+(b.y-a.y)*u;
+      assert(x>=0&&x<=32&&y>=0&&y<=48);
+      assert(Math.abs(p.height(x-16,y-24)-level)<1e-7);
+     }
+     seen++;
+    }
+   }
+   assert.deepEqual(m.contours,caravanStageMap(p).contours);
+   assert.equal(JSON.stringify(p),snapshot);
+  }
+  assert(seen>500);
+  const p=createCaravanStagePlan(42,0),broken={...p,height:(x,z)=>x===-16&&z===-24?NaN:p.height(x,z)};
+  assert.equal(caravanStageMap(broken),null);
+ });
