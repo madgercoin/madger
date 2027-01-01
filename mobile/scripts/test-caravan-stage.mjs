@@ -1408,6 +1408,11 @@ test('static caravan contact AO is terrain-registered, bounded, independent and 
    const u=Math.max(0,Math.min(1,(Math.hypot(x-sx,z-sz)-r*.55)/(extent-r*.55)));
    tone=Math.min(tone,Math.round(255*(1-depth*(1-u*u*(3-2*u)))));
   }
+  if(plan.landmark?.type==='temporary-shelter'){
+   const edge=Math.min(1.9-Math.abs(x-plan.landmark.x),2.05-Math.abs(z-plan.landmark.z));
+   const f=Math.max(0,Math.min(1,(edge+.45)/1.05));
+   tone=Math.min(tone,Math.round(255*(1-.30*f*f*(3-2*f))));
+  }
   return tone;
  };
  for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
@@ -1603,4 +1608,27 @@ test('caravan height reuse preserves exact swept motion and cuts repeated ground
  }
  assert.equal(newSweep,oldSweep,'retain all swept footprint checks');
  assert(newHeight<oldHeight*.65,'avoid duplicate ground queries in both moving and stationary steps');
+});
+
+test('shelter ambient occlusion follows the actual canopy footprint without altering other stages or post contacts',()=>{
+ for(const seed of [0,1,42,123456,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),saved=JSON.stringify(plan);
+  const base=caravanGroundOcclusion({...plan,landmark:null}),field=caravanGroundOcclusion(plan);
+  if(stage!==5){assert.deepEqual(field.pixels,base.pixels);continue;}
+  const l=plan.landmark;let changed=0,fullShade=0,softShade=0;
+  for(let i=0;i<field.pixels.length;i++){
+   const x=(i%field.width+.5)/8-16,z=(Math.floor(i/field.width)+.5)/8-24;
+   const edge=Math.min(1.9-Math.abs(x-l.x),2.05-Math.abs(z-l.z));
+   const f=Math.max(0,Math.min(1,(edge+.45)/1.05));
+   const expected=Math.min(base.pixels[i],Math.round(255*(1-.30*f*f*(3-2*f))));
+   assert.equal(field.pixels[i],expected);
+   if(field.pixels[i]<base.pixels[i])changed++;
+   if(edge>=.6){assert(field.pixels[i]<=179);fullShade++;}
+   if(edge<0&&edge>-.45&&field.pixels[i]<base.pixels[i])softShade++;
+   if(edge<=-.45)assert.equal(field.pixels[i],base.pixels[i]);
+  }
+  assert(changed>500);assert(fullShade>200);assert(softShade>50);
+  assert(plan.canStand(l.x,l.z));
+  assert.equal(JSON.stringify(plan),saved);
+ }
 });
