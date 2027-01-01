@@ -650,6 +650,13 @@ test('Burrow broad phase preserves exhaustive measured surface decisions',()=>{
  for(let x=-312;x<=312;x+=24)for(let n=-240;n<=240;n+=24)
   for(const dx of [-1e-8,0,1e-8])for(const dn of [-1e-8,0,1e-8])
    for(const h of [0,6,12,18])for(const m of [0,.37,.8,-.75])check(x+dx,n+dn,h,m);
+ // Courts can supply surfaces even in cells without a road. Probe their
+ // exact margins, corners and degenerate widths before the route edge cases.
+ for(const c of PUBLIC_COURTS)for(const m of [0,.37,.8,8,26,32,42])
+  for(const delta of [-1e-8,0,1e-8])for(const sx of [-1,1])for(const sn of [-1,1]){
+   const x=c.x+sx*(c.w/2-m+delta),n=c.n+sn*(c.d/2-m+delta);
+   check(x,n,c.h,m);check(x,c.n,c.h,m);check(c.x,n,c.h,m);
+  }
  // Probe the true collision edge, route endpoints and elevation transitions.
  for(const e of CANON.routes){
   const a=CANON.nodes[e.a],b=CANON.nodes[e.b],dx=b[0]-a[0],dn=b[1]-a[1],len=Math.hypot(dx,dn)||1;
