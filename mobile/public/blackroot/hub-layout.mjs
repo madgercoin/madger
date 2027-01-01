@@ -871,17 +871,20 @@ const nearestWaterColumns=Array.from({length:NEAREST_WATER_X*2},(_,ix)=>
   return waterSegments.filter((_,i)=>distances[i]<=limit);
  }));
 export function waterAt(x,n){
- let nearest={d:Infinity,h:-3};
+ let distance=Infinity,segment=null,parameter;
  const bounded=Number.isFinite(x)&&Number.isFinite(n)&&Math.abs(x)<=1000&&Math.abs(n)<=1000;
  const candidates=bounded?nearestWaterColumns[Math.floor(x/NEAREST_WATER_CELL)+NEAREST_WATER_X]?.[Math.floor(n/NEAREST_WATER_CELL)+NEAREST_WATER_N]??waterSegments:waterSegments;
- for(const {a,b,minX,maxX,minN,maxN} of candidates){
-  // A rectangle outside the current best distance cannot contain a closer
-  // segment point. Keep original order and strict ties; EPS admits extras.
-  const reach=nearest.d+EPS;
+ for(const candidate of candidates){
+  const {a,dx,dn,denom,minX,maxX,minN,maxN}=candidate;
+  // Keep the exact projection and strict source-order tie behavior.
+  // Only materialize the returned point after the winning segment is known.
+  const reach=distance+EPS;
   if(bounded&&(x<minX-reach||x>maxX+reach||n<minN-reach||n>maxN+reach))continue;
-  const p=project(x,n,a,b);if(p.d<nearest.d)nearest=p;
+  const t=clamp(((x-a[0])*dx+(n-a[1])*dn)/denom,0,1);
+  const d=Math.hypot(x-a[0]-dx*t,n-a[1]-dn*t);
+  if(d<distance){distance=d;segment=candidate;parameter=t;}
  }
- return nearest;
+ return segment?{d:distance,h:segment.a[2]+(segment.b[2]-segment.a[2])*parameter,t:parameter}:{d:Infinity,h:-3};
 }
 export function bridgeAt(x,n,margin=0){
  return CANON.crossings.some(c=>{
