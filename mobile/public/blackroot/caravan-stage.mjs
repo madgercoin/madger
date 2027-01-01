@@ -8,6 +8,7 @@ import {createSettlementSurfaceLifetime} from './settlement-texture-lifetime.mjs
 // animal rest and a storm reserve. The decision core remains the sole owner
 // of the caravan's supplies, outcomes and progression.
 const X=16,Z=24,ROW=33,R=.38;
+const SHELTER_HALF_WIDTH=1.9,SHELTER_HALF_DEPTH=2.05;
 const kinds=Object.freeze(['manifest','approach','harness','water-1','plateau','shelter','water-2','final-leg','inspection']);
 const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
 function random(seed){let s=seed>>>0;return()=>{s=(Math.imul(s,1664525)+1013904223)>>>0;return s/4294967296;};}
@@ -216,14 +217,26 @@ export function caravanStageMap(plan){
  const contours=caravanTerrainContours(plan);if(!contours)return null;
  const coord=n=>Number(n.toFixed(4));
  const contourPaths=contours.filter(c=>c.segments.length).map(({level,segments})=>'<path data-contour="'+level+'" d="'+segments.map(([a,b])=>'M'+coord(a.x)+' '+coord(a.y)+'L'+coord(b.x)+' '+coord(b.y)).join('')+'" fill="none" stroke="#E4D3AB" stroke-opacity=".34" stroke-width=".16"/>').join('');
+ // The pitched canvas is walkable underneath; draw its actual projection
+ // as an open shelter outline, not a solid collision footprint. Posts retain
+ // their individual solid circles above the canopy layer.
+ let shelter=null;
+ if(plan.landmark?.type==='temporary-shelter'){
+  const p=caravanStageMapPoint(plan.landmark);
+  if(!p||p.x<SHELTER_HALF_WIDTH||p.x+SHELTER_HALF_WIDTH>2*X||
+   p.y<SHELTER_HALF_DEPTH||p.y+SHELTER_HALF_DEPTH>2*Z)return null;
+  shelter={x:p.x-SHELTER_HALF_WIDTH,y:p.y-SHELTER_HALF_DEPTH,width:2*SHELTER_HALF_WIDTH,depth:2*SHELTER_HALF_DEPTH};
+ }
+ const canopy=shelter?'<g data-shelter="walkable-underneath"><rect x="'+coord(shelter.x)+'" y="'+coord(shelter.y)+'" width="'+shelter.width+'" height="'+shelter.depth+'" fill="#D7B984" fill-opacity=".18" stroke="#F2D3A0" stroke-width=".26" stroke-dasharray=".55 .3"/><path d="M'+coord(shelter.x+shelter.width/2)+' '+coord(shelter.y)+'v'+shelter.depth+'" fill="none" stroke="#F2D3A0" stroke-width=".18"/></g>':'';
  const colors={rock:'#384538',vessel:'#DAB680',well:'#70C7CB',post:'#BDAF86',harness:'#DCB572',ledger:'#DCB572'};
  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 48" width="100%" aria-hidden="true" style="display:block">'+
   cells.map(c=>'<rect x="'+c.x+'" y="'+c.y+'" width="4" height="4" fill="'+c.fill+'"/>').join('')+
   contourPaths+
   '<polyline points="'+trail.map(p=>p.x+','+p.y).join(' ')+'" fill="none" stroke="#D9C49A" stroke-width=".48" stroke-linecap="round" stroke-linejoin="round"/>'+
+  canopy+
   props.map(s=>'<circle cx="'+s.point.x+'" cy="'+s.point.y+'" r="'+s.r+'" fill="'+(colors[s.type]||'#DAB680')+'" stroke="#17291F" stroke-width=".12"/>').join('')+
   '<circle cx="'+target.x+'" cy="'+target.y+'" r=".75" fill="none" stroke="#FFD078" stroke-width=".3"/></svg>';
- return {svg,target,trail,props,cells,contours};
+ return {svg,target,trail,props,cells,contours,shelter};
 }
 
 export function caravanStageGuidance(target,pose,yaw){
@@ -898,7 +911,7 @@ export class CaravanStageScene{
     const foot=own(new T.CylinderGeometry(.16,.16,1,12));
     // Tensioned cloth has a shallow sag, actual support heights and sewn
     // panel shading. Ground collision and the canonical stop are unchanged.
-    const clothY=x=>{const u=Math.abs(x)/1.9;return .62*(1-u)-.44*u*(1-u);};
+    const clothY=x=>{const u=Math.abs(x)/SHELTER_HALF_WIDTH;return .62*(1-u)-.44*u*(1-u);};
     const supports=plan.solids.filter(s=>s.type==='post');
     // Batch all four seated footings under the existing static shelter
     // owner. The recursive camera probe still sees their exact geometry,
@@ -917,14 +930,14 @@ export class CaravanStageScene{
     footings.instanceMatrix.needsUpdate=true;footings.computeBoundingSphere();
     // Preserve the original direct-child order for the remaining props.
     this.root.add(canopy);
-    const xs=[-1.9,-1.55,-1.35,-1.05,-.75,-.45,-.15,0,.15,.45,.75,1.05,1.35,1.55,1.9];
+    const xs=[-SHELTER_HALF_WIDTH,-1.55,-1.35,-1.05,-.75,-.45,-.15,0,.15,.45,.75,1.05,1.35,1.55,SHELTER_HALF_WIDTH];
     const pos=[],colors=[],uv=[],indices=[];
     for(let j=0;j<=12;j++){
-     const z=-2.05+4.1*j/12;
+     const z=-SHELTER_HALF_DEPTH+2*SHELTER_HALF_DEPTH*j/12;
      for(const x of xs){
-      pos.push(x,clothY(x),z);uv.push((x+1.9)/3.8,j/12);
+      pos.push(x,clothY(x),z);uv.push((x+SHELTER_HALF_WIDTH)/(2*SHELTER_HALF_WIDTH),j/12);
       const hem=Math.abs(x)>1.89||j===0||j===12;
-      const shade=hem?.76:(j%3===0?.86:.96-.025*Math.abs(x)/1.9);
+      const shade=hem?.76:(j%3===0?.86:.96-.025*Math.abs(x)/SHELTER_HALF_WIDTH);
       colors.push(shade,shade,shade);
      }
     }
@@ -1341,7 +1354,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   mapToggle.type='button';mapToggle.textContent='Map';mapToggle.disabled=true;
   mapToggle.setAttribute('aria-label','Toggle local encounter map');mapToggle.setAttribute('aria-expanded','false');
   mapToggle.style.cssText='position:absolute;top:8px;right:8px;width:60px;min-height:44px;border:1px solid #E8D2A1;border-radius:6px;background:#253D30;color:#F9EED6;font:700 13px system-ui;touch-action:manipulation;';
-  mapPanel.hidden=true;mapPanel.setAttribute('role','img');mapPanel.setAttribute('aria-label','Local encounter map: relief, trail, obstacles, objective and player. Advisory only.');
+  mapPanel.hidden=true;mapPanel.setAttribute('role','img');mapPanel.setAttribute('aria-label','Local encounter map: relief, trail, obstacles, objective and player. A dashed shelter roof is walkable underneath except its posts. Advisory only.');
   mapPanel.style.cssText='position:absolute;top:56px;right:8px;width:144px;padding:4px;box-sizing:border-box;background:#17291FEF;border:1px solid #D9C49A;border-radius:6px;color:#F9EED6;font:600 10px/1.3 system-ui;pointer-events:none;';
   mapArea.style.cssText='position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;';
   mapMarker.hidden=true;mapMarker.setAttribute('aria-hidden','true');mapMarker.style.cssText='position:absolute;width:12px;height:12px;background:#FFFFFF;transform:translate(-50%,-50%);box-sizing:border-box;filter:drop-shadow(0 0 1px #17291F);';
