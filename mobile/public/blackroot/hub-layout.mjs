@@ -922,10 +922,21 @@ function routesNear(x,n,margin){
  * external threshold. Elevation comes from the closest reachable road surface. */
 export function groundAt(x,n,previousHeight=0,margin=.37){
  if(!Number.isFinite(x)||!Number.isFinite(n)||!Number.isFinite(previousHeight)||x>292.7||x*x/90000+n*n/48400>1)return null;
+ // Most rendered terrain is outside the measured public circulation. A
+ // finite, nonnegative actor margin cannot expand a route cell or court.
+ // Reject only when neither can supply a surface; reachable candidates
+ // still pass the original water, fountain, stall and elevation rules.
+ const numericMargin=typeof margin==='number'&&Number.isFinite(margin);
+ const routeCandidates=numericMargin&&margin>=0?routeCells.get(routeCell(x))?.get(routeCell(n))??noRoutes:null;
+ if(routeCandidates===noRoutes){
+  let court=false;
+  for(const c of PUBLIC_COURTS)if(Math.abs(x-c.x)<=c.w/2-margin&&Math.abs(n-c.n)<=c.d/2-margin){court=true;break;}
+  if(!court)return null;
+ }
  // Dry ground cannot need a bridge exemption. The indexed water query
  // rejects most navigation and physics samples without scanning crossings.
  // Preserve the original evaluation order for unusual/coercible margins.
- if(typeof margin==='number'&&Number.isFinite(margin)){
+ if(numericMargin){
   if(waterWithin(x,n,3+margin)&&!bridgeAt(x,n,margin))return null;
  }else if(!bridgeAt(x,n,margin)&&waterWithin(x,n,3+margin))return null;
  const fountain=4+margin;
@@ -936,7 +947,7 @@ export function groundAt(x,n,previousHeight=0,margin=.37){
   const candidate=Math.abs(c.h-previousHeight)*4;
   if(candidate<cost){best=c.h;cost=candidate;}
  }
- for(const segment of routesNear(x,n,margin)){
+ for(const segment of routeCandidates??routesNear(x,n,margin)){
   const {a,b,width,dx,dn,denom}=segment,reach=width/2-margin;
   if(!segmentMayReach(x,n,segment,reach))continue;
   // Keep project() arithmetic and strict source-order ties.
