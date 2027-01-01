@@ -856,10 +856,25 @@ function waterWithin(x,n,reach){
  }
  return false;
 }
+// Exact nearest-water candidates for the rendered 600 x 440 m terrain.
+// For a cell centre C and any point P in the cell, distance to a segment
+// changes by at most |P-C|. A segment farther than the centre's best
+// distance plus twice the cell radius cannot be nearest anywhere in the
+// cell. Preserve original ordering and strict ties; the epsilon only admits
+// extra candidates. Outside the indexed area keep the exhaustive scan.
+const NEAREST_WATER_CELL=24,NEAREST_WATER_X=13,NEAREST_WATER_N=10;
+const nearestWaterColumns=Array.from({length:NEAREST_WATER_X*2},(_,ix)=>
+ Array.from({length:NEAREST_WATER_N*2},(_,iz)=>{
+  const x=(ix-NEAREST_WATER_X+.5)*NEAREST_WATER_CELL,n=(iz-NEAREST_WATER_N+.5)*NEAREST_WATER_CELL;
+  const distances=waterSegments.map(({a,b})=>project(x,n,a,b).d);
+  const limit=Math.min(...distances)+Math.SQRT2*NEAREST_WATER_CELL+EPS;
+  return waterSegments.filter((_,i)=>distances[i]<=limit);
+ }));
 export function waterAt(x,n){
  let nearest={d:Infinity,h:-3};
  const bounded=Number.isFinite(x)&&Number.isFinite(n)&&Math.abs(x)<=1000&&Math.abs(n)<=1000;
- for(const {a,b,minX,maxX,minN,maxN} of waterSegments){
+ const candidates=bounded?nearestWaterColumns[Math.floor(x/NEAREST_WATER_CELL)+NEAREST_WATER_X]?.[Math.floor(n/NEAREST_WATER_CELL)+NEAREST_WATER_N]??waterSegments:waterSegments;
+ for(const {a,b,minX,maxX,minN,maxN} of candidates){
   // A rectangle outside the current best distance cannot contain a closer
   // segment point. Keep original order and strict ties; EPS admits extras.
   const reach=nearest.d+EPS;
