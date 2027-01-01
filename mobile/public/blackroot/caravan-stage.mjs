@@ -59,12 +59,6 @@ export function createCaravanStagePlan(seed,stage){
    solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+r+.35))continue;
   add('rock',x,z,r);
  }
- for(let i=0;i<420;i++){
-  const x=-15+rnd()*30,z=-23+rnd()*46;
-  if(Math.abs(x-trail(z))<2.65||solids.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.3)||
-   (landmark?.type==='temporary-shelter'&&Math.abs(x-landmark.x)<2&&Math.abs(z-landmark.z)<2))continue;
-  grass.push(Object.freeze({x,z,y:height(x,z),yaw:rnd()*Math.PI*2,scale:.45+rnd()*.65,shade:.68+rnd()*.32}));
- }
  // Conservative static broad phase: a cell owns every solid whose
  // expanded footprint AABB touches it. The original strict circular test
  // remains authoritative, including exact tangency. The tiny AABB padding
@@ -76,6 +70,15 @@ export function createCaravanStagePlan(seed,stage){
   const reach=solid.r+R+1e-9;
   for(let iz=row(solid.z-reach);iz<=row(solid.z+reach);iz++)
    for(let ix=col(solid.x-reach);ix<=col(solid.x+reach);ix++)bins[iz*columns+ix].push(solid);
+ }
+ // The player-expanded bins conservatively contain the smaller grass
+ // exclusion radius (.30 < R). Reuse them after all solids are placed;
+ // retain exact distance comparisons and seeded random consumption.
+ for(let i=0;i<420;i++){
+  const x=-15+rnd()*30,z=-23+rnd()*46;
+  if(Math.abs(x-trail(z))<2.65||bins[row(z)*columns+col(x)].some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.3)||
+   (landmark?.type==='temporary-shelter'&&Math.abs(x-landmark.x)<2&&Math.abs(z-landmark.z)<2))continue;
+  grass.push(Object.freeze({x,z,y:height(x,z),yaw:rnd()*Math.PI*2,scale:.45+rnd()*.65,shade:.68+rnd()*.32}));
  }
  const canStand=(x,z)=>{
   if(!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X-R||Math.abs(z)>Z-R)return false;
@@ -301,15 +304,35 @@ export function caravanGroundNormal(detail){
 // opaque supply vessels. No added geometry or inventory representation.
 export function caravanVesselGrain(){
  const size=128,rgba=new Uint8Array(size*size*4),tau=Math.PI*2;
+ // Separable terms: retain the original exact grain arithmetic.
+ const seams=new Float64Array(size),coarseU=new Float64Array(size),fineU=new Float64Array(size);
+ for(let x=0;x<size;x++){
+  const u=(x+.5)/size;
+  seams[x]=Math.pow(.5+.5*Math.cos(tau*8*u),32);coarseU[x]=37*u;fineU[x]=59*u;
+ }
+ for(let y=0;y<size;y++){
+  const v=(y+.5)/size,a=.16*Math.sin(tau*v),b=.08*Math.cos(tau*2*v),c=.11*Math.sin(tau*3*v);
+  for(let x=0;x<size;x++){
+   const coarse=.5+.5*Math.sin(tau*(coarseU[x]+a+b)),fine=.5+.5*Math.sin(tau*(fineU[x]+c));
+   const grain=.82+.08*coarse+.055*fine-.15*seams[x];
+   const shade=Math.round(255*grain),i=(y*size+x)*4;
+   rgba[i]=rgba[i+1]=rgba[i+2]=shade;rgba[i+3]=255;
+  }
+ }
+ return {size,rgba};
+}
+// Original shallow stave relief follows the same periodic grain field.
+// Tangent-space material only: no collision or inventory changes.
+export function caravanVesselNormal(detail){
+ const size=detail?.size,src=detail?.rgba;
+ if(size!==128||!(src instanceof Uint8Array)||src.length!==size*size*4)return null;
+ const rgba=new Uint8Array(src.length),sx=.018*size/(2*255),sy=.012*size/(2*255);
+ const sample=(x,y)=>src[(((y+size)%size)*size+(x+size)%size)*4];
  for(let y=0;y<size;y++)for(let x=0;x<size;x++){
-  const u=(x+.5)/size,v=(y+.5)/size;
-  const stave=.5+.5*Math.cos(tau*8*u);
-  const seam=Math.pow(stave,32);
-  const coarse=.5+.5*Math.sin(tau*(37*u+.16*Math.sin(tau*v)+.08*Math.cos(tau*2*v)));
-  const fine=.5+.5*Math.sin(tau*(59*u+.11*Math.sin(tau*3*v)));
-  const grain=.82+.08*coarse+.055*fine-.15*seam;
-  const shade=Math.round(255*grain),i=(y*size+x)*4;
-  rgba[i]=rgba[i+1]=rgba[i+2]=shade;rgba[i+3]=255;
+  const dx=(sample(x+1,y)-sample(x-1,y))*sx,dy=(sample(x,y+1)-sample(x,y-1))*sy;
+  const inv=1/Math.hypot(dx,dy,1),i=(y*size+x)*4;
+  rgba[i]=Math.round(127.5*(1-dx*inv));rgba[i+1]=Math.round(127.5*(1-dy*inv));
+  rgba[i+2]=Math.round(127.5*(1+inv));rgba[i+3]=255;
  }
  return {size,rgba};
 }
@@ -324,6 +347,61 @@ export function caravanShelterWeave(){
   const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=v;rgba[i+3]=255;
  }
  return {size,rgba};
+}
+// A woven canvas height field follows the existing over/under thread
+// pattern without treating the broad colour mottling as physical relief.
+// Wrapped central differences give continuous seams. At four repeats over
+// the supported roof, the represented cloth relief is bounded to 2.5mm;
+// lighting only, no changes to its geometry, camera or walking collision.
+export function caravanShelterNormal(){
+ const size=64,heights=new Float64Array(size*size),rgba=new Uint8Array(size*size*4);
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const warp=.5+.5*Math.cos((x+.5)*Math.PI/2),weft=.5+.5*Math.cos((z+.5)*Math.PI/2);
+  const over=(Math.floor(x/4)+Math.floor(z/4))%2===0;
+  const thread=over?warp:weft,under=over?weft:warp;
+  heights[z*size+x]=.0025*(.76*thread+.24*under);
+ }
+ const sample=(x,z)=>heights[((z+size)%size)*size+(x+size)%size];
+ // UV tile is 3.8/4 by 4.1/4 metres on the projected cloth.
+ const sx=size/(2*(3.8/4)),sz=size/(2*(4.1/4));
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const dx=(sample(x+1,z)-sample(x-1,z))*sx,dz=(sample(x,z+1)-sample(x,z-1))*sz;
+  const inv=1/Math.hypot(dx,dz,1),i=(z*size+x)*4;
+  rgba[i]=Math.round(127.5*(1-dx*inv));
+  rgba[i+1]=Math.round(127.5*(1-dz*inv));
+  rgba[i+2]=Math.round(127.5*(1+inv));rgba[i+3]=255;
+ }
+ return {size,rgba};
+}
+// Original periodic mineral grain for load-bearing stone. One shared
+// linear colour and shallow tangent-space relief pair, no displacement.
+export function caravanStoneSurface(){
+ const size=64,rnd=random(0x4d414447),heights=new Float64Array(size*size);
+ const color=new Uint8Array(size*size*4),normal=new Uint8Array(color.length);
+ const layers=[4,8,16,32].map(n=>({n,values:Float64Array.from({length:n*n},rnd)}));
+ const noise=({n,values},x,z)=>{
+  const u=(x+.5)*n/size,v=(z+.5)*n/size,i=Math.floor(u),j=Math.floor(v);
+  const a=u-i,b=v-j,s=a*a*(3-2*a),t=b*b*(3-2*b),i1=(i+1)%n,j1=(j+1)%n;
+  const low=values[j*n+i]+(values[j*n+i1]-values[j*n+i])*s;
+  const high=values[j1*n+i]+(values[j1*n+i1]-values[j1*n+i])*s;
+  return low+(high-low)*t;
+ };
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const broad=noise(layers[0],x,z),grain=noise(layers[1],x,z),fine=noise(layers[2],x,z),pit=noise(layers[3],x,z);
+  heights[z*size+x]=.38*broad+.27*grain+.23*fine+.12*pit;
+  const tone=Math.round(255*(.74+.14*broad+.07*grain+.04*fine-.06*(1-pit)**3));
+  const i=(z*size+x)*4;color[i]=color[i+1]=color[i+2]=tone;color[i+3]=255;
+ }
+ const sample=(x,z)=>heights[((z+size)%size)*size+(x+size)%size];
+ // Normalized amplitude; UV scale varies across the existing props.
+ const scale=.014*size/2;
+ for(let z=0;z<size;z++)for(let x=0;x<size;x++){
+  const dx=(sample(x+1,z)-sample(x-1,z))*scale,dz=(sample(x,z+1)-sample(x,z-1))*scale;
+  const inv=1/Math.hypot(dx,dz,1),i=(z*size+x)*4;
+  normal[i]=Math.round(127.5*(1-dx*inv));normal[i+1]=Math.round(127.5*(1-dz*inv));
+  normal[i+2]=Math.round(127.5*(1+inv));normal[i+3]=255;
+ }
+ return {size,color,normal};
 }
 export function caravanGroundGeometry(plan){
  const p=[],colors=[],uv=[],indices=[],road=new T.Color('#A58D68'),bank=new T.Color('#77784D'),stone=new T.Color('#8A8170');
@@ -526,7 +604,16 @@ export class CaravanStageScene{
    groundNormal.magFilter=T.LinearFilter;groundNormal.minFilter=T.LinearMipmapLinearFilter;
    groundNormal.generateMipmaps=true;groundNormal.needsUpdate=true;
    this.ground=mesh('walkable-terrain',own(caravanGroundGeometry(plan)),mat('#FFFFFF',{vertexColors:true,map:groundMap,normalMap:groundNormal}),0,0,0);
-   const stone=mat('#847A68'),timber=mat('#62472F'),grass=mat('#9C9F62',{side:T.DoubleSide,vertexColors:true});
+   const mineral=caravanStoneSurface();
+   const stoneTexture=(name,bytes)=>{
+    const texture=new T.DataTexture(bytes,mineral.size,mineral.size,T.RGBAFormat,T.UnsignedByteType);
+    texture.name=name;this.textures.add(texture);
+    texture.wrapS=texture.wrapT=T.RepeatWrapping;texture.colorSpace=T.NoColorSpace;
+    texture.magFilter=T.LinearFilter;texture.minFilter=T.LinearMipmapLinearFilter;
+    texture.generateMipmaps=true;texture.needsUpdate=true;return texture;
+   };
+   const stoneDetail={map:stoneTexture('caravan-stone-grain',mineral.color),normalMap:stoneTexture('caravan-stone-normal',mineral.normal)};
+   const stone=mat('#847A68',stoneDetail),timber=mat('#62472F'),grass=mat('#9C9F62',{side:T.DoubleSide,vertexColors:true});
    const dummy=new T.Object3D(),color=new T.Color();
    const batch=(name,g,m,items,pose)=>{
     const b=new T.InstancedMesh(g,m,items.length);b.name=name;this.instances.add(b);this.root.add(b);
@@ -556,7 +643,13 @@ export class CaravanStageScene{
    vesselMap.wrapS=vesselMap.wrapT=T.RepeatWrapping;vesselMap.colorSpace=T.NoColorSpace;
    vesselMap.magFilter=T.LinearFilter;vesselMap.minFilter=T.LinearMipmapLinearFilter;
    vesselMap.generateMipmaps=true;vesselMap.needsUpdate=true;
-   const vesselWood=mat('#98663D',{roughness:.78,map:vesselMap}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
+   const staveRelief=caravanVesselNormal(grain);
+   const vesselNormal=new T.DataTexture(staveRelief.rgba,staveRelief.size,staveRelief.size,T.RGBAFormat,T.UnsignedByteType);
+   vesselNormal.name='caravan-vessel-normal';this.textures.add(vesselNormal);
+   vesselNormal.wrapS=vesselNormal.wrapT=T.RepeatWrapping;vesselNormal.colorSpace=T.NoColorSpace;
+   vesselNormal.magFilter=T.LinearFilter;vesselNormal.minFilter=T.LinearMipmapLinearFilter;
+   vesselNormal.generateMipmaps=true;vesselNormal.needsUpdate=true;
+   const vesselWood=mat('#98663D',{roughness:.78,map:vesselMap,normalMap:vesselNormal}),vesselBand=mat('#39352C',{roughness:.66,metalness:.18});
    for(const [i,p] of plan.solids.filter(s=>s.type==='vessel').entries()){
     const group=new T.Group();group.name='water-vessel-'+(i+1);group.position.set(p.x,p.y,p.z);vessels.add(group);
     const part=(name,g,m,y,ring=false)=>{
@@ -640,7 +733,7 @@ export class CaravanStageScene{
       const y=plan.height(x,z)-well.y;low=Math.min(low,y);high=Math.max(high,y);
      }
     const bottom=low-.12,top=high+.70,neck=top-.16;
-    const masonry=mat('#847A68',{vertexColors:true,roughness:.94});
+    const masonry=mat('#847A68',{...stoneDetail,vertexColors:true,roughness:.94});
     const ashlar=(profile)=>{
      const g=own(new T.LatheGeometry(profile.map(([r,y])=>new T.Vector2(r,y)),48));
      const p=g.attributes.position,colors=[];
@@ -731,7 +824,13 @@ export class CaravanStageScene{
     canvasMap.wrapS=canvasMap.wrapT=T.RepeatWrapping;canvasMap.repeat.set(4,4);
     canvasMap.colorSpace=T.NoColorSpace;canvasMap.magFilter=T.LinearFilter;
     canvasMap.minFilter=T.LinearMipmapLinearFilter;canvasMap.generateMipmaps=true;canvasMap.needsUpdate=true;
-    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96,map:canvasMap}));
+    const wovenRelief=caravanShelterNormal();
+    const canvasNormal=new T.DataTexture(wovenRelief.rgba,wovenRelief.size,wovenRelief.size,T.RGBAFormat,T.UnsignedByteType);
+    canvasNormal.name='caravan-shelter-normal';this.textures.add(canvasNormal);
+    canvasNormal.wrapS=canvasNormal.wrapT=T.RepeatWrapping;canvasNormal.repeat.copy(canvasMap.repeat);
+    canvasNormal.colorSpace=T.NoColorSpace;canvasNormal.magFilter=T.LinearFilter;
+    canvasNormal.minFilter=T.LinearMipmapLinearFilter;canvasNormal.generateMipmaps=true;canvasNormal.needsUpdate=true;
+    const cloth=new T.Mesh(g,mat('#C4AC80',{side:T.DoubleSide,vertexColors:true,roughness:.96,map:canvasMap,normalMap:canvasNormal}));
     cloth.name='shelter-tensioned-cloth';canopy.add(cloth);
     const unit=own(new T.BoxGeometry(1,1,1));
     for(const x of [-1.55,0,1.55]){
@@ -789,7 +888,10 @@ export class CaravanStageWalker {
   if(elapsed===0)return this.snapshot();
   const norm=Math.max(1,length),c=Math.cos(cameraYaw),s=Math.sin(cameraYaw);
   const tx=4*(axisX/norm*c+axisZ/norm*s),tz=4*(axisZ/norm*c-axisX/norm*s);
-  const n=Math.ceil(elapsed*120),dt=elapsed/n;
+  // At exact rest, one zero-distance swept step preserves the ground check
+  // and pose without repeating identical collision/height work at 120 Hz.
+  // Any residual velocity or nonzero input retains the full integration.
+  const n=length===0&&this.#vx===0&&this.#vz===0?1:Math.ceil(elapsed*120),dt=elapsed/n;
   let travelled=0;
   for(let i=0;i<n;i++){
    const dx=tx-this.#vx,dz=tz-this.#vz,delta=Math.hypot(dx,dz);
@@ -1061,7 +1163,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div'),inspect=doc.createElement('button'),readout=doc.createElement('div'),decision=doc.createElement('button');
  const owner={};caravanSurfaceOwners.set(host,owner);
  let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
- let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,lastDrawAt=null,density=1.5,timing=[],candidate=null,reviewed=null;
+ let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,lastDrawAt=null,density=1.5,timing=[],candidate=null,reviewed=null,lastViewport=null;
  const evidence=Array.isArray(supplies?.water)?Object.freeze({water:Object.freeze([...supplies.water]),feed:supplies.feed,cargo:supplies.cargo,load:supplies.load,capacity:supplies.capacity}):null;
  const life=createSettlementSurfaceLifetime({
   retire:()=>{active=false;ready=false;},checkpoint:()=>{},
@@ -1075,9 +1177,20 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  // An input event can be delivered after a stalled frame but before the next
  // animation callback. Only a completed draw, not a scheduled callback or
  // stale visible control, supplies the monotonic freshness receipt.
+ // ResizeObserver can arrive after a trusted event or a queued frame.
+ // Bind every draw receipt to the actual viewport and its drawn density.
+ // A collapsed host never earns a completed-draw receipt.
+ const viewport=quality=>{
+  const w=host.clientWidth,h=host.clientHeight;
+  if(!Number.isFinite(w)||!Number.isFinite(h)||w<2||h<2)return null;
+  const ratio=Math.min(win.devicePixelRatio||1,quality,Math.sqrt(1450000/(w*h)));
+  return Number.isFinite(ratio)&&ratio>0?{w,h,ratio,density:quality}:null;
+ };
+ const sameViewport=(a,b)=>b!==null&&a.w===b.w&&a.h===b.h&&a.ratio===b.ratio;
  const freshDraw=()=>{
   const now=win.performance?.now?.();
-  return Number.isFinite(lastDrawAt)&&Number.isFinite(now)&&now>=lastDrawAt&&now-lastDrawAt<=250;
+  return Number.isFinite(lastDrawAt)&&Number.isFinite(now)&&now>=lastDrawAt&&now-lastDrawAt<=250&&
+   lastViewport!==null&&sameViewport(lastViewport,viewport(lastViewport.density));
  };
  const permitted=()=>active&&ready&&!life.closed&&!signal.aborted&&freshDraw()&&canInteract();
  try{
@@ -1106,9 +1219,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   view=new CaravanStageView(scene,camera,plan,{calm});
   input=bindCaravanStageInput({view,root,stick,cameraSurface:canvas,windowTarget:win,documentTarget:doc,canInteract:permitted});
   const measured=new T.Vector2();
-  const size=()=>{
-   const w=Math.max(2,host.clientWidth),h=Math.max(2,host.clientHeight);
-   const ratio=Math.min(win.devicePixelRatio||1,density,Math.sqrt(1450000/(w*h)));
+  const size=({w,h,ratio})=>{
    renderer.getSize(measured);
    const bufferChanged=measured.x!==w||measured.y!==h||renderer.getPixelRatio()!==ratio;
    const projectionChanged=camera.aspect!==w/h;
@@ -1130,7 +1241,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(inspect.textContent!==next.label)inspect.textContent=next.label;
   };
   const invalidateDraw=()=>{
-   ready=false;lastDrawAt=null;input.setActive(false);clearInspection();
+   ready=false;lastDrawAt=null;lastViewport=null;input.setActive(false);clearInspection();
   };
   const retireStaleDraw=()=>{
    if(freshDraw())return false;
@@ -1141,7 +1252,8 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   // Require a new completed draw and a fresh explicit review. The normal
   // adaptive size adjustment inside tick is immediately followed by render.
   const resizeSurface=()=>{
-   if(size()){invalidateDraw();last=null;timing=[];}
+   const next=viewport(density);
+   if(!next||size(next)){invalidateDraw();last=null;timing=[];}
   };
   listen(inspect,'click',e=>{
    if(e.isTrusted!==true||retireStaleDraw()||!permitted()||!candidate)return;
@@ -1164,18 +1276,20 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   const sync=()=>{
    const next=!signal.aborted&&nativeActive&&focused&&pageVisible&&!doc.hidden;
    if(next===active)return;
-   active=next;ready=false;last=null;lastDrawAt=null;timing=[];clearInspection();
+   active=next;ready=false;last=null;lastDrawAt=null;lastViewport=null;timing=[];clearInspection();
    input.setActive(false);
    loop.setActive(active);
   };
   const tick=guard.wrap(now=>{
    if(!active||signal.aborted)return;
+   const dimensions=viewport(density);
+   if(!dimensions){invalidateDraw();last=null;timing=[];return;}
    const raw=last===null?0:now-last;last=now;
    // Clear held input rather than carrying elapsed motion across a stall.
-   if(!Number.isFinite(raw)||raw<0||raw>250||(ready&&!freshDraw())){input.setActive(false);ready=false;lastDrawAt=null;timing=[];clearInspection();}
+   if(!Number.isFinite(raw)||raw<0||raw>250||(ready&&!freshDraw())){invalidateDraw();timing=[];}
    else if(ready)input.step(Math.min(.1,raw/1000));
-   size();renderer.render(scene,camera);
-   lastDrawAt=win.performance?.now?.();
+   size(dimensions);renderer.render(scene,camera);
+   lastViewport=dimensions;lastDrawAt=win.performance?.now?.();
    const g=view.guidance();
    const message=g?(g.nearby?g.label+' · Nearby (return to journal for decisions)':g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
    if(guide.textContent!==message)guide.textContent=message;
@@ -1199,7 +1313,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   listen(canvas,'webglcontextlost',e=>{e.preventDefault();guard.fail('Caravan WebGL context lost.');});
   if(typeof win.ResizeObserver==='function'){resize=new win.ResizeObserver(guard.wrap(resizeSurface));resize.observe(host);}
   else listen(win,'resize',resizeSurface);
-  size();sync();
+  const initial=viewport(density);if(initial)size(initial);sync();
   return Object.freeze({dispose, get ready(){return ready&&active&&!life.closed&&freshDraw();}});
  }catch(error){try{dispose();}catch{}throw error;}
 }

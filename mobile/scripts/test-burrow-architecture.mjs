@@ -636,3 +636,42 @@ test('all thirteen mounted roofs retain their surveyed envelope with disjoint ti
  assert(source.includes('gabledRoofPlan(w,d,rise,true)'));
  assert(source.includes('new T.Mesh(g,[m.roof,m.plaster,m.wood])'));
 });
+
+test('landmark relief index preserves footprint boundaries, live courts and unusual inputs',()=>{
+ const before=preIndexTerrainField(CANON,PUBLIC_COURTS,waterAt),after=createBurrowTerrainField(CANON,PUBLIC_COURTS,waterAt);
+ for(const l of CANON.landmarks)for(const dx of [-1e-8,0,1e-8])for(const dn of [-1e-8,0,1e-8])
+  for(const sideX of [-1,1])for(const sideN of [-1,1]){
+   const x=l.at[0]+sideX*(l.size[0]/2+46)+dx,n=l.at[1]+sideN*(l.size[1]/2+46)+dn;
+   assert.deepEqual(after(x,n),before(x,n));
+  }
+ // Court references are deliberately live, unlike landmark snapshots.
+ // The indexed case must not make a mutable court's old bounds authoritative.
+ for(const landmarks of [[{at:[12,0,0],size:[4,8]}],[{at:[2000,0,0],size:[20,20]},{at:[0,0,0],size:[-1,8]}]]){
+  const canon={nodes:{},routes:[],landmarks},court={x:2000,n:0,w:2,d:2},river=()=>({d:200,h:0});
+  const a=preIndexTerrainField(canon,[court],river),b=createBurrowTerrainField(canon,[court],river);
+  for(const x of [0,48,2000,2047])assert.deepEqual(b(x,0),a(x,0));
+  court.x=0;court.w=100;
+  for(const x of [0,48,2000,2047])assert.deepEqual(b(x,0),a(x,0));
+  for(const [x,n] of [[NaN,0],[0,Infinity],[-Infinity,0],['3','4'],[null,0]])assert.deepEqual(b(x,n),a(x,n));
+ }
+});
+
+test('landmark relief indexing removes at least 60 percent of footprint loop visits on the authored terrain grid',()=>{
+ const original=readFileSync(new URL('../public/blackroot/burrow-architecture.mjs',import.meta.url),'utf8');
+ const start=original.indexOf('export function createBurrowTerrainField'),end=original.indexOf('// Sample the actual PlaneGeometry',start);
+ assert.ok(start>=0&&end>start);
+ const source=original.slice(start,end).replace('export function','function');
+ const loop='  for(let i=0;i<localLandmarks.length+liveCourts.length;i++){';
+ assert.equal(source.split(loop).length,2);
+ let priorVisits=0,visits=0;
+ const reference=preIndexTerrainField.toString(),oldLoop='  for(const b of footprints){';
+ assert.equal(reference.split(oldLoop).length,2);
+ const oldFactory=new Function('visit',reference.replace(oldLoop,oldLoop+'\n   visit();')+';return preIndexTerrainField;')(()=>priorVisits++);
+ const newFactory=new Function('visit',source.replace(loop,loop+'\n   visit();')+';return createBurrowTerrainField;')(()=>visits++);
+ const before=oldFactory(CANON,PUBLIC_COURTS,waterAt),after=newFactory(CANON,PUBLIC_COURTS,waterAt);
+ for(let j=0;j<=146;j++)for(let i=0;i<=200;i++){
+  const x=Math.fround(-300+i*3),n=Math.fround(220-j*440/146);
+  assert.deepEqual(after(x,n),before(x,n));
+ }
+ assert.ok(visits<priorVisits*.4,`expected 60 percent fewer footprint visits: ${visits}/${priorVisits}`);
+});
