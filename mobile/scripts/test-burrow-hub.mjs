@@ -574,6 +574,16 @@ test('water nearest point and elevation exactly match exhaustive projection thro
  }
  for(const x of [NaN,Infinity,-Infinity,1e200,-1e200,1001,-1001,null,'17'])for(const n of [0,NaN,Infinity,-1e200,1001,null,'31'])check(x,n);
 });
+test('nearest water projection returns independent results without contaminating future terrain samples',()=>{
+ for(const [x,n] of [[20,10],[-330,240],[NaN,0]]){
+  const first=waterAt(x,n),expected=exhaustiveWaterAt(x,n);
+  assert.deepEqual(first,expected);
+  first.d=-1;first.h=100;first.t=42;
+  const second=waterAt(x,n);
+  assert.notEqual(first,second);
+  assert.deepEqual(second,expected);
+ }
+});
 test('water collision index preserves reach boundaries and exhaustive fallbacks',()=>{
  const original=fs.readFileSync(new URL('../public/blackroot/hub-layout.mjs',import.meta.url),'utf8');
  const start=original.indexOf('export const CANON'),end=original.indexOf('export function bridgeAt(');
