@@ -32,6 +32,20 @@ def retryable_resolution_failure(output):
         and "could not resolve plugin artifact '" + FOOJAY + ":" in reason
         and "Gradle Central Plugin Repository" in reason
     )
+    # CI 53145591792 received nine 429s for this exact marker in 31s.
+    # Stop rather than forcing more downloads. Match the same failed coordinate
+    # and a real resource diagnostic before the terminal reason, not any 429.
+    marker_url = (
+        "https://repo.maven.apache.org/maven2/" + FOOJAY.replace(".", "/")
+        + "/" + FOOJAY + ".gradle.plugin/1.0.0/"
+        + FOOJAY + ".gradle.plugin-1.0.0.pom"
+    )
+    if published_plugin and re.search(
+        r"^Failed to get resource: GET\. \[HTTP HTTP/1\.1 429 Too Many Requests: "
+        + re.escape(marker_url) + r"\)\]$",
+        output.split("* What went wrong:", 1)[0], re.M,
+    ):
+        return False
     remote_lookup = re.search(r"Could not (?:GET|HEAD|resolve|download)\b", reason)
     transient_transport = re.search(
         r"(?:status code|HTTP)\s*(?:429|5\d\d)\b|timed? out|"
