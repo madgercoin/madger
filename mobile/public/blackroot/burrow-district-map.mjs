@@ -265,7 +265,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   return routeSample.route;
  }
  let open=false,zoom=1,center=[0,0],waypoint=null,drag=null,pinch=null,lastStatus='',invalid=false;
- const pointers=new Map();let firstType=null,viewW=1,viewH=1;
+ const pointers=new Map();let firstType=null,viewW=1,viewH=1,gestureOrigin=null;
  // Pointer events may arrive faster than the display refresh. Update the
  // camera immediately, but paint at most once per animation frame during
  // a drag/pinch. Flush on contact end; discrete controls remain synchronous.
@@ -294,7 +294,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  let focused=doc.hasFocus?.()!==false,pageHidden=false,nativeActive=win?.__madgerNativeActive!==false;
  const interactive=()=>open&&focused&&!pageHidden&&!doc.hidden&&nativeActive&&win?.__madgerNativeActive!==false;
  const release=id=>{try{if(canvas.hasPointerCapture(id))canvas.releasePointerCapture(id);}catch{}};
- const clearGesture=()=>{const owned=[...pointers.keys()];pointers.clear();drag=null;pinch=null;firstType=null;for(const id of owned)release(id);};
+ const clearGesture=()=>{const owned=[...pointers.keys()];pointers.clear();drag=null;pinch=null;firstType=null;gestureOrigin=null;for(const id of owned)release(id);};
  // The host lifetime owns the external listeners. An interruption discards
  // contact identity; a later pointerup cannot create a new waypoint.
  if(listen&&win){
@@ -418,17 +418,27 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
  function chooseCenter(){clearGesture();choose(center[0],center[1],readState().h);}
  on(select,'change',()=>{if(!interactive()){select.value=selectedLandmark;return;}const st=STATIONS.find(s=>s.id===select.value);if(st){clearGesture();choose(...st.at,st.id);}else select.value=selectedLandmark;});
  // Pointer coordinates are mapped into canvas pixels, including CSS borders.
- const local=e=>{const r=canvas.getBoundingClientRect();return [e.clientX-r.left-canvas.clientLeft,e.clientY-r.top-canvas.clientTop];};
+ const contentOrigin=()=>{const r=canvas.getBoundingClientRect();return [r.left,r.top,canvas.clientLeft,canvas.clientTop];};
+ const local=(e,origin)=>[e.clientX-origin[0]-origin[2],e.clientY-origin[1]-origin[3]];
+ const inside=p=>p[0]>=0&&p[0]<viewW&&p[1]>=0&&p[1]<viewH;
+ // An unchanged canvas size does not imply an unchanged screen position.
+ // A toolbar, safe-area or parent layout shift can move the canvas while a
+ // contact is captured. Retire the gesture instead of interpreting the
+ // layout shift as a drag, pinch or waypoint. Keep its last accepted camera.
+ const originCurrent=origin=>gestureOrigin!==null&&origin.every((v,i)=>v===gestureOrigin[i]);
+ const retireShift=()=>{clearGesture();flushGesture();};
  const pair=()=>{const [a,b]=pointers.values();return {mid:[(a[0]+b[0])/2,(a[1]+b[1])/2],span:Math.hypot(a[0]-b[0],a[1]-b[1])};};
  on(canvas,'pointerdown',e=>{
   if(!interactive()||!e.isTrusted||e.defaultPrevented||e.button!==0||pointers.has(e.pointerId)||pointers.size>=2)return;
   if(pointers.size&&(firstType!=='touch'||e.pointerType!=='touch'))return;
-  if(!geometryCurrent())render();
+  if(!geometryCurrent()){const hadContacts=pointers.size;render();if(hadContacts)return;}
   else flushGesture();
-  const p=local(e);if(!p.every(Number.isFinite))return;
+  const origin=contentOrigin();
+  if(pointers.size&&!originCurrent(origin)){retireShift();return;}
+  const p=local(e,origin);if(!p.every(Number.isFinite)||!inside(p))return;
   try{canvas.setPointerCapture(e.pointerId);if(!canvas.hasPointerCapture(e.pointerId))return;}catch{release(e.pointerId);return;}
   pointers.set(e.pointerId,p);
-  if(pointers.size===1){firstType=e.pointerType;drag={id:e.pointerId,p,center:[...center],moved:false};}
+  if(pointers.size===1){firstType=e.pointerType;gestureOrigin=origin;drag={id:e.pointerId,p,center:[...center],moved:false};}
   else{drag=null;pinch=pair();}
  });
  // Pointerup can carry a final coalesced motion not present in pointermove.
@@ -459,13 +469,15 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   if(!e.isTrusted||!pointers.has(e.pointerId))return;
   if(!geometryCurrent()){render();return;}
   if(!interactive()){suspendGesture();return;}
-  const p=tap?local(e):null;
+  const origin=contentOrigin();
+  if(!originCurrent(origin)){retireShift();return;}
+  const p=tap?local(e,origin):null;
   // Cancellation/lost capture retires the entire gesture. A stale surviving
   // contact must not pan or select after the input stream was interrupted.
   if(!p?.every(Number.isFinite)){clearGesture();flushGesture();return;}
   updateContact(e.pointerId,p,()=>{gestureDirty=true;});
   const d=drag,single=pointers.size===1;
-  pointers.delete(e.pointerId);drag=null;pinch=null;if(!pointers.size)firstType=null;
+  pointers.delete(e.pointerId);drag=null;pinch=null;if(!pointers.size){firstType=null;gestureOrigin=null;}
   // A normal pinch lift rebases the remaining finger at the exact camera
   // produced by the final two-contact sample. It can pan immediately but
   // is permanently ineligible for a tap until all contacts are released.
@@ -475,7 +487,7 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   }
   release(e.pointerId);
   // Pinches, cancellations and interrupted contacts can never become taps.
-  if(p?.every(Number.isFinite)&&single&&d?.id===e.pointerId&&!d.moved){
+  if(inside(p)&&single&&d?.id===e.pointerId&&!d.moved){
    if(Math.hypot(p[0]-d.p[0],p[1]-d.p[1])<=5){
     const [x,n]=mapTransform(viewW,viewH,zoom,center).toWorld(p);choose(x,n,readState().h);
    }
@@ -487,7 +499,9 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   if(!interactive()){suspendGesture();return;}
   if(!geometryCurrent()){render();return;}
   if(firstType!=='touch'&&!(e.buttons&1)){finish(e,false);return;}
-  const p=local(e);if(!p.every(Number.isFinite)){finish(e,false);return;}
+  const origin=contentOrigin();
+  if(!originCurrent(origin)){retireShift();return;}
+  const p=local(e,origin);if(!p.every(Number.isFinite)){finish(e,false);return;}
   updateContact(e.pointerId,p,paintGesture);
  });
  on(canvas,'pointerup',e=>finish(e,true));

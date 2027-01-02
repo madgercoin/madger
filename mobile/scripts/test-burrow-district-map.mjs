@@ -65,7 +65,7 @@ function mountedMap(dpr=2,canvasOps={},useFrames=false){
  const element=tag=>{
   const e=Object.assign(eventTarget(),{tag,ownerDocument:doc,style:{},children:[],clientWidth:320,clientHeight:450,clientLeft:1,clientTop:1,width:300,height:150,
    append(...items){this.children.push(...items);},setAttribute(){},focus(){doc.activeElement=this;},remove(){this.removed=true;},
-   getBoundingClientRect(){return {left:10,top:20};},getContext(){return ctx;},
+   rect:{left:10,top:20},getBoundingClientRect(){return this.rect;},getContext(){return ctx;},
    setPointerCapture(id){if(failCapture.has(id))throw Error('expired capture');captures.add(id);},
    hasPointerCapture:id=>captures.has(id),releasePointerCapture(id){captures.delete(id);released.push(id);this.emit('lostpointercapture',{pointerId:id,isTrusted:true});}
   });nodes.push(e);return e;
@@ -510,4 +510,53 @@ test('the court shortcut falls back to surveyed turns at a fountain or market ob
   assert(route.distance>Math.hypot(b[0]-a[0],b[1]-a[1])+.1);
  }
  assert.equal(hubWaypointRoute(spawnAt([0,-9,0]),[12,-12,12]),null);
+});
+
+test('same-size district map relocation retires a tap or pinch without changing its last accepted camera',()=>{
+ for(const ending of ['pointermove','pointerup','pointerdown']){
+  const f=mountedMap(2,{},true);f.map.open();
+  f.tap(mapTransform(320,450).toPixel([12,-12]),9);f.checkPin([12,-12,0]);
+  f.send('pointerdown',1,[160,225]);
+  if(ending!=='pointerdown'){f.send('pointerdown',2,[200,225]);f.send('pointermove',2,[220,225]);}
+  else f.send('pointermove',1,[180,225]);
+  assert.equal(f.frames.size,1);
+  f.canvas.rect.left+=3;f.canvas.rect.top-=2;
+  if(ending==='pointerdown')f.send(ending,2,[200,225]);
+  else f.send(ending,1,[170,225]);
+  assert.equal(f.captures.size,0);assert.equal(f.frames.size,0);
+  const draws=f.transforms.length;
+  f.send('pointermove',1,[180,225]);f.send('pointerup',1,[180,225]);f.send('pointerup',2,[240,225]);
+  assert.equal(f.transforms.length,draws);f.checkPin([12,-12,0]);
+  f.canvas.rect.left-=3;f.canvas.rect.top+=2;
+  const v=ending==='pointerdown'?{zoom:1,center:[-20/mapTransform(320,450).k,0]}:pinchMap(320,450,1,[0,0],[180,225],[190,225],1.5);
+  f.tap(mapTransform(320,450,v.zoom,v.center).toPixel([-12,-12]),9);f.checkPin([-12,-12,0]);
+ }
+ for(const shift of ['origin','border']){
+  const f=mountedMap();f.map.open();const p=mapTransform(320,450).toPixel([12,-12]);
+  f.send('pointerdown',1,p);
+  if(shift==='origin')f.canvas.rect.left+=1;else f.canvas.clientLeft+=1;
+  f.send('pointerup',1,p);
+  assert.equal(f.map.getWaypoint(),null);assert.equal(f.captures.size,0);
+  if(shift==='origin')f.canvas.rect.left-=1;else f.canvas.clientLeft-=1;
+  f.tap(p);f.checkPin([12,-12,0]);
+ }
+});
+test('district canvas borders cannot start a contact and captured outside release cannot select',()=>{
+ const f=mountedMap();f.map.open();
+ for(const p of [[-1,225],[320,225],[160,-1],[160,450]]){
+  f.send('pointerdown',1,p);assert.equal(f.captures.size,0);
+  f.send('pointerup',1,p);assert.equal(f.map.getWaypoint(),null);
+ }
+ f.tap(mapTransform(320,450).toPixel([12,-12]));f.checkPin([12,-12,0]);
+ const panel=f.nodes.find(e=>e.tag==='section');
+ const key=key=>panel.emit('keydown',{key,target:f.canvas,isTrusted:true,shiftKey:true,preventDefault(){},stopPropagation(){}});
+ f.nodes.find(e=>e.textContent==='Center player').emit('click',{isTrusted:true});
+ for(let i=0;i<5;i++)f.nodes.find(e=>e.textContent==='+').emit('click',{isTrusted:true});
+ for(let i=0;i<75;i++)key('ArrowRight');
+ // Verify the edge would otherwise be navigable: the rejection is a
+ // screen-input rule, not a world collision failure.
+ const p=mapTransform(320,450,6,[75,-9]).toWorld([-1,225]);
+ assert(waypointAt(...p,0));
+ f.send('pointerdown',1,[1,225]);assert.equal(f.captures.size,1);
+ f.send('pointerup',1,[-1,225]);assert.equal(f.captures.size,0);f.checkPin([12,-12,0]);
 });
