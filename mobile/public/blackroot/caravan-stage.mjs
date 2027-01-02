@@ -17,12 +17,16 @@ export function createCaravanStagePlan(seed,stage){
  const rnd=random(seed^Math.imul(stage+1,0x9e3779b9)),phase=rnd()*Math.PI*2;
  const trail=z=>1.7*Math.sin(z*.075+phase)+.65*Math.sin(z*.19+phase*.5);
  const relief=stage===4?2.1:stage===2?1.5:.85;
- const field=(x,z)=>{
-  const d=clamp((Math.abs(x-trail(z))-2.5)/7,0,1);
-  return .18*Math.sin(z*.13+phase)+d*d*relief*(.48+.28*Math.sin(x*.31+z*.12+phase)+.20*Math.cos(z*.37-x*.16+phase));
- };
+ // Each sampled row shares the same trail centre and baseline elevation.
+ // Preserve the original vertex arithmetic, Float32 storage, and RNG order.
  const heights=new Float32Array(ROW*49);
- for(let z=-Z;z<=Z;z++)for(let x=-X;x<=X;x++)heights[(z+Z)*ROW+x+X]=field(x,z);
+ for(let z=-Z;z<=Z;z++){
+  const centre=trail(z),baseline=.18*Math.sin(z*.13+phase);
+  for(let x=-X;x<=X;x++){
+   const d=clamp((Math.abs(x-centre)-2.5)/7,0,1);
+   heights[(z+Z)*ROW+x+X]=baseline+d*d*relief*(.48+.28*Math.sin(x*.31+z*.12+phase)+.20*Math.cos(z*.37-x*.16+phase));
+  }
+ }
  // Interpolate the actual indexed triangles (not a second terrain model).
  const height=(x,z)=>{
   if(!Number.isFinite(x)||!Number.isFinite(z)||Math.abs(x)>X||Math.abs(z)>Z)return null;
@@ -369,19 +373,33 @@ export function caravanGroundDetail(seed,stage){
    const u=(i+.5)*n/size,k=Math.floor(u);let a=u-k;a=a*a*(3-2*a);
    lo[i]=k;hi[i]=(k+1)%n;weight[i]=a;
   }
-  return {n,values,lo,hi,weight,row0:0,row1:0,b:0};
+  // Retain only the two active horizontal interpolation rows. Float64
+  // preserves the original p+(q-p)*a order and periodic last-row seam.
+  let lower=-1,upper=-1,b=0,p=new Float64Array(size),q=new Float64Array(size);
+  const fill=(row,out)=>{
+   const start=row*n;
+   for(let x=0;x<size;x++){
+    const left=values[start+lo[x]],right=values[start+hi[x]];
+    out[x]=left+(right-left)*weight[x];
+   }
+  };
+  return {
+   prepare(z){
+    const l=lo[z],h=hi[z];b=weight[z];
+    if(l!==lower){
+     if(l===upper){const swap=p;p=q;q=swap;upper=-1;}
+     else fill(l,p);
+     lower=l;
+    }
+    if(h!==upper){fill(h,q);upper=h;}
+   },
+   at:x=>p[x]+(q[x]-p[x])*b,
+  };
  });
- const noise=(layer,x)=>{
-  const {values,lo,hi,weight,row0,row1,b}=layer,i=lo[x],j=hi[x],a=weight[x];
-  const p=values[row0+i],q=values[row0+j],r=values[row1+i],s=values[row1+j];
-  const t=p+(q-p)*a;return t+(r+(s-r)*a-t)*b;
- };
  for(let z=0;z<size;z++){
-  for(const layer of layers){
-   layer.row0=layer.lo[z]*layer.n;layer.row1=layer.hi[z]*layer.n;layer.b=layer.weight[z];
-  }
+  for(const layer of layers)layer.prepare(z);
   for(let x=0;x<size;x++){
-   const a=noise(layers[0],x),b=noise(layers[1],x),c=noise(layers[2],x),d=noise(layers[3],x);
+   const a=layers[0].at(x),b=layers[1].at(x),c=layers[2].at(x),d=layers[3].at(x);
    const value=Math.round(clamp(.79+.09*a+.07*b+.045*c+.07*Math.pow(d,6),0,1)*255);
    const i=(z*size+x)*4;rgba[i]=rgba[i+1]=rgba[i+2]=value;rgba[i+3]=255;
   }
