@@ -560,3 +560,20 @@ test('district canvas borders cannot start a contact and captured outside releas
  f.send('pointerdown',1,[1,225]);assert.equal(f.captures.size,1);
  f.send('pointerup',1,[-1,225]);assert.equal(f.captures.size,0);f.checkPin([12,-12,0]);
 });
+
+test('mouse and pen button chords never turn the final secondary release into a waypoint',()=>{
+ for(const pointerType of ['mouse','pen'])for(const withMove of [false,true]){
+  const f=mountedMap(2,{},true);f.map.open();
+  const t=mapTransform(320,450),p=t.toPixel([-12,-12]);
+  f.tap(t.toPixel([12,-12]),9);f.checkPin([12,-12,0]);
+  f.send('pointerdown',1,p,{pointerType,button:0,buttons:1});
+  assert.equal(f.captures.size,1);
+  if(withMove)f.send('pointermove',1,p,{pointerType,button:-1,buttons:2});
+  f.send('pointerup',1,p,{pointerType,button:2,buttons:0});
+  assert.equal(f.captures.size,0);assert.equal(f.frames.size,0);
+  f.checkPin([12,-12,0]);
+  f.send('pointerdown',2,p,{pointerType,button:0,buttons:1});
+  f.send('pointerup',2,p,{pointerType,button:0,buttons:0});
+  f.checkPin([-12,-12,0]);
+ }
+});

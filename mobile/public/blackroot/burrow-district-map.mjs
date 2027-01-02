@@ -504,7 +504,10 @@ export function mountDistrictMap(parent,readState,onOpen,onClose,listen){
   const p=local(e,origin);if(!p.every(Number.isFinite)){finish(e,false);return;}
   updateContact(e.pointerId,p,paintGesture);
  });
- on(canvas,'pointerup',e=>finish(e,true));
+ // Mouse/pen pointerup fires only when the final held button is released.
+ // If the primary button was lost in a chord without a delivered move,
+ // the final secondary release must retire the contact, not place a pin.
+ on(canvas,'pointerup',e=>finish(e,firstType==='touch'||e.button===0));
  for(const type of ['pointercancel','lostpointercapture'])on(canvas,type,e=>finish(e,false));
  on(canvas,'wheel',e=>{if(!interactive()||!e.isTrusted||e.defaultPrevented||!e.cancelable||e.ctrlKey||e.metaKey||!Number.isFinite(e.deltaY)||!e.deltaY)return;e.preventDefault();zoomBy(e.deltaY<0?1.25:.8);},{passive:false});
  on(panel,'keydown',e=>{
