@@ -200,6 +200,18 @@ test('caravan input adapter owns real event contracts without owning a frame or 
  root.emit('focusin',{target:mapTarget});assert.deepEqual(input.step(.05),[0,0,.05]);
  root.emit('keydown',{key:'ArrowUp',code:'ArrowUp',target:mapTarget});assert.deepEqual(input.step(.05),[0,0,.05]);
  root.emit('keydown',{target:mapTarget});assert.deepEqual(input.step(.05),[0,0,.05]);
+ const actionTarget={closest:selector=>selector==='[data-caravan-action-control]'?actionTarget:null};
+ root.emit('keydown');assert.deepEqual(input.step(.05),[0,1,.05]);
+ root.emit('focusin',{target:actionTarget,isTrusted:false});assert.deepEqual(input.step(.05),[0,1,.05]);
+ root.emit('focusin',{target:actionTarget});assert.deepEqual(input.step(.05),[0,0,.05]);
+ for(const key of ['w','ArrowUp','d','ArrowLeft','Enter',' ']){
+  const event=root.emit('keydown',{key,code:key,target:actionTarget});
+  assert.equal(event.defaultPrevented,false);assert.deepEqual(input.step(.05),[0,0,.05]);
+ }
+ // A real touch contact is not stolen by keyboard focus on a control.
+ stick.emit('pointerdown',{clientX:68});const touch=input.step(.05);
+ root.emit('focusin',{target:actionTarget});assert.deepEqual(input.step(.05),touch);
+ stick.emit('pointerup');assert.deepEqual(input.step(.05),[0,0,.05]);
  root.emit('keydown');assert.deepEqual(input.step(.05),[0,1,.05]);
  windowTarget.emit('blur');assert.equal(input.step(.05),null);
  windowTarget.emit('focus');assert.deepEqual(input.step(.05),[0,0,.05]);
@@ -226,7 +238,7 @@ test('caravan surface owns one frame loop and renderer across save, suspend, fai
 
 let renders=0,contexts=0,disposes=0,losses=0,viewDisposes=0,inputDisposes=0,steps=[],actives=[],failRender=false,failMount=false,nearby=false,previewChecks=0,freshChecks=0,domWrites=0;
 function target(){const events=new Map();return {addEventListener(n,f){if(!events.has(n))events.set(n,new Set());events.get(n).add(f)},removeEventListener(n,f){events.get(n)?.delete(f)},emit(n,p={}){for(const f of [...(events.get(n)||[])])f(p)},count(){return [...events.values()].reduce((n,x)=>n+x.size,0)}}}
-function node(){const el=Object.assign(target(),{children:[],style:{},setAttribute(){},append(...x){for(const y of x){y.parent=this;this.children.push(y)}},remove(){if(this.parent){this.parent.children=this.parent.children.filter(x=>x!==this);this.parent=null}}});for(const key of ['hidden','disabled','textContent']){let value=el[key];Object.defineProperty(el,key,{get(){return value},set(next){domWrites++;value=next;}});}Object.defineProperty(el,'childElementCount',{get(){return this.children.length}});return el;}
+function node(){const el=Object.assign(target(),{children:[],style:{},attributes:new Map(),setAttribute(k,v){this.attributes.set(k,v)},append(...x){for(const y of x){y.parent=this;this.children.push(y)}},remove(){if(this.parent){this.parent.children=this.parent.children.filter(x=>x!==this);this.parent=null}}});for(const key of ['hidden','disabled','textContent']){let value=el[key];Object.defineProperty(el,key,{get(){return value},set(next){domWrites++;value=next;}});}Object.defineProperty(el,'childElementCount',{get(){return this.children.length}});return el;}
 const T={
  Scene:class{},Color:class{},FogExp2:class{},PerspectiveCamera:class{updateProjectionMatrix(){}},
  Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
@@ -354,6 +366,10 @@ collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callback
  const mapOwner=mount(host,args,Object.assign(target(),{aborted:false}));
  const mapControls=host.children[0].children,toggle=mapControls[6],panel=mapControls[7],area=panel.children[0];
  assert(toggle.disabled);assert(panel.hidden);assert.equal(area.children.length,0);
+ assert(toggle.attributes.has('data-caravan-map-control'));assert(area.attributes.has('data-caravan-map-control'));
+ assert(mapControls[3].attributes.has('data-caravan-action-control'));assert(mapControls[5].attributes.has('data-caravan-action-control'));
+ const legend=panel.children[1];assert.equal(legend.attributes.get('aria-live'),'polite');
+ assert.equal(legend.textContent,'White: you\nGold: goal\nTap to pin');
  frame(6100);assert(!toggle.disabled);toggle.emit('click',{isTrusted:false});assert(panel.hidden);
  const beforeMapIntents=intents.length;toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,2);
  const pin=area.children[0],marker=area.children[1],markup=area.innerHTML;assert.equal(marker.style.left,'50%');assert.equal(marker.style.top,'50%');
@@ -367,7 +383,7 @@ collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callback
  const tap=(pose,isTrusted=true)=>area.emit('click',{isTrusted,clientX:rect.left+(pose.x+16)/32*rect.width,clientY:rect.top+(pose.z+24)/48*rect.height});
  const beforePose={...mapPose},beforeSteps=steps.length;
  tap(args.plan.spawn,false);assert(pin.hidden);
- tap(args.plan.spawn);assert(!pin.hidden);
+ tap(args.plan.spawn);assert(!pin.hidden);assert.equal(legend.textContent,'White: you\nGold: goal\nCyan: pin');
  assert(mapControls[2].textContent.startsWith('Map pin · '));
  const pinLeft=pin.style.left,pinTop=pin.style.top;
  tap(args.plan.landmark);assert.equal(pin.style.left,pinLeft);assert.equal(pin.style.top,pinTop);
@@ -381,10 +397,10 @@ collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callback
  const arrow=key('ArrowUp');assert(arrow.prevented&&arrow.stopped);
  assert(Math.abs(parseFloat(pin.style.top)-(expected.z+24)/48*100)<1e-8);
  assert.equal(intents.length,beforeMapIntents);assert.deepEqual(mapPose,beforePose);assert.equal(steps.length,beforeSteps);
- key('Escape');assert(pin.hidden);assert(!panel.hidden);assert(mapControls[2].textContent.startsWith('Water stop approach'));
+ key('Escape');assert(pin.hidden);assert.equal(legend.textContent,'White: you\nGold: goal\nTap to pin');assert(!panel.hidden);assert(mapControls[2].textContent.startsWith('Water stop approach'));
  tap(args.plan.spawn);assert(!pin.hidden);
  toggle.emit('click',{isTrusted:true});assert(panel.hidden);assert(pin.hidden);assert(mapControls[2].textContent.startsWith('Water stop approach'));toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,2);
- tap(args.plan.spawn);assert(!pin.hidden);clock=6383;key('ArrowUp');assert(panel.hidden);assert(pin.hidden);assert(toggle.disabled);assert.equal(intents.length,beforeMapIntents);
+ tap(args.plan.spawn);assert(!pin.hidden);clock=6383;key('ArrowUp');assert(panel.hidden);assert(pin.hidden);assert.equal(legend.textContent,'White: you\nGold: goal\nTap to pin');assert(toggle.disabled);assert.equal(intents.length,beforeMapIntents);
  frame(6400);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);win.emit('blur');assert(panel.hidden);assert(toggle.disabled);
  win.emit('focus');frame(6416);assert(panel.hidden);assert(!toggle.disabled);
  toggle.emit('click',{isTrusted:true});assert(!panel.hidden);

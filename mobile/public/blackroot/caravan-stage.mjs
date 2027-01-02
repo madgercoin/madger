@@ -1327,17 +1327,18 @@ export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarge
     else if(Number.isFinite(ratio)&&ratio>0){radius=clamp(pinchRadius*ratio,4,12);orbit();}
    }});
   bindSettlementWheel(listen,cameraSurface,{blocked:()=>blocked()||clearCamera.isPinching(),adjust:d=>{radius=clamp(radius+d,4,12);orbit();}});
-  const mapControl=target=>Boolean(target?.closest?.('[data-caravan-map-control]'));
+  const uiControl=target=>Boolean(target?.closest?.('[data-caravan-map-control]')||target?.closest?.('[data-caravan-action-control]'));
   listen(root,'keydown',e=>{
-   // Focused map controls must not acquire physical walking keys.
-   if(e.isTrusted===true&&mapControl(e.target)){keys.clear();return;}
+   // Focused map and journal controls must not acquire physical walking keys.
+   // The separate touch contact remains independent.
+   if(e.isTrusted===true&&uiControl(e.target)){keys.clear();return;}
    // Movement only; leave journal activation and other controls untouched.
    if(typeof e.key!=='string'||['e','shift'].includes(e.key.toLowerCase()))return;
    keys.press(e,blocked,()=>{});
   });
   listen(windowTarget,'keyup',e=>keys.release(e),true);
   listen(root,'focusin',e=>{
-   if(e.isTrusted===true&&mapControl(e.target))keys.clear();
+   if(e.isTrusted===true&&uiControl(e.target))keys.clear();
    else keys.focus(e);
   },true);
   listen(root,'focusout',e=>{if(!root.contains(e.relatedTarget))stop();});
@@ -1424,14 +1425,17 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   guide.style.cssText='position:absolute;top:8px;left:8px;right:76px;width:max-content;max-width:calc(100% - 84px);box-sizing:border-box;padding:7px 10px;background:#17291FE6;color:#F9EED6;border-radius:6px;font:600 13px/1.4 system-ui;pointer-events:none;';
   guide.setAttribute('aria-label','Local encounter guidance; straight-line distance');
   inspect.type='button';inspect.hidden=true;inspect.disabled=true;
+  inspect.setAttribute('data-caravan-action-control','');
   inspect.style.cssText='position:absolute;bottom:14px;right:14px;max-width:calc(100% - 136px);min-height:48px;padding:9px 12px;border:1px solid #E8D2A1;border-radius:8px;background:#253D30;color:#F9EED6;font:700 14px/1.3 system-ui;touch-action:manipulation;';
   readout.hidden=true;readout.style.cssText='position:absolute;bottom:76px;right:14px;max-width:calc(100% - 28px);padding:8px 10px;border-radius:6px;background:#17291FEF;color:#F9EED6;font:600 13px/1.4 system-ui;pointer-events:none;';
   readout.setAttribute('aria-live','polite');
   decision.type='button';decision.hidden=true;decision.disabled=true;
+  decision.setAttribute('data-caravan-action-control','');
   decision.style.cssText='position:absolute;bottom:76px;right:14px;max-width:calc(100% - 28px);min-height:48px;padding:9px 12px;border:1px solid #E8D2A1;border-radius:8px;background:#FFD078;color:#17291F;font:700 14px/1.3 system-ui;touch-action:manipulation;';
   // Optional compact map. A tap may choose an advisory local pin only.
   // No movement, journal mutation, extra rendering context or animation loop.
   mapToggle.type='button';mapToggle.textContent='Map';mapToggle.disabled=true;
+  mapToggle.setAttribute('data-caravan-map-control','');
   mapToggle.setAttribute('aria-label','Toggle local encounter map');mapToggle.setAttribute('aria-expanded','false');
   mapToggle.style.cssText='position:absolute;top:8px;right:8px;width:60px;min-height:44px;border:1px solid #E8D2A1;border-radius:6px;background:#253D30;color:#F9EED6;font:700 13px system-ui;touch-action:manipulation;';
   mapPanel.hidden=true;mapPanel.setAttribute('role','group');mapPanel.setAttribute('aria-label','Local encounter map: white player, gold objective, cyan optional pin. Tap open ground to pin; hide map to clear it. A dashed shelter roof is walkable underneath except its posts. Advisory only.');
@@ -1443,6 +1447,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   mapMarker.hidden=true;mapMarker.setAttribute('aria-hidden','true');mapMarker.style.cssText='position:absolute;width:12px;height:12px;background:#FFFFFF;transform:translate(-50%,-50%);box-sizing:border-box;filter:drop-shadow(0 0 1px #17291F);';
   pinMarker.hidden=true;pinMarker.setAttribute('aria-hidden','true');
   pinMarker.style.cssText='position:absolute;width:10px;height:10px;border:2px solid #62E4E8;border-radius:50%;background:#17291F;transform:translate(-50%,-50%);box-sizing:border-box;pointer-events:none;';
+  mapLegend.setAttribute('aria-live','polite');
   mapLegend.textContent='White: you\nGold: goal\nTap to pin';mapLegend.style.cssText='white-space:pre-line;line-height:14px;height:42px;';
   mapPanel.append(mapArea,mapLegend);
   root.append(canvas,stick,guide,inspect,readout,decision,mapToggle,mapPanel);host.append(root);
@@ -1466,6 +1471,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   const clearPin=()=>{
    if(mapPin){
     mapPin=null;pinMarker.hidden=true;
+    mapLegend.textContent='White: you\nGold: goal\nTap to pin';
     if(permitted())refreshGuide();else if(guide.textContent!=='')guide.textContent='';
    }
   };
@@ -1540,7 +1546,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    mapPin=selected;
    const point=caravanStageMapPoint(selected);
    pinMarker.style.left=(point.x/32*100)+'%';pinMarker.style.top=(point.y/48*100)+'%';
-   if(pinMarker.hidden)pinMarker.hidden=false;
+   if(pinMarker.hidden){pinMarker.hidden=false;mapLegend.textContent='White: you\nGold: goal\nCyan: pin';}
    refreshGuide();
   };
   listen(mapArea,'click',e=>{
