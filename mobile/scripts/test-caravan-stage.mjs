@@ -245,8 +245,23 @@ test('caravan input adapter owns real event contracts without owning a frame or 
  windowTarget.emit('focus');assert.deepEqual(input.step(.05),[0,0,.05]);
  root.emit('keydown');documentTarget.hidden=true;documentTarget.emit('visibilitychange');assert.equal(input.step(.05),null);
  documentTarget.hidden=false;documentTarget.emit('visibilitychange');assert.deepEqual(input.step(.05),[0,0,.05]);
- root.emit('keydown');permission=false;assert.equal(input.step(.05),null);permission=true;
- assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');permission=false;const beforeHold=stops;
+ assert.equal(input.step(.05),null);assert.equal(stops,beforeHold+1);
+ const frozenSteps=steps.length;
+ // A long journal hold may leave the scene drawing, but should not
+ // re-present the stopped rig/camera on every frame.
+ for(let i=0;i<120;i++)assert.equal(input.step(.05),null);
+ assert.equal(stops,beforeHold+1);assert.equal(steps.length,frozenSteps);
+ // Permission may flicker between frames: retire a newly captured
+ // contact and held key even if the pose was already stopped.
+ permission=true;stick.emit('pointerdown',{clientX:68});cameraSurface.emit('pointerdown',{pointerId:2});
+ root.emit('keydown',{key:'d',code:'KeyD'});assert(stick.hasPointerCapture(1));assert(cameraSurface.hasPointerCapture(2));
+ permission=false;assert.equal(input.step(.05),null);assert.equal(stops,beforeHold+1);
+ assert(!stick.hasPointerCapture(1));assert(!cameraSurface.hasPointerCapture(2));
+ permission=true;assert.deepEqual(input.step(.05),[0,0,.05]);
+ root.emit('keydown');assert.deepEqual(input.step(.05),[0,1,.05]);
+ permission=false;assert.equal(input.step(.05),null);assert.equal(stops,beforeHold+2);
+ permission=true;assert.deepEqual(input.step(.05),[0,0,.05]);
  // A primary-button chord ending while another button remains held is
  // not ordinary pointerup. Retire walking and camera immediately.
  for(const pointerType of ['mouse','pen']){

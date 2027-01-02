@@ -1314,16 +1314,20 @@ export class CaravanStageView {
 export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarget,documentTarget,canInteract}){
  if(!view||!root?.contains(stick)||!root.contains(cameraSurface)||stick===cameraSurface||
   stick.contains(cameraSurface)||cameraSurface.contains(stick)||typeof canInteract!=='function')throw Error('Invalid caravan input owner');
- let active=false,dead=false,focused=true,pageVisible=true,ax=0,az=0,walkId=null,drag=null;
+ let active=false,dead=false,focused=true,pageVisible=true,ax=0,az=0,walkId=null,drag=null,frameRetired=false;
  let yaw=0,pitch=.48,radius=8,pinchRadius=8,clearWalk=()=>{},clearCamera=()=>{};
  const keys=createSettlementKeyboardState(),listeners=[];
  const listen=(target,name,fn,options)=>{
   target.addEventListener(name,fn,options);listeners.push(()=>target.removeEventListener(name,fn,options));
  };
  const blocked=()=>dead||!active||!focused||!pageVisible||documentTarget.hidden||!canInteract();
- const stop=()=>{
+ const stop=(force=true)=>{
   keys.clear();clearWalk();clearCamera();ax=az=0;walkId=null;drag=null;
-  return view.stop();
+  // A journal can withhold permission for many rendered frames. Retire
+  // contacts each time (permission may have flickered between frames),
+  // but do not repeatedly present the same stopped hero/camera pose.
+  if(!force&&frameRetired)return null;
+  const result=view.stop();frameRetired=true;return result;
  };
  const sync=()=>{if(blocked())stop();};
  const orbit=()=>view.orbit(yaw,pitch,radius);
@@ -1410,12 +1414,13 @@ export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarge
   setActive(value){if(dead)return false;active=value===true;sync();return !blocked();},
   step(seconds){
    if(dead)return null;
-   if(blocked()){stop();return null;}
+   if(blocked()){stop(false);return null;}
    if(!Number.isFinite(seconds)||seconds<0){stop();return null;}
    const right=Number(keys.has('d')||keys.has('arrowright'))-Number(keys.has('a')||keys.has('arrowleft'));
    const forward=Number(keys.has('w')||keys.has('arrowup'))-Number(keys.has('s')||keys.has('arrowdown'));
    // Physical pointer owns analog walking until its release; keyboard
    // diagonals are normalized by the same real stage walker.
+   frameRetired=false;
    return view.advance(walkId===null?right:ax,walkId===null?forward:az,seconds);
   },
   dispose:retire
