@@ -296,6 +296,22 @@ export function inspectCaravanStage(plan,pose,supplies){
  const water=supplies?.water;
  if(!plan||!pose||!plan.canStand(pose.x,pose.z)||!Array.isArray(water)||water.length!==3||
   ![0,1,2].every(i=>Number.isInteger(water[i])&&water[i]>=0&&water[i]<=3))return null;
+ // Reject only when every physical inspection footprint is outside the
+ // exact existing interaction range. While walking the long trail this
+ // avoids building item descriptors, receipt strings and terrain probes.
+ // Near a prop the original independent range/visibility/receipt checks
+ // still run, including for actual clicks and ties between props.
+ let inRange=false;
+ for(const solid of plan.solids){
+  const type=solid.type;
+  if(type!=='vessel'&&type!=='harness'&&type!=='ledger'&&type!=='well')continue;
+  if(!(Math.max(0,Math.hypot(solid.x-pose.x,solid.z-pose.z)-solid.r)>1.25)){inRange=true;break;}
+ }
+ if(!inRange&&plan.landmark?.type==='temporary-shelter'){
+  const l=plan.landmark;
+  inRange=!(Math.hypot(l.x-pose.x,l.z-pose.z)>1.25);
+ }
+ if(!inRange)return null;
  const items=plan.solids.filter(s=>s.type==='vessel').map((s,i)=>({
   solid:s,x:s.x,z:s.z,r:s.r,h:.7,id:'vessel-'+(i+1),label:'Inspect vessel '+(i+1),
   detail:'Saved water: '+water[i]+'/3 units. Refill only through the journal.'

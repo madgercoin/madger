@@ -1801,3 +1801,31 @@ test('optional caravan world pin shares owned geometry and never moves or replac
   assert.equal(scene.setWaypoint(target),false);assert.equal(world.children.length,0);
  }
 });
+
+
+test('far caravan inspection skips terrain probes without changing independent near checks',()=>{
+ const supplies={water:[2,0,1],feed:2,cargo:4,load:9,capacity:18};
+ let observedNear=0;
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const original=createCaravanStagePlan(seed,stage);
+  let probes=0,checks=0;
+  const plan={...original,height(x,z){probes++;return original.height(x,z);},canStand(x,z){checks++;return original.canStand(x,z);}};
+  assert.equal(inspectCaravanStage(plan,plan.spawn,supplies),null);
+  assert.equal(probes,0,'a distant spawn does not sample a sightline');
+  assert.equal(checks,1,'the actual legal-standing check is retained');
+  const target=caravanStageTarget(original);
+  const expected=inspectCaravanStage(original,target,supplies);
+  assert.deepEqual(inspectCaravanStage(plan,target,supplies),expected);
+  if(expected){assert.ok(probes>0,'near inspection still samples terrain');observedNear++;}
+  const props=[...original.solids.filter(s=>['vessel','harness','ledger','well'].includes(s.type))];
+  if(original.landmark?.type==='temporary-shelter')props.push({...original.landmark,r:0});
+  for(const solid of props){
+   for(const delta of [-1e-9,0,1e-9])for(let k=0;k<16;k++){
+    const angle=k*Math.PI/8,d=solid.r+1.25+delta;
+    const pose={x:solid.x+d*Math.cos(angle),z:solid.z+d*Math.sin(angle)};
+    assert.deepEqual(inspectCaravanStage(plan,pose,supplies),inspectCaravanStage(original,pose,supplies));
+   }
+  }
+ }
+ assert.ok(observedNear>0,'near checks were exercised');
+});
