@@ -1346,6 +1346,12 @@ export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarge
   for(const name of ['pointercancel','lostpointercapture'])listen(stick,name,e=>{
    if(e.isTrusted===true&&e.pointerId===walkId)stop();
   });
+  // A chorded mouse/pen can lose its primary button without pointerup.
+  // Match the common binding's contact test, but stop achieved velocity
+  // immediately instead of treating cancellation as ordinary analog coast.
+  listen(stick,'pointermove',e=>{
+   if(e.isTrusted===true&&e.pointerId===walkId&&(e.pointerType==='mouse'||e.pointerType==='pen')&&(e.buttons&1)===0)stop();
+  });
   clearWalk=bindSettlementPointer(listen,stick,{blocked,
    start:e=>{walkId=e.pointerId;stickMove(e);},move:stickMove,end:()=>{ax=az=0;walkId=null;}});
   clearCamera=bindSettlementPointer(listen,cameraSurface,{blocked,
@@ -1393,7 +1399,7 @@ export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarge
    if(e.isTrusted===true&&uiControl(e.target))keys.clear();
    else keys.focus(e);
   },true);
-  listen(root,'focusout',e=>{if(!root.contains(e.relatedTarget))stop();});
+  listen(root,'focusout',e=>{if(e.isTrusted===true&&!root.contains(e.relatedTarget))stop();});
   listen(windowTarget,'blur',()=>{focused=false;sync();});
   listen(windowTarget,'focus',()=>{focused=true;sync();});
   listen(windowTarget,'pagehide',()=>{pageVisible=false;sync();});

@@ -247,6 +247,30 @@ test('caravan input adapter owns real event contracts without owning a frame or 
  documentTarget.hidden=false;documentTarget.emit('visibilitychange');assert.deepEqual(input.step(.05),[0,0,.05]);
  root.emit('keydown');permission=false;assert.equal(input.step(.05),null);permission=true;
  assert.deepEqual(input.step(.05),[0,0,.05]);
+ // A primary-button chord ending while another button remains held is
+ // not ordinary pointerup. Retire walking and camera immediately.
+ for(const pointerType of ['mouse','pen']){
+  root.emit('keydown',{key:'d',code:'KeyD'});
+  stick.emit('pointerdown',{pointerType,clientX:68});
+  cameraSurface.emit('pointerdown',{pointerId:2});
+  const beforeChord=stops,held=input.step(.05);
+  stick.emit('pointermove',{pointerType,pointerId:99,buttons:2});
+  stick.emit('pointermove',{pointerType,isTrusted:false,buttons:2});
+  assert.equal(stops,beforeChord);assert.deepEqual(input.step(.05),held);
+  stick.emit('pointermove',{pointerType,buttons:2,clientX:80});
+  assert(stops>beforeChord);assert(!stick.hasPointerCapture(1));assert(!cameraSurface.hasPointerCapture(2));
+  assert.deepEqual(input.step(.05),[0,0,.05]);
+ }
+ // Untrusted focusout may not cancel a physical contact, whereas real
+ // focus leaving the owner immediately retires it.
+ stick.emit('pointerdown',{clientX:68});const heldTouch=input.step(.05);
+ const beforeFocus=stops;
+ root.emit('focusout',{isTrusted:false,relatedTarget:null});
+ assert.equal(stops,beforeFocus);assert.deepEqual(input.step(.05),heldTouch);
+ root.emit('focusout',{relatedTarget:cameraSurface});
+ assert.equal(stops,beforeFocus);assert.deepEqual(input.step(.05),heldTouch);
+ root.emit('focusout',{relatedTarget:null});assert(stops>beforeFocus);
+ assert.deepEqual(input.step(.05),[0,0,.05]);assert(!stick.hasPointerCapture(1));
  root.emit('keydown');assert.equal(input.setActive(false),false);assert.equal(input.step(.05),null);
  input.setActive(true);assert.deepEqual(input.step(.05),[0,0,.05]);
  stick.emit('pointerdown',{clientX:100});input.dispose();input.dispose();
