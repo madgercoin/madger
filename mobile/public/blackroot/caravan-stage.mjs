@@ -215,18 +215,21 @@ function caravanTerrainContours(plan){
   const x=i%ROW,z=Math.floor(i/ROW);return {x,z,h:plan.height(x-X,z-Z)};
  });
  if(grid.some(p=>!Number.isFinite(p.h)))return null;
+ // Every straddling finite triangle has exactly two half-open crossings.
+ // Preserve AB, BC, CA edge order and original interpolation arithmetic,
+ // without allocating edge-pair arrays or a temporary crossing list.
+ const crossing=(p,q,level)=>{
+  const u=(level-p.h)/(q.h-p.h);
+  return {x:p.x+(q.x-p.x)*u,y:p.z+(q.z-p.z)*u};
+ };
  const triangle=(a,b,c)=>{
   const low=Math.min(a.h,b.h,c.h),high=Math.max(a.h,b.h,c.h);
   for(const {level,segments} of contours){
    if(level<=low||level>high)continue;
-   const points=[];
-   for(const [p,q] of [[a,b],[b,c],[c,a]]){
-    if((p.h<level)===(q.h<level))continue;
-    const u=(level-p.h)/(q.h-p.h);
-    points.push({x:p.x+(q.x-p.x)*u,y:p.z+(q.z-p.z)*u});
-   }
-   if(points.length===2&&Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y)>1e-9)
-    segments.push(points);
+   const ab=(a.h<level)!==(b.h<level),bc=(b.h<level)!==(c.h<level);
+   const p=ab?crossing(a,b,level):crossing(b,c,level);
+   const q=ab&&bc?crossing(b,c,level):crossing(c,a,level);
+   if(Math.hypot(p.x-q.x,p.y-q.y)>1e-9)segments.push([p,q]);
   }
  };
  for(let z=0;z<2*Z;z++)for(let x=0;x<2*X;x++){

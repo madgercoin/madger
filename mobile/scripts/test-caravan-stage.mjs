@@ -1732,3 +1732,36 @@ test('keyboard map selection uses exact legal world coordinates without moving t
   assert.equal(JSON.stringify(plan),before);
  }
 });
+
+test('caravan contours preserve ordered half-open crossings at exact vertices and level edges',()=>{
+ const levels=[.25,.5,.75,1.25];
+ const oracle=plan=>{
+  const out=levels.map(level=>({level,segments:[]}));
+  const grid=Array.from({length:33*49},(_,i)=>{
+   const x=i%33,z=Math.floor(i/33);return {x,z,h:plan.height(x-16,z-24)};
+  });
+  for(let z=0;z<48;z++)for(let x=0;x<32;x++){
+   const i=z*33+x,a=grid[i],b=grid[i+1],c=grid[i+33],d=grid[i+34];
+   for(const triangle of [[a,b,c],[b,d,c]])for(const {level,segments} of out){
+    const points=[];
+    for(let edge=0;edge<3;edge++){
+     const p=triangle[edge],q=triangle[(edge+1)%3];
+     if((p.h<level)===(q.h<level))continue;
+     const t=(level-p.h)/(q.h-p.h);
+     points.push({x:p.x+(q.x-p.x)*t,y:p.z+(q.z-p.z)*t});
+    }
+    if(points.length===2&&Math.hypot(points[0].x-points[1].x,points[0].y-points[1].y)>1e-9)segments.push(points);
+   }
+  }
+  return out;
+ };
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const p=createCaravanStagePlan(seed,stage);
+  assert.deepEqual(caravanStageMap(p).contours,oracle(p));
+ }
+ const base=createCaravanStagePlan(42,0),samples=[-.5,0,.25,.5,.75,1.25,2];
+ for(const a of samples)for(const b of samples)for(const c of samples){
+  const p={...base,height:(x,z)=>x===-16&&z===-24?a:x===-15&&z===-24?b:x===-16&&z===-23?c:0};
+  assert.deepEqual(caravanStageMap(p).contours,oracle(p));
+ }
+});
