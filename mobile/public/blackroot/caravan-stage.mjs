@@ -1527,7 +1527,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(projectionChanged){camera.aspect=w/h;camera.updateProjectionMatrix();}
    return bufferChanged||projectionChanged;
   };
-  let mapBuilt=false,mapX=null,mapY=null,mapBearing=undefined,mapWidth=0,mapPin=null;
+  let mapBuilt=false,mapX=null,mapY=null,mapBearing=undefined,mapWidth=0,mapPin=null,mapPress=null;
   const refreshGuide=()=>{
    const g=view.guidance(mapPin);
    const message=g?(g.nearby?g.label+(mapPin?' · Nearby':' · Nearby (return to journal for decisions)'):g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
@@ -1541,6 +1541,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    }
   };
   const closeMap=()=>{
+   mapPress=null;
    if(!mapPanel.hidden){mapPanel.hidden=true;mapToggle.setAttribute('aria-expanded','false');mapToggle.setAttribute('aria-label','Toggle local encounter map');}
    clearPin();
   };
@@ -1614,9 +1615,41 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(pinMarker.hidden){pinMarker.hidden=false;mapLegend.textContent='White: you\nGold: goal\nCyan: pin';}
    refreshGuide();
   };
-  listen(mapArea,'click',e=>{
-   if(e.isTrusted!==true||mapPanel.hidden||retireStaleDraw()||!permitted()||!readout.hidden||!decision.hidden)return;
-   selectPin(caravanStageMapWaypoint(plan,mapArea.getBoundingClientRect(),e.clientX,e.clientY));
+  // A pin requires the same primary physical contact and map rectangle.
+  // Drag, multi-touch, cancellation and layout changes retire the press.
+  const mapRect=()=>{
+   const {left,top,width,height}=mapArea.getBoundingClientRect();
+   return [left,top,width,height].every(Number.isFinite)&&width>0&&height>0?{left,top,width,height}:null;
+  };
+  const mapEnabled=()=>!mapPanel.hidden&&!retireStaleDraw()&&permitted()&&readout.hidden&&decision.hidden;
+  const contactMatches=(p,e,r)=>r&&p.id===e.pointerId&&e.isPrimary===true&&
+   [e.clientX,e.clientY].every(Number.isFinite)&&
+   p.rect.left===r.left&&p.rect.top===r.top&&p.rect.width===r.width&&p.rect.height===r.height&&
+   Math.hypot(e.clientX-p.x,e.clientY-p.y)<=8;
+  listen(mapArea,'pointerdown',e=>{
+   if(e.isTrusted!==true)return;
+   const hadContact=mapPress!==null;mapPress=null;
+   if(hadContact||e.isPrimary!==true||e.button!==0||!mapEnabled())return;
+   const rect=mapRect();
+   if(!rect||![e.clientX,e.clientY].every(Number.isFinite)||
+    e.clientX<rect.left||e.clientX>=rect.left+rect.width||e.clientY<rect.top||e.clientY>=rect.top+rect.height)return;
+   mapPress={id:e.pointerId,x:e.clientX,y:e.clientY,rect};
+  });
+  listen(mapArea,'pointermove',e=>{
+   if(e.isTrusted!==true||!mapPress||e.pointerId!==mapPress.id)return;
+   if(!mapEnabled()||!mapPress||!contactMatches(mapPress,e,mapRect())||
+    ((e.pointerType==='mouse'||e.pointerType==='pen')&&(e.buttons&1)===0))mapPress=null;
+  });
+  for(const type of ['pointercancel','pointerleave','lostpointercapture'])listen(mapArea,type,e=>{
+   if(e.isTrusted===true&&mapPress?.id===e.pointerId)mapPress=null;
+  });
+  listen(mapArea,'pointerup',e=>{
+   if(e.isTrusted!==true||!mapPress||e.pointerId!==mapPress.id)return;
+   const press=mapPress;mapPress=null;
+   if(e.button!==0||!mapEnabled())return;
+   const rect=mapRect();
+   if(!contactMatches(press,e,rect))return;
+   selectPin(caravanStageMapWaypoint(plan,rect,e.clientX,e.clientY));
   });
   listen(mapArea,'keydown',e=>{
    if(e.isTrusted!==true||e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||e.isComposing||

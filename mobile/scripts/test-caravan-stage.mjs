@@ -447,14 +447,35 @@ collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callback
  // synthetic click, blocked well or outside coordinate may replace it.
  const rect={left:240,top:56,width:134,height:201};
  area.getBoundingClientRect=()=>rect;
- const tap=(pose,isTrusted=true)=>area.emit('click',{isTrusted,clientX:rect.left+(pose.x+16)/32*rect.width,clientY:rect.top+(pose.z+24)/48*rect.height});
+ const contact=(pose,props={})=>({isTrusted:true,pointerId:1,isPrimary:true,pointerType:'touch',button:0,buttons:1,clientX:rect.left+(pose.x+16)/32*rect.width,clientY:rect.top+(pose.z+24)/48*rect.height,...props});
+ const tap=(pose,isTrusted=true)=>{const e=contact(pose,{isTrusted});area.emit('pointerdown',e);area.emit('pointerup',{...e,buttons:0});area.emit('click',e);};
  const beforePose={...mapPose},beforeSteps=steps.length;
  tap(args.plan.spawn,false);assert(pin.hidden);assert.equal(worldPin,null);
  tap(args.plan.spawn);assert(!pin.hidden);assert.equal(legend.textContent,'White: you\nGold: goal\nCyan: pin');
  assert(mapControls[2].textContent.startsWith('Map pin · '));assert(worldPin);assert(Math.abs(worldPin.x-args.plan.spawn.x)<1e-8);assert(Math.abs(worldPin.z-args.plan.spawn.z)<1e-8);
  const pinLeft=pin.style.left,pinTop=pin.style.top;
  const acceptedPin=worldPin;tap(args.plan.landmark);assert.equal(pin.style.left,pinLeft);assert.equal(pin.style.top,pinTop);assert.equal(worldPin,acceptedPin);
- area.emit('click',{isTrusted:true,clientX:rect.left-1,clientY:rect.top});assert.equal(pin.style.left,pinLeft);
+ const alternate=caravanStageMapNudge(args.plan,args.plan.spawn,'ArrowUp');assert(alternate);
+ const alt=contact(alternate);
+ area.emit('click',alt);assert.equal(worldPin,acceptedPin);
+ area.emit('pointerdown',alt);rect.top+=12;
+ area.emit('pointerup',{...alt,buttons:0});area.emit('click',alt);assert.equal(worldPin,acceptedPin);rect.top-=12;
+ for(const interruption of ['drag','cancel','leave','lost','multi','secondary','primary-loss']){
+  const e=contact(alternate,{pointerType:interruption==='secondary'||interruption==='primary-loss'?'mouse':'touch'});
+  area.emit('pointerdown',e);
+  if(interruption==='drag')area.emit('pointermove',{...e,clientX:e.clientX+9});
+  if(interruption==='cancel')area.emit('pointercancel',e);
+  if(interruption==='leave')area.emit('pointerleave',e);
+  if(interruption==='lost')area.emit('lostpointercapture',e);
+  if(interruption==='multi')area.emit('pointerdown',{...e,pointerId:2,isPrimary:false});
+  if(interruption==='primary-loss')area.emit('pointermove',{...e,buttons:2});
+  area.emit('pointerup',{...e,buttons:0,button:interruption==='secondary'?2:0});area.emit('click',e);
+  assert.equal(worldPin,acceptedPin,interruption);
+ }
+ const outside={...alt,clientX:rect.left-1,clientY:rect.top};
+ area.emit('pointerdown',outside);area.emit('pointerup',alt);area.emit('click',outside);assert.equal(worldPin,acceptedPin);
+ tap(alternate);assert(Math.abs(worldPin.z-alternate.z)<1e-8);tap(args.plan.spawn);
+ assert.equal(pin.style.left,pinLeft);assert.equal(pin.style.top,pinTop);
  assert.deepEqual(mapPose,beforePose);assert.equal(steps.length,beforeSteps);assert.equal(intents.length,beforeMapIntents);
  assert.equal(area.tabIndex,0);
  const key=(key,props={})=>{const receipt={isTrusted:true,key,prevented:false,stopped:false,preventDefault(){this.prevented=true},stopPropagation(){this.stopped=true},...props};area.emit('keydown',receipt);return receipt};
