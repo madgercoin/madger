@@ -243,8 +243,8 @@ const T={
  Scene:class{},Color:class{},FogExp2:class{},PerspectiveCamera:class{updateProjectionMatrix(){}},
  Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
 };
-let mapPose={x:0,z:0,heading:0};
-class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}mapPosition(){return mapPose}guidance(target){return target?caravanStageGuidance(target,mapPose,0):{label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}previewInspection(s){previewChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}inspection(s){freshChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}dispose(){viewDisposes++}}
+let mapPose={x:0,z:0,heading:0},worldPin=null;
+class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}mapPosition(){return mapPose}setWaypoint(target){worldPin=target;return true}guidance(target){return target?caravanStageGuidance(target,mapPose,0):{label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}previewInspection(s){previewChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}inspection(s){freshChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}dispose(){viewDisposes++}}
 function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
 const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
 let callbacks=new Map(),id=0,clock=0;win.performance={now:()=>clock};win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
@@ -382,11 +382,11 @@ collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callback
  area.getBoundingClientRect=()=>rect;
  const tap=(pose,isTrusted=true)=>area.emit('click',{isTrusted,clientX:rect.left+(pose.x+16)/32*rect.width,clientY:rect.top+(pose.z+24)/48*rect.height});
  const beforePose={...mapPose},beforeSteps=steps.length;
- tap(args.plan.spawn,false);assert(pin.hidden);
+ tap(args.plan.spawn,false);assert(pin.hidden);assert.equal(worldPin,null);
  tap(args.plan.spawn);assert(!pin.hidden);assert.equal(legend.textContent,'White: you\nGold: goal\nCyan: pin');
- assert(mapControls[2].textContent.startsWith('Map pin · '));
+ assert(mapControls[2].textContent.startsWith('Map pin · '));assert(worldPin);assert(Math.abs(worldPin.x-args.plan.spawn.x)<1e-8);assert(Math.abs(worldPin.z-args.plan.spawn.z)<1e-8);
  const pinLeft=pin.style.left,pinTop=pin.style.top;
- tap(args.plan.landmark);assert.equal(pin.style.left,pinLeft);assert.equal(pin.style.top,pinTop);
+ const acceptedPin=worldPin;tap(args.plan.landmark);assert.equal(pin.style.left,pinLeft);assert.equal(pin.style.top,pinTop);assert.equal(worldPin,acceptedPin);
  area.emit('click',{isTrusted:true,clientX:rect.left-1,clientY:rect.top});assert.equal(pin.style.left,pinLeft);
  assert.deepEqual(mapPose,beforePose);assert.equal(steps.length,beforeSteps);assert.equal(intents.length,beforeMapIntents);
  assert.equal(area.tabIndex,0);
@@ -395,12 +395,12 @@ collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callback
  key('ArrowUp',{isTrusted:false});assert.equal(pin.style.top,pinTop);
  key('ArrowUp',{ctrlKey:true});assert.equal(pin.style.top,pinTop);
  const arrow=key('ArrowUp');assert(arrow.prevented&&arrow.stopped);
- assert(Math.abs(parseFloat(pin.style.top)-(expected.z+24)/48*100)<1e-8);
+ assert(Math.abs(parseFloat(pin.style.top)-(expected.z+24)/48*100)<1e-8);assert(Math.abs(worldPin.z-expected.z)<1e-8);
  assert.equal(intents.length,beforeMapIntents);assert.deepEqual(mapPose,beforePose);assert.equal(steps.length,beforeSteps);
- key('Escape');assert(pin.hidden);assert.equal(legend.textContent,'White: you\nGold: goal\nTap to pin');assert(!panel.hidden);assert(mapControls[2].textContent.startsWith('Water stop approach'));
+ key('Escape');assert(pin.hidden);assert.equal(worldPin,null);assert.equal(legend.textContent,'White: you\nGold: goal\nTap to pin');assert(!panel.hidden);assert(mapControls[2].textContent.startsWith('Water stop approach'));
  tap(args.plan.spawn);assert(!pin.hidden);
- toggle.emit('click',{isTrusted:true});assert(panel.hidden);assert(pin.hidden);assert(mapControls[2].textContent.startsWith('Water stop approach'));toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,2);
- tap(args.plan.spawn);assert(!pin.hidden);clock=6383;key('ArrowUp');assert(panel.hidden);assert(pin.hidden);assert.equal(legend.textContent,'White: you\nGold: goal\nTap to pin');assert(toggle.disabled);assert.equal(intents.length,beforeMapIntents);
+ toggle.emit('click',{isTrusted:true});assert(panel.hidden);assert(pin.hidden);assert.equal(worldPin,null);assert(mapControls[2].textContent.startsWith('Water stop approach'));toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,2);
+ tap(args.plan.spawn);assert(!pin.hidden);clock=6383;key('ArrowUp');assert(panel.hidden);assert(pin.hidden);assert.equal(worldPin,null);assert.equal(legend.textContent,'White: you\nGold: goal\nTap to pin');assert(toggle.disabled);assert.equal(intents.length,beforeMapIntents);
  frame(6400);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);win.emit('blur');assert(panel.hidden);assert(toggle.disabled);
  win.emit('focus');frame(6416);assert(panel.hidden);assert(!toggle.disabled);
  toggle.emit('click',{isTrusted:true});assert(!panel.hidden);
@@ -1779,5 +1779,25 @@ test('caravan contours preserve ordered half-open crossings at exact vertices an
  for(const a of samples)for(const b of samples)for(const c of samples){
   const p={...base,height:(x,z)=>x===-16&&z===-24?a:x===-15&&z===-24?b:x===-16&&z===-23?c:0};
   assert.deepEqual(caravanStageMap(p).contours,oracle(p));
+ }
+});
+
+test('optional caravan world pin shares owned geometry and never moves or replaces the goal',()=>{
+ for(const seed of [0,42,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),before=JSON.stringify(plan),world=new T.Scene(),scene=new CaravanStageScene(world,plan);
+  const goal=scene.marker,pin=scene.root.getObjectByName('advisory-caravan-map-pin'),goalBefore=goal.position.clone();
+  assert(pin);assert.equal(pin.visible,false);assert.equal(pin.geometry,goal.geometry);assert.notEqual(pin.material,goal.material);
+  const target={...plan.spawn,y:999};assert(scene.setWaypoint(target));assert(pin.visible);
+  const pos=pin.getWorldPosition(new T.Vector3());assert(Math.abs(pos.x-target.x)<1e-8);assert(Math.abs(pos.z-target.z)<1e-8);assert(Math.abs(pos.y-plan.height(target.x,target.z)-2.25)<1e-8);
+  assert.equal(scene.setWaypoint(plan.solids[0]),false);assert(pin.visible);
+  assert(pin.getWorldPosition(new T.Vector3()).distanceTo(pos)<1e-8);
+  assert.equal(scene.setWaypoint({x:NaN,z:0}),false);
+  assert(goal.position.equals(goalBefore));assert(goal.visible);
+  assert(scene.setWaypoint(scene.target));assert(pin.getWorldPosition(new T.Vector3()).distanceTo(goal.getWorldPosition(new T.Vector3()))>.54);
+  assert(scene.setWaypoint(null));assert.equal(pin.visible,false);assert(goal.visible);
+  assert.equal(JSON.stringify(plan),before);
+  let gd=0,md=0;pin.geometry.addEventListener('dispose',()=>gd++);pin.material.addEventListener('dispose',()=>md++);
+  scene.dispose();scene.dispose();assert.equal(gd,1);assert.equal(md,1);
+  assert.equal(scene.setWaypoint(target),false);assert.equal(world.children.length,0);
  }
 });

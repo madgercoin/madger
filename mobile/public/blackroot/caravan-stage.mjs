@@ -777,9 +777,10 @@ function createCaravanAmbient(grass,waterNormal){
 // Real Three scene resources, no actor substitute and no WebGL context
 // created here. An eventual host owns the camera, renderer and actual input.
 export class CaravanStageScene{
+ #plan;
  constructor(parent,plan){
   if(!parent?.isObject3D||!plan)throw Error('Invalid caravan stage');
-  this.root=new T.Group();this.root.name='WAY08_STAGE_'+plan.kind;this.dead=false;
+  this.#plan=plan;this.root=new T.Group();this.root.name='WAY08_STAGE_'+plan.kind;this.dead=false;
   this.geometries=new Set();this.materials=new Set();this.instances=new Set();this.textures=new Set();
   const own=g=>{this.geometries.add(g);return g;};
   const mat=(color,extra={})=>{const m=new T.MeshStandardMaterial({color,roughness:.88,...extra});this.materials.add(m);return m;};
@@ -925,6 +926,12 @@ export class CaravanStageScene{
    }
    this.target=caravanStageTarget(plan);
    this.marker=mesh('advisory-encounter-marker',own(new T.OctahedronGeometry(.27)),mat('#F1CC79',{emissive:'#CF8B2E',emissiveIntensity:.35}),this.target.x,this.target.y+1.6,this.target.z);
+   // Share the goal's owned geometry; cyan pin is independently visible.
+   // The goal parent has only a translation. Separate the markers in Y
+   // even when their ground positions coincide; neither is a solid.
+   this.pinMarker=new T.Mesh(this.marker.geometry,mat('#62E4E8',{emissive:'#249CA5',emissiveIntensity:.55}));
+   this.pinMarker.name='advisory-caravan-map-pin';
+   this.pinMarker.visible=false;this.marker.add(this.pinMarker);
    let waterNormal=null;
    const well=plan.solids.find(s=>s.type==='well');
    if(well){
@@ -1055,6 +1062,14 @@ export class CaravanStageScene{
    }
    this.ambient=createCaravanAmbient(grassBatch,waterNormal);
   }catch(e){this.dispose();throw e;}
+ }
+ setWaypoint(target){
+  if(this.dead)return false;
+  if(target===null){this.pinMarker.visible=false;return true;}
+  const pin=caravanPinAt(this.#plan,target?.x,target?.z);
+  if(!pin)return false;
+  this.pinMarker.position.set(pin.x-this.marker.position.x,pin.y+2.25-this.marker.position.y,pin.z-this.marker.position.z);
+  this.pinMarker.visible=true;return true;
  }
  animate(seconds,calm=false){return !this.dead&&this.ambient(calm?0:seconds);}
  dispose(){
@@ -1252,6 +1267,7 @@ export class CaravanStageView {
  }
  guidance(target=null){return this.#dead?null:target?caravanStageGuidance(target,this.#walker.snapshot(),this.#drawn.yaw):this.#guidance;
  }
+ setWaypoint(target){return !this.#dead&&this.#stage.setWaypoint(target);}
  mapPosition(){return this.#dead?null:this.#walker.snapshot();}
  inspection(supplies){return this.#dead?null:inspectCaravanStage(this.#plan,this.#walker.snapshot(),supplies);}
  previewInspection(supplies){return this.#dead?null:this.#inspectionPreview(this.#walker.snapshot(),supplies);}
@@ -1470,7 +1486,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   };
   const clearPin=()=>{
    if(mapPin){
-    mapPin=null;pinMarker.hidden=true;
+    view.setWaypoint(null);mapPin=null;pinMarker.hidden=true;
     mapLegend.textContent='White: you\nGold: goal\nTap to pin';
     if(permitted())refreshGuide();else if(guide.textContent!=='')guide.textContent='';
    }
@@ -1542,7 +1558,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    mapPanel.hidden=false;mapToggle.setAttribute('aria-expanded','true');mapToggle.setAttribute('aria-label','Hide map and clear optional pin');refreshMap();
   });
   const selectPin=selected=>{
-   if(!selected)return;
+   if(!selected||!view.setWaypoint(selected))return;
    mapPin=selected;
    const point=caravanStageMapPoint(selected);
    pinMarker.style.left=(point.x/32*100)+'%';pinMarker.style.top=(point.y/48*100)+'%';
