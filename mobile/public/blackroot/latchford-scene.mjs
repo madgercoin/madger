@@ -47,6 +47,19 @@ function classifyStaticBlock(bounds,b,planes){
  * matrix/color and the full aggregate bounds; only compact the submitted slots.
  * A sphere enclosing the transformed geometry box, plus an outward half-metre,
  * rejects no intersecting geometry, including at near/far and side planes. */
+// A diagonal affine transform has its extrema at the two opposite box
+// corners, even with mirrored scales. Rotated, sheared, projective and
+// unusual bounds retain Three's full eight-corner path.
+export function staticInstanceBounds(box,source,matrix,a,b){
+ const e=matrix.elements;
+ box.copy(source);
+ if(box.isEmpty()||!Number.isFinite(source.min.x+source.min.y+source.min.z+source.max.x+source.max.y+source.max.z)||
+  e[1]!==0||e[2]!==0||e[3]!==0||e[4]!==0||e[6]!==0||e[7]!==0||e[8]!==0||e[9]!==0||e[11]!==0||e[15]!==1||
+  !Number.isFinite(e[0]+e[5]+e[10]+e[12]+e[13]+e[14]))return box.applyMatrix4(matrix);
+ a.copy(source.min).applyMatrix4(matrix);b.copy(source.max).applyMatrix4(matrix);
+ return box.setFromPoints([a,b]);
+}
+
 export function createLatchfordStaticCulling(meshes){
  const entries=meshes.map(mesh=>{
   if(mesh.geometry.boundingBox===null)mesh.geometry.computeBoundingBox();
@@ -55,7 +68,7 @@ export function createLatchfordStaticCulling(meshes){
   const count=mesh.count,slots=new Uint32Array(count);for(let i=0;i<count;i++)slots[i]=i;
   return {mesh,count,slots,matrices:mesh.instanceMatrix.array.slice(),colors:mesh.instanceColor?.array.slice(),bounds:new Float64Array(count*4),blocks:new Float64Array(count>=STATIC_CULL_BLOCK?Math.ceil(count/STATIC_CULL_BLOCK)*8:0),world:new T.Matrix4(),valid:false};
  });
- const projection=new T.Matrix4(),previous=new T.Matrix4(),matrix=new T.Matrix4(),worldMatrix=new T.Matrix4(),box=new T.Box3(),sphere=new T.Sphere(),frustum=new T.Frustum();let ready=false,dead=false,coordinates,reversed;
+ const projection=new T.Matrix4(),previous=new T.Matrix4(),matrix=new T.Matrix4(),worldMatrix=new T.Matrix4(),box=new T.Box3(),sphere=new T.Sphere(),cornerA=new T.Vector3(),cornerB=new T.Vector3(),frustum=new T.Frustum();let ready=false,dead=false,coordinates,reversed;
  const copySlot=(entry,slot,original)=>{
   const {mesh,matrices,colors}=entry;for(let j=0;j<16;j++)mesh.instanceMatrix.array[slot*16+j]=matrices[original*16+j];
   if(colors)for(let j=0;j<3;j++)mesh.instanceColor.array[slot*3+j]=colors[original*3+j];entry.slots[slot]=original;
@@ -83,7 +96,7 @@ export function createLatchfordStaticCulling(meshes){
    if(viewChanged){frustum.setFromProjectionMatrix(projection,camera.coordinateSystem,camera.reversedDepth);previous.copy(projection);coordinates=camera.coordinateSystem;reversed=camera.reversedDepth;ready=true;}
    let changed=false;for(const entry of entries){const {mesh,bounds,blocks}=entry;mesh.updateWorldMatrix(true,false);const worldChanged=!entry.valid||!entry.world.equals(mesh.matrixWorld);
     if(worldChanged){
-     for(let i=0;i<entry.count;i++){matrix.fromArray(entry.matrices,i*16);worldMatrix.multiplyMatrices(mesh.matrixWorld,matrix);box.copy(mesh.geometry.boundingBox).applyMatrix4(worldMatrix).getBoundingSphere(sphere);const b=i*4;bounds[b]=sphere.center.x;bounds[b+1]=sphere.center.y;bounds[b+2]=sphere.center.z;bounds[b+3]=sphere.radius+LATCHFORD_STATIC_CULL_MARGIN;}
+     for(let i=0;i<entry.count;i++){matrix.fromArray(entry.matrices,i*16);worldMatrix.multiplyMatrices(mesh.matrixWorld,matrix);staticInstanceBounds(box,mesh.geometry.boundingBox,worldMatrix,cornerA,cornerB).getBoundingSphere(sphere);const b=i*4;bounds[b]=sphere.center.x;bounds[b+1]=sphere.center.y;bounds[b+2]=sphere.center.z;bounds[b+3]=sphere.radius+LATCHFORD_STATIC_CULL_MARGIN;}
      for(let b=0;b<blocks.length;b+=8){
       const start=b/8*STATIC_CULL_BLOCK,end=Math.min(start+STATIC_CULL_BLOCK,entry.count);
       let lx=Infinity,ly=Infinity,lz=Infinity,hx=-Infinity,hy=-Infinity,hz=-Infinity,minR=Infinity,maxR=0;

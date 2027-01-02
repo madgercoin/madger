@@ -6,7 +6,7 @@ import * as T from '../public/blackroot/vendor/build/three.module.js';
 import {createLatchfordLayout,LATCHFORD_STATIONS,latchfordRoadPieces} from '../public/blackroot/latchford-layout.mjs';
 import {MadgerHero} from '../public/blackroot/madger-hero.mjs';
 const previousWindow=globalThis.window;globalThis.window={};
-const {createLatchfordStaticCulling,LATCHFORD_STATIC_CULL_MARGIN}=await import('../public/blackroot/latchford-scene.mjs');
+const {createLatchfordStaticCulling,LATCHFORD_STATIC_CULL_MARGIN,staticInstanceBounds}=await import('../public/blackroot/latchford-scene.mjs');
 if(previousWindow===undefined)delete globalThis.window;else globalThis.window=previousWindow;
 const publicRoot=new URL('../public/blackroot/',import.meta.url);
 const source=fs.readFileSync(new URL('latchford-scene.mjs',publicRoot),'utf8');
@@ -282,4 +282,32 @@ test('static block plane proofs reduce narrow-phase work without changing any se
  // deterministic, independent of host clock speed or rendering hardware.
  assert(metrics.spheres<2100000,'Static blocks repeated resolved plane tests');
  town.staticCulling.restore();for(const {mesh,matrices,colors,count} of originals){assert.equal(mesh.count,count);assert.deepEqual(mesh.instanceMatrix.array,matrices);if(colors)assert.deepEqual(mesh.instanceColor.array,colors);}
+});
+
+test('diagonal static bounds use two corners with the same Three box and sphere, unusual transforms retain full path',()=>{
+ const box=new T.Box3(),expected=new T.Box3(),a=new T.Vector3(),b=new T.Vector3(),object=new T.Object3D();
+ let state=123,reads=0;
+ const random=()=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state/4294967296;};
+ const apply=T.Vector3.prototype.applyMatrix4;
+ try{
+  for(let i=0;i<2400;i++){
+   const p=[random()*40-20,random()*40-20,random()*40-20],q=p.map(x=>x+random()*20);
+   const source=new T.Box3(new T.Vector3(...p),new T.Vector3(...q));
+   object.position.set(random()*400-200,random()*40-20,random()*400-200);
+   object.scale.set(random()*10-5,random()*10-5,random()*10-5);
+   object.rotation.set(0,i%8===0?random()*6:0,0);object.updateMatrix();
+   const matrix=object.matrix.clone();
+   if(i%13===0)matrix.elements[3]=.0001;
+   if(i%17===0)matrix.elements[4]=.2;
+   const oracle=expected.copy(source).applyMatrix4(matrix);
+   reads=0;T.Vector3.prototype.applyMatrix4=function(m){reads++;return apply.call(this,m);};
+   const actual=staticInstanceBounds(box,source,matrix,a,b);
+   T.Vector3.prototype.applyMatrix4=apply;
+   assert(actual.equals(oracle));
+   assert(actual.getBoundingSphere(new T.Sphere()).equals(oracle.getBoundingSphere(new T.Sphere())));
+   assert.equal(reads,(i%8===0||i%13===0||i%17===0)?8:2);
+  }
+  const empty=new T.Box3();
+  assert(staticInstanceBounds(box,empty,new T.Matrix4(),a,b).isEmpty());
+ }finally{T.Vector3.prototype.applyMatrix4=apply;}
 });
