@@ -1632,3 +1632,36 @@ test('shelter ambient occlusion follows the actual canopy footprint without alte
   assert.equal(JSON.stringify(plan),saved);
  }
 });
+
+
+// Independent vertex oracle retains the original phase, field and indexed
+// interpolation arithmetic; no production row constants are reused.
+test('caravan terrain row reuse preserves exact vertices and triangle heights',()=>{
+ for(const seed of [0,1,42,65535,0xffffffff,...Array.from({length:12},(_,i)=>Math.imul(i+1,2654435761)>>>0)])for(let stage=0;stage<9;stage++){
+  const phase=(((Math.imul((seed^Math.imul(stage+1,0x9e3779b9))>>>0,1664525)+1013904223)>>>0)/4294967296)*Math.PI*2;
+  const relief=stage===4?2.1:stage===2?1.5:.85;
+  const field=(x,z)=>{
+   const trail=1.7*Math.sin(z*.075+phase)+.65*Math.sin(z*.19+phase*.5);
+   const d=Math.max(0,Math.min(1,(Math.abs(x-trail)-2.5)/7));
+   return Math.fround(.18*Math.sin(z*.13+phase)+d*d*relief*(.48+.28*Math.sin(x*.31+z*.12+phase)+.20*Math.cos(z*.37-x*.16+phase)));
+  };
+  const plan=createCaravanStagePlan(seed,stage);
+  for(let z=-24;z<=24;z+=.5)for(let x=-16;x<=16;x+=.5){
+   const ix=Math.min(15,Math.floor(x)),iz=Math.min(23,Math.floor(z)),u=x-ix,v=z-iz;
+   const a=field(ix,iz),b=field(ix+1,iz),c=field(ix,iz+1),d=field(ix+1,iz+1);
+   const expected=u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v);
+   assert.equal(plan.height(x,z),expected);
+  }
+ }
+});
+test('caravan ground row cache never exposes a shared texture buffer',()=>{
+ for(const stage of [0,4,8]){
+  const expected=referenceCaravanGroundDetail(42,stage).rgba;
+  const first=caravanGroundDetail(42,stage);
+  assert.deepEqual(first.rgba,expected);
+  first.rgba.fill(0);
+  const second=caravanGroundDetail(42,stage);
+  assert.notEqual(first.rgba.buffer,second.rgba.buffer);
+  assert.deepEqual(second.rgba,expected);
+ }
+});
