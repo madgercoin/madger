@@ -4,7 +4,7 @@ import {createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity} f
 import {createSettlementSurfaceLifetime} from '../public/blackroot/settlement-texture-lifetime.mjs';
 import assert from 'node:assert/strict';
 import * as T from '../public/blackroot/vendor/build/three.module.js';
-import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageMapPoint,caravanStageMapWidth,caravanStageMapBearing,caravanStageMap,caravanStageGuidance,inspectCaravanStage,createCaravanInspectionPreview,caravanPropGroundRange,caravanGroundDetail,caravanGroundNormal,caravanVesselGrain,caravanVesselNormal,caravanShelterWeave,caravanShelterNormal,caravanStoneSurface,caravanGroundOcclusion,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
+import {createCaravanStagePlan,stepCaravanStage,caravanStageTarget,caravanStageMapPoint,caravanStageMapWidth,caravanStageMapBearing,caravanStageMapWaypoint,caravanStageMap,caravanStageGuidance,inspectCaravanStage,createCaravanInspectionPreview,caravanPropGroundRange,caravanGroundDetail,caravanGroundNormal,caravanVesselGrain,caravanVesselNormal,caravanShelterWeave,caravanShelterNormal,caravanStoneSurface,caravanGroundOcclusion,caravanGroundGeometry,caravanRockGeometry,caravanWellNormal,saltGrassGeometry,writeCaravanContactPatch,createCaravanContactShadow,CaravanStageScene,CaravanStageWalker,CaravanStageCamera,CaravanStageView,bindCaravanStageInput} from '../public/blackroot/caravan-stage.mjs';
 
 test('nine deterministic encounter stages retain two wells and one temporary shelter',()=>{
  const kinds=new Set(),landmarks=[];
@@ -226,7 +226,7 @@ const T={
  Vector2:class{},WebGLRenderer:class{constructor(){contexts++;this.domElement=node();this.ratio=1;this.w=this.h=0}getSize(v){v.x=this.w;v.y=this.h}getPixelRatio(){return this.ratio}setDrawingBufferSize(w,h,r){this.w=w;this.h=h;this.ratio=r}render(){if(failRender)throw Error('draw failed');renders++}dispose(){disposes++}forceContextLoss(){losses++}}
 };
 let mapPose={x:0,z:0,heading:0};
-class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}mapPosition(){return mapPose}guidance(){return {label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}previewInspection(s){previewChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}inspection(s){freshChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}dispose(){viewDisposes++}}
+class CaravanStageView{constructor(){if(failMount)throw Error('view failed')}mapPosition(){return mapPose}guidance(target){return target?caravanStageGuidance(target,mapPose,0):{label:'Water stop approach',distance:7.1,direction:'ahead',nearby:false}}previewInspection(s){previewChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}inspection(s){freshChecks++;return nearby&&s?.water?.[0]===2?{id:'well',label:'Inspect water stop',detail:'Confirmed water stop.'}:null}dispose(){viewDisposes++}}
 function bindCaravanStageInput({canInteract}){return {setActive(v){actives.push(v);return v&&canInteract()},step(dt){if(canInteract())steps.push(dt)},dispose(){inputDisposes++}}}
 const win=target(),doc=Object.assign(target(),{hidden:false,defaultView:win,createElement:node});
 let callbacks=new Map(),id=0,clock=0;win.performance={now:()=>clock};win.requestAnimationFrame=f=>{callbacks.set(++id,f);return id};win.cancelAnimationFrame=i=>callbacks.delete(i);win.devicePixelRatio=3;
@@ -242,7 +242,7 @@ const notifyResize=()=>{if(observerMode){assert(resizeCallback);resizeCallback([
 const signal=Object.assign(target(),{aborted:false});
 let errors=[],allowed=true,readyEvents=0,intents=[];
 const args={plan:createCaravanStagePlan(42,3),supplies:{water:[2,0,1]},canInteract:()=>allowed,onError:e=>errors.push(e),onReady:()=>readyEvents++,action:{prop:'well',id:'measure-full',label:'Measure and refill'},onAction:(...args)=>intents.push(args)};
-const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity','caravanStageMap','caravanStageMapPoint','caravanStageMapWidth','caravanStageMapBearing',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity,caravanStageMap,caravanStageMapPoint,caravanStageMapWidth,caravanStageMapBearing);
+const mount=Function('T','CaravanStageView','bindCaravanStageInput','createSettlementSurfaceLifetime','createSettlementFrameLoop','createSettlementFrameGuard','hubRenderDensity','caravanStageMap','caravanStageMapPoint','caravanStageMapWidth','caravanStageMapBearing','caravanStageMapWaypoint',hostSource+';return mountCaravanStageSurface;')(T,CaravanStageView,bindCaravanStageInput,createSettlementSurfaceLifetime,createSettlementFrameLoop,createSettlementFrameGuard,hubRenderDensity,caravanStageMap,caravanStageMapPoint,caravanStageMapWidth,caravanStageMapBearing,caravanStageMapWaypoint);
 const owner=mount(host,args,signal);
 assert.equal(contexts,1);assert.equal(host.childElementCount,1);assert.equal(callbacks.size,1);assert.equal(owner.ready,false);assert.equal(readyEvents,0);
 assert.throws(()=>mount(host,args,signal),/Invalid caravan surface owner/);assert.equal(contexts,1);
@@ -349,20 +349,33 @@ collapsed.dispose();assert.equal(host.childElementCount,0);assert.equal(callback
  const mapControls=host.children[0].children,toggle=mapControls[6],panel=mapControls[7],area=panel.children[0];
  assert(toggle.disabled);assert(panel.hidden);assert.equal(area.children.length,0);
  frame(6100);assert(!toggle.disabled);toggle.emit('click',{isTrusted:false});assert(panel.hidden);
- const beforeMapIntents=intents.length;toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,1);
- const marker=area.children[0],markup=area.innerHTML;assert.equal(marker.style.left,'50%');assert.equal(marker.style.top,'50%');
+ const beforeMapIntents=intents.length;toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,2);
+ const pin=area.children[0],marker=area.children[1],markup=area.innerHTML;assert.equal(marker.style.left,'50%');assert.equal(marker.style.top,'50%');
  assert.equal(marker.style.transform,'translate(-50%,-50%) rotate(180deg)');assert.equal(panel.style.width,'144px');
  mapPose={x:8,z:-12,heading:Math.PI/2};frame(6116);assert.equal(marker.style.transform,'translate(-50%,-50%) rotate(90deg)');assert.equal(marker.style.left,'75%');assert.equal(marker.style.top,'25%');assert.equal(area.innerHTML,markup);
  const mapIdle=domWrites;frame(6132);assert.equal(domWrites,mapIdle);assert.equal(intents.length,beforeMapIntents);
- toggle.emit('click',{isTrusted:true});assert(panel.hidden);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,1);
- clock=6383;toggle.emit('click',{isTrusted:true});assert(panel.hidden);assert(toggle.disabled);assert.equal(intents.length,beforeMapIntents);
+ // Select the actual clear spawn from the rendered map rectangle. No
+ // synthetic click, blocked well or outside coordinate may replace it.
+ const rect={left:240,top:56,width:134,height:201};
+ area.getBoundingClientRect=()=>rect;
+ const tap=(pose,isTrusted=true)=>area.emit('click',{isTrusted,clientX:rect.left+(pose.x+16)/32*rect.width,clientY:rect.top+(pose.z+24)/48*rect.height});
+ const beforePose={...mapPose},beforeSteps=steps.length;
+ tap(args.plan.spawn,false);assert(pin.hidden);
+ tap(args.plan.spawn);assert(!pin.hidden);
+ assert(mapControls[2].textContent.startsWith('Map pin · '));
+ const pinLeft=pin.style.left,pinTop=pin.style.top;
+ tap(args.plan.landmark);assert.equal(pin.style.left,pinLeft);assert.equal(pin.style.top,pinTop);
+ area.emit('click',{isTrusted:true,clientX:rect.left-1,clientY:rect.top});assert.equal(pin.style.left,pinLeft);
+ assert.deepEqual(mapPose,beforePose);assert.equal(steps.length,beforeSteps);assert.equal(intents.length,beforeMapIntents);
+ toggle.emit('click',{isTrusted:true});assert(panel.hidden);assert(pin.hidden);assert(mapControls[2].textContent.startsWith('Water stop approach'));toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(area.children.length,2);
+ tap(args.plan.spawn);assert(!pin.hidden);clock=6383;tap(args.plan.spawn);assert(panel.hidden);assert(pin.hidden);assert(toggle.disabled);assert.equal(intents.length,beforeMapIntents);
  frame(6400);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);win.emit('blur');assert(panel.hidden);assert(toggle.disabled);
  win.emit('focus');frame(6416);assert(panel.hidden);assert(!toggle.disabled);
  toggle.emit('click',{isTrusted:true});assert(!panel.hidden);
  mapControls[3].emit('click',{isTrusted:true});assert(panel.hidden);assert(toggle.disabled);assert(!mapControls[4].hidden);
  toggle.emit('click',{isTrusted:true});assert(panel.hidden);nearby=false;frame(6432);assert(!toggle.disabled);
  host.clientHeight=340;notifyResize();frame(6448);assert(toggle.disabled);toggle.emit('click',{isTrusted:true});assert(panel.hidden);
- host.clientHeight=360;notifyResize();frame(6464);assert(!toggle.disabled);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(panel.style.width,'107px');
+ host.clientHeight=360;notifyResize();frame(6464);assert(!toggle.disabled);toggle.emit('click',{isTrusted:true});assert(!panel.hidden);assert.equal(panel.style.width,'98px');
  mapOwner.dispose();assert.equal(host.childElementCount,0);assert.equal(callbacks.size,0);
  }
 });
@@ -1505,8 +1518,8 @@ test('caravan local map uses the actual terrain, trail, props and advisory targe
  test('caravan local map fits the usable viewport and follows actual walker heading',()=>{
   for(const [heading,expected] of [[0,180],[Math.PI/2,90],[Math.PI,0],[-Math.PI/2,270],[-Math.PI,0],[2*Math.PI,180]])assert.equal(caravanStageMapBearing(heading),expected);
   for(const heading of [undefined,null,NaN,Infinity])assert.equal(caravanStageMapBearing(heading),null);
-  for(let w=100;w<=800;w+=10)for(let h=100;h<=900;h+=10){const size=caravanStageMapWidth(w,h);assert(size===0||(size>=96&&size<=144&&size<=w*.4&&56+10+28+(size-10)*1.5+120<=h));}
-  assert.equal(caravanStageMapWidth(320,340),0);assert.equal(caravanStageMapWidth(320,360),107);assert.equal(caravanStageMapWidth(320,740),128);assert.equal(caravanStageMapWidth(NaN,740),0);
+  for(let w=100;w<=800;w+=10)for(let h=100;h<=900;h+=10){const size=caravanStageMapWidth(w,h);assert(size===0||(size>=96&&size<=144&&size<=w*.4&&56+10+42+(size-10)*1.5+120<=h));}
+  assert.equal(caravanStageMapWidth(320,340),0);assert.equal(caravanStageMapWidth(320,360),98);assert.equal(caravanStageMapWidth(320,740),128);assert.equal(caravanStageMapWidth(NaN,740),0);
  });
 
  test('caravan contour overlay follows the indexed terrain rather than a schematic slope',()=>{
@@ -1663,5 +1676,24 @@ test('caravan ground row cache never exposes a shared texture buffer',()=>{
   const second=caravanGroundDetail(42,stage);
   assert.notEqual(first.rgba.buffer,second.rgba.buffer);
   assert.deepEqual(second.rgba,expected);
+ }
+});
+
+
+test('map pin uses actual viewport and legal stage coordinates without snapping or progress',()=>{
+ const rect={left:31.25,top:19.5,width:128.5,height:192.75};
+ for(const seed of [0,1,42,65535,0xffffffff])for(let stage=0;stage<9;stage++){
+  const plan=createCaravanStagePlan(seed,stage),before=JSON.stringify(plan);
+  const select=(x,z)=>caravanStageMapWaypoint(plan,rect,rect.left+(x+16)*rect.width/32,rect.top+(z+24)*rect.height/48);
+  for(const p of [plan.spawn,plan.focus]){
+   const target=select(p.x,p.z);assert(target);assert(Object.isFrozen(target));
+   assert(Math.abs(target.x-p.x)<1e-10&&Math.abs(target.z-p.z)<1e-10);
+   assert.equal(target.y,plan.height(target.x,target.z));assert.equal(target.label,'Map pin');
+  }
+  for(const solid of plan.solids)assert.equal(select(solid.x,solid.z),null);
+  for(const [x,z] of [[-16,0],[16,0],[0,-24],[0,24],[-17,0],[0,25]])assert.equal(select(x,z),null);
+  assert.equal(caravanStageMapWaypoint(plan,{...rect,width:0},rect.left,rect.top),null);
+  assert.equal(caravanStageMapWaypoint(plan,rect,NaN,rect.top),null);
+  assert.equal(JSON.stringify(plan),before);
  }
 });

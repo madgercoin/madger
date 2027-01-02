@@ -172,11 +172,24 @@ export function caravanStageMapPoint(pose){
  return {x:pose.x+X,y:pose.z+Z};
 }
 // Reserve the bottom 120 CSS pixels for walking and interaction controls.
- // A compact legend has two fixed lines; do not display a map too small to read.
+// Three short legend lines leave a measured map area at compact sizes.
 export function caravanStageMapWidth(w,h){
  if(!Number.isFinite(w)||!Number.isFinite(h)||w<=0||h<=0)return 0;
- const width=Math.floor(Math.min(144,w*.4,10+(h-56-120-38)*2/3));
+ const width=Math.floor(Math.min(144,w*.4,10+(h-56-120-52)*2/3));
  return width>=96?width:0;
+}
+// Convert the actual rendered map area into the same world coordinates used
+// by collision. No snapping to the trail or moving the player. An invalid
+// tap leaves the existing optional waypoint unchanged.
+export function caravanStageMapWaypoint(plan,rect,clientX,clientY){
+ if(!plan||!rect||![rect.left,rect.top,rect.width,rect.height,clientX,clientY].every(Number.isFinite)||
+  rect.width<=0||rect.height<=0)return null;
+ const u=(clientX-rect.left)/rect.width,v=(clientY-rect.top)/rect.height;
+ if(u<0||u>1||v<0||v>1)return null;
+ const x=2*X*u-X,z=2*Z*v-Z;
+ if(!plan.canStand(x,z))return null;
+ const y=plan.height(x,z);
+ return Number.isFinite(y)?Object.freeze({x,z,y,label:'Map pin'}):null;
 }
 // Walker heading zero faces +Z (down on the local map); +PI/2 faces +X.
 export function caravanStageMapBearing(heading){
@@ -1223,7 +1236,7 @@ export class CaravanStageView {
   if(previous?.nearby!==this.#guidance.nearby)this.#stage.marker.material.color.set(this.#guidance.nearby?'#A4E6B7':'#F1CC79');
   return Object.freeze({pose,camera:this.#drawn});
  }
- guidance(){return this.#dead?null:this.#guidance;
+ guidance(target=null){return this.#dead?null:target?caravanStageGuidance(target,this.#walker.snapshot(),this.#drawn.yaw):this.#guidance;
  }
  mapPosition(){return this.#dead?null:this.#walker.snapshot();}
  inspection(supplies){return this.#dead?null:inspectCaravanStage(this.#plan,this.#walker.snapshot(),supplies);}
@@ -1341,7 +1354,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
  const doc=host.ownerDocument,win=doc?.defaultView;
  if(!win)throw Error('Missing caravan document owner');
  const root=doc.createElement('div'),stick=doc.createElement('div'),guide=doc.createElement('div'),inspect=doc.createElement('button'),readout=doc.createElement('div'),decision=doc.createElement('button');
- const mapToggle=doc.createElement('button'),mapPanel=doc.createElement('div'),mapArea=doc.createElement('div'),mapMarker=doc.createElement('div'),mapLegend=doc.createElement('div');
+ const mapToggle=doc.createElement('button'),mapPanel=doc.createElement('div'),mapArea=doc.createElement('div'),mapMarker=doc.createElement('div'),pinMarker=doc.createElement('div'),mapLegend=doc.createElement('div');
  const owner={};caravanSurfaceOwners.set(host,owner);
  let renderer=null,view=null,input=null,loop=null,resize=null,active=false,ready=false,firstDraw=false;
  let focused=true,pageVisible=true,nativeActive=win.__madgerNativeActive!==false,last=null,lastDrawAt=null,density=1.5,timing=[],candidate=null,reviewed=null,lastViewport=null;
@@ -1396,16 +1409,18 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   readout.setAttribute('aria-live','polite');
   decision.type='button';decision.hidden=true;decision.disabled=true;
   decision.style.cssText='position:absolute;bottom:76px;right:14px;max-width:calc(100% - 28px);min-height:48px;padding:9px 12px;border:1px solid #E8D2A1;border-radius:8px;background:#FFD078;color:#17291F;font:700 14px/1.3 system-ui;touch-action:manipulation;';
-  // Optional compact map. No input capture on the map itself, no movement,
-  // no journal mutation, and no extra rendering context or animation loop.
+  // Optional compact map. A tap may choose an advisory local pin only.
+  // No movement, journal mutation, extra rendering context or animation loop.
   mapToggle.type='button';mapToggle.textContent='Map';mapToggle.disabled=true;
   mapToggle.setAttribute('aria-label','Toggle local encounter map');mapToggle.setAttribute('aria-expanded','false');
   mapToggle.style.cssText='position:absolute;top:8px;right:8px;width:60px;min-height:44px;border:1px solid #E8D2A1;border-radius:6px;background:#253D30;color:#F9EED6;font:700 13px system-ui;touch-action:manipulation;';
-  mapPanel.hidden=true;mapPanel.setAttribute('role','img');mapPanel.setAttribute('aria-label','Local encounter map: relief, trail, obstacles, objective and player. A dashed shelter roof is walkable underneath except its posts. Advisory only.');
+  mapPanel.hidden=true;mapPanel.setAttribute('role','group');mapPanel.setAttribute('aria-label','Local encounter map: white player, gold objective, cyan optional pin. Tap open ground to pin; hide map to clear it. A dashed shelter roof is walkable underneath except its posts. Advisory only.');
   mapPanel.style.cssText='position:absolute;top:56px;right:8px;width:144px;padding:4px;box-sizing:border-box;background:#17291FEF;border:1px solid #D9C49A;border-radius:6px;color:#F9EED6;font:600 10px/1.3 system-ui;pointer-events:none;';
-  mapArea.style.cssText='position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;';
+  mapArea.style.cssText='position:relative;width:100%;aspect-ratio:2/3;overflow:hidden;pointer-events:auto;touch-action:manipulation;cursor:crosshair;';
   mapMarker.hidden=true;mapMarker.setAttribute('aria-hidden','true');mapMarker.style.cssText='position:absolute;width:12px;height:12px;background:#FFFFFF;transform:translate(-50%,-50%);box-sizing:border-box;filter:drop-shadow(0 0 1px #17291F);';
-  mapLegend.textContent='White: you\nGold: objective';mapLegend.style.cssText='white-space:pre-line;line-height:14px;height:28px;';
+  pinMarker.hidden=true;pinMarker.setAttribute('aria-hidden','true');
+  pinMarker.style.cssText='position:absolute;width:10px;height:10px;border:2px solid #62E4E8;border-radius:50%;background:#17291F;transform:translate(-50%,-50%);box-sizing:border-box;pointer-events:none;';
+  mapLegend.textContent='White: you\nGold: goal\nTap to pin';mapLegend.style.cssText='white-space:pre-line;line-height:14px;height:42px;';
   mapPanel.append(mapArea,mapLegend);
   root.append(canvas,stick,guide,inspect,readout,decision,mapToggle,mapPanel);host.append(root);
   view=new CaravanStageView(scene,camera,plan,{calm});
@@ -1419,9 +1434,18 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(projectionChanged){camera.aspect=w/h;camera.updateProjectionMatrix();}
    return bufferChanged||projectionChanged;
   };
-  let mapBuilt=false,mapX=null,mapY=null,mapBearing=undefined,mapWidth=0;
+  let mapBuilt=false,mapX=null,mapY=null,mapBearing=undefined,mapWidth=0,mapPin=null;
+  const refreshGuide=()=>{
+   const g=view.guidance(mapPin);
+   const message=g?(g.nearby?g.label+(mapPin?' · Nearby':' · Nearby (return to journal for decisions)'):g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
+   if(guide.textContent!==message)guide.textContent=message;
+  };
   const closeMap=()=>{
-   if(!mapPanel.hidden){mapPanel.hidden=true;mapToggle.setAttribute('aria-expanded','false');}
+   if(!mapPanel.hidden){mapPanel.hidden=true;mapToggle.setAttribute('aria-expanded','false');mapToggle.setAttribute('aria-label','Toggle local encounter map');}
+   if(mapPin){
+    mapPin=null;pinMarker.hidden=true;
+    if(permitted())refreshGuide();else if(guide.textContent!=='')guide.textContent='';
+   }
   };
   const refreshMap=()=>{
    const width=caravanStageMapWidth(host.clientWidth,host.clientHeight);
@@ -1481,9 +1505,19 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    if(!mapPanel.hidden){closeMap();return;}
    if(!mapBuilt){
     const map=caravanStageMap(plan);if(!map)return;
-    mapArea.innerHTML=map.svg;mapArea.append(mapMarker);mapBuilt=true;
+    mapArea.innerHTML=map.svg;mapArea.append(pinMarker,mapMarker);mapBuilt=true;
    }
-   mapPanel.hidden=false;mapToggle.setAttribute('aria-expanded','true');refreshMap();
+   mapPanel.hidden=false;mapToggle.setAttribute('aria-expanded','true');mapToggle.setAttribute('aria-label','Hide map and clear optional pin');refreshMap();
+  });
+  listen(mapArea,'click',e=>{
+   if(e.isTrusted!==true||mapPanel.hidden||retireStaleDraw()||!permitted()||!readout.hidden||!decision.hidden)return;
+   const selected=caravanStageMapWaypoint(plan,mapArea.getBoundingClientRect(),e.clientX,e.clientY);
+   if(!selected)return;
+   mapPin=selected;
+   const point=caravanStageMapPoint(selected);
+   pinMarker.style.left=(point.x/32*100)+'%';pinMarker.style.top=(point.y/48*100)+'%';
+   if(pinMarker.hidden)pinMarker.hidden=false;
+   refreshGuide();
   });
   listen(inspect,'click',e=>{
    if(e.isTrusted!==true||retireStaleDraw()||!permitted()||!candidate)return;
@@ -1521,9 +1555,7 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
    else if(ready)input.step(Math.min(.1,raw/1000));
    size(dimensions);renderer.render(scene,camera);
    lastViewport=dimensions;lastDrawAt=win.performance?.now?.();
-   const g=view.guidance();
-   const message=g?(g.nearby?g.label+' · Nearby (return to journal for decisions)':g.label+' · '+Math.ceil(g.distance)+' m direct · '+g.direction):'';
-   if(guide.textContent!==message)guide.textContent=message;
+   refreshGuide();
    if(!ready){ready=true;input.setActive(true);}
    refreshInspection();refreshMap();
    if(!firstDraw){firstDraw=true;onReady?.();}
