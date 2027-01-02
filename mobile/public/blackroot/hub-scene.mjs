@@ -1225,7 +1225,7 @@ export async function mountBurrowHub(host,options,signal){
   const b=new T.Box3().setFromObject(o);return {min:b.min.toArray(),max:b.max.toArray()};
  }).filter(b=>[...b.min,...b.max].every(Number.isFinite));
  cameraSolids.push(...townInstanceCameraSolids(scene.children.slice(townStart)));
- const cameraCandidates=createHubCameraBroadphase(cameraSolids);
+ const cameraCandidates=createHubCameraBroadphase(cameraSolids,{reuseCandidates:true});
  const npcs=STATIONS.map((st,i)=>resident(scene,st,i,m));
  // Presentation time remains continuous across films without advancing the game clock.
  let residentClock=state.clock;

@@ -1454,7 +1454,7 @@ export function createSettlementPositionCheckpoint(initial,write,threshold,dimen
 
 // Static horizontal broadphase for measured camera solids. This changes only
 // which boxes reach the exact slab test; it never changes collision or padding.
-export function createHubCameraBroadphase(boxes){
+export function createHubCameraBroadphase(boxes,{reuseCandidates=false}={}){
  const size=12,maxCells=256,bins=new Map(),large=[];
  const cell=v=>Math.floor(v/size),key=(x,z)=>x+':'+z;
  const bounded=(x0,x1,z0,z1)=>[x0,x1,z0,z1].every(Number.isSafeInteger)&&
@@ -1468,6 +1468,10 @@ export function createHubCameraBroadphase(boxes){
    const k=key(x,z);if(!bins.has(k))bins.set(k,[]);bins.get(k).push(i);
   }
  }
+ // Only the static mounted scene opts into immutable candidate reuse.
+ // Identical padded cell rectangles imply identical ordered box indices;
+ // actual eye/target coordinates still run the exact slab test each frame.
+ let previous=null;
  return (target,eye,padding=.22)=>{
   if(![...target,...eye,padding].every(Number.isFinite)||padding<0)return boxes;
   // Query the entire segment's bounding rectangle, with the maximum possible
@@ -1476,9 +1480,12 @@ export function createHubCameraBroadphase(boxes){
   const x0=cell(Math.min(target[0],eye[0])-p),x1=cell(Math.max(target[0],eye[0])+p);
   const z0=cell(Math.min(target[2],eye[2])-p),z1=cell(Math.max(target[2],eye[2])+p);
   if(!bounded(x0,x1,z0,z1))return boxes;
+  if(reuseCandidates&&previous&&previous.x0===x0&&previous.x1===x1&&previous.z0===z0&&previous.z1===z1)return previous.candidates;
   const seen=new Set(large);
   for(let x=x0;x<=x1;x++)for(let z=z0;z<=z1;z++)for(const i of bins.get(key(x,z))??[])seen.add(i);
-  return [...seen].map(i=>boxes[i]);
+  const candidates=[...seen].map(i=>boxes[i]);
+  if(reuseCandidates)previous={x0,x1,z0,z1,candidates:Object.freeze(candidates)};
+  return candidates;
  };
 }
 

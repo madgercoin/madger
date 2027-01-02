@@ -1892,12 +1892,38 @@ test('camera broadphase is exactly equivalent across measured-scale walls, bound
  assert.deepEqual(hubCameraClearance(inside,eye,createHubCameraBroadphase(repeated)(inside,eye)),hubCameraClearance(inside,eye,repeated));
 });
 
+test('owned static camera reuses only candidate cells, never a previous clearance',()=>{
+ const wall={min:[4,0,3],max:[4.2,5,7]},distant={min:[28,0,0],max:[29,5,9]};
+ const giant={min:[-400,-10,-400],max:[400,-9,400]},boxes=[wall,distant,giant];
+ const query=createHubCameraBroadphase(boxes,{reuseCandidates:true}),ordinary=createHubCameraBroadphase(boxes);
+ const target=[2,2,4],eye=[8,2,4],first=query(target,eye);
+ assert(Object.isFrozen(first));assert.deepEqual(first,ordinary(target,eye));
+ for(let i=0;i<1000;i++){
+  const a=[2+i*.001,2,4],b=[8,2,4+i*.003],padding=.22+i*.00001;
+  const candidates=query(a,b,padding);
+  assert.equal(candidates,first);assert.deepEqual(candidates,ordinary(a,b,padding));
+  assert.deepEqual(hubCameraClearance(a,b,candidates,padding),hubCameraClearance(a,b,boxes,padding));
+ }
+ const clearEye=[8,2,9];
+ assert.equal(query(target,clearEye),first);
+ assert.notDeepEqual(hubCameraClearance(target,clearEye,first),hubCameraClearance(target,eye,first));
+ const across=query([26,2,4],[30,2,4]);
+ assert.notEqual(across,first);assert(across.includes(distant));assert(!across.includes(wall));
+ assert.deepEqual(across,ordinary([26,2,4],[30,2,4]));
+ assert.equal(query([0,2,0],[9999,2,9999]),boxes);
+ assert.equal(query([NaN,2,0],[1,2,0]),boxes);
+ assert.equal(query([26,2,4],[30,2,4]),across);
+ assert.notEqual(query(target,eye),first);
+ const mutable=ordinary(target,eye);mutable.length=0;
+ assert.deepEqual(ordinary(target,eye),first);
+});
+
 test('mounted camera uses actual town mesh bounds and clips after damping without changing locomotion',()=>{
  const source=fs.readFileSync(new URL('../public/blackroot/hub-scene.mjs',import.meta.url),'utf8');
  assert.match(source,/cameraSolids=scene\.children\.slice\(townStart\).*?isMesh/);
  assert.match(source,/new T\.Box3\(\)\.setFromObject\(o\)/);
  const start=source.indexOf('camera.position.lerp(desired,f);look.lerp(target,f);'),end=source.indexOf('camera.lookAt(look);',start);
- assert(start>=0&&end>start);assert(source.includes('const cameraCandidates=createHubCameraBroadphase(cameraSolids);'));assert(source.slice(start,end).includes('hubCameraClearance(cameraTarget,cameraEye,cameraCandidates(cameraTarget,cameraEye))'));
+ assert(start>=0&&end>start);assert(source.includes('const cameraCandidates=createHubCameraBroadphase(cameraSolids,{reuseCandidates:true});'));assert(source.slice(start,end).includes('hubCameraClearance(cameraTarget,cameraEye,cameraCandidates(cameraTarget,cameraEye))'));
  assert(source.slice(start,end).includes('camera.position.lerp(look,1-clearance.fraction)'));
 });
 
