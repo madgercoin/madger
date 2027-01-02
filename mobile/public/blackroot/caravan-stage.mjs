@@ -1364,8 +1364,28 @@ export function bindCaravanStageInput({view,root,stick,cameraSurface,windowTarge
    // Focused map and journal controls must not acquire physical walking keys.
    // The separate touch contact remains independent.
    if(e.isTrusted===true&&uiControl(e.target)){keys.clear();return;}
+   // Discrete keyboard orbit uses the same bounded camera state as touch.
+   // Do not steal a live drag/pinch, a control, editable focus or OS shortcut.
+   if(typeof e.key!=='string')return;
+   const key=e.key.toLowerCase();
+   if(['j','l','i','k','u','o','home'].includes(key)){
+    const editable=Boolean(e.target?.isContentEditable||e.target?.closest?.('input,textarea,select,[role="textbox"],[role="combobox"],[role="spinbutton"],[role="slider"]'));
+    if(e.isTrusted!==true)return;
+    if(e.defaultPrevented||e.ctrlKey||e.metaKey||e.altKey||e.isComposing||editable||blocked()){keys.clear();return;}
+    if(e.shiftKey||drag!==null||clearCamera.isPinching())return;
+    e.preventDefault();
+    // No repeat can resume a camera command after a lifecycle boundary.
+    if(e.repeat)return;
+    if(key==='home'){yaw=0;pitch=.48;radius=8;}
+    else if(key==='j'||key==='l'){
+     const next=yaw+(key==='j'?-.18:.18);
+     yaw=Math.atan2(Math.sin(next),Math.cos(next));
+    }else if(key==='i'||key==='k')pitch=clamp(pitch+(key==='i'?.08:-.08),.26,.92);
+    else radius=clamp(radius+(key==='u'?-.75:.75),4,12);
+    orbit();return;
+   }
    // Movement only; leave journal activation and other controls untouched.
-   if(typeof e.key!=='string'||['e','shift'].includes(e.key.toLowerCase()))return;
+   if(['e','shift'].includes(key))return;
    keys.press(e,blocked,()=>{});
   });
   listen(windowTarget,'keyup',e=>keys.release(e),true);
@@ -1449,9 +1469,11 @@ export function mountCaravanStageSurface(host,{plan,supplies,canInteract,onError
   renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=1.02;
   root.style.cssText='position:relative;width:100%;height:100%;overflow:hidden;background:#26362e;touch-action:none;';
   root.tabIndex=0;root.setAttribute('aria-label','Caravan encounter exploration');
+  root.setAttribute('aria-keyshortcuts','J L I K U O Home');
   const canvas=renderer.domElement;
   canvas.style.cssText='position:absolute;inset:0;width:100%;height:100%;touch-action:none;';
-  canvas.setAttribute('aria-label','3D caravan terrain; drag to orbit');
+  canvas.setAttribute('aria-label','3D caravan terrain; drag to orbit, pinch to zoom. Keyboard: J L orbit, I K pitch, U O zoom, Home reset');
+  canvas.title='Drag to orbit · pinch or scroll to zoom · keyboard J/L orbit, I/K pitch, U/O zoom, Home reset';
   stick.style.cssText='position:absolute;bottom:14px;left:14px;width:96px;height:96px;border:2px solid #e8d2a1;border-radius:50%;background:rgba(24,39,31,.68);color:#fff;display:grid;place-items:center;touch-action:none;user-select:none;';
   stick.setAttribute('aria-label','Walk in any direction');stick.textContent='↕ ↔';
   guide.style.cssText='position:absolute;top:8px;left:8px;right:76px;width:max-content;max-width:calc(100% - 84px);box-sizing:border-box;padding:7px 10px;background:#17291FE6;color:#F9EED6;border-radius:6px;font:600 13px/1.4 system-ui;pointer-events:none;';

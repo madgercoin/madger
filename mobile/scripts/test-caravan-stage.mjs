@@ -183,6 +183,29 @@ test('caravan input adapter owns real event contracts without owning a frame or 
  root.emit('keydown',{key:'d',code:'KeyD'});assert.deepEqual(input.step(.05),[1,1,.05]);
  windowTarget.emit('keyup',{key:'w',code:'KeyW'});assert.deepEqual(input.step(.05),[1,0,.05]);
  assert.equal(root.emit('keydown',{key:'e',code:'KeyE'}).defaultPrevented,false);
+ // Keyboard view controls use the same desired orbit, never movement or a
+ // journal action, and respect lifecycle, physical pointer and UI ownership.
+ const cameraKey=(key,props={})=>root.emit('keydown',{key,code:key,...props});
+ const beforeOrbit=orbits.length;
+ assert.equal(cameraKey('j',{isTrusted:false}).defaultPrevented,false);
+ assert.equal(cameraKey('j',{ctrlKey:true}).defaultPrevented,false);
+ assert.equal(cameraKey('j',{target:{isContentEditable:true}}).defaultPrevented,false);
+ assert.equal(orbits.length,beforeOrbit);
+ assert.equal(cameraKey('j').defaultPrevented,true);assert(orbits.at(-1)[0]<0);
+ assert.equal(cameraKey('l').defaultPrevented,true);assert(Math.abs(orbits.at(-1)[0])<1e-12);
+ cameraKey('i');assert(orbits.at(-1)[1]>.48);
+ for(let i=0;i<30;i++)cameraKey('i');assert.equal(orbits.at(-1)[1],.92);
+ for(let i=0;i<30;i++)cameraKey('k');assert.equal(orbits.at(-1)[1],.26);
+ for(let i=0;i<30;i++)cameraKey('u');assert.equal(orbits.at(-1)[2],4);
+ for(let i=0;i<30;i++)cameraKey('o');assert.equal(orbits.at(-1)[2],12);
+ cameraKey('Home');assert.deepEqual(orbits.at(-1),[0,.48,8]);
+ const resetCount=orbits.length;cameraKey('l',{repeat:true});assert.equal(orbits.length,resetCount);
+ cameraSurface.emit('pointerdown',{pointerId:8});
+ assert.equal(cameraKey('j').defaultPrevented,false);assert.equal(orbits.length,resetCount);
+ cameraSurface.emit('pointerup',{pointerId:8});
+ permission=false;assert.equal(cameraKey('j').defaultPrevented,false);assert.equal(orbits.length,resetCount);
+ permission=true;root.emit('keydown',{key:'d',code:'KeyD'});
+ cameraKey('Home');assert.deepEqual(input.step(.05),[1,0,.05]);
  stick.emit('pointerdown',{clientX:68});const analog=input.step(.05);
  assert(analog[0]>.4&&analog[0]<.5);assert.equal(analog[1],0);
  stick.emit('pointermove',{pointerId:2,clientX:100});assert.deepEqual(input.step(.05),analog);
@@ -201,6 +224,11 @@ test('caravan input adapter owns real event contracts without owning a frame or 
  root.emit('keydown',{key:'ArrowUp',code:'ArrowUp',target:mapTarget});assert.deepEqual(input.step(.05),[0,0,.05]);
  root.emit('keydown',{target:mapTarget});assert.deepEqual(input.step(.05),[0,0,.05]);
  const actionTarget={closest:selector=>selector==='[data-caravan-action-control]'?actionTarget:null};
+ const controlOrbitCount=orbits.length;
+ for(const target of [mapTarget,actionTarget])for(const key of ['j','l','i','k','u','o','Home']){
+  assert.equal(cameraKey(key,{target}).defaultPrevented,false);
+ }
+ assert.equal(orbits.length,controlOrbitCount);
  root.emit('keydown');assert.deepEqual(input.step(.05),[0,1,.05]);
  root.emit('focusin',{target:actionTarget,isTrusted:false});assert.deepEqual(input.step(.05),[0,1,.05]);
  root.emit('focusin',{target:actionTarget});assert.deepEqual(input.step(.05),[0,0,.05]);
